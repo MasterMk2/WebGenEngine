@@ -108,7 +108,14 @@ for f in /var/www/b/cms/evil.php /var/www/b/cms/evil.PHP \
 done
 # A's site has a script of its own (a form): it keeps running until the operator says otherwise.
 printf '<?php echo "FORM-" . "RAN";\n' > /var/www/a/site/contact.php
-chown -R www-data:www-data /var/www/a /var/www/b /var/www/c /var/www/d
+# E: an edition's folder served as a host of its own (standalone-editions.md §0.7): localhost:8088 is the
+# folder 2027 of E's site, localhost:8089 the site's top; their blocks as WebGenEngine writes them.
+rm -rf /var/www/e
+mkdir -p /var/www/e/site/2027
+printf '<!doctype html><title>2027</title>\n' > /var/www/e/site/2027/index.html
+printf '<?php echo "RAN-" . "SCRIPT";\n' > /var/www/e/site/2027/evil.php
+php -r 'require "packages/server/Htaccess.php"; file_put_contents("/var/www/e/site/.htaccess", WebGenEngine\Server\Htaccess::site()); file_put_contents("/var/www/e/site/2027/.htaccess", WebGenEngine\Server\Htaccess::site(null, [["/old/", "/new/"], ["/old.php", "/new/"]]));'
+chown -R www-data:www-data /var/www/a /var/www/b /var/www/c /var/www/d /var/www/e
 
 cat > /etc/apache2/sites-enabled/wge-test.conf <<'EOF'
 Listen 8081
@@ -118,6 +125,8 @@ Listen 8084
 Listen 8085
 Listen 8086
 Listen 8087
+Listen 8088
+Listen 8089
 <VirtualHost *:8081>
     DocumentRoot /var/www/a/cms
 </VirtualHost>
@@ -143,6 +152,12 @@ Listen 8087
 </VirtualHost>
 <VirtualHost *:8087>
     DocumentRoot /var/www/d/site
+</VirtualHost>
+<VirtualHost *:8088>
+    DocumentRoot /var/www/e/site/2027
+</VirtualHost>
+<VirtualHost *:8089>
+    DocumentRoot /var/www/e/site
 </VirtualHost>
 EOF
 echo 'ServerName localhost' > /etc/apache2/conf-enabled/wge-test-name.conf

@@ -207,6 +207,42 @@ final class Htaccess
     }
 
     /**
+     * Takes WebGenEngine's block out of $dir/.htaccess, keeping the lines outside it; a file left with
+     * nothing else goes (standalone-editions.md §0.7: an edition's folder whose block it no longer
+     * keeps). Returns "removed", "none" (no file, a link, or no block) or "failed".
+     */
+    public static function takeOut(string $dir): string
+    {
+        $file = $dir . '/.htaccess';
+        if (!is_file($file) || is_link($file)) {
+            return 'none';
+        }
+        $current = @file_get_contents($file);
+        if ($current === false) {
+            return 'failed';
+        }
+        [$begin, $end] = self::blockAt($current);
+        if ($begin === null) {
+            return 'none';
+        }
+        $after = substr($current, $end);
+        $after = str_starts_with($after, "\r\n") ? substr($after, 2) : (str_starts_with($after, "\n") ? substr($after, 1) : $after);
+        $before = substr($current, 0, $begin);
+        // At the end, after the file's own lines: as it was before withBlock() put it there (one line end).
+        $rest = $after === '' && $before !== '' ? rtrim($before, "\r\n") . "\n" : $before . $after;
+        if (trim($rest) === '') {
+            return @unlink($file) ? 'removed' : 'failed';
+        }
+        // Written aside and renamed, as write() does: a half-written .htaccess stops the folder (500).
+        $tmp = $dir . '/.htaccess.wge-' . bin2hex(random_bytes(4));
+        if (@file_put_contents($tmp, $rest) !== strlen($rest) || !@rename($tmp, $file)) {
+            @unlink($tmp);
+            return 'failed';
+        }
+        return 'removed';
+    }
+
+    /**
      * Puts the site's block in $dir/.htaccess (standalone.md §8.2) as the setting says: true always,
      * false never ("off"), "auto" only while no script is in the folder outside $skip (the editor's
      * public folder, WebGenEngine's own), so a site's own PHP (a contact form, another program) is

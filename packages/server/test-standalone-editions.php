@@ -507,6 +507,9 @@ if (TestDb::onMysql()) {
     check(str_contains((string) @file_get_contents($siteDir . '/2026/sitemap.xml'), 'https://2026.fest.example/'), 'its sitemap too');
     $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
     check(str_contains($htaccess, '# BEGIN WebGenEngine') && !str_contains($htaccess, 'ErrorDocument 404') && preg_match('#Redirect(?:Match)?\s+301#', $htaccess) !== 1, 'the site\'s top keeps its block, without 2026\'s 404 page nor its old addresses (they are that host\'s): ' . $htaccess);
+    // Its old addresses' 301 lines in its own folder's block, from that host's "/" (standalone-editions.md §0.7), no 404 page there.
+    $own = (string) @file_get_contents($siteDir . '/2026/.htaccess');
+    check(str_contains($own, '# BEGIN WebGenEngine') && str_contains($own, 'RedirectMatch 301 ^/folder-news/?$ /folder-topics/') && !str_contains($own, 'ErrorDocument'), '2026\'s folder has its own block with its 301 lines from its host\'s root: ' . $own);
     [$code, $out, $err] = $run(['--rebuild']);
     check($code === 0 && !str_contains($out, 'the site\'s top again') && !str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'again: nothing to change at the top: ' . $out . $err);
 
@@ -531,18 +534,22 @@ if (TestDb::onMysql()) {
     $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
     check($status === 200 && str_contains($htaccess, '# BEGIN WebGenEngine') && !str_contains($htaccess, 'ErrorDocument 404') && preg_match('#Redirect(?:Match)?\s+301#', $htaccess) !== 1, 'publishing writes the block without them too: ' . $htaccess);
     check(str_contains((string) @file_get_contents($siteDir . '/2026/host-news/index.html'), 'host-topics/'), 'the page moved leaves a page that sends on, in its folder');
-    // The screen of old addresses counts no 301 line there, and says why (lineWhy site-away, siteBlock away).
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/.htaccess'), 'RedirectMatch 301 ^/host-news/?$ /host-topics/'), 'and a 301 line in its folder\'s block');
+    // The screen of old addresses: the block is its folder's, its lines counted (standalone-editions.md §0.7).
     [$status, $body] = $http('GET', '/api/redirects');
     $moved = array_values(array_filter($body['redirects'] ?? [], static fn (array $r): bool => $r['from'] === '/host-news/'))[0] ?? [];
-    check($status === 200 && ($body['siteBlock'] ?? null) === 'away' && ($body['counts']['lines'] ?? null) === 0 && ($moved['line'] ?? null) === false && ($moved['lineWhy'] ?? null) === 'site-away' && ($moved['page'] ?? null) === true && ($moved['state'] ?? null) === 'active', 'the screen of old addresses counts no 301 line, and says why: ' . json_encode([$body['siteBlock'] ?? null, $body['counts'] ?? null, $moved], JSON_UNESCAPED_UNICODE));
-    // Old addresses that are neither a folder nor a page's file, as an import may keep them: there no 301 line
-    // sends them on, so the page is put as a folder's (/host-plain → host-plain/index.html), never for a script's name.
+    check($status === 200 && ($body['siteBlock'] ?? null) === 'on' && ($body['counts']['lines'] ?? 0) >= 2 && ($moved['line'] ?? null) === true && !isset($moved['lineWhy']) && ($moved['page'] ?? null) === true && ($moved['state'] ?? null) === 'active', 'the screen of old addresses counts the 301 lines of its folder\'s block: ' . json_encode([$body['siteBlock'] ?? null, $body['counts'] ?? null, $moved], JSON_UNESCAPED_UNICODE));
+    // Old addresses that are neither a folder nor a page's file, as an import may keep them: a 301 line each in
+    // its folder's block (Apache), and the page put as a folder's (/host-plain → host-plain/index.html) for a web
+    // server that reads no .htaccess, never for a script's name.
     (new PDO('sqlite:' . $data . '/wge.sqlite'))->exec("INSERT INTO redirects (from_path, to_kind, to_id, origin, run, at) VALUES ('/host-plain', 'page', 'h1', 'import', NULL, 0), ('/host-old.php', 'page', 'h1', 'import', NULL, 0)");
     check($publish('', 'h2', '別アドレスのお知らせ 2', 'host-more/index.html') === 200, 'another page published there');
     check(str_contains((string) @file_get_contents($siteDir . '/2026/host-plain/index.html'), '../host-topics/') && !file_exists($siteDir . '/2026/host-old.php'), '/host-plain gets its page as a folder\'s, a script\'s name none');
     [$status, $body] = $http('GET', '/api/redirects');
     $byFrom = array_column($body['redirects'] ?? [], null, 'from');
-    check(($byFrom['/host-plain']['page'] ?? null) === true && ($byFrom['/host-plain']['state'] ?? null) === 'active' && ($byFrom['/host-plain']['lineWhy'] ?? null) === 'site-away' && ($byFrom['/host-old.php']['state'] ?? null) === 'none' && ($byFrom['/host-old.php']['pageWhy'] ?? null) === 'not-a-page', 'the screen: /host-plain sent on by its page, /host-old.php stopped: ' . json_encode([$byFrom['/host-plain'] ?? null, $byFrom['/host-old.php'] ?? null], JSON_UNESCAPED_UNICODE));
+    check(($byFrom['/host-plain']['page'] ?? null) === true && ($byFrom['/host-plain']['line'] ?? null) === true && ($byFrom['/host-plain']['state'] ?? null) === 'active' && ($byFrom['/host-old.php']['line'] ?? null) === true && ($byFrom['/host-old.php']['page'] ?? null) === false && ($byFrom['/host-old.php']['state'] ?? null) === 'active', 'the screen: /host-plain sent on by both, /host-old.php by its 301 line: ' . json_encode([$byFrom['/host-plain'] ?? null, $byFrom['/host-old.php'] ?? null], JSON_UNESCAPED_UNICODE));
+    $own = (string) @file_get_contents($siteDir . '/2026/.htaccess');
+    check(str_contains($own, 'RedirectMatch 301 ^/host-plain$ /host-topics/') && str_contains($own, 'RedirectMatch 301 ^/host-old\\.php$ /host-topics/'), 'both in its folder\'s block: ' . $own);
     // A folder whose address would be the site's own (www. or not) is refused.
     [$status, $body] = $http('POST', '/api/editions/2027/switch/preview', ['folder' => 'www']);
     $problem = array_values(array_filter($body['problems'] ?? [], static fn (array $p): bool => ($p['reason'] ?? null) === 'folder-host'))[0] ?? null;
@@ -558,6 +565,17 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('GET', '/api/ping');
     check(($body['siteUrl'] ?? null) === 'https://2027.fest.example/' && ($body['edition']['id'] ?? null) === '2027', 'the site\'s screens are 2027\'s, at its own address: ' . json_encode([$body['siteUrl'] ?? null, $body['edition'] ?? null]));
     check(str_contains((string) @file_get_contents($siteDir . '/2026/host-topics/index.html'), 'https://2026.fest.example/host-topics/'), '2026 stays at its own');
+    check(!file_exists($siteDir . '/2026/.htaccess') && str_contains((string) @file_get_contents($siteDir . '/2027/.htaccess'), 'RedirectMatch 301 ^/news/?$ /topics/'), 'the block in 2027\'s folder now, 2026\'s taken out (a past one sends none on): ' . (string) @file_get_contents($siteDir . '/2027/.htaccess'));
+    [$status, $body] = $http('POST', '/api/editions/undo-switch', []);
+    check($status === 200 && ($body['ok'] ?? null) === true && !isset($body['leftInFolder']) && !is_dir($siteDir . '/2027'), 'the switch undone: 2027\'s folder taken away whole, its block too: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/.htaccess'), 'RedirectMatch 301 ^/host-news/?$ /host-topics/'), '2026\'s block back in its folder');
+    [$status, $body] = $http('POST', '/api/editions/2027/switch', ['folder' => '2027']);
+    check($status === 200 && ($body['ok'] ?? null) === true && str_contains((string) @file_get_contents($siteDir . '/2027/.htaccess'), 'RedirectMatch 301 ^/news/?$ /topics/'), 'switched to 2027/ again: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    // Made private, its folder keeps nothing of WebGenEngine's; shown again, its block back.
+    [$status, $body] = $http('POST', '/api/editions/2027/visibility', ['visibility' => 'private', 'confirm' => '2027年']);
+    check($status === 200 && ($body['ok'] ?? null) === true && !isset($body['leftBehind']) && !file_exists($siteDir . '/2027/.htaccess'), '2027 made private: no block left in its folder: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('POST', '/api/editions/2027/visibility', ['visibility' => 'public']);
+    check($status === 200 && ($body['ok'] ?? null) === true && str_contains((string) @file_get_contents($siteDir . '/2027/.htaccess'), 'RedirectMatch 301 ^/news/?$ /topics/') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=https://2027.fest.example/'), 'shown again: its block back: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 
     // Its contact form (standalone-editions.md §0.6): the page at that address, served as files, sends to the editor.
     check(str_contains((string) @file_get_contents($siteDir . '/2027/entry/index.html'), 'action="' . $origin . '/api/forms/entry/apply"'), 'the form at 2027\'s address sends to the editor\'s, not to that host');
@@ -575,12 +593,17 @@ if (TestDb::onMysql()) {
     check($code === 0 && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2027/'), 'one other than the top\'s named: the top left as it is: ' . $out . $err);
     [$code, $out, $err] = $run(['--rebuild']);
     check($code === 0 && !str_contains($err, 'would be the host') && str_contains($out, 'the site\'s top again') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=https://2027.fest.example/'), 'as set again: the top at its own address: ' . $out . $err);
+    check(str_contains((string) @file_get_contents($siteDir . '/2027/.htaccess'), 'RedirectMatch 301 ^/news/?$ /topics/'), 'and its folder\'s block again');
+    // A line of the operator's own beside it, kept when the block is taken out (below).
+    file_put_contents($siteDir . '/2027/.htaccess', "# the operator's own\n", FILE_APPEND);
 
     // Taken away: as before, each year in its folder of the site.
     unset($env['WGE_EDITION_URL']);
     [$code, $out, $err] = $run(['--rebuild']);
     check($code === 0 && str_contains($out, 'the site\'s top again') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2027/'), 'taken away, --rebuild sends the top to 2027/ again: ' . $out . $err);
     check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2027/404.html'), 'and the site\'s top shows its 404 page again: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
+    $own = (string) @file_get_contents($siteDir . '/2027/.htaccess');
+    check(!str_contains($own, '# BEGIN WebGenEngine') && str_contains($own, "# the operator's own") && !file_exists($siteDir . '/2026/.htaccess') && str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'RedirectMatch 301 ^/2027/news/?$ /2027/topics/'), 'the block taken out of the folders, the operator\'s line kept, the 301 lines at the site\'s top again: ' . $own);
     $page2027 = (string) @file_get_contents($siteDir . '/2027/topics/index.html');
     check(str_contains($page2027, 'https://fest.example/2027/topics/') && !str_contains($page2027, '2027.fest.example'), '2027\'s pages in its folder of the site again: ' . $page2027);
 }

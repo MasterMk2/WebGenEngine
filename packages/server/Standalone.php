@@ -511,12 +511,13 @@ final class Standalone
          */
         private readonly ?\Closure $view = null,
         /**
-         * Whether the site the screens edit is an edition seen at an address of its own (editions.md
-         * §14.11, standalone-editions.md §0.6): the site's folder is then the site's top, another host's
-         * root, and its .htaccess block says nothing of the edition's page for addresses not found nor
-         * of its old addresses (Api says them from that host's "/"). False: as before.
+         * Where the site the screens edit is an edition seen at an address of its own (editions.md
+         * §14.11, standalone-editions.md §0.6, §0.7): its folder, that host's root. The site's folder is
+         * then the site's top, another host's root, and its block says nothing of the edition's page
+         * for addresses not found nor of its old addresses (Api says them from that host's "/"): the
+         * edition's 301 lines go to the block of its own folder's .htaccess. Null: as before.
          */
-        private readonly bool $siteAway = false,
+        private readonly ?string $siteAwayDir = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -1247,10 +1248,10 @@ final class Standalone
                 }
             }
             // Whether the site's folder has the block those lines are in: the screen says so (redirects.md §5).
-            // "away": the site is seen at an address of its own, whose old addresses that block never has
-            // (standalone-editions.md §0.6).
+            // Seen at an address of its own, its own folder's (standalone-editions.md §0.7).
             if ($status === 200 && $method === 'GET' && $target === '/api/redirects') {
-                $reply['siteBlock'] = $this->siteAway ? 'away' : ($this->siteHtaccess === false ? 'off' : (Htaccess::blockAt(is_file($this->siteDir . '/.htaccess') ? (string) @file_get_contents($this->siteDir . '/.htaccess') : '')[0] !== null ? 'on' : 'none'));
+                $blockDir = $this->siteAwayDir ?? $this->siteDir;
+                $reply['siteBlock'] = $this->siteHtaccess === false ? 'off' : (Htaccess::blockAt(is_file($blockDir . '/.htaccess') ? (string) @file_get_contents($blockDir . '/.htaccess') : '')[0] !== null ? 'on' : 'none');
             }
             // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
             if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {
@@ -1686,7 +1687,8 @@ final class Standalone
     /**
      * The site's .htaccess block as the site is now (§8.2): with the page for addresses not found while
      * it is published (site.md §11) and the old addresses' 301 lines (redirects.md §4), all from Api;
-     * neither where the site is seen at an address of its own ($siteAway).
+     * neither where the site is seen at an address of its own ($siteAwayDir): its 301 lines then go to
+     * the block of its own folder's .htaccess, that host's root, and that block's state is said.
      *
      * @return array{state: string, scripts?: list<string>, notFound?: string}
      */
@@ -1694,8 +1696,13 @@ final class Standalone
     {
         // Where the block was once and is gone, written again whatever scripts are there; written, it is
         // kept at once as seen (security-status.md §4.8).
-        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->siteAway ? null : $this->api->notFoundAddress(), $this->siteAway ? [] : $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
+        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->siteAwayDir !== null ? null : $this->api->notFoundAddress(), $this->siteAwayDir !== null ? [] : $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
         $this->security?->siteBlockWritten($written);
+        // No page for addresses not found there (standalone-editions.md §0.7: the same files are at
+        // <top>/<folder>/ too, where "/404.html" would be the top's).
+        if ($this->siteAwayDir !== null && is_dir($this->siteAwayDir)) {
+            return Htaccess::ensureSite($this->siteAwayDir, $this->siteHtaccess, $this->siteHtaccessSkip, null, $this->api->redirectLines());
+        }
         return $written;
     }
 

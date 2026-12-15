@@ -1940,6 +1940,33 @@ unlink("{$siteL}/sub4/.htaccess");
 [$status] = $accept($bodyOf('site-configs', $cfgOf($watchCheck()))) ?? [0];
 check($status === 200 && $cfgOf($watchCheck()) === null, "R4 accepted as it is now ({$status})");
 
+// R4b: an edition's folder's .htaccess whose block WebGenEngine writes (standalone-editions.md §0.7): its
+// own writing is no change, whatever 301 lines it has; anything else in it, inside the block or out, is.
+$own = new Integrity($h, $p, $d, $siteL, $now, db: $lineDb, ownBlocks: ['2027/.htaccess']);
+mkdir("{$siteL}/2027", 0775, true);
+Htaccess::ensureSite("{$siteL}/2027", true, [], null, [['/old/', '/new/']]);
+check($cfgOf($watchCheck($own)) === null, 'R4b WebGenEngine\'s block in an edition\'s folder: not told of');
+Htaccess::ensureSite("{$siteL}/2027", true, [], null, [['/old/', '/newer/'], ['/old.php', '/new/']]);
+check($cfgOf($watchCheck($own)) === null, 'R4b written again with other lines: not told of either');
+file_put_contents("{$siteL}/2027/.htaccess", "AddHandler application/x-httpd-php .jpg\n", FILE_APPEND);
+check(array_column($cfgOf($watchCheck($own))['added'] ?? [], 'path') === ['2027/.htaccess'], 'R4b a line put beside the block: told of');
+Htaccess::ensureSite("{$siteL}/2027", true, [], null, [['/old/', '/new/']]);
+$ownText = (string) file_get_contents("{$siteL}/2027/.htaccess");
+file_put_contents("{$siteL}/2027/.htaccess", str_replace("AddHandler application/x-httpd-php .jpg\n", '', str_replace(Htaccess::END, "AddHandler application/x-httpd-php .png\n" . Htaccess::END, $ownText)));
+check(array_column($cfgOf($watchCheck($own))['added'] ?? [], 'path') === ['2027/.htaccess'], 'R4b a line put inside the block: told of');
+check(array_column($cfgOf($watchCheck())['added'] ?? [], 'path') === ['2027/.htaccess'], 'R4b a check not told of the editions\' folders counts it as any other');
+unlink("{$siteL}/2027/.htaccess");
+rmdir("{$siteL}/2027");
+check($cfgOf($watchCheck($own)) === null && $cfgOf($watchCheck()) === null, 'R4b taken away: as it was');
+// Taking the block out (Htaccess::takeOut): the lines outside it stay; nothing else, the file goes.
+mkdir("{$tmp}/review/takeout", 0775, true);
+Htaccess::ensureSite("{$tmp}/review/takeout", true, [], null, [['/old/', '/new/']]);
+check(Htaccess::takeOut("{$tmp}/review/takeout") === 'removed' && !file_exists("{$tmp}/review/takeout/.htaccess"), 'R4b the block alone taken out: the file goes');
+file_put_contents("{$tmp}/review/takeout/.htaccess", "# the operator's own\n");
+Htaccess::ensureSite("{$tmp}/review/takeout", true, [], null, [['/old/', '/new/']]);
+check(Htaccess::takeOut("{$tmp}/review/takeout") === 'removed' && file_get_contents("{$tmp}/review/takeout/.htaccess") === "# the operator's own\n", 'R4b beside the operator\'s line: the line stays as it was');
+check(Htaccess::takeOut("{$tmp}/review/takeout") === 'none', 'R4b no block: nothing done');
+
 // R5 (low): the lines kept cannot be read nor kept (the database read only, or busy): said, never silent.
 $roFile = "{$tmp}/review/ro.sqlite";
 (new PDO('sqlite:' . $roFile))->exec('CREATE TABLE other (a TEXT)');
