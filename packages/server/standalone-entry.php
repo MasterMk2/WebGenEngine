@@ -195,6 +195,8 @@ require __DIR__ . '/Design.php';
 require __DIR__ . '/../source/php/Fonts.php';
 // The site's settings, theme and data types from the screen (site-settings.md): checked as an edition's.
 require __DIR__ . '/Editions.php';
+// An edition made as a copy of another (standalone-editions.md §3, editions.md §8).
+require __DIR__ . '/EditionCopy.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
 // The security status, and WebGenEngine's own files checked against the kit's list (security-status.md).
@@ -670,6 +672,50 @@ if (is_string($opened)) {
     return $refuse($opened);
 }
 ['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
+// The editions (standalone-editions.md): the sites of other years kept beside this one, each with its
+// own database, settings, theme and types in data/editions/<id>/, opened as this one is when asked
+// (/e/<id>/, cron, --rebuild). The site at the root is the one opened above, exactly as before: its Api
+// says nothing of editions. Without the ledger nothing here changes anything. On SQLite only (§1.3).
+$editions = $database === null ? new Editions($db, $data, $site, $siteUrl) : null;
+$editionsKept = $editions?->exist() ?? false;
+// The first edition's settings as an edition's are read (Editions::SETTINGS, by the environment's
+// name): the site's as served, the operator's over the screen's.
+$editionEnv = static function (string $name) use ($operator, $data): string {
+    $key = array_search($name, Editions::SETTINGS, true);
+    $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
+    return $key === false || is_string($screen) ? '' : SiteAdmin::merged($operator, $screen)($key);
+};
+$openEdition = static function (array $row) use ($editions, $api, $db, $site, $design, $theme, $opened, $packages, $format, $operator, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
+    // The first one is the site at the root, opened above.
+    if (Editions::isFirst($row)) {
+        return ['api' => $api, 'db' => $db, 'siteDir' => $site, 'theme' => $design->live() === null ? $theme : $design->theme(), 'copySamples' => $opened['copySamples'], 'backups' => null];
+    }
+    $dir = $editions->dataOf($row);
+    if (!is_file($dir . '/wge.sqlite')) {
+        return 'its database is missing';
+    }
+    // Its settings are its own site.json's; the time zone is the server's (the operator's, else its own).
+    $screen = SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE);
+    if (is_string($screen)) {
+        return $screen;
+    }
+    try {
+        $edDb = Db::open($dir, null);
+        $siteDir = $editions->siteDirOf($row);
+        $get = SiteAdmin::merged(static fn (string $key): string => $key === 'timeZone' ? $operator('timeZone') : '', $screen);
+        $zone = SiteAdmin::timeZoneOf($get);
+        // Its own backups, taken from the screen only (cron takes the day's of the site at the root).
+        $edBackups = new Backups($edDb, $dir, $siteDir, $zone, deny: Htaccess::denyAll(), daily: false, settingsFile: SiteAdmin::FILE);
+        $o = SiteAdmin::open($packages, $dir, $siteDir, $editions->siteUrlOf($row), $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb), null, false, Editions::said($row), Editions::noindexOf($row));
+    } catch (\Throwable $e) {
+        return $e->getMessage();
+    }
+    if (is_string($o)) {
+        return $o;
+    }
+    return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $siteDir, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups];
+};
+$editionCopy = $editions === null ? null : new \WebGenEngine\Server\EditionCopy($editions, $openEdition, $format);
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
@@ -725,7 +771,7 @@ if ($check !== null) {
 }
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates, $rewrites, $people): array {
+    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates, $rewrites, $people, $editions, $editionsKept, $openEdition): array {
         $done = $api->finishRestore() + $backups->cronStep();
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
@@ -747,7 +793,25 @@ if ($cli && ($args[0] ?? '') === '--cron') {
             // A server's error by its number alone in cron's report (Db::errorShown: its words name the user and the host).
             $rewrite = ['rewrite' => ['error' => Db::errorShown($e)]];
         }
-        return $report + $rewrite;
+        $report += $rewrite;
+        // The editions being prepared too, each on its own: one that cannot be opened stops no other
+        // (standalone-editions.md §4, as editions.md §7).
+        foreach ($editionsKept ? $editions->all() : [] as $row) {
+            if ($row['state'] !== 'preparing') {
+                continue;
+            }
+            $edition = $openEdition($row);
+            if (is_string($edition)) {
+                $report['errors'][] = 'edition ' . $row['id'] . ': ' . $edition;
+                continue;
+            }
+            try {
+                $report['editions'][$row['id']] = ['published' => $edition['api']->publishDue(Cron::PUBLISH_LIMIT)] + $edition['api']->finishRestore();
+            } catch (\Throwable $e) {
+                $report['errors'][] = 'edition ' . $row['id'] . ': ' . Db::errorShown($e);
+            }
+        }
+        return $report;
     });
     // Another run holds the lock: it does the work.
     if ($report === null) {
@@ -832,8 +896,36 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
         . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security)));
     exit(0);
 }
+if ($cli && ($args[0] ?? '') === '--rebuild' && ($args[1] ?? '') === '--edition') {
+    // One edition's pages written again (standalone-editions.md §4): the root's with its own id, as below otherwise.
+    $row = $editionsKept && count($args) === 3 ? $editions->find((string) $args[2]) : null;
+    if ($row === null) {
+        $refuse($editionsKept ? 'usage: php index.php --rebuild --edition <id> (an edition this server keeps)' : 'this server keeps no editions');
+    }
+    $edition = $openEdition($row);
+    if (is_string($edition)) {
+        $refuse('edition ' . $row['id'] . ': ' . $edition);
+    }
+    $ids = $edition['api']->rebuildSite();
+    fwrite(STDOUT, 'wge: edition ' . $row['id'] . ': wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");
+    exit(0);
+}
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
+    // The other editions too, each on its own: one that cannot be opened stops no other (editions.md §7).
+    $editionsFailed = false;
+    foreach ($editionsKept ? $editions->all() : [] as $row) {
+        if (Editions::isFirst($row)) {
+            continue;
+        }
+        $edition = $openEdition($row);
+        if (is_string($edition)) {
+            fwrite(STDERR, 'wge: edition ' . $row['id'] . ': ' . $edition . "\n");
+            $editionsFailed = true;
+            continue;
+        }
+        fwrite(STDOUT, 'wge: edition ' . $row['id'] . ': wrote ' . count($edition['api']->rebuildSite()) . " published pages again\n");
+    }
     $forms?->writePages();
     // A file that could not be written whole (the folder full, say) stays as it was: said, and every
     // page left to write again for this version, so that cron (or the editors' requests) does once it
@@ -850,7 +942,7 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     // Every page written by this version: cron has nothing left to write again (site.md §3.2).
     $rewrites->markWritten(Updates::VERSION);
     fwrite(STDOUT,'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security));
-    exit(0);
+    exit($editionsFailed ? 1 : 0);
 }
 // A backup put back from the command line, for when the screen cannot be opened (standalone.md
 // §8.8): as the screen "バックアップ" puts one back (Api's restore): a backup of now taken first,
@@ -958,7 +1050,50 @@ $standalone = new Standalone(
     // Signing in with another provider's account (external-login.md); its documents kept in the data folder.
     externalLogin: $external === null ? null : new ExternalLogin($db, $external['config'], $external['secret'], $data . '/external-login.json'),
     pluginAdopt: $pluginFiles === null ? null : new PluginAdopt($pluginFiles, $api, $plugins, $siteAdmin, $opened['rules'], $forms === null ? null : $forms->publishedForms(...)),
+    // /e/<id>/: an edition's own pages, opened when asked, by those signed in (standalone-editions.md §2.3).
+    edition: !$editionsKept ? null : static function (string $id) use ($editions, $openEdition): array|string|null {
+        $row = $editions->find($id);
+        if ($row === null) {
+            return null;
+        }
+        $edition = $openEdition($row);
+        return is_string($edition) ? $edition : $edition + ['state' => $row['state']];
+    },
+    // GET /api/editions lists them (none before the first is made); POST makes one, the first time with
+    // the site at the root named too (first: {id, label}). On MySQL or MariaDB there are none (§1.3).
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy): ?array {
+        if ($editions === null) {
+            return $method === 'GET' ? [200, ['ok' => true, 'editions' => []]]
+                : [409, ['ok' => false, 'reason' => 'edition-sqlite-only', 'message' => 'エディションは、データを SQLite に置いたサーバーでだけ使えます（MySQL・MariaDB では使えません）']];
+        }
+        if ($method === 'POST') {
+            // Copying a whole site may take long: it runs to its end even when the browser stops waiting.
+            if (function_exists('ignore_user_abort')) {
+                ignore_user_abort(true);
+            }
+            if (function_exists('set_time_limit')) {
+                @set_time_limit(0);
+            }
+            return $editions->create(json_decode($body, true), $editionEnv, $editionCopy);
+        }
+        return [200, ['ok' => true, 'editions' => $editions->exist() ? $editions->described() : []]];
+    },
+    // The live edition, said by ping at the root, once the server keeps editions.
+    here: $editionsKept && ($liveRow = $editions->live()) !== null ? Editions::said($liveRow) : null,
 );
+// While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
+// nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.
+$editionsWriting = null;
+if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
+    $editionsWriting = $editions->lockShared();
+    if ($editionsWriting === null) {
+        http_response_code(409);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, private');
+        echo json_encode(['ok' => false, 'reason' => 'edition-switching', 'message' => Editions::BUSY], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return true;
+    }
+}
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
 // either off (disable_functions): then as it is.

@@ -19,6 +19,8 @@ final class Standalone
 {
     /** A page's id, as Api reads it. */
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
+    /** An edition's id, as Editions::ID (written out, so that every request is answered without Editions.php). */
+    private const EDITION = '[a-z0-9][a-z0-9-]{0,31}';
     /** The editor's beat (editor-ux.md §6.1): not in the record of changes, never counted as using the session. */
     private const PRESENCE = '#^/api/pages/([a-z0-9][a-z0-9-]{0,63})/presence$#D';
     /** A beat counts for this long after it, and one this far ahead of the clock is a wrong clock's (§6.1). */
@@ -115,6 +117,10 @@ final class Standalone
         ['GET', '#^/api/reviews$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:request|withdraw)$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/reject$#D', 'publish'],
+        // The editions (standalone-editions.md §3): listed and made by admins. The rest of their ways
+        // (an edition's settings, the switch) come with the stages after; until then not here.
+        ['GET', '#^/api/editions$#D', 'admin'],
+        ['POST', '#^/api/editions$#D', 'admin'],
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
@@ -316,6 +322,15 @@ final class Standalone
      */
     public const EXTERNAL_CALLBACK = '/api/login/external/callback';
 
+    /**
+     * The ways under /e/<id>/ (standalone-editions.md §2.3): the editor's and the source's files, an
+     * edition's images, and its own pages, images, terms, requests, schedules and design. Signing in,
+     * the accounts, the forms, the server's ways and the site's settings are the root's only (the
+     * settings of an edition come with the editions' own ways). Who else has a page open is not here yet.
+     */
+    private const IN_EDITION = '#^/(?:editor/(?!plugin-ui/)[A-Za-z0-9._/-]*|source/[A-Za-z0-9._/-]*|media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)'
+        . '|api/(?:ping|pages(?:/[A-Za-z0-9._/-]*)?|deleted-pages|media(?:/[A-Za-z0-9._/-]*)?|terms(?:/[0-9/a-z]*)?|reviews|schedules|design(?:/[a-z-]*)?))$#D';
+
     private const NOT_FOUND = [404, ['Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, "not found\n"];
 
     /** @var list<string> */
@@ -341,6 +356,10 @@ final class Standalone
     private ?Words $words = null;
     /** The editor's Content-Security-Policy, with the hosts of the themes' fonts (policy()): on every answer. */
     private readonly string $policy;
+    /** What an edition's copy of this one is made with (forEdition()): read once by __clone, then gone. */
+    private ?array $cloneWith = null;
+    /** Before the paths of the record of changes: "/e/<id>" in an edition's copy, so the record says which. */
+    private string $auditPrefix = '';
 
     public function __construct(
         private readonly Accounts $accounts,
@@ -439,6 +458,23 @@ final class Standalone
          * extended and is short, a backup's ticket says a large one may be cut off. Null: nothing said.
          */
         private readonly ?Limits $limits = null,
+        /**
+         * The editions (standalone-editions.md §2): the one /e/<id>/ names, opened when asked, as
+         * ['api', 'db', 'siteDir', 'theme', 'copySamples', 'state']; a string says why it cannot be
+         * opened; null: no such edition. Null here: no /e/ at all (a server without editions, as before).
+         *
+         * @var (\Closure(string): (array<string, mixed>|string|null))|null
+         */
+        private readonly ?\Closure $edition = null,
+        /**
+         * The ways of the editions themselves (GET and POST /api/editions…, standalone-editions.md §3):
+         * [status, body], or null where the way is not here (404). Null: none of them.
+         *
+         * @var (\Closure(string, string, string, array<string, string>): (array{0: int, 1: array<string, mixed>}|null))|null
+         */
+        private readonly ?\Closure $editions = null,
+        /** The edition this one answers for, said by ping (id, label, state); null: none said, as before. */
+        private readonly ?array $here = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -720,6 +756,10 @@ final class Standalone
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
         }
+        // An edition's own ways (standalone-editions.md §2.3): only where the server keeps editions.
+        if ($this->edition !== null && preg_match('#^/e/(' . self::EDITION . ')(/.*)$#D', $target, $e) === 1) {
+            return $this->inEdition($e[1], $e[2], $method, $body, $headers);
+        }
         $route = self::routeOf($method, $target);
         if ($route === null) {
             return $this->refused($target, 403, 'forbidden');
@@ -837,6 +877,11 @@ final class Standalone
                 return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'account' => $account + $this->chosenLang($account['name'])] + $this->messageFor('enroll'));
             }
             [$status, $reply] = $this->api->handle('GET', '/api/ping', '', $headers);
+            // The live edition at the root, where the server keeps editions: ping says which (the
+            // editor's line and its menu of editions read it, editions.md §6). Its Api is as before.
+            if ($status === 200 && $this->here !== null && !isset($reply['edition'])) {
+                $reply['edition'] = $this->here;
+            }
             // While cron is not running, opening the editor tells the admins by e-mail what turned bad or
             // good again (security-status.md §13): sent once the answer is out, the answer unchanged.
             if ($status === 200) {
@@ -851,6 +896,11 @@ final class Standalone
             // told so: their page asks for them only then (updates.md §9; no 404 elsewhere).
             $updates = $this->updates !== null && ($account['role'] ?? null) === 'admin' ? ['updates' => true] : [];
             return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : []) + $this->chosenLang($account['name'])] + $updates : []));
+        }
+        // The editions, listed and made (standalone-editions.md §3): where the entry gives no way, not here.
+        if ($target === '/api/editions') {
+            $said = $this->editions === null ? null : ($this->editions)($method, $target, $body, $headers);
+            return $said === null ? self::json(404, ['ok' => false, 'reason' => 'not-found']) : self::json($said[0], $said[1]);
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
@@ -1774,6 +1824,87 @@ final class Standalone
         $this->presenceReady = true;
     }
 
+    /**
+     * A request under /e/<id>/ (standalone-editions.md §2.3): one of the edition's own ways, asked by
+     * someone signed in, answered by this server's copy for that edition (forEdition()). Nothing of the
+     * edition is opened before the session is known; signing in is at the root.
+     *
+     * @param array<string, string> $headers lower-case names
+     * @return array{0: int, 1: array<string, string>, 2: string}
+     */
+    private function inEdition(string $id, string $inner, string $method, string $body, array $headers): array
+    {
+        if (preg_match(self::IN_EDITION, $inner) !== 1 || str_contains($inner, '..') || str_contains($inner, '//') || self::routeOf($method, $inner) === null) {
+            return self::NOT_FOUND;
+        }
+        // A change must come from the editor's own pages, as at the root (server.md §2.2).
+        if ($method === 'POST' && !$this->fromHere($headers)) {
+            return $this->refused('/e/' . $id . $inner, 403, 'forbidden');
+        }
+        $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
+        $account = $token === null ? null : $this->accounts->session($token, false);
+        if ($account === null) {
+            // The editor's pages go to the sign-in page at the root; ping says to sign in, as there.
+            if ($method === 'GET' && str_starts_with($inner, '/editor/')) {
+                return [302, ['Location' => $this->base . '/editor/login.html'] + self::HEADERS, ''];
+            }
+            $reply = $inner === '/api/ping'
+                ? self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true] + $this->messageFor('unauthenticated'))
+                : $this->refused('/e/' . $id . $inner, 401, 'unauthenticated');
+            if ($token !== null) {
+                $reply[1]['Set-Cookie'] = $this->cookieFor('');
+            }
+            return $reply;
+        }
+        $opened = ($this->edition)($id);
+        if ($opened === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'edition-unknown']);
+        }
+        if (is_string($opened)) {
+            // Why is the operator's to read on the server (a missing database, its site.json): not said here.
+            return self::json(503, ['ok' => false, 'reason' => 'edition-unavailable']);
+        }
+        // A past edition is seen, never changed (editions.md §9).
+        if ($method === 'POST' && ($opened['state'] ?? null) === 'past' && str_starts_with($inner, '/api/')) {
+            return self::json(409, ['ok' => false, 'reason' => 'edition-past']);
+        }
+        return $this->forEdition($id, $opened)->respond($method, $this->base . $inner, $body, $headers);
+    }
+
+    /**
+     * This server's copy for an edition: its Api, database, folder and theme, the rest as here. What is
+     * the site's at the root (its forms, settings, plugins, import, source, .htaccess) is not in it, so
+     * its ways answer 404 there; nor are the editions' ways, so an edition is never opened from another.
+     *
+     * @param array<string, mixed> $opened
+     */
+    private function forEdition(string $id, array $opened): self
+    {
+        $this->cloneWith = [
+            'api' => $opened['api'], 'db' => $opened['db'], 'siteDir' => $opened['siteDir'],
+            'theme' => $opened['theme'] ?? null, 'copySamples' => (bool) ($opened['copySamples'] ?? false),
+            'forms' => null, 'formsOff' => null, 'rules' => null, 'siteAdmin' => null, 'plugins' => null, 'siteSource' => null,
+            'wpImport' => null, 'themeParts' => null, 'pluginFiles' => null, 'pluginAdopt' => null, 'security' => null,
+            'siteHtaccess' => false, 'secondFactorResetFile' => null, 'edition' => null, 'editions' => null, 'here' => null,
+        ];
+        try {
+            $copy = clone $this;
+        } finally {
+            $this->cloneWith = null;
+        }
+        $copy->auditPrefix = '/e/' . $id;
+        return $copy;
+    }
+
+    public function __clone()
+    {
+        // Readonly properties may be set again only here (PHP 8.3); forEdition() says with what.
+        foreach ($this->cloneWith ?? [] as $name => $value) {
+            $this->{$name} = $value;
+        }
+        $this->cloneWith = null;
+    }
+
     private function isLive(string $target): bool
     {
         if (preg_match('#^/api/pages/(' . self::PAGE . ')/#', $target, $m) !== 1) {
@@ -2045,7 +2176,7 @@ final class Standalone
         }
         $more = $this->auditMore ?? [];
         $this->auditMore = null;
-        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $path, 'status' => $status] + $more, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $this->auditPrefix . $path, 'status' => $status] + $more, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         file_put_contents($this->auditFile, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 

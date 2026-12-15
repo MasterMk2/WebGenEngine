@@ -88,6 +88,8 @@ $server[] = 'Design.php';
 // The site's kind, names, icon, theme and data types, chosen on the screen and checked as an
 // edition's are (docs/design/site-settings.md).
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
+// The editions: an edition made as a copy of another (docs/design/standalone-editions.md §3).
+$server[] = 'EditionCopy.php';
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
 // The forms' rules (docs/design/rules.md).
