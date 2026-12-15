@@ -197,6 +197,11 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 // An edition made as a copy of another (standalone-editions.md §3, editions.md §8).
 require __DIR__ . '/EditionCopy.php';
+// The switch, and the pages it puts where pages left the root (standalone-editions.md §2.5, editions.md §9).
+require __DIR__ . '/EditionSwitch.php';
+require __DIR__ . '/MovedPages.php';
+require __DIR__ . '/StoppedPages.php';
+require __DIR__ . '/TopPage.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
 // The security status, and WebGenEngine's own files checked against the kit's list (security-status.md).
@@ -232,12 +237,14 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Editions;
+use WebGenEngine\Server\EditionSwitch;
 use WebGenEngine\Server\ExternalLogin;
 use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Limits;
 use WebGenEngine\Server\Mail;
+use WebGenEngine\Server\MovedPages;
 use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
@@ -554,13 +561,38 @@ $siteUrl = $setting('siteUrl', 'WGE_SITE_URL') ?: null;
 if ($siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
     return $refuse('the site\'s address (siteUrl / WGE_SITE_URL) must be an http:// or https:// address');
 }
+// The edition written at the site's root (standalone-editions.md §2.4): the live one. Without the
+// ledger, and before a switch, the first, kept in the data folder itself, exactly as always. After one,
+// the live edition's own data folder and database: its settings, theme, types, pages, forms, old
+// addresses and backups. The people, their sign-ins and the server's own records stay in the first's
+// ($data, $db) whichever edition is live. On SQLite only (§1.3); never in an update's self-check,
+// whose copy of the data has no editions' folders.
+$rootRow = null;
+$siteData = $data;
+$siteDb = $db;
+if ($database === null && $check === null) {
+    $ledger = new Editions($db, $data, $site, $siteUrl);
+    $liveNow = $ledger->exist() ? $ledger->live() : null;
+    if ($liveNow !== null && !Editions::isFirst($liveNow)) {
+        $rootRow = $liveNow;
+        $siteData = $ledger->dataOf($liveNow);
+        if (!is_file($siteData . '/wge.sqlite')) {
+            return $refuse('the live edition ' . $liveNow['id'] . ': its database is missing (' . $liveNow['dir'] . '/wge.sqlite in the data folder)');
+        }
+        $siteDb = Db::open($siteData, null);
+    }
+    unset($ledger, $liveNow);
+}
 $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
 // The site's kind, names, languages, icon and share picture (site-settings.md §2): what the operator
 // wrote (settings.php, or the environment) comes first; where it says nothing, what admins chose on
 // the screen (the data folder's site.json). Nothing chosen there: as it always was.
 // The time zone too, a site on its own's only (site-settings.md §12): its environment's name is SiteAdmin::ENV's.
 $operator = static fn (string $key): string => $setting(SiteAdmin::KEYS[$key], Editions::SETTINGS[$key] ?? SiteAdmin::ENV[$key]);
-$screenNow = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
+// The site at the root's: the first edition's are the operator's over the screen's, as always; another
+// edition's are its own site.json's, but for the time zone, the server's (as an edition's, §2.1).
+$siteOperator = $rootRow === null ? $operator : static fn (string $key): string => $key === 'timeZone' ? $operator('timeZone') : '';
+$screenNow = SiteAdmin::readScreen($siteData . '/' . SiteAdmin::FILE);
 if (is_string($screenNow)) {
     return $refuse($screenNow . ' (the site\'s settings chosen on the screen: put it right, or take it away to choose them again)');
 }
@@ -570,7 +602,7 @@ if (is_string($screenNow)) {
 if (!Schedules::validTimeZone($operator('timeZone') ?: Schedules::DEFAULT_TIME_ZONE)) {
     return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
 }
-$timeZone = SiteAdmin::timeZoneOf(SiteAdmin::merged($operator, $screenNow));
+$timeZone = SiteAdmin::timeZoneOf(SiteAdmin::merged($siteOperator, $screenNow));
 // The address e-mail notices are sent from (mail.md): mailFrom, else noreply@ the site's domain.
 $mailFrom = $setting('mailFrom', 'WGE_MAIL_FROM');
 if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
@@ -612,7 +644,7 @@ $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
 // Publishing at a set time, in the site's time zone, and cron (docs/design/operations.md). The
 // command to register is the command line's PHP and the file the web runs first (index.php on a
 // rental server), with --cron; the screen shows it to admins.
-$schedules = new Schedules($db, $timeZone);
+$schedules = new Schedules($siteDb, $timeZone);
 $cron = new Cron($db, $data, command: $cli ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, (string) (get_included_files()[0] ?? __FILE__), $home === null));
 // The backups, in the data folder (operations.md §3): cron takes one a day unless backups: false
 // (WGE_BACKUPS=0) says not to; admins take one and put one back from the screen either way.
@@ -620,8 +652,11 @@ $daily = $home !== null ? ($file['backups'] ?? true) : !in_array(strtolower(trim
 if (!is_bool($daily)) {
     return $refuse('settings.php: backups must be true or false');
 }
-// site.json goes with theme.json and types.json into each backup (site-settings.md §6).
-$backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
+// site.json goes with theme.json and types.json into each backup (site-settings.md §6). The site at the
+// root's; after a switch, the first edition's too, every day, for the people kept in its database
+// (standalone-editions.md §2.6): written where it is now, a past edition's folder.
+$backups = new Backups($siteDb, $siteData, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
+$firstBackups = null;
 // WebGenEngine's own updates, signed (updates.md): only a rental server's kit, run through its
 // index.php (whose one line names the program); cron switches, and tries a version first with the
 // command line's PHP. Not in the updater's own trial of a version.
@@ -638,7 +673,7 @@ $indexFile = realpath((string) (get_included_files()[0] ?? ''));
 // installer found the server's max_execution_time short (Limits: the record of this PHP alone; the
 // web's is not the command line's, which --measure-limits writes in a file of its own).
 $limits = Limits::in($data);
-$rewrites = new Rewrites($data . '/' . Rewrites::FILE, version: Updates::VERSION, onTrial: static function () use (&$updates): bool {
+$rewrites = new Rewrites($siteData . '/' . Rewrites::FILE, version: Updates::VERSION, onTrial: static function () use (&$updates): bool {
     return $updates?->onTrial() ?? false;
 }, finished: static function (array $done) use (&$updates, &$forms): void {
     $forms?->writePages();
@@ -654,7 +689,7 @@ $outbox = $cli ? null : new Outbox();
 // The site as its files and settings make it: its theme, design, kind, data types, plugins, contact
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
 // Old addresses sent on (redirects.md): none under the editor's folder or WebGenEngine's, where they may be inside the site's.
-$redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
+$redirects = new Redirects($siteDb, Redirects::foldersUnder($site, $skip));
 // The time zone it is opened with is the settings' as they are when it is opened (SiteAdmin::open):
 // where they give none, Asia/Tokyo, never the zone this request began with (the screen's may have been
 // taken away since, and the pages written again then are written in Japan's: site-settings.md §12).
@@ -663,21 +698,28 @@ $redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
 // Never by sameOriginScripts, which lets the operator's plugins' files run there, not what is trusted on
 // the screen (the review of #277, low 2).
 $rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && Standalone::siteApart($siteUrl, $origins);
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml): array|string {
-    $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml);
+// The editions (standalone-editions.md): the sites of other years kept beside this one, each with its
+// own database, settings, theme and types in data/editions/<id>/, opened as this one is when asked
+// (/e/<id>/, cron, --rebuild, the switch). The site at the root is the live one, opened below as it
+// always was (no 404 page, old address nor contact form stops because editions are kept): before a
+// switch the first, after one the live edition's own (§2.4). Without the ledger nothing here changes
+// anything. On SQLite only (§1.3).
+$editions = $database === null ? new Editions($db, $data, $site, $siteUrl) : null;
+$editionsKept = $editions?->exist() ?? false;
+// The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2):
+// the live one at the root may write over them; kept in the first database, as the ledger.
+$movedPages = $editions === null ? null : new MovedPages($db);
+// The past editions' folders at the root, which the live one's pages may not use (editions.md §5).
+$reservedAtRoot = $editionsKept ? $editions->archiveFirsts() : [];
+$open = static function () use ($packages, $siteData, $site, $siteUrl, $siteDb, $format, $siteOperator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $reservedAtRoot, $editionsKept, $movedPages): array|string {
+    $screen = SiteAdmin::readScreen($siteData . '/' . SiteAdmin::FILE);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $siteData, $site, $siteUrl, $siteDb, $format, SiteAdmin::merged($siteOperator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, null, false, $reservedAtRoot, $editionsKept ? $movedPages : null);
 };
 $opened = $open();
 if (is_string($opened)) {
     return $refuse($opened);
 }
 ['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
-// The editions (standalone-editions.md): the sites of other years kept beside this one, each with its
-// own database, settings, theme and types in data/editions/<id>/, opened as this one is when asked
-// (/e/<id>/, cron, --rebuild). The site at the root is the one opened above, exactly as before: its Api
-// says nothing of editions. Without the ledger nothing here changes anything. On SQLite only (§1.3).
-$editions = $database === null ? new Editions($db, $data, $site, $siteUrl) : null;
-$editionsKept = $editions?->exist() ?? false;
 // The first edition's settings as an edition's are read (Editions::SETTINGS, by the environment's
 // name): the site's as served, the operator's over the screen's.
 $editionEnv = static function (string $name) use ($operator, $data): string {
@@ -685,28 +727,76 @@ $editionEnv = static function (string $name) use ($operator, $data): string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
     return $key === false || is_string($screen) ? '' : SiteAdmin::merged($operator, $screen)($key);
 };
-$openEdition = static function (array $row) use ($editions, $api, $db, $site, $design, $theme, $opened, $packages, $format, $operator, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
-    // The first one is the site at the root, opened above.
-    if (Editions::isFirst($row)) {
-        return ['api' => $api, 'db' => $db, 'siteDir' => $site, 'theme' => $design->live() === null ? $theme : $design->theme(), 'copySamples' => $opened['copySamples'], 'backups' => null];
-    }
-    $dir = $editions->dataOf($row);
-    if (!is_file($dir . '/wge.sqlite')) {
-        return 'its database is missing';
-    }
-    // Its settings are its own site.json's; the time zone is the server's (the operator's, else its own).
+// One connection to each database in a request or run (a switch opens an edition more than once, as
+// trusted-front.php's): the first's and the root's are those opened above.
+$connections = [$data => $db, $siteData => $siteDb];
+$databaseOf = static function (string $dir) use (&$connections): \PDO {
+    return $connections[$dir] ??= Db::open($dir, null);
+};
+// An edition's settings: the first's the operator's over its screen's (as always); another's its own
+// site.json's, the time zone the server's (the operator's, else its own). A string says what is wrong.
+$settingsOf = static function (array $row, string $dir) use ($operator): \Closure|string {
     $screen = SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE);
     if (is_string($screen)) {
         return $screen;
     }
+    return SiteAdmin::merged(Editions::isFirst($row) ? $operator : static fn (string $key): string => $key === 'timeZone' ? $operator('timeZone') : '', $screen);
+};
+// An edition opened at the site's root, as the switch makes it live or its undo the first again
+// (standalone-editions.md §2.4): as the site at the root is opened above, with its own data folder,
+// database and settings, so its 404 page, old addresses and contact forms are written there.
+$openAtRoot = static function (array $row) use ($editions, $databaseOf, $settingsOf, $packages, $site, $siteUrl, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox, $skip, $rawHtml, $movedPages): array|string {
+    $dir = $editions->dataOf($row);
+    if (!Editions::isFirst($row) && !is_file($dir . '/wge.sqlite')) {
+        return 'its database is missing';
+    }
+    $get = $settingsOf($row, $dir);
+    if (is_string($get)) {
+        return $get;
+    }
     try {
-        $edDb = Db::open($dir, null);
-        $siteDir = $editions->siteDirOf($row);
-        $get = SiteAdmin::merged(static fn (string $key): string => $key === 'timeZone' ? $operator('timeZone') : '', $screen);
+        $edDb = $databaseOf($dir);
         $zone = SiteAdmin::timeZoneOf($get);
-        // Its own backups, taken from the screen only (cron takes the day's of the site at the root).
+        $edBackups = new Backups($edDb, $dir, $site, $zone, deny: Htaccess::denyAll(), daily: false, settingsFile: SiteAdmin::FILE);
+        $o = SiteAdmin::open($packages, $dir, $site, $siteUrl, $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb, Redirects::foldersUnder($site, $skip)), null, $rawHtml, null, false, $editions->archiveFirsts(), $movedPages);
+    } catch (\Throwable $e) {
+        return $e->getMessage();
+    }
+    if (is_string($o)) {
+        return $o;
+    }
+    return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $site, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups, 'forms' => $o['forms']];
+};
+$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
+    // The live one is written at the root (§2.4): the one this request serves there is the site opened
+    // above; another (the switch's new live one, the first again by its undo) is opened as it is.
+    if ($row['state'] === 'live' && $editions->folderOf($row) === null && !Editions::isPrivate($row)) {
+        if ($rootRow === null ? Editions::isFirst($row) : $row['id'] === $rootRow['id']) {
+            return ['api' => $api, 'db' => $siteDb, 'siteDir' => $site, 'theme' => $design->live() === null ? $theme : $design->theme(), 'copySamples' => $opened['copySamples'], 'backups' => $backups, 'forms' => $forms];
+        }
+        return $openAtRoot($row);
+    }
+    $dir = $editions->dataOf($row);
+    if (!Editions::isFirst($row) && !is_file($dir . '/wge.sqlite')) {
+        return 'its database is missing';
+    }
+    $get = $settingsOf($row, $dir);
+    if (is_string($get)) {
+        return $get;
+    }
+    // A past one, in a folder of the site: its addresses from the root stay in it, but those to the
+    // blog and to the other past ones (editions.md §9). One being prepared may not use their folders.
+    $outer = $row['state'] === 'past' && is_string($row['archive_path'] ?? null)
+        ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id'])), 'urls' => $editions->outerUrls($row)]
+        : null;
+    try {
+        $edDb = $databaseOf($dir);
+        $siteDir = $editions->siteDirOf($row);
+        $zone = SiteAdmin::timeZoneOf($get);
+        // Its own backups, taken from the screen and by a switch (cron takes the day's of the root's,
+        // and of the first's, where the people are).
         $edBackups = new Backups($edDb, $dir, $siteDir, $zone, deny: Htaccess::denyAll(), daily: false, settingsFile: SiteAdmin::FILE);
-        $o = SiteAdmin::open($packages, $dir, $siteDir, $editions->siteUrlOf($row), $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb), null, false, Editions::said($row), Editions::noindexOf($row));
+        $o = SiteAdmin::open($packages, $dir, $siteDir, $editions->siteUrlOf($row), $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb), null, false, Editions::said($row), Editions::noindexOf($row), $outer === null ? $editions->archiveFirsts() : [], null, $outer);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -716,6 +806,19 @@ $openEdition = static function (array $row) use ($editions, $api, $db, $site, $d
     return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $siteDir, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups];
 };
 $editionCopy = $editions === null ? null : new \WebGenEngine\Server\EditionCopy($editions, $openEdition, $format);
+// After a switch, the first edition (where the people are) backed up every day too, where it is written now.
+if ($rootRow !== null) {
+    foreach ($editions->all() as $row) {
+        if (Editions::isFirst($row)) {
+            $firstBackups = new Backups($db, $data, $editions->siteDirOf($row), $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
+        }
+    }
+}
+// The switch (editions.md §9, standalone-editions.md §2.5): the live one written in a folder of the
+// site as a past one, the one prepared written at the root, and the pages put where pages left. Its
+// failures for the tests only (WGE_TEST_SWITCH_FAIL, WGE_TEST_SWITCH_IO), never on a rental server.
+$failAt = $home === null ? (string) getenv('WGE_TEST_SWITCH_FAIL') : '';
+$switcher = $editions === null ? null : new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, null, null, $editionEnv, $home === null ? (((string) getenv('WGE_TEST_SWITCH_IO')) ?: null) : null);
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
@@ -769,10 +872,87 @@ if ($check !== null) {
     fwrite(STDOUT, 'wge: self-check ok ' . Updates::VERSION . ' (' . count($ids) . " published pages written)\n");
     exit(0);
 }
+// After a switch or its undo, the site at the root is another edition's (standalone-editions.md §2.4):
+// the pages its forms answer with and the site's .htaccess (its old addresses, its 404 page) written as
+// it has them, as a publish there writes them. A string says why it could not be opened.
+$afterSwitch = static function () use ($editions, $openEdition, $site, $siteHtaccess, $skip, $security): ?string {
+    $live = $editions?->live();
+    $now = $live === null ? 'no edition is live' : $openEdition($live);
+    if (is_string($now)) {
+        return $now;
+    }
+    $now['forms']?->writePages();
+    if (is_dir($site)) {
+        $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $now['api']->notFoundAddress(), $now['api']->redirectLines(), hadBlock: $security->siteHadBlock()));
+    }
+    return null;
+};
+// The switch from the command line (standalone-editions.md §2.5), where the screen's request may be cut
+// short: the report as JSON, as trusted-front.php's.
+//   --edition-switch <id> --archive-path <folder> [--copy <path,…>] [--retire <path,…>]
+//       [--keep-posts <id,…>] [--drop-posts <id,…>] [--no-stubs] [--dry-run]
+//   --edition-switch-undo [--dry-run]
+if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo'], true)) {
+    if ($switcher === null || !$editionsKept) {
+        $refuse('this server keeps no editions');
+    }
+    $undoRun = $args[0] === '--edition-switch-undo';
+    $options = [];
+    $flags = [];
+    $usage = !$undoRun && (($args[1] ?? '') === '' || str_starts_with($args[1], '--'));
+    for ($i = $undoRun ? 1 : 2; $i < count($args) && !$usage; $i++) {
+        if (in_array($args[$i], ['--dry-run', '--no-stubs'], true) && !isset($flags[$args[$i]]) && ($args[$i] === '--dry-run' || !$undoRun)) {
+            $flags[$args[$i]] = true;
+        } elseif (!$undoRun && in_array($args[$i], ['--archive-path', '--copy', '--retire', '--keep-posts', '--drop-posts'], true) && !isset($options[$args[$i]]) && ($args[$i + 1] ?? '') !== '') {
+            $options[$args[$i]] = $args[++$i];
+        } else {
+            $usage = true;
+        }
+    }
+    if ($usage) {
+        $refuse('usage: php index.php --edition-switch <id> --archive-path <folder> [--copy <path,…>] [--retire <path,…>] [--keep-posts <id,…>] [--drop-posts <id,…>] [--no-stubs] [--dry-run], or --edition-switch-undo [--dry-run]');
+    }
+    $dry = isset($flags['--dry-run']);
+    $list = static fn (?string $value): array => $value === null ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
+    if ($undoRun) {
+        [$status, $reply] = $switcher->undo($dry);
+    } else {
+        $input = ['copy' => $list($options['--copy'] ?? null), 'retire' => $list($options['--retire'] ?? null), 'keepPosts' => $list($options['--keep-posts'] ?? null), 'dropPosts' => $list($options['--drop-posts'] ?? null), 'stubs' => !isset($flags['--no-stubs'])];
+        if (isset($options['--archive-path'])) {
+            $input['archivePath'] = $options['--archive-path'];
+        }
+        [$status, $reply] = $dry ? $switcher->preview($args[1], $input) : $switcher->run($args[1], $input);
+    }
+    if (!$dry && $status === 200 && ($reply['ok'] ?? false) === true && ($why = $afterSwitch()) !== null) {
+        $reply['rootNotWritten'] = $why;
+    }
+    if (!$dry) {
+        file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => $undoRun ? '/api/editions/undo-switch' : '/api/editions/' . $args[1] . '/switch', 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    }
+    fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    exit($status === 200 && ($reply['ok'] ?? false) === true && (!$dry || ($reply['ready'] ?? true) === true) ? 0 : 1);
+}
+// While a switch runs, cron and --rebuild do not write (it holds the lock, editions.md §9); while they
+// write, none starts: they hold the same lock, shared, to their end (until the process ends).
+if ($cli && $editionsKept && in_array($args[0] ?? '', ['--cron', '--rebuild'], true) && $editions->lockShared() === null) {
+    fwrite(STDERR, "wge: a switch of editions is running; try again when it has ended\n");
+    exit($args[0] === '--cron' ? 0 : 1);
+}
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates, $rewrites, $people, $editions, $editionsKept, $openEdition): array {
+    $report = $cron->run($api, static function () use ($api, $backups, $firstBackups, $notices, $security, $updates, $rewrites, $people, $editions, $editionsKept, $openEdition): array {
+        // After a switch, the first edition's day's backup too, for the people kept in its database (§2.6).
         $done = $api->finishRestore() + $backups->cronStep();
+        if ($firstBackups !== null) {
+            try {
+                $first = $firstBackups->cronStep();
+                if ($first !== []) {
+                    $done['firstEdition'] = $first;
+                }
+            } catch (\Throwable $e) {
+                $done['errors'][] = 'the first edition\'s backup: ' . Db::errorShown($e);
+            }
+        }
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
         $errors = array_merge($done['errors'] ?? [], $told['errors'] ?? []);
@@ -843,8 +1023,8 @@ if ($cli && in_array($args[0] ?? '', ['--update', '--rollback'], true)) {
 // The site's posts and pages from a WordPress export, as drafts (wp-import.md). The forms of Contact Form
 // 7 it puts take no name the site's rules name (rules.json's on.form, any rule, whether its file is
 // right or not: wp-plugin-data.md §2.11).
-$ruleForms = static function () use ($data): array {
-    $file = $data . '/' . FormRules::FILE;
+$ruleForms = static function () use ($siteData): array {
+    $file = $siteData . '/' . FormRules::FILE;
     $doc = is_file($file) ? json_decode((string) file_get_contents($file), true, 64) : null;
     $names = [];
     foreach (is_array($doc) && is_array($doc['rules'] ?? null) ? $doc['rules'] : [] as $rule) {
@@ -856,7 +1036,7 @@ $ruleForms = static function () use ($data): array {
 };
 // Where the installer found a request's time short, an import from the screen goes in steps, what it
 // read and converted kept between its requests in the data folder (wp-import.md §13; no backup copies it).
-$wpImport = new WpImport($db, $api, $format, $timeZone, ruleForms: $ruleForms, limits: $limits, steps: $data . '/import-steps');
+$wpImport = new WpImport($siteDb, $api, $format, $timeZone, ruleForms: $ruleForms, limits: $limits, steps: $siteData . '/import-steps');
 if ($cli && ($args[0] ?? '') === '--import-wxr') {
     // The file, then in any order: --dry-run, --links <links.json> (one of the migration plugin's split
     // files: where the posts and pages of the others are, wp-import.md §12.1), --yoast <yoast.json>
@@ -915,7 +1095,8 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     // The other editions too, each on its own: one that cannot be opened stops no other (editions.md §7).
     $editionsFailed = false;
     foreach ($editionsKept ? $editions->all() : [] as $row) {
-        if (Editions::isFirst($row)) {
+        // The live one is the root's, written above (§2.4).
+        if ($row['state'] === 'live') {
             continue;
         }
         $edition = $openEdition($row);
@@ -983,16 +1164,16 @@ if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file>, --accept-htaccess public|site|site-configs|above, --measure-limits, --update or --rollback');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file>, --accept-htaccess public|site|site-configs|above, --measure-limits, --update, --rollback, --edition-switch <id> --archive-path <folder> or --edition-switch-undo');
 }
 // The site's settings, theme and data types from the admins' screen (site-settings.md); a plugin's zip
 // taken into the site writes its types through the same (nocode-plugins.md §4.9).
-$siteAdmin = new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts);
+$siteAdmin = new SiteAdmin($siteData, $siteOperator, $open, $siteDb, $packages . '/source', scriptsAllowed: $viewerScripts);
 $pluginFiles = $plugins === null ? null : new PluginFiles($api, $plugins, $format, $site, $timeZone, forms: $forms === null ? null : $forms->publishedForms(...));
 $standalone = new Standalone(
     $accounts,
     $api,
-    $db,
+    $siteDb,
     $packages,
     $site,
     $origins,
@@ -1036,11 +1217,11 @@ $standalone = new Standalone(
     // by e-mail, in fixed words, where they confirmed an address (mail.md §14.1, passkey.md §6).
     passkeys: new Passkeys($db, $accounts, onAdded: Passkeys::noticeBy($people), allowed: $passkeysAllowed),
     // The site's source as a zip (site-export.md): its settings as served, as site.json says them.
-    siteSource: new SiteSource($api, $db, $format, $opened['data'], $site, $data, SiteAdmin::merged($operator, SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE)), $siteUrl, $timeZone),
+    siteSource: new SiteSource($api, $siteDb, $format, $opened['data'], $site, $siteData, SiteAdmin::merged($siteOperator, SiteAdmin::readScreen($siteData . '/' . SiteAdmin::FILE)), $siteUrl, $timeZone),
     // WebGenEngine's own updates (updates.md §9), a rental server's kit only.
     updates: $updates,
     // A block theme's header and footer as drafts of the site's, admins only (theme-import.md §11).
-    themeParts: new WpThemeParts($db, $api, $format),
+    themeParts: new WpThemeParts($siteDb, $api, $format),
     // A plugin as a zip: the site's parts and types taken out, and one without scripts added from the
     // screen in the data folder's plugins-added/, admins only (nocode-plugins.md §4.3, §4.4). Its rules are
     // checked against the forms the site publishes before it is added (§5.9).
@@ -1061,10 +1242,41 @@ $standalone = new Standalone(
     },
     // GET /api/editions lists them (none before the first is made); POST makes one, the first time with
     // the site at the root named too (first: {id, label}). On MySQL or MariaDB there are none (§1.3).
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy): ?array {
+    // The switch, its look first, and taking the last one back (§2.3, §2.5): Standalone asks who one is
+    // again first, and turns them away where PHP's time is short.
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch): ?array {
         if ($editions === null) {
+            if ($path !== '/api/editions') {
+                return null;
+            }
             return $method === 'GET' ? [200, ['ok' => true, 'editions' => []]]
                 : [409, ['ok' => false, 'reason' => 'edition-sqlite-only', 'message' => 'エディションは、データを SQLite に置いたサーバーでだけ使えます（MySQL・MariaDB では使えません）']];
+        }
+        if ($path !== '/api/editions') {
+            if ($method !== 'POST' || !$editions->exist()) {
+                return null;
+            }
+            // A switch writes two whole sites: it runs to its end even when the browser stops waiting.
+            if (function_exists('ignore_user_abort')) {
+                ignore_user_abort(true);
+            }
+            if (function_exists('set_time_limit')) {
+                @set_time_limit(0);
+            }
+            $input = json_decode($body, true);
+            if ($path === '/api/editions/undo-switch') {
+                $dry = is_array($input) && ($input['dryRun'] ?? false) === true;
+                [$status, $reply] = $switcher->undo($dry);
+            } elseif (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
+                $dry = isset($m[2]);
+                [$status, $reply] = $dry ? $switcher->preview($m[1], $input) : $switcher->run($m[1], $input);
+            } else {
+                return null;
+            }
+            if (!$dry && $status === 200 && ($reply['ok'] ?? false) === true && ($why = $afterSwitch()) !== null) {
+                $reply['rootNotWritten'] = $why;
+            }
+            return [$status, $reply];
         }
         if ($method === 'POST') {
             // Copying a whole site may take long: it runs to its end even when the browser stops waiting.
@@ -1080,11 +1292,15 @@ $standalone = new Standalone(
     },
     // The live edition, said by ping at the root, once the server keeps editions.
     here: $editionsKept && ($liveRow = $editions->live()) !== null ? Editions::said($liveRow) : null,
+    // After a switch, the people and their sessions are in the first database, the site's in the live one's.
+    people: $rootRow === null ? null : $db,
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.
 $editionsWriting = null;
-if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
+// The editions' own ways are not held: making one waits for nothing, and the switch takes the lock
+// itself, for itself alone.
+if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/switch(?:/preview)?|/undo-switch)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
     $editionsWriting = $editions->lockShared();
     if ($editionsWriting === null) {
         http_response_code(409);

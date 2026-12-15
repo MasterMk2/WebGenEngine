@@ -90,6 +90,8 @@ $server[] = 'Design.php';
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 // The editions: an edition made as a copy of another (docs/design/standalone-editions.md §3).
 $server[] = 'EditionCopy.php';
+// And switched: the pages put where pages left the root (standalone-editions.md §2.5).
+$server = [...$server, 'EditionSwitch.php', 'MovedPages.php', 'StoppedPages.php', 'TopPage.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
 // The forms' rules (docs/design/rules.md).
