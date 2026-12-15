@@ -1,7 +1,8 @@
 /* The editor's colours (docs/design/admin-look.md): light, or dark where the device asks for it
    (prefers-color-scheme) or the person chose it on their account's screen (look-boot.js puts
    data-look="light" or "dark" on the page before it is drawn). Every colour of the screens is one of
-   these; the dark ones are written twice, for the device's choice and for the person's. */
+   these; the dark ones are written twice, for the device's choice and for the person's, both for
+   screens only (a printed page stays light: the recovery codes' sheet). */
 :root {
   --bg: #f6f7f9;
   --panel: #ffffff;
@@ -28,7 +29,7 @@
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-look="light"]) {
     --bg: #16181c;
     --panel: #1f2227;
@@ -53,40 +54,58 @@
     color-scheme: dark;
   }
 }
-:root[data-look="dark"] {
-  --bg: #16181c;
-  --panel: #1f2227;
-  --line: #41464f;
-  --text: #e6e8eb;
-  --muted: #a4abb4;
-  --muted-strong: #bcc2c9;
-  --accent: #8ab4f8;
-  --accent-hover: #aecbfa;
-  --accent-soft: rgba(138, 180, 248, 0.16);
-  --on-accent: #14171c;
-  --danger: #f4a9a4;
-  --ok: #7fd1a0;
-  --warn: #f0b46a;
-  --on-warn: #14171c;
-  --danger-soft: #3d2322;
-  --warn-soft: #3a2c17;
-  --ok-soft: #1d3326;
-  --info-soft: #1e2a3d;
-  --diff-del: #4a2524;
-  --diff-add: #1f3d29;
-  color-scheme: dark;
+@media screen {
+  :root[data-look="dark"] {
+    --bg: #16181c;
+    --panel: #1f2227;
+    --line: #41464f;
+    --text: #e6e8eb;
+    --muted: #a4abb4;
+    --muted-strong: #bcc2c9;
+    --accent: #8ab4f8;
+    --accent-hover: #aecbfa;
+    --accent-soft: rgba(138, 180, 248, 0.16);
+    --on-accent: #14171c;
+    --danger: #f4a9a4;
+    --ok: #7fd1a0;
+    --warn: #f0b46a;
+    --on-warn: #14171c;
+    --danger-soft: #3d2322;
+    --warn-soft: #3a2c17;
+    --ok-soft: #1d3326;
+    --info-soft: #1e2a3d;
+    --diff-del: #4a2524;
+    --diff-add: #1f3d29;
+    color-scheme: dark;
+  }
 }
 /* What is drawn on a site's page in the preview (the blocks' outlines and labels, the guides, the
-   insertion point, the button to the linked page) and on the old site's outline: the light look's
-   colours whatever the editor's, as they stand on the site's own paper. */
+   insertion point, the button to the linked page, the words that follow a dragged block) and on the
+   old site's outline: the light look whatever the editor's (every colour, and the browser's own parts
+   such as a scroll bar), as they stand on the site's own paper. */
 .overlay, .insert-point, .walk-to, .cti-old-box, .cti-frame-box {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --line: #d8dce2;
+  --text: #1f2328;
+  --muted: #5f6873;
+  --muted-strong: #4b535c;
   --accent: #0b57d0;
   --accent-hover: #0842a0;
   --accent-soft: rgba(11, 87, 208, 0.12);
   --on-accent: #ffffff;
-  --text: #1f2328;
-  --muted: #5f6873;
   --danger: #b3261e;
+  --ok: #1b7f3b;
+  --warn: #8a4b00;
+  --on-warn: #ffffff;
+  --danger-soft: #fdecea;
+  --warn-soft: #fff4e5;
+  --ok-soft: #e8f5ec;
+  --info-soft: #eef3fd;
+  --diff-del: #fbe4e2;
+  --diff-add: #e3f3e7;
+  --canvas: #ffffff;
+  color-scheme: light;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }

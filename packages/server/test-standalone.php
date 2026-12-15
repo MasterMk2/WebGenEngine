@@ -4083,6 +4083,8 @@ check(in_array('account_prefs', Backups::KEPT, true) && in_array('account_prefs'
 [$status, $headers, $body] = $lg('GET', '/editor/words/en/nav.json', null, null);
 [$bootStatus, $bootHeaders] = $lgSa->handle('GET', '/editor/words-boot.js', '', ['host' => $host]);
 check($status === 200 && str_starts_with($headers['Content-Type'] ?? '', 'application/json') && ($body['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'] ?? '', 'text/javascript'), 'the words\' tables and words-boot.js are served before signing in');
+[$lookStatus, $lookHeaders] = $lgSa->handle('GET', '/editor/look-boot.js', '', ['host' => $host]);
+check($lookStatus === 200 && str_starts_with($lookHeaders['Content-Type'] ?? '', 'text/javascript'), 'look-boot.js (the editor\'s look, admin-look.md) is served before signing in');
 check($lgSa->handle('GET', '/editor/words/../../server/words/ja/auth.json', '', ['host' => $host])[0] === 404 && $lgSa->handle('GET', '/editor/words/en/nav.php', '', ['host' => $host])[0] === 404, 'no path out of the editor\'s folder, nor a file of another kind');
 // Where the second step is required, one who has not set it up yet may still choose the language (admin-english.md §14.2 3), and nothing else is opened.
 $lgReq = new Standalone($lgAccounts, $lgApi, $lgDb, $packages, $lgSite, ['http://127.0.0.1:8770'], null, $now, secondFactorRequired: true);

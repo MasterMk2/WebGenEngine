@@ -92,14 +92,19 @@ test('editor.css: the dark colours are the same for the device\'s choice and for
     return Object.fromEntries([...m[1].matchAll(/(--[a-z-]+|color-scheme):\s*([^;]+);/g)].map((x) => [x[1], x[2].trim()]));
   };
   const light = block(/^:root \{([\s\S]*?)^\}/m);
-  const device = block(/@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-look="light"\]\) \{([\s\S]*?)\}/);
-  const chosen = block(/^:root\[data-look="dark"\] \{([\s\S]*?)^\}/m);
+  // Both dark blocks are for screens only: a printed page (the recovery codes) stays light.
+  const device = block(/^@media screen and \(prefers-color-scheme: dark\) \{\n {2}:root:not\(\[data-look="light"\]\) \{([\s\S]*?)\n {2}\}\n\}/m);
+  const chosen = block(/^@media screen \{\n {2}:root\[data-look="dark"\] \{([\s\S]*?)\n {2}\}\n\}/m);
+  assert.equal([...css.matchAll(/data-look="dark"|prefers-color-scheme: dark/g)].length, 2, 'no other dark block');
   assert.deepEqual(device, chosen);
   assert.equal(chosen['color-scheme'], 'dark');
   assert.equal(light['color-scheme'], 'light');
   // Every colour of the light look has its dark one, but those that stay (the frames' paper, the font).
   const stay = ['--canvas', '--mono'];
   assert.deepEqual(Object.keys(light).filter((k) => !stay.includes(k)).sort(), Object.keys(chosen).sort());
+  // What stands on the site's paper has every light colour again (the light look whatever the editor's).
+  const paper = block(/^\.overlay, \.insert-point, \.walk-to, \.cti-old-box, \.cti-frame-box \{([\s\S]*?)^\}/m);
+  assert.deepEqual(paper, Object.fromEntries(Object.entries(light).filter(([k]) => k !== '--mono')));
   // No colour of a screen is written as a value outside these (but those kept on purpose: a QR code's
   // white, printing, the light look fixed on the site's paper, and what is drawn over the old site's outline).
   const body = css.slice(css.indexOf('.overlay, .insert-point'));

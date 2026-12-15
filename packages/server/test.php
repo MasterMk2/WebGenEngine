@@ -284,6 +284,8 @@ check($status === 200 && str_starts_with($headers['Content-Type'], 'text/javascr
 [$status, $headers, $out] = $call('GET', '/editor/words/en/nav.json');
 [$bootStatus, $bootHeaders] = $call('GET', '/editor/words-boot.js');
 check($status === 200 && str_starts_with($headers['Content-Type'], 'application/json') && (json_decode($out, true)['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'], 'text/javascript'), 'the words\' tables and words-boot.js are served for the editor');
+[$lookStatus, $lookHeaders] = $call('GET', '/editor/look-boot.js');
+check($lookStatus === 200 && str_starts_with($lookHeaders['Content-Type'], 'text/javascript'), 'look-boot.js (the editor\'s look before a page is drawn, admin-look.md) is served for the editor');
 foreach (['/server/Api.php', '/source/php/Renderer.php', '/editor/../server/Api.php', '/editor/editor.mjs?x=1', '/editor/%2e%2e/server/Api.php', '/site/index.html', '/'] as $path) {
     [$status] = $call('GET', $path);
     check($status === 404, "the front entry serves nothing else: {$path}");

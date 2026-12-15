@@ -308,6 +308,8 @@ check($status === 401 && (json_decode($body, true)['login'] ?? null) === true &&
 [$status, $headers, $body] = http('GET', "{$a}/editor/words/en/nav.json");
 [$bootStatus, $bootHeaders, $boot] = http('GET', "{$a}/editor/words-boot.js");
 check($status === 200 && (json_decode($body, true)['nav.item.home'] ?? null) === 'Home' && str_contains($headers['content-type'] ?? '', 'json') && $bootStatus === 200 && str_contains($bootHeaders['content-type'] ?? '', 'javascript') && str_contains($boot, 'wge_lang'), "A: the words' tables and words-boot.js come with the editor ({$status}, {$bootStatus})");
+[$lookStatus, $lookHeaders, $look] = http('GET', "{$a}/editor/look-boot.js");
+check($lookStatus === 200 && str_contains($lookHeaders['content-type'] ?? '', 'javascript') && str_contains($look, 'wge-look'), "A: look-boot.js comes with the editor ({$lookStatus})");
 [$status, , $body] = http('GET', "{$a}/api/ping", null, ['X-WGE-Lang' => 'en']);
 check($status === 401 && (json_decode($body, true)['message'] ?? null) === 'Please sign in. If you have been away for a while, sign in again.', "A: the server's words in English, from its own tables ({$status})");
 // The editor's answers are PHP's, each saying nosniff once (Standalone::HEADERS): its page, its files, the API.
