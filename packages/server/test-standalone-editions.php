@@ -539,17 +539,17 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('GET', '/api/redirects');
     $moved = array_values(array_filter($body['redirects'] ?? [], static fn (array $r): bool => $r['from'] === '/host-news/'))[0] ?? [];
     check($status === 200 && ($body['siteBlock'] ?? null) === 'on' && ($body['counts']['lines'] ?? 0) >= 2 && ($moved['line'] ?? null) === true && !isset($moved['lineWhy']) && ($moved['page'] ?? null) === true && ($moved['state'] ?? null) === 'active', 'the screen of old addresses counts the 301 lines of its folder\'s block: ' . json_encode([$body['siteBlock'] ?? null, $body['counts'] ?? null, $moved], JSON_UNESCAPED_UNICODE));
-    // Old addresses that are neither a folder nor a page's file, as an import may keep them: a 301 line each in
-    // its folder's block (Apache), and the page put as a folder's (/host-plain → host-plain/index.html) for a web
-    // server that reads no .htaccess, never for a script's name.
+    // Old addresses that are neither a folder nor a page's file, as an import may keep them: a 301 line in its
+    // folder's block (Apache), and the page put as a folder's (/host-plain → host-plain/index.html) for a web
+    // server that reads no .htaccess. A script's name has neither: the block refuses it first.
     (new PDO('sqlite:' . $data . '/wge.sqlite'))->exec("INSERT INTO redirects (from_path, to_kind, to_id, origin, run, at) VALUES ('/host-plain', 'page', 'h1', 'import', NULL, 0), ('/host-old.php', 'page', 'h1', 'import', NULL, 0)");
     check($publish('', 'h2', '別アドレスのお知らせ 2', 'host-more/index.html') === 200, 'another page published there');
     check(str_contains((string) @file_get_contents($siteDir . '/2026/host-plain/index.html'), '../host-topics/') && !file_exists($siteDir . '/2026/host-old.php'), '/host-plain gets its page as a folder\'s, a script\'s name none');
     [$status, $body] = $http('GET', '/api/redirects');
     $byFrom = array_column($body['redirects'] ?? [], null, 'from');
-    check(($byFrom['/host-plain']['page'] ?? null) === true && ($byFrom['/host-plain']['line'] ?? null) === true && ($byFrom['/host-plain']['state'] ?? null) === 'active' && ($byFrom['/host-old.php']['line'] ?? null) === true && ($byFrom['/host-old.php']['page'] ?? null) === false && ($byFrom['/host-old.php']['state'] ?? null) === 'active', 'the screen: /host-plain sent on by both, /host-old.php by its 301 line: ' . json_encode([$byFrom['/host-plain'] ?? null, $byFrom['/host-old.php'] ?? null], JSON_UNESCAPED_UNICODE));
+    check(($byFrom['/host-plain']['page'] ?? null) === true && ($byFrom['/host-plain']['line'] ?? null) === true && ($byFrom['/host-plain']['state'] ?? null) === 'active' && ($byFrom['/host-old.php']['line'] ?? null) === false && ($byFrom['/host-old.php']['lineWhy'] ?? null) === 'script' && ($byFrom['/host-old.php']['page'] ?? null) === false && ($byFrom['/host-old.php']['state'] ?? null) === 'none', 'the screen: /host-plain sent on by both, /host-old.php stopped (a script\'s name, which the block refuses first): ' . json_encode([$byFrom['/host-plain'] ?? null, $byFrom['/host-old.php'] ?? null], JSON_UNESCAPED_UNICODE));
     $own = (string) @file_get_contents($siteDir . '/2026/.htaccess');
-    check(str_contains($own, 'RedirectMatch 301 ^/host-plain$ /host-topics/') && str_contains($own, 'RedirectMatch 301 ^/host-old\\.php$ /host-topics/'), 'both in its folder\'s block: ' . $own);
+    check(str_contains($own, 'RedirectMatch 301 ^/host-plain$ /host-topics/') && !str_contains($own, 'host-old'), 'the plain one in its folder\'s block, the script\'s none: ' . $own);
     // A folder whose address would be the site's own (www. or not) is refused.
     [$status, $body] = $http('POST', '/api/editions/2027/switch/preview', ['folder' => 'www']);
     $problem = array_values(array_filter($body['problems'] ?? [], static fn (array $p): bool => ($p['reason'] ?? null) === 'folder-host'))[0] ?? null;

@@ -12,6 +12,8 @@ test('each state in words: sent on (by both, by a page only and why, by the serv
   assert.deepEqual(stateOf(row({ line: false, lineWhy: 'not-ascii', from: '/2024/05/会社/' })), { label: '転送中（案内ページ）', active: true, why: '日本語などを含むアドレスはサーバーの設定に書けないため、案内ページだけで転送します' });
   assert.match(stateOf(row({ line: false, lineWhy: 'too-many' })).why, /1,000 件まで/);
   assert.match(stateOf(row({ line: false, lineWhy: 'no-site-url' })).why, /サイトのアドレス/);
+  // A script's name (.php): no line (the site's block refuses it first) and no page: stopped, and why.
+  assert.deepEqual(stateOf(row({ state: 'none', line: false, lineWhy: 'script', page: false, pageWhy: 'not-a-page', from: '/old.php' })), { label: '停止中', active: false, why: 'スクリプトのファイル名（.php など）のアドレスは、サイトでスクリプトを開かせない設定が先に効くため、サーバーの設定でも案内ページでも転送できません（転送するには、ウェブサーバーの設定に書いてください）' });
   assert.deepEqual(stateOf(row({ page: false, pageWhy: 'not-a-page', from: '/old.php' })), { label: '転送中（サーバーの設定）', active: true, why: 'このアドレスには案内ページを置けないため（.php などのファイル名）、サーバーの設定だけで転送します' });
   // Without the site's block, a line is not in effect: the page is what sends on, and one with a line only is stopped.
   assert.deepEqual(stateOf(row(), 'off'), { label: '転送中（案内ページ）', active: true, why: '' });
@@ -41,7 +43,7 @@ test('every state and every reason the server gives has words (Api.php)', () => 
   const line = plan.slice(plan.indexOf("$why['line'] = match"), plan.indexOf("if ($why['line'] === null)"));
   const page = plan.slice(plan.indexOf("$why['page'] = match"), plan.indexOf("if ($why['page'] === null)"));
   const reasons = (part) => [...part.matchAll(/=> '([a-z-]+)'/g)].map((m) => m[1]);
-  assert.deepEqual(reasons(line), ['no-site-url', 'not-ascii', 'too-many']);
+  assert.deepEqual(reasons(line), ['no-site-url', 'not-ascii', 'script', 'too-many']);
   assert.deepEqual(reasons(page), ['not-a-page', 'too-many']);
   for (const r of reasons(line)) assert.notEqual(stateOf(row({ line: false, lineWhy: r })).why, '', r);
   for (const r of reasons(page)) assert.notEqual(stateOf(row({ page: false, pageWhy: r })).why, '', r);

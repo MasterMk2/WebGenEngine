@@ -207,6 +207,17 @@ final class Htaccess
     }
 
     /**
+     * Whether site()'s block refuses $path (from the host's root) before a 301 line of it could send it
+     * on: its last name is a script's (SCRIPTS), which Apache refuses before the fixups where a
+     * .htaccess's RedirectMatch runs. WebGenEngine writes no such line since 2026-12-16 (Redirects::
+     * refusedName); one left in a block sends nothing on.
+     */
+    public static function refusedName(string $path): bool
+    {
+        return preg_match(self::SCRIPT_NAME, rtrim($path, '/')) === 1;
+    }
+
+    /**
      * Takes WebGenEngine's block out of $dir/.htaccess, keeping the lines outside it; a file left with
      * nothing else goes (standalone-editions.md §0.7: an edition's folder whose block it no longer
      * keeps). Returns "removed", "none" (no file, a link, or no block) or "failed".

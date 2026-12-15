@@ -4900,6 +4900,8 @@ final class Api
                 $why['line'] = match (true) {
                     $root === null => 'no-site-url',
                     !Redirects::lineable($from) || !Redirects::lineable('/' . $address) => 'not-ascii',
+                    // A script's name: the site's block refuses it before any 301 line (Redirects::refusedName).
+                    Redirects::refusedName($from) => 'script',
                     count($plan['lines']) >= Redirects::MAX_LINES => 'too-many',
                     default => null,
                 };

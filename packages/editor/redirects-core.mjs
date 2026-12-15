@@ -21,6 +21,7 @@ const NO_LINE = {
   'not-ascii': words('redirects.no-line.not-ascii'),
   'too-many': words('redirects.no-line.too-many'),
   'no-site-url': words('redirects.no-line.no-site-url'),
+  script: words('redirects.no-line.script'),
 };
 
 /** Why one goes without a page put at the old address (pageWhy). */
@@ -42,6 +43,8 @@ export function stateOf(row, siteBlock = 'on') {
       why: row.title === null ? words('redirects.state.not-live-deleted') : words('redirects.state.not-live-draft', { title: row.title }),
     };
   }
+  // A script's name (.php): no 301 line takes it (the site's block refuses it first), and no page is put there.
+  if (row.state === 'none' && row.lineWhy === 'script') return { label: words('redirects.state.stopped'), active: false, why: words('redirects.stopped.script') };
   if (row.state !== 'active') return { label: words('redirects.state.stopped'), active: false, why: STOPPED[row.state] ?? STOPPED.none };
   const line = row.line && siteBlock === 'on';
   if (line && row.page) return { label: words('redirects.state.active'), active: true, why: '' };
