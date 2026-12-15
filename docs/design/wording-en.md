@@ -107,6 +107,14 @@
 | カテゴリー／タグ | Categories / Tags | |
 | 記事の設定 | Post settings | |
 | 変更なし（エクスポート・インポート） | Unchanged | |
+| 配置のチェック | Layout check | |
+| まとめて修正 | Fix all | |
+| ソース | Source | |
+| プレビュー | Preview | |
+| 検索結果のタイトル | Search result title | |
+| 検索エンジンに表示しない | Hide from search engines | |
+| 選択／選択する（部品を） | Select | |
+| 複製 | Duplicate | |
 
 ### 3.3 段 1a で使った言葉（案。2026-12-13）
 
@@ -136,6 +144,15 @@
 | 絞り込み | Filter | 「ファイル名で絞り込み」→「Filter by file name」 |
 | 修正（配置のチェック） | Fix | 「修正すると…」→「Fixing it …」 |
 | 件（数え方） | 数える物の名前 | 「12 件」→「12 files」「3 blocks」（数の形で）。「12 件中 3 件」→「3 of 12」 |
+| サイトの種類／ホームページ／ブログ／ホームページとブログ | Site kind / Website / Blog / Website & blog | 段 2a（`settings`） |
+| 変更履歴／変更を取り消す | Change history / Discard changes | 段 2a・2b |
+| 検索結果のタイトル | Search result title | 段 2a（`seo`） |
+| 端末のフォント／テーマのまま | System fonts / Theme default | 段 2a（`design`） |
+| 案内ページ／サーバーの設定／転送中／停止中 | Redirect page / Server config / Active / Stopped | 段 2a（`redirects`） |
+| レイアウト／記事一覧／トップ | Layout / Posts list / Top page | 段 2a（`layout`） |
+| 既定値／既定値に戻す | Default / Reset to defaults | 段 2b（`theme-ui`） |
+| 配色／メインカラー／読みやすさ | Color scheme / Primary color / Readability | 段 2b（`palette`） |
+| 詳細設定 | Advanced settings | 段 2b（`theme-ui`） |
 
 ### 3.x 段 2d で使った言葉（案。2026-12-15）
 

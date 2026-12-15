@@ -3,34 +3,35 @@
 // Kept apart from the pages so that it is tested.
 
 import { stylesheets } from '../source/js/fonts.mjs';
+import { words } from './words.mjs';
 
-export const SLOT_WORDS = { body: '本文', heading: '見出し' };
-export const KIND_WORDS = { system: '端末のフォント', google: 'Google Fonts' };
+export const SLOT_WORDS = { body: words('design.slot.body'), heading: words('design.slot.heading') };
+export const KIND_WORDS = { system: words('design.kind.system'), google: words('design.kind.google') };
 
 // The words of the samples, the same in the list and the preview; the list loads only their letters.
 export const SAMPLE = {
-  body: '本文の見本です。春の催しは 4 月 12 日（土）10:00 から、中庭で開きます。',
-  heading: '見出しの見本 Aa 123',
+  body: words('design.sample.body'),
+  heading: words('design.sample.heading'),
 };
 
 // The theme's own font of a slot in words: the candidate it is, or the theme's. The headings' falls
 // back to the body's while the theme has none.
 export function themeFontWords(fonts, theme, slot) {
   const stack = theme.font[slot];
-  if (stack === undefined) return slot === 'body' ? 'テーマのフォント' : `本文と同じ（${themeFontWords(fonts, theme, 'body')}）`;
+  if (stack === undefined) return slot === 'body' ? words('design.theme-font') : words('design.theme-font.same-as-body', { font: themeFontWords(fonts, theme, 'body') });
   const f = fonts.fonts.find((c) => c.stack === stack);
-  return f ? fontWords(f) : 'テーマのフォント';
+  return f ? fontWords(f) : words('design.theme-font');
 }
 
 // A candidate's name, and where it comes from.
-const fontWords = (f) => `${f.label}・${f.kind === 'system' ? '端末' : 'Google'}`;
+const fontWords = (f) => words('design.font.label', { label: f.label, kind: words(f.kind === 'system' ? 'design.font.system-suffix' : 'design.font.google-suffix') });
 
 // A design's choice for a slot in words. A font the list no longer has is said so; it is the theme's.
 export function choiceWords(fonts, theme, design, slot) {
   const id = design?.fonts?.[slot];
-  if (id === undefined) return `テーマのまま：${themeFontWords(fonts, theme, slot)}`;
+  if (id === undefined) return words('design.choice.theme', { font: themeFontWords(fonts, theme, slot) });
   const f = fonts.fontOf(id);
-  return f ? fontWords(f) : `候補にないフォント（${id}）。テーマのフォントで表示されます`;
+  return f ? fontWords(f) : words('design.choice.gone', { id });
 }
 
 const same = (a, b) => (a?.fonts?.body ?? null) === (b?.fonts?.body ?? null) && (a?.fonts?.heading ?? null) === (b?.fonts?.heading ?? null);
@@ -109,7 +110,7 @@ function stylesheetLoads(href) {
   return probes.get(href);
 }
 
-export const FONTS_FAILED = 'Google などからフォントを読み込めませんでした。プレビューは端末のフォントで表示しています。公開したページでは、閲覧者の端末が読み込みます。';
+export const FONTS_FAILED = words('design.fonts-failed');
 
 /**
  * Whether the editor may say FONTS_FAILED under its toolbar, from the answer of /api/ping. Not where
@@ -125,14 +126,16 @@ export function fontsLineWanted(ping) {
 
 /** The line after publishing or taking back. */
 export function publishedWords(kind, written) {
-  const pages = typeof written === 'number' ? `公開中のページ ${written} 件を更新しました。` : '';
-  return kind === 'publish' ? `フォントを公開しました。${pages}` : `公開を取り消し、前のフォントに戻しました。${pages}`;
+  if (typeof written === 'number') {
+    return words(kind === 'publish' ? 'design.published.publish-pages' : 'design.published.undo-pages', { count: written });
+  }
+  return words(kind === 'publish' ? 'design.published.publish' : 'design.published.undo');
 }
 
 /** The words of the editor's "フォント" field, with the fonts the theme gives each slot now. */
 export function fontValueWords(fonts, theme) {
   return {
-    body: `本文のフォント（${themeFontWords(fonts, theme, 'body')}）`,
-    heading: `見出しのフォント（${themeFontWords(fonts, theme, 'heading')}）`,
+    body: words('design.value.body', { font: themeFontWords(fonts, theme, 'body') }),
+    heading: words('design.value.heading', { font: themeFontWords(fonts, theme, 'heading') }),
   };
 }

@@ -7,6 +7,9 @@ import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { compareSlots, choiceWords, draftDiffers, fontLinks, fontsLoaded, FONTS_FAILED, goneIds, KIND_WORDS, publishedWords, SAMPLE, sampleStylesheet, SLOT_WORDS, themeFontWords, withChoice } from './design-core.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
+
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
@@ -15,15 +18,19 @@ const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
 });
 
 // The page shown in the two previews while no published page is chosen.
-const SAMPLE_SOURCE = `<Section padding="lg">
-  <Heading level="1">春の催しのお知らせ</Heading>
-  <Text>${SAMPLE.body}<Strong>入場は無料</Strong>です。</Text>
-  <Heading level="2">プログラム</Heading>
-  <Text>午前は合唱、午後は展示の案内をします。雨の日は体育館で開きます。</Text>
-  <Button href="/">くわしく見る</Button>
-</Section>
-`;
-const THEME_REFUSED = 'この組み合わせは、サイトのテーマと合わせると使えないため、公開できません。本文と見出しの両方でフォントを選ぶか、サーバー管理者に連絡してください';
+const sampleLeadStrong = '<Strong>' + words('design.sample-page.lead-strong') + '</Strong>';
+const sampleLead = words('design.sample-page.lead', { sample: SAMPLE.body, strong: sampleLeadStrong });
+const SAMPLE_SOURCE = [
+  '<Section padding="lg">',
+  '  <Heading level="1">' + words('design.sample-page.heading') + '</Heading>',
+  '  <Text>' + sampleLead + '</Text>',
+  '  <Heading level="2">' + words('design.sample-page.program') + '</Heading>',
+  '  <Text>' + words('design.sample-page.program-body') + '</Text>',
+  '  <Button href="/">' + words('design.sample-page.button') + '</Button>',
+  '</Section>',
+  '',
+].join('\n');
+const THEME_REFUSED = words('design.error.theme-refused');
 // The previews show what is published, inert: Html and embeds as frames, nothing loaded but the fonts.
 const PREVIEW_CSS = `
 .wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; }
@@ -91,14 +98,14 @@ function drawList() {
   list.setAttribute('aria-labelledby', `slot-${slot}`);
   const own = state.theme.font[slot] ?? state.theme.font.body;
   const groups = [
-    el('div', { className: 'font-group' }, option('', 'テーマのまま', '', own, themeFontWords(fonts, state.theme, slot))),
+    el('div', { className: 'font-group' }, option('', words('design.option.theme'), '', own, themeFontWords(fonts, state.theme, slot))),
   ];
   for (const kind of ['system', 'google']) {
-    const words = kind === 'system'
-      ? [KIND_WORDS.system, '読み込みは不要です。端末によって見た目が変わります。']
-      : [`${KIND_WORDS.google}（外部から読み込みます）`, '公開したページを開くと、閲覧者の端末が Google からフォントを読み込みます。この画面でも、プレビューのために Google から読み込みます。'];
+    const [groupTitle, groupHint] = kind === 'system'
+      ? [KIND_WORDS.system, words('design.group.system-hint')]
+      : [words('design.group.google-title', { kind: KIND_WORDS.google }), words('design.group.google-hint')];
     const id = `group-${kind}`;
-    const group = el('div', { className: `font-group font-group-${kind}`, role: 'group' }, el('h3', { id, textContent: words[0] }), el('p', { className: 'posts-hint', textContent: words[1] }));
+    const group = el('div', { className: `font-group font-group-${kind}`, role: 'group' }, el('h3', { id, textContent: groupTitle }), el('p', { className: 'posts-hint', textContent: groupHint }));
     group.setAttribute('aria-labelledby', id);
     for (const f of fonts.fonts.filter((c) => c.kind === kind)) group.append(option(f.id, f.label, fonts.groups[f.group], f.stack, f.note));
     groups.push(group);
@@ -106,7 +113,7 @@ function drawList() {
   // A font the list no longer has (a newer WGE): said, and the theme's is checked.
   const gone = draftDesign().fonts?.[slot];
   if (gone !== undefined && fonts.fontOf(gone) === null) {
-    groups.unshift(el('p', { className: 'design-note problem', textContent: `下書きの${SLOT_WORDS[slot]}のフォント（${gone}）は候補から削除されたため、テーマのフォントで表示しています。選び直してください。` }));
+    groups.unshift(el('p', { className: 'design-note problem', textContent: words('design.list.gone', { slot: SLOT_WORDS[slot], id: gone }) }));
   }
   list.replaceChildren(...groups);
 }
@@ -124,7 +131,7 @@ function previewHtml(theme) {
   const renderer = createRenderer(schema, theme, baseCss);
   const part = (tag, cls, doc) => (doc ? `<${tag} class="${cls}">\n${renderer.renderFragment(doc, '  ', { inert: true })}</${tag}>` : '');
   return [
-    '<!doctype html><html lang="ja"><head><meta charset="utf-8">',
+    `<!doctype html><html lang="${wordsLang()}"><head><meta charset="utf-8">`,
     fontLinks(theme),
     `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', shown.header),
@@ -145,7 +152,8 @@ function drawPreview(which, design) {
   } catch (e) {
     // With the operator's theme it is no theme (theme.json loads four stylesheets already): said in
     // the frame, and publishing it is refused by the server too.
-    html = `<!doctype html><html lang="ja"><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">${THEME_REFUSED}（詳細: ${String(e.key ?? e.message).replace(/[<&]/g, '')}）</body></html>`;
+    const msg = words('design.preview.theme-error', { message: THEME_REFUSED, detail: String(e.key ?? e.message).replace(/[<&]/g, '') });
+    html = `<!doctype html><html lang="${wordsLang()}"><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">${msg}</body></html>`;
   }
   if (drawn[which] === html) return;
   drawn[which] = html;
@@ -168,31 +176,34 @@ function drawDiff() {
   const rows = compareSlots(fonts, state.theme, liveDesign(), draftDesign());
   $('diff').replaceChildren(...rows.map((r) => el('li', { className: r.changed ? 'changed' : '' },
     el('strong', { textContent: r.label }), ' ',
-    r.changed ? `${r.live} → ${r.draft}` : `${r.draft}（変更なし）`)));
+    r.changed ? `${r.live} → ${r.draft}` : words('design.diff.unchanged', { draft: r.draft }))));
 }
 
 function drawActions() {
   const differs = draftDiffers(draftDesign(), liveDesign());
   $('publish').disabled = !differs;
-  $('publish-why').textContent = differs ? '' : '公開中と同じです';
+  $('publish-why').textContent = differs ? '' : words('design.publish.same-as-live');
 }
 
 function drawHistory() {
   const list = $('history-list');
   if (state.history.length === 0) {
-    list.replaceChildren(el('li', { className: 'empty', textContent: 'まだ公開していません。現在はテーマのフォントです。' }));
+    list.replaceChildren(el('li', { className: 'empty', textContent: words('design.history.empty') }));
     return;
   }
   list.replaceChildren(...state.history.map((v) => {
-    const when = new Date(v.at).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
-    const words = fonts.slots.map((s) => `${SLOT_WORDS[s]}：${choiceWords(fonts, state.theme, v.design, s)}`).join('、');
+    const when = new Date(v.at).toLocaleString(wordsLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+    const summary = fonts.slots.map((s) => words('design.history.slot', { slot: SLOT_WORDS[s], choice: choiceWords(fonts, state.theme, v.design, s) })).join(words('common.list.separator'));
     const live = state.live?.n === v.n;
+    const head = words('design.history.head', { n: v.n, when })
+      + (v.actor ? words('design.history.actor', { actor: v.actor }) : '')
+      + (live ? words('design.history.live') : v.undoneAt !== null ? words('design.history.undone') : '');
     const li = el('li', { className: 'design-version' },
-      el('span', { className: 'design-version-head', textContent: `版 ${v.n}・${when}${v.actor ? `・${v.actor}` : ''}${live ? '（公開中）' : v.undoneAt !== null ? '（取り消し済み）' : ''}` }),
-      el('span', { className: 'design-version-fonts', textContent: words }));
+      el('span', { className: 'design-version-head', textContent: head }),
+      el('span', { className: 'design-version-fonts', textContent: summary }));
     if (live) {
-      const b = el('button', { type: 'button', textContent: '公開を取り消す' });
-      b.setAttribute('aria-label', `版 ${v.n} の公開を取り消す`);
+      const b = el('button', { type: 'button', textContent: words('design.history.undo') });
+      b.setAttribute('aria-label', words('design.history.undo-aria', { n: v.n }));
       b.addEventListener('click', () => undo(v.n, b));
       li.append(b);
     }
@@ -224,14 +235,14 @@ function choose(id) {
 function save() {
   const design = draftDesign();
   unsaved = true;
-  $('save-state').textContent = '保存しています…';
+  $('save-state').textContent = words('design.save.saving');
   saving = saving.then(async () => {
     const res = await call('/design/draft', { design, baseRevision: state.draft.revision });
     if (res.ok) {
       // A later choice made while this was on its way stays the draft on the screen.
       state.draft = { ...res.draft, design: draftDesign() };
       unsaved = JSON.stringify(draftDesign()) !== JSON.stringify(design);
-      $('save-state').textContent = '下書きに保存しました';
+      $('save-state').textContent = words('design.save.saved');
       return;
     }
     $('save-state').textContent = '';
@@ -239,11 +250,11 @@ function save() {
     if (res.reason === 'conflict') {
       state.draft = res.draft;
       drawAll();
-      status('publish-status', 'ほかの管理者が下書きを変更していたため、その下書きを再読み込みしました。確認してから選び直してください。', 'error');
+      status('publish-status', words('design.save.conflict'), 'error');
     } else if (signedOut(res)) {
       offerSignIn(() => save());
     } else {
-      status('publish-status', said(res, '下書きを保存できませんでした。もう一度選んでください。'), 'error');
+      status('publish-status', said(res, words('design.save.failed')), 'error');
     }
   });
   return saving;
@@ -256,22 +267,22 @@ async function publish() {
   if (unsaved) await save();
   if (unsaved) {
     drawActions();
-    status('publish-status', '下書きを保存できなかったため、公開しませんでした。接続を確認してから、もう一度押してください。', 'error');
+    status('publish-status', words('design.publish.unsaved'), 'error');
     return;
   }
   const res = await call('/design/publish', { revision: state.draft.revision });
   if (res.ok) {
     await load();
     const n = res.live.n;
-    status('publish-status', publishedWords('publish', res.written), 'ok', { label: '公開を取り消す', run: () => undo(n) });
+    status('publish-status', publishedWords('publish', res.written), 'ok', { label: words('design.history.undo'), run: () => undo(n) });
     return;
   }
   if (res.reason === 'stale' || res.reason === 'same') await load();
   else drawActions();
-  status('publish-status', res.reason === 'stale' ? 'ほかの管理者が下書きを変更していました。再読み込みしたので、確認してからもう一度押してください。'
-    : res.reason === 'same' ? '公開中のフォントと同じため、公開しませんでした。'
-      : res.reason === 'theme' ? `${THEME_REFUSED}${res.problem?.key ? `（設定名: ${res.problem.key}）` : ''}。`
-        : said(res, '公開できませんでした。もう一度押してください。'), 'error');
+  status('publish-status', res.reason === 'stale' ? words('design.publish.stale')
+    : res.reason === 'same' ? words('design.publish.same')
+      : res.reason === 'theme' ? (res.problem?.key ? words('design.publish.theme-error-key', { message: THEME_REFUSED, key: res.problem.key }) : words('design.publish.theme-error', { message: THEME_REFUSED }))
+        : said(res, words('design.publish.failed')), 'error');
 }
 
 async function undo(n, button = null) {
@@ -284,7 +295,7 @@ async function undo(n, button = null) {
   }
   if (button) button.disabled = false;
   if (res.reason === 'not-live') await load();
-  status('publish-status', res.reason === 'not-live' ? 'その版はすでに公開中ではありません。履歴を再読み込みしました。' : said(res, '公開を取り消せませんでした。もう一度押してください。'), 'error');
+  status('publish-status', res.reason === 'not-live' ? words('design.undo.not-live') : said(res, words('design.undo.failed')), 'error');
 }
 
 // ------------------------------------------------------------ what the previews show
@@ -296,7 +307,7 @@ async function listPages() {
   if (!res.ok) return;
   const pages = [...(Array.isArray(res.pages) ? res.pages : []), ...(Array.isArray(res.sitePages) ? res.sitePages : [])].filter((p) => p.published === true);
   for (const p of res.parts ?? []) if (typeof p.source === 'string') partSources[p.id] = p.source;
-  $('sample-page').append(...pages.map((p) => el('option', { value: p.id, textContent: p.path ? `${p.title}（${p.path}）` : p.title })));
+  $('sample-page').append(...pages.map((p) => el('option', { value: p.id, textContent: p.path ? words('design.pages.option-path', { title: p.title, path: p.path }) : p.title })));
 }
 
 async function showPage(id) {
@@ -313,7 +324,7 @@ async function showPage(id) {
     } catch {
       shown = samplePage();
       $('sample-page').value = '';
-      status('publish-status', 'そのページの公開中の版を読み込めませんでした。サンプルの文章で表示します。', 'error');
+      status('publish-status', words('design.pages.read-failed'), 'error');
     }
   }
   drawPreview('live', liveDesign());
@@ -326,7 +337,7 @@ async function showPage(id) {
 function loadSampleFonts() {
   const hrefs = [...stylesheets(state.theme), sampleStylesheet(fonts)].filter((h) => h !== null);
   let failures = 0;
-  const say = () => note('sample-note', failures > 0 ? 'サンプルのフォントを読み込めませんでした（Google などに接続できないため）。端末のフォントで表示しています。公開したページでは、閲覧者の端末が読み込みます。' : '');
+  const say = () => note('sample-note', failures > 0 ? words('design.sample.load-failed') : '');
   for (const href of hrefs) {
     const link = el('link', { rel: 'stylesheet', href });
     link.addEventListener('error', () => {
@@ -349,13 +360,13 @@ function loadSampleFonts() {
 async function load() {
   const res = await call('/design');
   if (!res.ok) {
-    status('status', said(res, res.reason === 'not-found' ? 'このサイトでは、画面からフォントを変更できません。' : 'フォントの設定を読み込めませんでした。開き直してください。'), 'error');
+    status('status', said(res, res.reason === 'not-found' ? words('design.load.not-found') : words('design.load.failed')), 'error');
     $('design-body').hidden = true;
     return false;
   }
   state = { theme: res.theme, draft: res.draft, live: res.live, history: res.history };
   const gone = [...goneIds(fonts, liveDesign())];
-  status('status', gone.length > 0 ? `公開中のフォント（${gone.join('、')}）は候補から削除されたため、テーマのフォントで表示されています。選び直して公開してください。` : '', gone.length > 0 ? 'error' : '');
+  status('status', gone.length > 0 ? words('design.load.gone', { ids: gone.join(words('common.list.separator')) }) : '', gone.length > 0 ? 'error' : '');
   $('design-body').hidden = false;
   drawAll();
   return true;
@@ -375,13 +386,13 @@ const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
-  status('status', said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
+  status('status', said(ping, words('design.error.ping')), 'error');
 } else {
   showAccount(ping.account);
   const name = ping.siteName ?? ping.blogTitle;
   if (typeof name === 'string') {
-    $('site-name').textContent = `${name} のフォント`;
-    document.title = `${name} – フォント`;
+    $('site-name').textContent = words('design.site-name', { name });
+    document.title = words('design.site-page-title', { name });
   }
   let list;
   [list, schema, baseCss] = await Promise.all([

@@ -6,6 +6,9 @@
 import { h, status, text } from './admin-dom.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { FILTERS, filterRows, originOf, shownLine, stateOf, summaryLines, targetOf } from './redirects-core.mjs';
+import { applyWords, words } from './words.mjs';
+
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 /** Rows drawn at once; the rest after 「さらに表示」 (an import may have made thousands). */
@@ -47,7 +50,7 @@ async function load() {
   const res = await call('/redirects');
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(load);
-    status($('status'), res.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。' : res.reason === 'not-found' ? 'このサイトでは、アドレスの転送は使えません。' : said(res, '転送一覧を読み込めませんでした。再読み込みしてください。'), 'error');
+    status($('status'), res.reason === 'forbidden' ? words('redirects.error.forbidden') : res.reason === 'not-found' ? words('redirects.error.not-found') : said(res, words('redirects.error.load-failed')), 'error');
     return false;
   }
   rows = res.redirects;
@@ -65,12 +68,12 @@ function draw() {
   const shown = filterRows(rows, { state: $('filter-state').value, query: $('filter-text').value });
   $('shown').textContent = shownLine(shown.length, rows.length, filtered);
   if (rows.length === 0) {
-    $('list').replaceChildren(text('li', 'empty', '転送はまだありません。WordPress からインポートするか、公開中のページのアドレスを変更して公開すると、旧アドレスからの転送がここに追加されます。'));
+    $('list').replaceChildren(text('li', 'empty', words('redirects.empty')));
   } else {
     $('list').replaceChildren(...shown.slice(0, limit).map(row));
   }
   $('more').hidden = shown.length <= limit;
-  $('more').textContent = `さらに表示（残り ${shown.length - limit} 件）`;
+  $('more').textContent = words('redirects.more-remaining', { count: shown.length - limit });
 }
 
 /** One row: the old address, where it goes, its state and why, where it came from, and 「削除」. */
@@ -78,15 +81,15 @@ function row(r) {
   const s = stateOf(r, siteBlock);
   const li = h('li', { class: `redirect-row${s.active ? ' redirect-active' : ''}` });
   const target = r.to !== null && siteUrl && s.active
-    ? h('a', { href: new URL(encodeURI(r.to.slice(1)), siteUrl).href, target: '_blank', rel: 'noopener', title: 'サイトで表示（新しいタブ）', text: targetOf(r) })
+    ? h('a', { href: new URL(encodeURI(r.to.slice(1)), siteUrl).href, target: '_blank', rel: 'noopener', title: words('redirects.row.target-title'), text: targetOf(r) })
     : text('span', 'redirect-to-none', targetOf(r));
-  const remove = h('button', { type: 'button', class: 'danger', text: '削除', 'aria-label': `${r.from} からの転送を削除`, onclick: () => removeOne(r, remove) });
+  const remove = h('button', { type: 'button', class: 'danger', text: words('redirects.row.delete'), 'aria-label': words('redirects.row.delete-aria', { from: r.from }), onclick: () => removeOne(r, remove) });
   // The addresses and the state on the left; where it came from and 「削除」 on the right, in the same
   // place in every row whatever the state says.
   li.append(
     h('div', { class: 'redirect-main' },
-      h('div', { class: 'redirect-from' }, text('span', 'redirect-label', '旧アドレス'), text('code', 'post-path', r.from)),
-      h('div', { class: 'redirect-target' }, text('span', 'redirect-label', '転送先'), target),
+      h('div', { class: 'redirect-from' }, text('span', 'redirect-label', words('redirects.row.from-label')), text('code', 'post-path', r.from)),
+      h('div', { class: 'redirect-target' }, text('span', 'redirect-label', words('redirects.row.target-label')), target),
       h('p', { class: 'redirect-status' }, text('strong', `redirect-state ${s.active ? 'ok' : 'stopped'}`, s.label), s.why ? text('span', 'redirect-why', s.why) : null)),
     h('div', { class: 'redirect-side' }, text('span', 'post-meta', originOf(r)), remove),
   );
@@ -98,8 +101,8 @@ function row(r) {
 function askDelete(title, lines) {
   return new Promise((resolve) => {
     const d = h('dialog', { class: 'signin-dialog', 'aria-labelledby': 'redirect-delete-title' });
-    const yes = h('button', { type: 'button', class: 'danger', text: '削除' });
-    const no = h('button', { type: 'button', text: 'キャンセル' });
+    const yes = h('button', { type: 'button', class: 'danger', text: words('redirects.row.delete') });
+    const no = h('button', { type: 'button', text: words('common.cancel') });
     d.append(text('h2', '', title), ...lines.map((l) => text('p', '', l)), h('div', { class: 'signin-buttons' }, yes, no));
     d.firstChild.id = 'redirect-delete-title';
     let answer = false;
@@ -121,9 +124,9 @@ function askDelete(title, lines) {
 // Deleting cannot be undone (an import of the same file adds one again; a page's old address does not
 // come back): it says what changes, and asks first.
 async function removeOne(r, button) {
-  const sure = await askDelete(`${r.from} からの転送を削除しますか？`, [
-    r.state === 'active' ? 'このアドレスを開いた人は、転送されなくなります（見つからないページになります）。' : 'この転送は今は停止中です。',
-    '削除は元に戻せません。',
+  const sure = await askDelete(words('redirects.delete.ask', { from: r.from }), [
+    words(r.state === 'active' ? 'redirects.delete.active-note' : 'redirects.delete.stopped-note'),
+    words('redirects.delete.irreversible'),
   ]);
   if (!sure) {
     button.focus();
@@ -134,14 +137,14 @@ async function removeOne(r, button) {
   if (!res.ok) {
     button.disabled = false;
     if (signedOut(res)) offerSignIn(() => removeOne(r, button));
-    status($('status'), said(res, '削除できませんでした。もう一度押してください。'), 'error');
+    status($('status'), said(res, words('redirects.delete.failed')), 'error');
     return;
   }
   // The row after the one deleted takes the focus (or the one before, or the filter).
   const next = button.closest('li')?.nextElementSibling ?? button.closest('li')?.previousElementSibling;
   const nextFrom = next?.querySelector('code')?.textContent ?? null;
   await load();
-  status($('status'), `${r.from} からの転送を削除しました。`, 'ok');
+  status($('status'), words('redirects.delete.done', { from: r.from }), 'ok');
   const again = [...$('list').querySelectorAll('li')].find((li) => li.querySelector('code')?.textContent === nextFrom);
   (again?.querySelector('button') ?? $('filter-text')).focus();
 }

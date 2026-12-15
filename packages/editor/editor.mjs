@@ -23,6 +23,10 @@ import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs'
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
 import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
+
+applyWords();
+const langHeader = { 'x-wge-lang': wordsLang() };
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -40,65 +44,65 @@ const renderer = createRenderer(schema, theme, baseCss);
 const components = new Map(schema.components.map((c) => [c.name, c]));
 
 const NAMES = {
-  Section: 'セクション', Stack: 'グループ', Grid: 'グリッド', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '埋め込み（地図・動画）',
-  Table: '表', Row: '行', HeaderCell: '見出しセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
-  Collection: 'データ一覧', LangSwitch: '言語切り替え', SkipLink: '「本文へ移動」リンク',
+  Section: words('editor-parts.name.section'), Stack: words('editor-parts.name.stack'), Grid: words('editor-parts.name.grid'), Heading: words('editor-parts.name.heading'), Text: words('editor-parts.name.text'), Button: words('editor-parts.name.button'), Image: words('editor-parts.name.image'), Embed: words('editor-parts.name.embed'),
+  Table: words('editor-parts.name.table'), Row: words('editor-parts.name.row'), HeaderCell: words('editor-parts.name.header-cell'), Cell: words('editor-parts.name.cell'), Nav: words('editor-parts.name.nav'), NavLink: words('editor-parts.name.nav-link'), Html: 'HTML', document: words('editor-parts.name.document'),
+  Collection: words('editor-parts.name.collection'), LangSwitch: words('editor-parts.name.lang-switch'), SkipLink: words('editor-parts.name.skip-link'),
   ...FORM_NAMES,
   // A divider, a quotation and a disclosure (rendering.md §7.17).
-  Divider: '区切り線', Quote: '引用', Details: '折りたたみ',
+  Divider: words('editor-parts.name.divider'), Quote: words('editor-parts.name.quote'), Details: words('editor-parts.name.details'),
   // The site's own parts (source-format.md §13).
-  Part: '共通パーツ', Fill: '差し込み口',
+  Part: words('editor-parts.name.part'), Fill: words('editor-parts.name.fill'),
   // A layout's own parts (classic-theme-import.md §3.7.2; wording.md §3.8).
-  Content: '本文', PostTitle: '記事のタイトル', PostDate: '日付', PostTerms: '記事のカテゴリー・タグ', PostPager: '前後の記事',
-  ListTitle: '一覧の見出し', PostList: '記事の一覧', RecentPosts: '最近の記事', TermList: 'カテゴリー・タグの一覧', Aside: 'サイドバー',
+  Content: words('editor-parts.name.content'), PostTitle: words('editor-parts.name.post-title'), PostDate: words('editor-parts.name.post-date'), PostTerms: words('editor-parts.name.post-terms'), PostPager: words('editor-parts.name.post-pager'),
+  ListTitle: words('editor-parts.name.list-title'), PostList: words('editor-parts.name.post-list'), RecentPosts: words('editor-parts.name.recent-posts'), TermList: words('editor-parts.name.term-list'), Aside: words('editor-parts.name.aside'),
 };
 const ATTRS = {
-  padding: '上下の余白', background: '背景色', width: 'コンテンツの幅', direction: '並べる向き', align: '揃え', justify: '並べる位置',
-  gap: '間隔', wrap: '折り返し', columns: '列数', level: '見出しのレベル', size: '文字サイズ', href: 'リンク先',
-  variant: 'ボタンの種類', src: '画像', alt: '代替テキスト（読み上げ用）', ratio: '縦横比', surface: '枠のスタイル', scope: '見出しの対象',
-  'aria-label': 'メニューの名前（読み上げ用）', 'aria-current': '現在地の表示',
-  tone: '文字色', tracking: '文字間隔', frame: '枠', target: 'リンクの開き方',
+  padding: words('editor-parts.attr.padding'), background: words('editor-parts.attr.background'), width: words('editor-parts.attr.width'), direction: words('editor-parts.attr.direction'), align: words('editor-parts.attr.align'), justify: words('editor-parts.attr.justify'),
+  gap: words('editor-parts.attr.gap'), wrap: words('editor-parts.attr.wrap'), columns: words('editor-parts.attr.columns'), level: words('editor-parts.attr.level'), size: words('editor-parts.attr.size'), href: words('editor-parts.attr.href'),
+  variant: words('editor-parts.attr.variant'), src: words('editor-parts.attr.src'), alt: words('editor-parts.attr.alt'), ratio: words('editor-parts.attr.ratio'), surface: words('editor-parts.attr.surface'), scope: words('editor-parts.attr.scope'),
+  'aria-label': words('editor-parts.attr.aria-label'), 'aria-current': words('editor-parts.attr.aria-current'),
+  tone: words('editor-parts.attr.tone'), tracking: words('editor-parts.attr.tracking'), frame: words('editor-parts.attr.frame'), target: words('editor-parts.attr.target'),
 };
 // Where one name means something else on a component (a picture's own size, not a layout width).
 const ATTRS_OF = {
-  Image: { width: '元の幅（px）', height: '元の高さ（px）', href: 'リンク先（空ならリンクなし）', loading: '読み込みのタイミング' },
-  Embed: { src: '埋め込むアドレス', title: '説明（読み上げ用）' },
+  Image: { width: words('editor-parts.attr.image.width'), height: words('editor-parts.attr.image.height'), href: words('editor-parts.attr.image.href'), loading: words('editor-parts.attr.image.loading') },
+  Embed: { src: words('editor-parts.attr.embed.src'), title: words('editor-parts.attr.embed.title') },
   // A list of things of a data type (data.md §4): their names, as types.json declares them.
   Collection: {
-    type: '表示するデータの種類', group: '分類する項目（空なら分類しない）', level: '最上位の見出しレベル', view: '表示形式', switch: '分類の切り替え方',
-    titles: '分類の見出し', frame: 'ロゴの枠', caption: '表のタイトル（表形式のときだけ）',
-    narrow: 'スマホ表示での表の形', head: '表の見出し行の色', stripes: '表の縞模様', target: 'アドレス項目のリンクの開き方',
+    type: words('editor-parts.attr.collection.type'), group: words('editor-parts.attr.collection.group'), level: words('editor-parts.attr.collection.level'), view: words('editor-parts.attr.collection.view'), switch: words('editor-parts.attr.collection.switch'),
+    titles: words('editor-parts.attr.collection.titles'), frame: words('editor-parts.attr.collection.frame'), caption: words('editor-parts.attr.collection.caption'),
+    narrow: words('editor-parts.attr.collection.narrow'), head: words('editor-parts.attr.collection.head'), stripes: words('editor-parts.attr.collection.stripes'), target: words('editor-parts.attr.collection.target'),
   },
-  Table: { narrow: 'スマホ表示での形', head: '見出し行の色', stripes: '1 行おきに色を付ける' },
+  Table: { narrow: words('editor-parts.attr.table.narrow'), head: words('editor-parts.attr.table.head'), stripes: words('editor-parts.attr.table.stripes') },
   // A menu that folds on a phone, and the page being shown marked by the server (rendering.md §7.13).
-  Nav: { narrow: 'スマホ表示での形', current: '現在のページの表示' },
+  Nav: { narrow: words('editor-parts.attr.nav.narrow'), current: words('editor-parts.attr.nav.current') },
   // The language switch may leave out the page's own language (i18n.md §4).
-  LangSwitch: { current: '現在の言語名' },
-  Button: { width: 'ボタンの幅' },
+  LangSwitch: { current: words('editor-parts.attr.lang-switch.current') },
+  Button: { width: words('editor-parts.attr.button.width') },
   // A contact form and its fields (forms.md).
   ...FORM_ATTRS,
-  Quote: { source: '出典（だれの言葉か・どこからか）', cite: '出典のアドレス（任意）' },
-  Details: { summary: '見出し（押すと開く行）', open: '最初の状態' },
+  Quote: { source: words('editor-parts.attr.quote.source'), cite: words('editor-parts.attr.quote.cite') },
+  Details: { summary: words('editor-parts.attr.details.summary'), open: words('editor-parts.attr.details.open') },
 };
 const VALUES = {
-  vertical: '縦並び', horizontal: '横並び', start: '左・上寄せ', center: '中央', end: '右・下寄せ', stretch: '引き伸ばす', between: '両端揃え',
-  true: 'する', false: 'しない', none: 'なし', subtle: '薄い色', primary: 'メインカラー', inverse: '濃い色', secondary: '控えめ',
-  narrow: '狭い', normal: '標準', wide: '広い', full: '全幅', auto: '元のまま', sm: '小', md: '中', lg: '大',
-  card: 'カード', notice: 'お知らせ枠', row: 'この行の見出し', col: 'この列の見出し', page: '現在地として目立たせる',
+  vertical: words('editor-parts.value.vertical'), horizontal: words('editor-parts.value.horizontal'), start: words('editor-parts.value.start'), center: words('editor-parts.value.center'), end: words('editor-parts.value.end'), stretch: words('editor-parts.value.stretch'), between: words('editor-parts.value.between'),
+  true: words('editor-parts.value.true'), false: words('editor-parts.value.false'), none: words('editor-parts.value.none'), subtle: words('editor-parts.value.subtle'), primary: words('editor-parts.value.primary'), inverse: words('editor-parts.value.inverse'), secondary: words('editor-parts.value.secondary'),
+  narrow: words('editor-parts.value.narrow'), normal: words('editor-parts.value.normal'), wide: words('editor-parts.value.wide'), full: words('editor-parts.value.full'), auto: words('editor-parts.value.auto'), sm: words('editor-parts.value.sm'), md: words('editor-parts.value.medium'), lg: words('editor-parts.value.lg'),
+  card: words('editor-parts.value.card'), notice: words('editor-parts.value.notice'), row: words('editor-parts.value.row'), col: words('editor-parts.value.col'), page: words('editor-parts.value.page'),
   // How a list of data is shown, and how its groups are switched (data.md §9.2).
-  cards: 'カード', table: '表', logos: 'ロゴを並べる', links: '分類の見出しへのリンク', filter: '絞り込みボタン', tabs: 'タブ（分類ごとに表示）',
+  cards: words('editor-parts.value.cards'), table: words('editor-parts.value.table'), logos: words('editor-parts.value.logos'), links: words('editor-parts.value.links'), filter: words('editor-parts.value.filter'), tabs: words('editor-parts.value.tabs'),
   // Looks for a site's own look (rendering.md §7.11, data.md §9.11).
-  accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '枠線で囲む',
-  'full-narrow': 'スマホ表示だけ全幅', stack: '項目名の下に内容を並べる', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', list: '縦に並べる（開閉しない）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '表示しない（読み上げには残す）', square: '正方形（大きさはテーマ）',
+  accent: words('editor-parts.value.accent'), xl: words('editor-parts.value.xl'), muted: words('editor-parts.value.muted'), wider: words('editor-parts.value.wider'), outline: words('editor-parts.value.outline'),
+  'full-narrow': words('editor-parts.value.full-narrow'), stack: words('editor-parts.value.stack'), _blank: words('editor-parts.value.blank'), menu: words('editor-parts.value.menu'), list: words('editor-parts.value.list'), eager: words('editor-parts.value.eager'), hidden: words('editor-parts.value.hidden'), square: words('editor-parts.value.square'),
 };
 // The theme's spacing steps (schema.tokens.space), in words rather than their token names.
-const SPACE_WORDS = { none: 'なし', xs: 'ごく小さい', sm: '小', md: '中', lg: '大', xl: '特大', '2xl': '最大' };
+const SPACE_WORDS = { none: words('editor-parts.space.none'), xs: words('editor-parts.space.xs'), sm: words('editor-parts.space.sm'), md: words('editor-parts.space.medium'), lg: words('editor-parts.space.lg'), xl: words('editor-parts.space.xl'), '2xl': words('editor-parts.space.2xl') };
 // Words for a value on one attribute only, where the same value means something else elsewhere.
-const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '表示しない（ほかの言語へのリンクだけ）' }, open: { true: '開いた状態' } };
+const VALUES_OF = { current: { auto: words('editor-parts.value.current.auto'), hidden: words('editor-parts.value.current.hidden') }, open: { true: words('editor-parts.value.open.true') } };
 Object.assign(VALUES_OF, FORM_VALUES);
 // A heading's or words' font, by the theme's slot (design.md §3), named with the font the slot has now.
-ATTRS.font = 'フォント';
-VALUES_OF.font = { body: '本文のフォント', heading: '見出しのフォント' };
+ATTRS.font = words('editor-parts.attr.font');
+VALUES_OF.font = { body: words('editor-parts.value.font.body'), heading: words('editor-parts.value.font.heading') };
 // The theme's fonts in the preview and in those words (design.md §7): modules of their own, loaded so
 // that a front which passes the editor's files one by one, and not these yet, leaves it as it was.
 const fontsUi = await Promise.all([import('./design-core.mjs'), import('../source/js/fonts.mjs'), fetchText('../source/fonts.json')])
@@ -132,72 +136,72 @@ const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
   Grid: { type: 'Grid', props: { columns: '2', gap: 'md' }, children: [] },
-  Heading: { type: 'Heading', props: { level: '2' }, children: [{ type: 'text', value: '見出し' }] },
-  Text: { type: 'Text', props: {}, children: [{ type: 'text', value: '文章を入れてください。' }] },
-  Button: { type: 'Button', props: { href: '/' }, children: [{ type: 'text', value: 'ボタン' }] },
+  Heading: { type: 'Heading', props: { level: '2' }, children: [{ type: 'text', value: words('editor-parts.sample.heading') }] },
+  Text: { type: 'Text', props: {}, children: [{ type: 'text', value: words('editor-parts.sample.text') }] },
+  Button: { type: 'Button', props: { href: '/' }, children: [{ type: 'text', value: words('editor-parts.sample.button') }] },
   Image: { type: 'Image', props: { src: 'sample/coffee.svg', alt: '' } },
   // Stacks drawn as boxes, offered in the menu under names of their own.
   Card: { type: 'Stack', props: { gap: 'sm', surface: 'card' }, children: [
-    { type: 'Heading', props: { level: '3' }, children: [{ type: 'text', value: '見出し' }] },
-    { type: 'Text', props: {}, children: [{ type: 'text', value: '文章を入れてください。' }] },
+    { type: 'Heading', props: { level: '3' }, children: [{ type: 'text', value: words('editor-parts.sample.heading') }] },
+    { type: 'Text', props: {}, children: [{ type: 'text', value: words('editor-parts.sample.text') }] },
   ] },
   Notice: { type: 'Stack', props: { gap: 'sm', surface: 'notice' }, children: [
-    { type: 'Text', props: {}, children: [{ type: 'text', value: 'お知らせの文を入れてください。' }] },
+    { type: 'Text', props: {}, children: [{ type: 'text', value: words('editor-parts.sample.notice') }] },
   ] },
 };
-TEMPLATES.Embed = { type: 'Embed', props: { src: 'https://www.google.com/maps/embed?pb=', title: '地図' } };
+TEMPLATES.Embed = { type: 'Embed', props: { src: 'https://www.google.com/maps/embed?pb=', title: words('editor-parts.sample.map') } };
 // The language switch (i18n.md §4): offered on a site with languages only; the server fills it.
 TEMPLATES.LangSwitch = { type: 'LangSwitch', props: {} };
 // A link to the page's main part for keyboards (rendering.md §7.13): first in the header.
-TEMPLATES.SkipLink = { type: 'SkipLink', props: {}, children: [{ type: 'text', value: '本文へ移動' }] };
+TEMPLATES.SkipLink = { type: 'SkipLink', props: {}, children: [{ type: 'text', value: words('editor-parts.sample.skip-link') }] };
 // A table starts as two rows of a header cell and a cell (the most common: an outline of facts).
 const headed = (head, body) => ({ type: 'Row', props: {}, children: [
   { type: 'HeaderCell', props: { scope: 'row' }, children: [{ type: 'text', value: head }] },
   { type: 'Cell', props: {}, children: [{ type: 'text', value: body }] },
 ] });
-TEMPLATES.Table = { type: 'Table', props: {}, children: [headed('項目', '内容'), headed('項目', '内容')] };
-TEMPLATES.Row = headed('項目', '内容'); // replaced by a row shaped like the table's last (rowLike)
-TEMPLATES.HeaderCell = { type: 'HeaderCell', props: { scope: 'row' }, children: [{ type: 'text', value: '項目' }] };
-TEMPLATES.Cell = { type: 'Cell', props: {}, children: [{ type: 'text', value: '内容' }] };
+TEMPLATES.Table = { type: 'Table', props: {}, children: [headed(words('editor-parts.sample.item'), words('editor-parts.sample.content')), headed(words('editor-parts.sample.item'), words('editor-parts.sample.content'))] };
+TEMPLATES.Row = headed(words('editor-parts.sample.item'), words('editor-parts.sample.content')); // replaced by a row shaped like the table's last (rowLike)
+TEMPLATES.HeaderCell = { type: 'HeaderCell', props: { scope: 'row' }, children: [{ type: 'text', value: words('editor-parts.sample.item') }] };
+TEMPLATES.Cell = { type: 'Cell', props: {}, children: [{ type: 'text', value: words('editor-parts.sample.content') }] };
 // A menu of links for a header or footer (rendering.md §7.6): three items to rename and point.
 const navItem = (words) => ({ type: 'NavLink', props: { href: '/' }, children: [{ type: 'text', value: words }] });
 // On a narrow screen one under the other, never a row that scrolls sideways (rendering.md §7.22).
-TEMPLATES.Nav = { type: 'Nav', props: { 'aria-label': 'メインメニュー', narrow: 'list' }, children: [navItem('トップ'), navItem('項目'), navItem('項目')] };
-TEMPLATES.NavLink = navItem('項目');
+TEMPLATES.Nav = { type: 'Nav', props: { 'aria-label': words('editor-parts.sample.main-menu'), narrow: 'list' }, children: [navItem(words('editor-parts.sample.top')), navItem(words('editor-parts.sample.item')), navItem(words('editor-parts.sample.item'))] };
+TEMPLATES.NavLink = navItem(words('editor-parts.sample.item'));
 // The opening of a page (a hero): the page's title and what matters most on the main colour,
 // with two buttons. Only parts there already are; the theme's colour does the rest.
 TEMPLATES.Hero = { type: 'Section', props: { padding: 'lg', background: 'primary' }, children: [
   { type: 'Stack', props: { gap: 'md' }, children: [
-    { type: 'Heading', props: { level: '1' }, children: [{ type: 'text', value: 'ページの題名' }] },
-    { type: 'Text', props: {}, children: [{ type: 'text', value: 'いちばん伝えたいこと（日時・場所など）を書きます。' }] },
+    { type: 'Heading', props: { level: '1' }, children: [{ type: 'text', value: words('editor-parts.sample.hero.title') }] },
+    { type: 'Text', props: {}, children: [{ type: 'text', value: words('editor-parts.sample.hero.text') }] },
     { type: 'Stack', props: { direction: 'horizontal', gap: 'sm' }, children: [
-      { type: 'Button', props: { href: '/' }, children: [{ type: 'text', value: 'くわしく見る' }] },
-      { type: 'Button', props: { href: '/', variant: 'secondary' }, children: [{ type: 'text', value: 'ほかの案内' }] },
+      { type: 'Button', props: { href: '/' }, children: [{ type: 'text', value: words('editor-parts.sample.hero.more') }] },
+      { type: 'Button', props: { href: '/', variant: 'secondary' }, children: [{ type: 'text', value: words('editor-parts.sample.hero.other') }] },
     ] },
   ] },
 ] };
-const PRESET_NAMES = { Card: 'カード', Notice: 'お知らせ枠', Hero: 'ページの冒頭' };
+const PRESET_NAMES = { Card: words('editor-parts.preset.card'), Notice: words('editor-parts.preset.notice'), Hero: words('editor-parts.preset.hero') };
 // A divider, a quotation, a question and its answer, and a video (rendering.md §7.17). A video is
 // added from its address (openVideoForm); its template only says where an Embed may stand.
 TEMPLATES.Divider = { type: 'Divider', props: {} };
-TEMPLATES.Quote = { type: 'Quote', props: {}, children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: '引用する文を入れてください。' }] }] };
-TEMPLATES.Details = { type: 'Details', props: { summary: '質問を入れてください' }, children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: '答えを入れてください。' }] }] };
-TEMPLATES.Video = { type: 'Embed', props: { title: 'YouTube の動画' } };
-Object.assign(PRESET_NAMES, { Embed: '地図・埋め込み', Details: '折りたたみ（よくある質問）', Video: '動画（YouTube）' });
+TEMPLATES.Quote = { type: 'Quote', props: {}, children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: words('editor-parts.sample.quote') }] }] };
+TEMPLATES.Details = { type: 'Details', props: { summary: words('editor-parts.sample.question') }, children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: words('editor-parts.sample.answer') }] }] };
+TEMPLATES.Video = { type: 'Embed', props: { title: words('editor-parts.sample.video') } };
+Object.assign(PRESET_NAMES, { Embed: words('editor-parts.preset.embed'), Details: words('editor-parts.preset.details'), Video: words('editor-parts.preset.video') });
 // A contact form and the blocks that go in one (forms.md).
 Object.assign(TEMPLATES, FORM_TEMPLATES);
 Object.assign(PRESET_NAMES, FORM_PRESET_NAMES);
 // Lists (rendering.md §7.16): offered as bullets and as numbers, each starting with one item to write.
-Object.assign(NAMES, { List: 'リスト', ListItem: 'リストの項目' });
-ATTRS_OF.List = { ordered: '行頭の記号' };
-VALUES_OF.ordered = { true: '番号（1. 2. 3.）' };
+Object.assign(NAMES, { List: words('editor-parts.name.list'), ListItem: words('editor-parts.name.list-item') });
+ATTRS_OF.List = { ordered: words('editor-parts.attr.list.ordered') };
+VALUES_OF.ordered = { true: words('editor-parts.value.ordered.true') };
 // What "no value" means where that is not plain (a list without `ordered` has bullets).
-const NONE_OF = { ordered: '点（•）' };
+const NONE_OF = { ordered: words('editor-parts.value.ordered.none') };
 const listItem = (words) => ({ type: 'ListItem', props: {}, children: [{ type: 'text', value: words }] });
-TEMPLATES.BulletList = { type: 'List', props: {}, children: [listItem('項目')] };
-TEMPLATES.NumberedList = { type: 'List', props: { ordered: 'true' }, children: [listItem('項目')] };
-TEMPLATES.ListItem = listItem('項目');
-Object.assign(PRESET_NAMES, { BulletList: '箇条書き', NumberedList: '番号つきリスト' });
+TEMPLATES.BulletList = { type: 'List', props: {}, children: [listItem(words('editor-parts.sample.item'))] };
+TEMPLATES.NumberedList = { type: 'List', props: { ordered: 'true' }, children: [listItem(words('editor-parts.sample.item'))] };
+TEMPLATES.ListItem = listItem(words('editor-parts.sample.item'));
+Object.assign(PRESET_NAMES, { BulletList: words('editor-parts.preset.bullet-list'), NumberedList: words('editor-parts.preset.numbered-list') });
 const LEGACY_KEY = 'wge-editor-source'; // the single slot the prototype used before the page store
 // The preview's marks (what is empty, a part, a layout, an Html box, the header and footer faded): in a
 // layer, each !important, so that no plugin's styles hide them (plugins.md §12.3; the review of #263). A
@@ -318,10 +322,10 @@ function status(message, tone = '', actions = []) {
 // `field` ({ name, words }): a value refused from a field of the settings is said by the field's name on
 // the screen, not by the source's attribute ("src には…" → "「埋め込むアドレス」には…").
 function describeError(e, field = null) {
-  if (e instanceof SourceError) return `${e.line} 行 ${e.column} 列: ${e.message.replace(/^\S+ \(\d+:\d+\) /, '')}`;
+  if (e instanceof SourceError) return words('editor.source.error-at', { line: e.line, column: e.column, message: e.message.replace(/^\S+ \(\d+:\d+\) /, '') });
   if (e instanceof EditError) {
-    const words = e.message.replace(/^E_\w+ /, '');
-    return field && words.startsWith(`${field.name} `) ? `「${field.words}」${words.slice(field.name.length + 1)}` : words;
+    const said = e.message.replace(/^E_\w+ /, '');
+    return field && said.startsWith(`${field.name} `) ? words('editor.field.refused', { field: field.words, rest: said.slice(field.name.length + 1) }) : said;
   }
   return String(e?.message ?? e);
 }
@@ -357,7 +361,7 @@ function showDiff(before, after) {
     return;
   }
   const d = changedLines(before, after);
-  el.textContent = `前の操作の差分: −${d.removed} 行 +${d.added} 行（${d.first} 行目から）`;
+  el.textContent = words('editor.source.diff', { removed: d.removed, added: d.added, first: d.first });
 }
 
 // ------------------------------------------------------------------- state
@@ -397,7 +401,7 @@ function apply(op, select, field = null) {
   // Typing not yet read (within the debounce) goes in first, so the GUI never overwrites it.
   if (textarea.value !== state.source) flushTyping();
   if (state.sourceError) {
-    status('ソースにエラーがあります。修正してから操作してください', 'error');
+    status(words('editor.source.error.edit'), 'error');
     return false;
   }
   try {
@@ -406,7 +410,7 @@ function apply(op, select, field = null) {
     const expected = JSON.stringify(sf.toJSON(doc));
     const out = sf.serialize(doc);
     // The saved text must read back as the edited tree; stop loudly if it does not.
-    if (JSON.stringify(sf.toJSON(sf.parse(out))) !== expected) throw new Error('保存したソースを読み直すと内容が変わりました（不具合です）');
+    if (JSON.stringify(sf.toJSON(sf.parse(out))) !== expected) throw new Error(words('editor.source.read-back'));
     commit(out, { fromGui: true, select });
     status('');
     return true;
@@ -456,19 +460,18 @@ function render() {
   const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${escapeHtml(label)}">\n${around(doc)}</${tag}>` : '');
   // A page in another language is previewed in it, with that language's parts, or the main ones
   // until its own are published (i18n.md §5).
-  const list = siteMode ? 'ページ' : '記事';
-  const shared = (lang) => (siteLangs.length < 2 ? `全ページ共通。${list}一覧から編集します`
-    : lang === pageLang ? `${LANG_WORDS[lang]}のページに共通。${list}一覧から編集します`
-      : `${LANG_WORDS[lang]}のもの。${LANG_WORDS[pageLang]}のものを公開するまで表示されます。${list}一覧から編集します`);
+  const shared = (lang) => (siteLangs.length < 2 ? words(siteMode ? 'editor.preview.shared.all-pages' : 'editor.preview.shared.all-posts')
+    : lang === pageLang ? words(siteMode ? 'editor.preview.shared.lang-pages' : 'editor.preview.shared.lang-posts', { lang: LANG_WORDS[lang] })
+      : words(siteMode ? 'editor.preview.shared.other-pages' : 'editor.preview.shared.other-posts', { lang: LANG_WORDS[lang], pageLang: LANG_WORDS[pageLang] }));
   frame.srcdoc = [
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
     // The theme's fonts, as the published pages load them (design.md §7); checked once loaded.
     fontsUi?.fontLinks(theme) ?? '',
     // The layouts' styles too (rendering.md §7.21): a layout, or a page drawn in one, looks as published.
     `<style>${renderer.stylesheet({ forms: true, layout: true, plugins: pluginStyles })}${PREVIEW_CSS}</style></head><body>`,
-    part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
+    part('header', 'wge-site-header', siteParts.header, words('editor.preview.header', { about: shared(siteParts.headerLang) })),
     ...mainHtml(),
-    part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
+    part('footer', 'wge-site-footer', siteParts.footer, words('editor.preview.footer', { about: shared(siteParts.footerLang) })),
     '</body></html>',
   ].join('\n');
   renderProps();
@@ -493,7 +496,7 @@ function mainHtml() {
   const title = postInSite ? layoutUi.postTitleShown(sf.toJSON(state.doc), cleanTitle($('page-title').value) ?? '') : null;
   // Its date as the date field has it; the rest (categories, the posts next to it) as samples.
   const day = postInSite && /^\d{4}-\d{2}-\d{2}$/.test($('page-date').value) ? $('page-date').value.split('-').map(Number) : null;
-  const date = day ? `${day[0]}年${day[1]}月${day[2]}日` : null;
+  const date = day ? words('editor.preview.date', { year: day[0], month: day[1], day: day[2] }) : null;
   const words = (type, props) => (type === 'PostTitle' && title ? title.words : layoutUi.frameWords(type, props, { kind: pageLayout.kind, blogTitle, date }));
   let around;
   try {
@@ -521,10 +524,10 @@ const partLabelOf = (name) => partRows.get(name)?.label ?? name;
 // The words in the frame of a Part that cannot be drawn.
 function partLabel(name, code) {
   const row = partRows.get(name);
-  const why = code === 'part-missing' ? (row && !row.published ? 'まだ公開していません。公開すると、ここに表示されます' : 'ありません（削除されたか、名前が違います）。このままでは公開できません')
-    : code === 'part-fill' ? '差し込み口に入れられない内容があります。選んで、右の「元の内容に戻す」で戻してください'
-      : code === 'part-too-large' ? '大きすぎて表示できません' : '使えません（共通パーツの中身を確認してください）';
-  return `共通パーツ「${partLabelOf(name)}」：${why}`;
+  const why = code === 'part-missing' ? (row && !row.published ? words('editor.part-label.unpublished') : words('editor.part-label.missing'))
+    : code === 'part-fill' ? words('editor.part-label.fill')
+      : code === 'part-too-large' ? words('editor.part-label.too-large') : words('editor.part-label.broken');
+  return words('editor.part-label', { name: partLabelOf(name), why });
 }
 // Until the list is read, the preview is drawn without parts (a Part draws nothing, as before): never
 // "no such part" for one that is there.
@@ -575,7 +578,7 @@ function readLayouts(res) {
   try {
     const of = layoutUi.layoutOf(layoutOfPage);
     const name = layoutUi.layoutTitle(of.kind, of.lang ? LANG_WORDS[of.lang] ?? of.lang : null);
-    pageLayout = { id: layoutOfPage, kind: of.kind, doc: sf.parse(live.get(layoutOfPage)), label: `${name}。ページ一覧の「共通パーツ」から編集します` };
+    pageLayout = { id: layoutOfPage, kind: of.kind, doc: sf.parse(live.get(layoutOfPage)), label: words('editor.layout.label', { name }) };
   } catch {
     // Not read here: the page is drawn without it.
   }
@@ -588,7 +591,7 @@ async function saveLayoutChoice(none) {
   else if (sitePaths.path !== null) body.path = sitePaths.path;
   const res = await postJson(`../api/pages/${pageId}/meta`, body);
   if (!res.ok) {
-    status(serverMessage(res, 'レイアウトの設定を保存できませんでした'), 'error');
+    status(serverMessage(res, words('editor.layout.save-failed')), 'error');
     propsKey = null;
     renderProps();
     return;
@@ -597,12 +600,13 @@ async function saveLayoutChoice(none) {
   readLayouts(await siteList());
   propsKey = null;
   render();
-  const what = postInSite ? 'この記事' : 'このページ';
-  status(none ? `${what}はレイアウトを使わず、今の決まった見た目で表示します${saving.publishedSource !== null ? '。公開中のページにも反映しました' : ''}` : `${what}をレイアウトに入れて表示します${saving.publishedSource !== null ? '。公開中のページにも反映しました' : ''}`, 'ok');
+  const what = postInSite ? words('editor.layout.this-post') : words('editor.layout.this-page');
+  const onLive = saving.publishedSource !== null;
+  status(none ? words(onLive ? 'editor.layout.none-live' : 'editor.layout.none', { what }) : words(onLive ? 'editor.layout.use-live' : 'editor.layout.use', { what }), 'ok');
 }
 
 // The list of pages, read once when the editor opens (the parts and a translation's original).
-const siteList = () => fetch('../api/pages', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+const siteList = () => fetch('../api/pages', { cache: 'no-store', headers: langHeader }).then((r) => r.json()).catch(() => null);
 
 // The site's pages to choose a link's address from (site.md §6.2): read when the editor opens and
 // again when the link box opens. Null until read, and for a blog alone: the address is typed then.
@@ -675,14 +679,14 @@ function showOriginal(res) {
   const pages = [...(Array.isArray(res?.pages) ? res.pages : []), ...(Array.isArray(res?.sitePages) ? res.sitePages : [])];
   const original = pages.find((p) => p.id === translationOf);
   const of = $('lang-bar-of');
-  of.replaceChildren(`${LANG_WORDS[pageLang] ?? pageLang}版です。`);
+  of.replaceChildren(words('editor.lang-bar.of', { lang: LANG_WORDS[pageLang] ?? pageLang }));
   if (original) {
     const a = document.createElement('a');
     a.href = `index.html#p=${original.id}`;
     a.textContent = original.title;
-    of.append(`元のページ（${LANG_WORDS[original.lang] ?? original.lang}）：`, a);
+    of.append(words('editor.lang-bar.original', { lang: LANG_WORDS[original.lang] ?? original.lang }), a);
   } else {
-    of.append(`元のページ（${translationOf}）は削除されています。`);
+    of.append(words('editor.lang-bar.original-deleted', { id: translationOf }));
   }
   $('lang-bar').hidden = false;
 }
@@ -755,7 +759,7 @@ function drawOverlay(drag = null) {
     }
     const ghost = document.createElement('div');
     ghost.className = 'ghost';
-    ghost.textContent = drag.target ? drag.hints?.words ?? `${NAMES[drag.type]} → ${NAMES[drag.target.type]}の ${drag.target.slot + 1} 番目` : `${NAMES[drag.type]}（ここには置けません）`;
+    ghost.textContent = drag.target ? drag.hints?.words ?? words('editor.drag.to', { name: NAMES[drag.type], target: NAMES[drag.target.type], n: drag.target.slot + 1 }) : words('editor.drag.not-here', { name: NAMES[drag.type] });
     Object.assign(ghost.style, { left: `${drag.point.x}px`, top: `${drag.point.y}px` });
     overlay.append(ghost);
     // The words stay in the preview: near its right edge they go to the pointer's left.
@@ -850,7 +854,7 @@ function blockName(node) {
   if (node.type === 'Stack') {
     if (node.props?.surface === 'card' || node.props?.surface === 'accent') return PRESET_NAMES.Card;
     if (node.props?.surface === 'notice') return PRESET_NAMES.Notice;
-    if (node.props?.direction === 'horizontal') return '横並びのグループ';
+    if (node.props?.direction === 'horizontal') return words('editor-parts.name.row-stack');
   }
   return NAMES[node.type] ?? node.type;
 }
@@ -944,7 +948,7 @@ overlay.addEventListener('pointerup', (e) => {
     drawOverlay();
     return;
   }
-  const args = p.target ? moveArgs(p.drag, p.target.parent, p.target.index) : { error: 'ここには置けません' };
+  const args = p.target ? moveArgs(p.drag, p.target.parent, p.target.index) : { error: words('editor.drop.not-here') };
   if (args.error) status(args.error, 'error');
   else if (!args.noop) moveBlock(p.drag, args);
   drawOverlay();
@@ -1053,7 +1057,7 @@ function finishSlotEditing(ed) {
     now = i >= 0 && json.children[i].children.length > 0 ? asSlot(json.children[i].children) : own;
     list = asSlot(inlineFromDom(ed.el));
   } catch (e) {
-    status(e instanceof EditError ? `共通パーツの「${ed.slot.name}」には、この内容を入れられません（${describeError(e)}）` : describeError(e), 'error');
+    status(e instanceof EditError ? words('editor.fill.refused', { slot: ed.slot.name, why: describeError(e) }) : describeError(e), 'error');
     render();
     return 'changed';
   }
@@ -1090,7 +1094,7 @@ function revertFill(path, slot) {
   if (apply((doc) => {
     sf.edit.remove(doc, [...path, i]);
     sf.edit.insert(doc, path, i, { type: 'Fill', props: { slot }, children: [] });
-  }, path)) status('差し込み口を、共通パーツの内容に戻しました', 'ok', { label: '元に戻す', run: undo });
+  }, path)) status(words('editor.fill.restored'), 'ok', { label: words('editor.undo'), run: undo });
 }
 
 // 切り離す: the Part replaced by its part's blocks as they show here, which the page then has as its
@@ -1101,14 +1105,14 @@ function detachPart(path) {
   try {
     blocks = partsUi.parts.expand({ type: 'document', children: [part] }, partDefs).doc.children.filter((n) => n.type !== 'comment').map((n) => sf.toJSON(n));
   } catch (e) {
-    status(`共通パーツを切り離せませんでした。${e.message ?? ''}`, 'error');
+    status(words('editor.part.detach-failed', { why: e.message ?? '' }), 'error');
     return;
   }
   const parent = path.slice(0, -1);
   if (apply((doc) => {
     sf.edit.remove(doc, path);
     blocks.forEach((b, k) => sf.edit.insert(doc, parent, path.at(-1) + k, b));
-  }, blocks.length > 0 ? path : null)) status(`共通パーツ「${partLabelOf(part.props.name)}」を切り離しました。このページの分は、ふつうの部品として変更できます`, 'ok', { label: '元に戻す', run: undo });
+  }, blocks.length > 0 ? path : null)) status(words('editor.part.detached', { name: partLabelOf(part.props.name) }), 'ok', { label: words('editor.undo'), run: undo });
 }
 
 // Selects a block without starting to write in it (the trail, Esc, the source caret).
@@ -1245,12 +1249,17 @@ function toggleWrap(tag) {
 // The caret inside a mark changes or takes off all of it; chosen words change only themselves.
 
 const markMenu = $('mark-menu');
-const MARK_NAMES = { Color: '色', Mark: 'マーカー', Underline: '下線' };
-const MARK_DONE = { Mark: ['マーカーを引きました', 'マーカーを解除しました'], Underline: ['下線を引きました', '下線を解除しました'] };
-const MARK_REFUSED = { Color: '色を付けられません', Mark: 'マーカーを引けません', Underline: '下線を引けません' };
+const MARK_NAMES = { Color: words('editor.mark.color'), Mark: words('editor.mark.mark'), Underline: words('editor.mark.underline') };
+const MARK_DONE = { Mark: [words('editor.mark.mark.on'), words('editor.mark.mark.off')], Underline: [words('editor.mark.underline.on'), words('editor.mark.underline.off')] };
+// Each sentence about a mark whole, by the mark (admin-english.md §2.5).
+const MARK_WORDS = {
+  Color: { selectInPreview: 'editor.mark.color.select-in-preview', select: 'editor.mark.color.select', refusedIn: 'editor.mark.color.refused-in', inLink: 'editor.mark.color.in-link' },
+  Mark: { selectInPreview: 'editor.mark.mark.select-in-preview', select: 'editor.mark.mark.select', refusedIn: 'editor.mark.mark.refused-in', inLink: 'editor.mark.mark.in-link' },
+  Underline: { selectInPreview: 'editor.mark.underline.select-in-preview', select: 'editor.mark.underline.select', refusedIn: 'editor.mark.underline.refused-in', inLink: 'editor.mark.underline.in-link' },
+};
 // The renderer's element for each mark, to find the one the caret is in (inline-dom.mjs reads <u> too).
 const MARK_SELECTORS = { Color: '.wge-color', Mark: 'mark', Underline: '.wge-underline, u' };
-const COLOR_NAMES = { primary: 'メインカラー', muted: '控えめ', alert: '注意' };
+const COLOR_NAMES = { primary: words('editor.mark.color-name.primary'), muted: words('editor.mark.color-name.muted'), alert: words('editor.mark.color-name.alert') };
 const colorChoices = components.get('Color').attributes.find((a) => a.name === 'name').values;
 let colorMenuRange = null;
 
@@ -1301,8 +1310,8 @@ function linkPlaceProblem(ed, a) {
     return null;
   } catch (e) {
     if (!(e instanceof EditError)) throw e;
-    if (a.parentElement?.closest('.wge-underline, u')) return '下線の付いた文字はリンクにできません（線が重なって見分けられなくなるため）。先に下線を解除してください';
-    if (a.querySelector('.wge-color, mark, .wge-underline, u')) return '色・マーカー・下線の付いた文字をまたいでリンクにはできません。色やマーカーの中の文字だけを選ぶか、先に色・マーカー・下線を解除してください';
+    if (a.parentElement?.closest('.wge-underline, u')) return words('editor.link.over-underline');
+    if (a.querySelector('.wge-color, mark, .wge-underline, u')) return words('editor.link.across-marks');
     return describeError(e);
   }
 }
@@ -1331,22 +1340,22 @@ function markTarget(w, type) {
 function wordsToMark(type) {
   const w = chosenWords();
   if (!w) {
-    status(`${MARK_NAMES[type]}を付ける文字を、プレビューで選んでから押してください`, 'error');
+    status(words(MARK_WORDS[type].selectInPreview), 'error');
     return null;
   }
   if (w.ed.composing) {
-    status('変換を確定してから押してください', 'error');
+    status(words('editor.composing'), 'error');
     return null;
   }
   // Ctrl+U in a button: the toolbar has no such buttons there.
   const block = nodeAt(state.doc, w.ed.path)?.type;
   if (!markAllowedIn(block, type)) {
-    status(`${NAMES[block] ?? 'この部品'}の文字には${MARK_REFUSED[type]}`, 'error');
+    status(words(MARK_WORDS[type].refusedIn, { block: NAMES[block] ?? words('editor.this-block') }), 'error');
     return null;
   }
   const target = markTarget(w, type);
   if (!target) {
-    status(`${MARK_NAMES[type]}を付ける文字を選んでから押してください。${MARK_NAMES[type]}の付いた文字の中で押すと、${type === 'Color' ? '変更・解除' : '解除'}できます`, 'error');
+    status(words(MARK_WORDS[type].select), 'error');
     return null;
   }
   return { w, target };
@@ -1361,7 +1370,7 @@ function rewriteWords({ w, target }, next, type) {
     if (!(e instanceof EditError)) throw e;
     // The schema keeps marks out of links and links out of underlines (rendering.md §7.18).
     const inLink = e.code === 'E_NOT_ALLOWED_HERE' && touches(w.list, target.start, target.end, 'Link');
-    status(inLink ? (type === 'Underline' ? 'リンクを含む文字には下線を引けません（リンクと見分けがつかなくなるため）' : `リンクの一部だけには${MARK_REFUSED[type]}。リンク全体を選ぶと、リンクごと付けられます`) : describeError(e), 'error');
+    status(inLink ? words(MARK_WORDS[type].inLink) : describeError(e), 'error');
     return false;
   }
   const d = previewDoc();
@@ -1426,7 +1435,7 @@ function toggleColorMenu(anchor) {
     return b;
   });
   if (touches(w.list, target.start, target.end, 'Color')) {
-    const off = button('色を解除', () => chooseColor(null));
+    const off = button(words('editor.mark.color.remove'), () => chooseColor(null));
     off.setAttribute('role', 'menuitem');
     items.push(off);
   }
@@ -1464,7 +1473,7 @@ function chooseColor(name) {
   if (!found) return;
   const { w, target } = found;
   const next = name ? putMark(w.list, target.start, target.end, { type: 'Color', props: { name } }) : takeMark(w.list, target.start, target.end, 'Color');
-  if (rewriteWords(found, next, 'Color')) status(name ? `文字の色を「${COLOR_NAMES[name] ?? name}」にしました` : '文字の色を解除しました', 'ok');
+  if (rewriteWords(found, next, 'Color')) status(name ? words('editor.mark.color.on', { name: COLOR_NAMES[name] ?? name }) : words('editor.mark.color.off'), 'ok');
 }
 
 markMenu.addEventListener('mousedown', (e) => e.preventDefault());
@@ -1509,14 +1518,14 @@ function linkAround(range, el) {
 
 // Why `href` cannot be a link in the block at `path`, or null.
 function linkProblem(path, href) {
-  if (href === '') return linkChoicesNow ? 'リンク先のページを選ぶか、ほかのアドレスを入力してください' : 'リンク先を入力してください';
+  if (href === '') return linkChoicesNow ? words('editor.link.choose-or-enter') : words('editor.link.enter');
   try {
     const probe = sf.parse(state.source);
     sf.edit.setInline(probe, path, [{ type: 'Link', props: { href }, children: [{ type: 'text', value: 'x' }] }]);
     return null;
   } catch (e) {
-    if (e.code === 'E_UNSAFE_URL') return 'この形式のリンクは使えません。使えるのは https:// などで始まるアドレス、/ で始まるこのサイトのページ、mailto:、tel: です';
-    if (e.code === 'E_INVALID_VALUE') return 'リンク先に空白は使えません';
+    if (e.code === 'E_UNSAFE_URL') return words('editor.link.unsafe');
+    if (e.code === 'E_INVALID_VALUE') return words('editor.link.space');
     return describeError(e);
   }
 }
@@ -1524,17 +1533,17 @@ function linkProblem(path, href) {
 function openLinkBox() {
   const ed = state.editing;
   if (!ed) {
-    status('リンクにする文字を、プレビューで選んでから押してください（Ctrl+K でも付けられます）', 'error');
+    status(words('editor.link.select-in-preview'), 'error');
     return;
   }
   if (ed.slot) {
-    status('共通パーツの差し込み口の文字には、リンクを付けられません。リンクが要るときは、共通パーツを「切り離す」か、共通パーツを編集します', 'error');
+    status(words('editor.link.in-fill'), 'error');
     return;
   }
   const node = nodeAt(state.doc, ed.path);
   if (!linkAllowedIn(node?.type)) {
-    const own = { Button: 'ボタン', NavLink: 'メニューの項目' }[node?.type];
-    status(own ? `${own}の文字の中にはリンクを置けません。${own}のリンク先は、右の「リンク先」で変更します` : 'この部品の文字にはリンクを付けられません', 'error');
+    const own = { Button: 'editor.link.in-button', NavLink: 'editor.link.in-nav-link' }[node?.type];
+    status(words(own ?? 'editor.link.refused'), 'error');
     return;
   }
   const sel = previewDoc().getSelection();
@@ -1543,11 +1552,11 @@ function openLinkBox() {
   const anchor = linkAround(range, ed.el);
   if (!anchor) {
     if (range.collapsed) {
-      status('リンクにする文字を選んでから押してください', 'error');
+      status(words('editor.link.select'), 'error');
       return;
     }
     if (range.cloneContents().querySelector('a')) {
-      status('選んだ文字に、もうリンクが入っています。そのリンクの中を選ぶと、変更・解除できます', 'error');
+      status(words('editor.link.already'), 'error');
       return;
     }
   }
@@ -1621,15 +1630,15 @@ function linkPicker({ id, value, choices, optional = false, onChange = null }) {
   const select = document.createElement('select');
   select.id = id;
   // Nothing yet (a new link): the list asks to choose, and the field to type stays hidden till asked for.
-  if (optional) select.add(new Option('（リンクしない）', ''));
-  else select.add(Object.assign(new Option('（ページを選ぶか、アドレスを入力）', ''), { disabled: true }));
+  if (optional) select.add(new Option(words('editor.link.none'), ''));
+  else select.add(Object.assign(new Option(words('editor.link.choose'), ''), { disabled: true }));
   const group = document.createElement('optgroup');
-  group.label = 'このサイトのページ';
+  group.label = words('editor.link.site-pages');
   for (const c of choices) group.append(new Option(c.label, c.href));
-  select.append(group, new Option('ほかのアドレス（ほかのサイト・メール・電話）…', OTHER));
+  select.append(group, new Option(words('editor.link.other'), OTHER));
   input.id = `${id}-other`;
   input.placeholder = 'https://…';
-  input.setAttribute('aria-label', 'ほかのアドレス');
+  input.setAttribute('aria-label', words('editor.link.other-label'));
   const set = (v) => {
     const text = String(v ?? '').trim();
     const chosen = choiceFor(choices, text);
@@ -1663,19 +1672,19 @@ function fillLinkBox(href) {
   linkPickerNow = picker;
   const label = document.createElement('label');
   label.htmlFor = 'link-href';
-  label.textContent = 'リンク先';
+  label.textContent = words('editor.link.label');
   const hint = document.createElement('p');
   hint.className = 'note';
   hint.textContent = picker.select
-    ? 'このサイトのページは一覧から選びます。ほかのサイトは https:// で始まるアドレス、メールは mailto:、電話は tel: で始めます'
-    : siteMode ? 'https:// で始まるアドレスか、/ で始まるこのサイトのページ。メールは mailto:、電話は tel: で始めます' : 'https:// で始まるアドレス。メールは mailto:、電話は tel: で始めます';
+    ? words('editor.link.hint.choices')
+    : siteMode ? words('editor.link.hint.site') : words('editor.link.hint.posts');
   const problem = document.createElement('p');
   problem.className = 'problem';
   problem.setAttribute('role', 'alert');
   problem.hidden = true;
   const actions = document.createElement('div');
   actions.className = 'link-actions';
-  const ok = button(existing ? 'リンク先を変更' : 'リンクにする', () => applyLink(picker.read(), problem), 'primary');
+  const ok = button(existing ? words('editor.link.change') : words('editor.link.add'), () => applyLink(picker.read(), problem), 'primary');
   actions.append(ok);
   if (serverMode) {
     const file = document.createElement('input');
@@ -1687,23 +1696,23 @@ function fillLinkBox(href) {
       const res = await sendPdf(chosen);
       if (!res) return;
       picker.set(res.src);
-      status('PDF をアップロードしました。「' + ok.textContent + '」で設定します', 'ok');
+      status(words('editor.link.pdf-uploaded', { button: ok.textContent }), 'ok');
       picker.input.focus();
     });
-    actions.append(button('PDF を選択…', () => file.click()), file);
+    actions.append(button(words('editor.pdf.choose'), () => file.click()), file);
     // A PDF uploaded before (media.md §4.2): put in the box, set with the box's own button as one sent now.
     if (mediaUi) {
-      actions.append(button('メディアから選択…', async (e) => {
+      actions.append(button(words('editor.media.choose'), async (e) => {
         const chosen = await mediaUi.chooseMedia({ kind: 'document', current: picker.read(), opener: e.currentTarget });
         if (!chosen) return;
         picker.set(chosen.src);
-        status('PDF を選択しました。「' + ok.textContent + '」で設定します', 'ok');
+        status(words('editor.link.pdf-chosen', { button: ok.textContent }), 'ok');
         picker.input.focus();
       }));
     }
   }
-  if (existing) actions.append(button('リンクを解除', removeLink));
-  actions.append(button('キャンセル', () => closeLinkBox(true)));
+  if (existing) actions.append(button(words('editor.link.remove'), removeLink));
+  actions.append(button(words('common.cancel'), () => closeLinkBox(true)));
   linkBox.replaceChildren(label, picker.el, hint, problem, actions);
   picker.input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
@@ -1761,7 +1770,7 @@ function applyLink(href, problem) {
   after.collapse(true);
   target.range = after;
   closeLinkBox(true);
-  status(target.anchor ? 'リンク先を変更しました' : 'リンクを付けました', 'ok');
+  status(target.anchor ? words('editor.link.changed') : words('editor.link.added'), 'ok');
 }
 
 function removeLink() {
@@ -1780,7 +1789,7 @@ function removeLink() {
   target.range = range;
   markTyping();
   closeLinkBox(true);
-  status('リンクを解除しました', 'ok');
+  status(words('editor.link.removed'), 'ok');
 }
 
 linkBox.addEventListener('keydown', (e) => {
@@ -1960,8 +1969,8 @@ function renderBlockbar() {
   blockbar.replaceChildren();
   if (!path) return;
   const handle = button('⠿', null, 'handle');
-  handle.title = 'ドラッグで移動（Alt+↑↓ で前後へ、Ctrl+X → 移動先を選択 → Ctrl+V でほかの場所へ移動できます）';
-  handle.setAttribute('aria-label', '移動');
+  handle.title = words('editor.blockbar.handle');
+  handle.setAttribute('aria-label', words('editor.blockbar.move'));
   handle.addEventListener('pointerdown', startHandleDrag);
 
   // The trail replaces "select the parent": each step selects that block. Long trails
@@ -1985,7 +1994,7 @@ function renderBlockbar() {
       if (state.selected && depth < state.selected.length) selectOnly(state.selected.slice(0, depth));
     });
     if (depth === path.length) b.setAttribute('aria-current', 'true');
-    else b.title = `外側の${name}を選択`;
+    else b.title = words('editor.blockbar.outer', { name });
     crumbs.append(b);
   });
 
@@ -1993,17 +2002,17 @@ function renderBlockbar() {
   // A link goes on words chosen while writing, so pressing this keeps the writing (and the
   // focus, by refusing mousedown's default) instead of ending it as other buttons do.
   const node = nodeAt(state.doc, path);
-  const link = linkAllowedIn(node?.type) ? button('リンク', () => openLinkBox()) : null;
+  const link = linkAllowedIn(node?.type) ? button(words('editor.blockbar.link'), () => openLinkBox()) : null;
   if (link) {
-    link.title = '選んだ文字をリンクにする (Ctrl+K)';
+    link.title = words('editor.blockbar.link.title');
     link.dataset.keepsEditing = '';
     link.addEventListener('mousedown', (e) => e.preventDefault());
   }
   // Colour, marker and underline work on the words being written in the same way (rendering.md §7.18).
   const markTitles = {
-    Color: '選んだ文字の色を、テーマの色から選ぶ',
-    Mark: '選んだ文字にマーカーを引く・解除する',
-    Underline: '選んだ文字に下線を引く・解除する (Ctrl+U)。リンクと見分けるため二重の線になります',
+    Color: words('editor.blockbar.color.title'),
+    Mark: words('editor.blockbar.mark.title'),
+    Underline: words('editor.blockbar.underline.title'),
   };
   const marks = ['Color', 'Mark', 'Underline'].filter((m) => markAllowedIn(node?.type, m)).map((m) => {
     const b = button(MARK_NAMES[m], (e) => (m === 'Color' ? toggleColorMenu(e.currentTarget) : toggleMark(m)));
@@ -2016,24 +2025,24 @@ function renderBlockbar() {
     }
     return b;
   });
-  const words = link || marks.length > 0 ? [sep(), ...(link ? [link] : []), ...marks] : [];
+  const textTools = link || marks.length > 0 ? [sep(), ...(link ? [link] : []), ...marks] : [];
   const up = button('↑', () => moveBy(-1));
-  up.title = '前へ移動 (Alt+↑)';
-  up.setAttribute('aria-label', '前へ');
+  up.title = words('editor.blockbar.up.title');
+  up.setAttribute('aria-label', words('editor.blockbar.up'));
   const down = button('↓', () => moveBy(1));
-  down.title = '後ろへ移動 (Alt+↓)';
-  down.setAttribute('aria-label', '後ろへ');
-  const add = button('＋', (e) => {
+  down.title = words('editor.blockbar.down.title');
+  down.setAttribute('aria-label', words('editor.blockbar.down'));
+  const add = button(words('editor.blockbar.add'), (e) => {
     const sel = state.selected;
     if (sel) openInsertMenu({ parent: sel.slice(0, -1), index: sel.at(-1) + 1 }, e.currentTarget);
   });
-  add.title = 'この後ろに部品を追加';
-  add.setAttribute('aria-label', 'この後ろに部品を追加');
-  const dup = button('複製', duplicateSelected);
-  dup.title = '複製 (Ctrl+D)';
-  const del = button('削除', removeSelected, 'danger');
-  del.title = '削除 (Delete)';
-  blockbar.append(handle, crumbs, ...words, sep(), up, down, sep(), add, dup, del);
+  add.title = words('editor.blockbar.add.title');
+  add.setAttribute('aria-label', words('editor.blockbar.add.title'));
+  const dup = button(words('editor.blockbar.duplicate'), duplicateSelected);
+  dup.title = words('editor.blockbar.duplicate.title');
+  const del = button(words('editor.blockbar.delete'), removeSelected, 'danger');
+  del.title = words('editor.blockbar.delete.title');
+  blockbar.append(handle, crumbs, ...textTools, sep(), up, down, sep(), add, dup, del);
 }
 
 // Above the block when there is room, else below it, so the toolbar never covers what is selected
@@ -2112,7 +2121,7 @@ function removeSelected() {
   const path = state.selected;
   if (!path) return;
   const name = NAMES[nodeAt(state.doc, path).type];
-  if (apply((doc) => sf.edit.remove(doc, path), null)) status(`${name}を削除しました`, '', { label: '元に戻す', run: undo });
+  if (apply((doc) => sf.edit.remove(doc, path), null)) status(words('editor.block.deleted', { name }), '', { label: words('editor.undo'), run: undo });
 }
 
 // -------------------------------------------------- insertion points
@@ -2165,14 +2174,14 @@ let menuTarget = null;
 let dataTypes = [];
 const collectionLabel = (props) => {
   const type = dataTypes.find((t) => t.id === props.type);
-  const view = { table: '・表', logos: '・ロゴ' }[props.view] ?? '';
-  if (!type) return `データ一覧：${props.type}（このデータの種類はありません。何も表示されません）`;
+  const view = { table: words('editor.collection.view.table'), logos: words('editor.collection.view.logos') }[props.view] ?? '';
+  if (!type) return words('editor.collection.no-type', { type: props.type });
   // Grouped by a field that is no choice of the type: the server leaves the list empty.
-  if (props.group && groupChoices(type, props.group).some((c) => c.missing)) return `データ一覧：${type.label}${view}（項目「${props.group}」では分類できません。何も表示されません）`;
-  return `データ一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに表示されます）`;
+  if (props.group && groupChoices(type, props.group).some((c) => c.missing)) return words('editor.collection.no-group', { type: type.label, view, group: props.group });
+  return words('editor.collection.label', { type: type.label, view });
 };
 // The language switch's frame (i18n.md §4): what it will hold, or that this site has one language.
-const langSwitchLabel = () => (siteLangs.length > 1 ? '言語切り替え（公開すると、このページのほかの言語の版のうち公開中のものへのリンクが入ります）' : '言語切り替え（このサイトは言語が 1 つなので、何も表示されません）');
+const langSwitchLabel = () => (siteLangs.length > 1 ? words('editor.lang-switch.label') : words('editor.lang-switch.one-lang'));
 
 // The blocks that may go here, in the menu's order, each with what choosing it does: the menu draws
 // them in groups (insert-menu.mjs). The patterns are sections, offered where a section may stand.
@@ -2185,22 +2194,22 @@ function menuItems(parentType) {
     }
   }
   if (dataTypes.length > 0 && placeable(parentType, 'Collection')) {
-    for (const type of dataTypes) items.push({ key: `Collection:${type.id}`, name: 'Collection', label: `データ一覧（${type.label}）`, run: () => insertBlock('Collection', type) });
+    for (const type of dataTypes) items.push({ key: `Collection:${type.id}`, name: 'Collection', label: words('editor.collection.menu', { type: type.label }), run: () => insertBlock('Collection', type) });
   }
   if (siteLangs.length > 1 && placeable(parentType, 'LangSwitch')) items.push({ key: 'LangSwitch', name: 'LangSwitch', label: NAMES.LangSwitch, run: () => insertBlock('LangSwitch') });
   // A layout's own parts (classic-theme-import.md §3.7.5), in a layout only, as its kind may hold them
   // (schema.json's "layout"; the server's templateProblem says the rest, such as one Content only).
   if (layoutOpen) {
     for (const item of layoutUi.layoutMenu(schema, layoutOpen.kind, sf.toJSON(state.doc))) {
-      if (placeable(parentType, item.name)) items.push({ key: `Layout:${item.name}:${item.props.kind ?? ''}`, name: item.name, label: item.label, keywords: `れいあうと ${item.name}`, group: 'layout-parts', run: () => insertLayoutPart(item) });
+      if (placeable(parentType, item.name)) items.push({ key: `Layout:${item.name}:${item.props.kind ?? ''}`, name: item.name, label: item.label, keywords: words('editor.insert.keywords.layout', { name: item.name }), group: 'layout-parts', run: () => insertLayoutPart(item) });
     }
   }
   // The site's published parts (nocode-plugins.md §3.1), and those of the plugins that are on (§4.5),
   // in a group of their own; never in a part.
   if (partsUi && !userPartOpen && placeable(parentType, 'Part')) {
     for (const row of partRows.values()) {
-      const plugin = row.plugin ? ` ${row.plugin.name} ぷらぐいん` : '';
-      if (partDefs.has(row.name)) items.push({ key: `Part:${row.name}`, name: 'Part', label: row.label, keywords: `きょうつうぱーつ 共通 ${row.name}${plugin}`, group: 'parts', run: () => insertBlock('Part', null, row) });
+      const keywords = row.plugin ? words('editor.insert.keywords.plugin-part', { name: row.name, plugin: row.plugin.name }) : words('editor.insert.keywords.part', { name: row.name });
+      if (partDefs.has(row.name)) items.push({ key: `Part:${row.name}`, name: 'Part', label: row.label, keywords, group: 'parts', run: () => insertBlock('Part', null, row) });
     }
   }
   return items;
@@ -2215,7 +2224,7 @@ function fillInsertMenu(parentType) {
   insertMenu.replaceChildren();
   // The video's form (openVideoForm) made the menu a dialog.
   insertMenu.setAttribute('role', 'menu');
-  insertMenu.setAttribute('aria-label', '追加する部品');
+  insertMenu.setAttribute('aria-label', words('editor.insert.menu'));
   const groups = MENU.map((names) => names.filter((name) => placeable(parentType, TEMPLATES[name].type) && (name !== 'ContactForm' || formsOn))).filter((g) => g.length > 0);
   groups.forEach((names, i) => {
     if (i > 0) insertMenu.append(document.createElement('hr'));
@@ -2228,7 +2237,7 @@ function fillInsertMenu(parentType) {
   if (dataTypes.length > 0 && placeable(parentType, 'Collection')) {
     insertMenu.append(document.createElement('hr'));
     for (const type of dataTypes) {
-      const b = button(`データ一覧（${type.label}）`, () => insertBlock('Collection', type));
+      const b = button(words('editor.collection.menu', { type: type.label }), () => insertBlock('Collection', type));
       b.setAttribute('role', 'menuitem');
       insertMenu.append(b);
     }
@@ -2277,7 +2286,7 @@ function insertLayoutPart(item) {
   if (!target) return;
   const node = { type: item.name, props: { ...item.props }, ...(components.get(item.name).kind === 'container' ? { children: [] } : {}) };
   if (apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), [...target.parent, target.index])) {
-    status(`「${item.label}」を追加しました。プレビューでは見本の値を表示します。公開すると、それぞれのページの値が入ります`, 'ok');
+    status(words('editor.insert.layout-part', { label: item.label }), 'ok');
   }
 }
 
@@ -2291,7 +2300,7 @@ function insertBlock(name, dataType = null, partRow = null) {
     const at = [...target.parent, target.index];
     const slots = partSlots({ type: 'Part', props: { name: partRow.name } });
     if (apply((doc) => sf.edit.insert(doc, target.parent, target.index, partsUi.core.partNode(partRow.name, slots)), at)) {
-      status(`共通パーツ「${partRow.label}」を追加しました。${slots.length > 0 ? '見出しや文章はクリックして、このページ用に書き換えられます' : 'このページで変えられるところはありません'}`, 'ok');
+      status(words(slots.length > 0 ? 'editor.part.added-slots' : 'editor.part.added', { label: partRow.label }), 'ok');
     }
     return;
   }
@@ -2309,17 +2318,16 @@ function insertBlock(name, dataType = null, partRow = null) {
       : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : withOwnNames(structuredClone(TEMPLATES[name]), state.doc, nodeAt(state.doc, target.parent));
   if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), path)) return;
   markNamedHere(path);
-  const where = lifted ? '。パターンはセクション単位で入るため、選んでいたセクションの後ろに追加しました' : '';
   if (pattern || lifted) afterLoad = () => elementFor(path)?.scrollIntoView({ block: 'nearest' });
-  if (name === 'Hero' && countTitles(state.doc) > 1) status(`ページの冒頭を追加しました${where}。ページのタイトル（見出し 1）が 2 つになったため、元からある方を削除するか、見出し 2 にしてください`, 'ok');
-  else if (pattern || lifted) status(`「${insertUi.patterns.PATTERNS.find((p) => p.id === name)?.name ?? PRESET_NAMES[name]}」を追加しました${where}。仮の文はクリックしてそのまま書き換えられます`, 'ok');
+  if (name === 'Hero' && countTitles(state.doc) > 1) status(words(lifted ? 'editor.insert.hero-lifted' : 'editor.insert.hero'), 'ok');
+  else if (pattern || lifted) status(words(lifted ? 'editor.insert.pattern-lifted' : 'editor.insert.pattern', { name: insertUi.patterns.PATTERNS.find((p) => p.id === name)?.name ?? PRESET_NAMES[name] }), 'ok');
   // A new heading or paragraph starts with its placeholder selected, so typing replaces it.
   if (components.get(node.type).kind === 'text') afterLoad = () => startEditing(path, null, { selectAll: true });
   else if (node.type === 'Row' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
   else if (node.type === 'List' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
 }
 
-const NOT_A_VIDEO = 'YouTube の動画のアドレスとして認識できませんでした。動画のページのアドレス（watch?v=…）、共有のアドレス（youtu.be/…）、ショート（shorts/…）か、「埋め込む」の HTML を貼ってください。再生リストとチャンネルは埋め込めません。';
+const NOT_A_VIDEO = words('editor.video.not-a-video');
 
 // A video is added from its address (rendering.md §7.17): the menu becomes a small form that asks for
 // it, and for its title for screen readers. An Embed's place must be one video's, and an id made up
@@ -2327,7 +2335,7 @@ const NOT_A_VIDEO = 'YouTube の動画のアドレスとして認識できませ
 function openVideoForm() {
   insertMenu.replaceChildren();
   insertMenu.setAttribute('role', 'dialog');
-  insertMenu.setAttribute('aria-label', '動画（YouTube）を追加');
+  insertMenu.setAttribute('aria-label', words('editor.video.add-title'));
   const form = document.createElement('form');
   form.className = 'video-form';
   const row = (id, words, input) => {
@@ -2342,7 +2350,7 @@ function openVideoForm() {
   const title = document.createElement('input');
   const hint = document.createElement('p');
   hint.className = 'note';
-  hint.textContent = 'YouTube の「共有」でコピーしたアドレスか、「埋め込む」の HTML を貼り付けます。開始時刻（t=）も引き継ぎます。Cookie を使わない形（youtube-nocookie.com）で埋め込みます。';
+  hint.textContent = words('editor.video.hint');
   const problem = document.createElement('p');
   problem.className = 'problem';
   problem.setAttribute('aria-live', 'polite');
@@ -2353,14 +2361,14 @@ function openVideoForm() {
   });
   const actions = document.createElement('div');
   actions.className = 'link-actions';
-  const add = button('追加', () => {}, 'primary');
+  const add = button(words('editor.video.add'), () => {}, 'primary');
   add.type = 'submit';
   // Back to the list, where the menu stands.
-  actions.append(add, button('戻る', () => {
+  actions.append(add, button(words('editor.video.back'), () => {
     fillInsertMenu(nodeAt(state.doc, menuTarget.parent).type);
     insertMenu.querySelector('button').focus();
   }));
-  form.append(...row('video-src', '動画のアドレス', src), hint, ...row('video-title', '動画のタイトル（読み上げ用）', title), problem, actions);
+  form.append(...row('video-src', words('editor.video.src'), src), hint, ...row('video-title', words('editor.video.title'), title), problem, actions);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const place = embedSrcFrom(src.value);
@@ -2375,7 +2383,7 @@ function openVideoForm() {
     const named = title.value.trim() !== '';
     const node = { type: 'Embed', props: { src: place, title: named ? title.value.trim() : TEMPLATES.Video.props.title } };
     if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), [...target.parent, target.index])) return;
-    status(named ? '動画を追加しました' : '動画を追加しました。右の「説明（読み上げ用）」に動画のタイトルを入力すると、読み上げで何の動画か伝わります', 'ok');
+    status(named ? words('editor.video.added') : words('editor.video.added-untitled'), 'ok');
   });
   insertMenu.append(form);
   // The form is wider than the list was: keep it inside the preview.
@@ -2403,8 +2411,8 @@ function placeable(parentType, type) {
 }
 
 const cellLike = (cell, i) => (cell?.type === 'HeaderCell'
-  ? { type: 'HeaderCell', props: { ...cell.props }, children: [{ type: 'text', value: cell.props.scope === 'col' ? '見出し' : '項目' }] }
-  : { type: 'Cell', props: {}, children: [{ type: 'text', value: i === 0 ? '項目' : '内容' }] });
+  ? { type: 'HeaderCell', props: { ...cell.props }, children: [{ type: 'text', value: cell.props.scope === 'col' ? words('editor-parts.sample.heading') : words('editor-parts.sample.item') }] }
+  : { type: 'Cell', props: {}, children: [{ type: 'text', value: i === 0 ? words('editor-parts.sample.item') : words('editor-parts.sample.content') }] });
 
 // A new row shaped like the table's last row (its header cells stay header cells).
 function rowLike(table) {
@@ -2485,7 +2493,7 @@ function onItemKey(e) {
   if (e.key === 'Tab') {
     // Lists do not nest yet, so Tab does not indent; it stays in the item rather than leaving it.
     e.preventDefault();
-    status('リストの中にリストはまだ作成できません（字下げは 1 段だけです）');
+    status(words('editor.list.nested'));
     return true;
   }
   return false;
@@ -2612,7 +2620,7 @@ function autoList(data) {
       return;
     }
     if (!writeListEdit((doc) => paragraphToList(sf, doc, path, marker.ordered, rest))) return;
-    status(`${marker.ordered ? '番号つきリスト' : '箇条書き'}にしました。文章に戻すときは、続けて Ctrl+Z を押します`, 'ok');
+    status(words(marker.ordered ? 'editor.list.made-numbered' : 'editor.list.made-bulleted'), 'ok');
   }, 0);
 }
 
@@ -2737,7 +2745,7 @@ function attrControl(attr, value, onChange) {
   }
   if (options) {
     const select = document.createElement('select');
-    if (!attr.required) select.add(new Option(NONE_OF[attr.name] ?? '（指定なし）', ''));
+    if (!attr.required) select.add(new Option(NONE_OF[attr.name] ?? words('editor.props.unset'), ''));
     for (const v of options) {
       const label = VALUES_OF[attr.name]?.[v] ?? (attr.type === 'space' ? SPACE_WORDS[v] ?? v : VALUES[v] ?? v);
       select.add(new Option(sourceShown() && label !== v ? `${label} (${v})` : label, v));
@@ -2772,7 +2780,7 @@ function collectionFields(name, props, path) {
   const select = document.createElement('select');
   for (const c of choices) select.add(new Option(sourceShown() && c.value !== '' && !c.missing ? `${c.label} (${c.value})` : c.label, c.value));
   select.value = props[name] ?? '';
-  const row = field(name === 'type' ? '表示するデータの種類' : '分類する項目', name, select);
+  const row = field(name === 'type' ? words('editor.collection.field.type') : words('editor.collection.field.group'), name, select);
   const nodes = [row];
   // A type not declared says it for both (its grouping cannot be right either).
   if (choices.some((c) => c.missing && c.value === select.value) && (name === 'type' || type !== null)) {
@@ -2780,8 +2788,8 @@ function collectionFields(name, props, path) {
     note.className = 'note problem';
     note.id = `f-${name}-problem`;
     note.textContent = name === 'type'
-      ? 'このデータの種類はサイトにありません。このままでは公開しても何も表示されません。データの種類を選び直してください。'
-      : 'この項目では分類できません（選択肢の項目ではありません）。このままでは公開しても何も表示されません。項目を選び直してください。';
+      ? words('editor.collection.missing-type')
+      : words('editor.collection.missing-group');
     select.setAttribute('aria-describedby', note.id);
     select.setAttribute('aria-invalid', 'true');
     nodes.push(note);
@@ -2813,45 +2821,45 @@ function nameControls(node, path) {
   const isForm = node.type === 'Form';
   const formName = isForm ? node.props.name : nodeAt(state.doc, path.slice(0, -1))?.props?.name ?? '';
   const follows = nameFollows(node, path);
-  const words = { name: 'name', words: '識別名' };
+  const nameField = { name: 'name', words: words('editor.form-name.label') };
   const clash = freeName(state.doc, path) !== null;
   if (clash) {
     const problem = document.createElement('p');
     problem.className = 'note problem';
-    problem.textContent = isForm ? 'このページに、同じ識別名のフォームがほかにもあります。このままでは公開できません。'
-      : 'このフォームに、同じ識別名の欄がほかにもあります。このままでは公開できません。';
+    problem.textContent = isForm ? words('editor.form-name.clash.form')
+      : words('editor.form-name.clash.field');
     const actions = document.createElement('div');
     actions.className = 'table-actions';
-    actions.append(button('識別名を自動で変更', () => {
+    actions.append(button(words('editor.form-name.mend'), () => {
       const before = node.props.name;
       let after = null;
       const done = apply((doc) => {
         after = freeName(doc, path);
         if (after !== null) sf.edit.setProp(doc, path, 'name', after);
-      }, path, words);
+      }, path, nameField);
       if (!done || after === null) return;
       if (isForm) rekeyForm(before, after);
       else markNamedHere(path);
-      status(`識別名を「${after}」に変更しました`, 'ok');
+      status(words('editor.form-name.changed', { name: after }), 'ok');
     }));
     out.push(problem, actions);
   }
   const kept = panelState();
   const typing = kept.has('name-typing');
-  const d = panelDetails('name', '識別名', typing || clash);
+  const d = panelDetails('name', words('editor.form-name.label'), typing || clash);
   const row = document.createElement('div');
   row.className = 'name-row';
   const hint = document.createElement('p');
   hint.className = 'note';
   hint.id = 'f-name-hint';
-  const after = isForm ? 'お問い合わせ一覧で、どのフォームから届いたかを示すために表示されます。公開した後に変更すると、変更前に届いたものと表示が分かれ、変更前に開かれたページからは送信できなくなります。'
-    : follows ? '見出しから自動で設定しています（日本語の見出しでは、自動入力の種類か番号になります）。見出しを変更すると識別名も自動で変更され、公開した後は変更されません。'
-      : '送信された内容は、この識別名で区別されます。公開した後に変更すると、変更前に開かれたページからは送信できなくなります。';
+  const after = isForm ? words('editor.form-name.hint.form')
+    : follows ? words('editor.form-name.hint.follows')
+      : words('editor.form-name.hint.field');
   if (!typing) {
     const code = document.createElement('code');
     code.className = 'type-code';
     code.textContent = node.props.name;
-    row.append(code, button('変更', () => {
+    row.append(code, button(words('editor.form-name.change'), () => {
       kept.add('name-typing');
       kept.add('name');
       propsKey = null;
@@ -2865,7 +2873,7 @@ function nameControls(node, path) {
     const input = document.createElement('input');
     Object.assign(input, { type: 'text', id: 'f-name', value: node.props.name, autocomplete: 'off', spellcheck: false });
     input.setAttribute('autocapitalize', 'off');
-    input.setAttribute('aria-label', '識別名');
+    input.setAttribute('aria-label', words('editor.form-name.label'));
     input.setAttribute('aria-describedby', 'f-name-hint');
     const problem = document.createElement('p');
     problem.className = 'note problem';
@@ -2891,17 +2899,17 @@ function nameControls(node, path) {
         return;
       }
       kept.delete('name-typing');
-      if (!apply((doc) => sf.edit.setProp(doc, path, 'name', read.name), path, words)) {
+      if (!apply((doc) => sf.edit.setProp(doc, path, 'name', read.name), path, nameField)) {
         kept.add('name-typing');
         return;
       }
       // A name typed is kept as it is from now on.
       if (isForm) rekeyForm(before, read.name);
       else namedHere.delete(fieldKey(formName, read.name));
-      status(`識別名を「${read.name}」に変更しました`, 'ok');
+      status(words('editor.form-name.changed', { name: read.name }), 'ok');
     });
     row.append(input);
-    hint.textContent = `英小文字で始まる、英小文字・数字・ハイフンの名前（32 文字まで）。${after}`;
+    hint.textContent = words('editor.form-name.rule', { after });
     d.append(row, problem, hint);
   }
   out.push(d);
@@ -2911,25 +2919,25 @@ function nameControls(node, path) {
 // A picture's place (src): in the server's editor chosen with 「画像を選択…」 or 「メディアから選択…」, and
 // typed only under 「アドレスを入力」 (a picture on another site). Without the server, typed as before
 // (there is nowhere to upload to). A typed one takes its own size from the picture (putTypedImage).
-function imageSourceControls(path, node, attr, words) {
+function imageSourceControls(path, node, attr, label) {
   const input = document.createElement('input');
   Object.assign(input, { type: 'text', value: node.props.src ?? '', autocomplete: 'off', spellcheck: false });
   input.setAttribute('inputmode', 'url');
-  input.addEventListener('change', () => putTypedImage(path, input.value.trim(), words));
-  if (!serverMode) return [field(words, attr.name, input)];
-  const d = panelDetails('src', 'アドレスを入力（ほかのサイトの画像など）');
-  d.append(field('画像のアドレス', attr.name, input));
+  input.addEventListener('change', () => putTypedImage(path, input.value.trim(), label));
+  if (!serverMode) return [field(label, attr.name, input)];
+  const d = panelDetails('src', words('editor.image.src-typed'));
+  d.append(field(words('editor.image.src'), attr.name, input));
   return [uploadControl(path), d];
 }
 
 // A picture's own size, at the end of the panel under 「元のサイズ」: read from the picture with
 // 「画像から取得」, or typed (rarely).
 function imageSizeControl(path, node, comp) {
-  const words = imageSizeWords(node.props);
-  const d = panelDetails('size', words ? `元のサイズ（${words}）` : '元のサイズ（未設定）');
+  const shown = imageSizeWords(node.props);
+  const d = panelDetails('size', shown ? words('editor.image.size', { size: shown }) : words('editor.image.size-unset'));
   const actions = document.createElement('div');
   actions.className = 'table-actions';
-  actions.append(button('画像から取得', () => readImageSize(path)));
+  actions.append(button(words('editor.image.size.read'), () => readImageSize(path)));
   d.append(actions);
   for (const name of ['width', 'height']) {
     const attr = comp.attributes.find((a) => a.name === name);
@@ -2938,7 +2946,7 @@ function imageSizeControl(path, node, comp) {
   }
   const note = document.createElement('p');
   note.className = 'note';
-  note.textContent = '画像を選ぶと自動で入力されます。読み込み中に表示が崩れないよう、画像の場所を先に確保するための値です。実際の画像と違う値にすると、表示されるサイズも変わります。';
+  note.textContent = words('editor.image.size.hint');
   d.append(note);
   return d;
 }
@@ -2971,30 +2979,30 @@ function sizeOfImage(src) {
 async function readImageSize(path) {
   const src = nodeAt(state.doc, path)?.props?.src;
   if (typeof src !== 'string' || src === '') return;
-  status('画像のサイズを読み取っています…');
+  status(words('editor.image.size.reading'));
   const read = await sizeOfImage(src);
   // Another picture chosen meanwhile: this answer is not its.
   if (nodeAt(state.doc, path)?.props?.src !== src) return;
   const size = read && imageSizeProps(read.width, read.height);
   if (!size) {
-    status('画像からサイズを読み取れませんでした。画像が表示されるか確認してください', 'error');
+    status(words('editor.image.size.unread'), 'error');
     return;
   }
   if (apply((doc) => {
     sf.edit.setProp(doc, path, 'width', size.width);
     sf.edit.setProp(doc, path, 'height', size.height);
-  }, path)) status(`元のサイズを ${size.width} × ${size.height} px にしました`, 'ok');
+  }, path)) status(words('editor.image.size.set', { width: size.width, height: size.height }), 'ok');
 }
 
 // A picture's address typed: put with the size read from it (none when it cannot be read, as for an
 // upload), in one edit.
-async function putTypedImage(path, src, words) {
-  const field = { name: 'src', words };
+async function putTypedImage(path, src, label) {
+  const field = { name: 'src', words: label };
   if (src === '' || nodeAt(state.doc, path)?.props?.src === src) {
     apply((doc) => sf.edit.setProp(doc, path, 'src', src), path, field);
     return;
   }
-  status('画像を読み込んでいます…');
+  status(words('editor.image.loading'));
   const size = await sizeOfImage(src);
   if (nodeAt(state.doc, path)?.type !== 'Image') return;
   putImage(path, { src, width: size?.width, height: size?.height }, field);
@@ -3044,12 +3052,12 @@ function layoutChoice() {
   const wrap = document.createElement('div');
   wrap.className = 'layout-choice';
   const box = Object.assign(document.createElement('input'), { type: 'checkbox', id: 'layout-none', checked: layoutNone });
-  const label = Object.assign(document.createElement('label'), { htmlFor: 'layout-none', textContent: 'レイアウトを使わない' });
+  const label = Object.assign(document.createElement('label'), { htmlFor: 'layout-none', textContent: words('editor.layout.choice') });
   const of = layoutUi.layoutOf(layoutOfPage);
   const name = layoutUi.layoutTitle(of.kind, of.lang ? LANG_WORDS[of.lang] ?? of.lang : null);
   const note = Object.assign(document.createElement('p'), { className: 'note', textContent: layoutNone
-    ? `${name}を使わず、今の決まった見た目で表示しています。印を外すと、レイアウトに入れて表示します。`
-    : `${name}に入れて表示しています（周りの薄い部分）。全幅で見せたいページなどは、印を付けるとレイアウトを使わずに表示します。` });
+    ? words('editor.layout.note.none', { name })
+    : words('editor.layout.note.use', { name }) });
   box.addEventListener('change', () => saveLayoutChoice(box.checked));
   const row = document.createElement('div');
   row.className = 'layout-choice-row';
@@ -3087,11 +3095,11 @@ function renderProps() {
     if (layoutOfPage !== null) panel.append(layoutChoice());
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと表示される ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと表示される ＋ で部品を追加できます。';
+    p.textContent = words('editor.props.empty');
     // The same by the keyboard alone (editor-ux.md §4.3).
     const keys = document.createElement('p');
     keys.className = 'empty';
-    keys.textContent = 'キーボードでは、Tab でプレビューに移り、↑↓ で部品を選択、Enter で入力を始め、Esc で終えます。Alt+↑↓ で前後へ、Ctrl+X のあと移動先を選んで Ctrl+V でほかの場所へ移動できます。';
+    keys.textContent = words('editor.props.keys');
     panel.append(p, keys);
     return;
   }
@@ -3120,11 +3128,11 @@ function renderProps() {
       linkPicker: ({ id, value, onChange }) => {
         if (linkChoicesNow) {
           const picker = linkPicker({ id: `f-${id}`, value, choices: linkChoicesNow, onChange });
-          return field('リンク先', id, picker.el, picker.labelled);
+          return field(words('editor-parts.attr.href'), id, picker.el, picker.labelled);
         }
         const input = Object.assign(document.createElement('input'), { type: 'text', value, id });
         input.addEventListener('change', () => onChange(input.value.trim()));
-        return field('リンク先', id, input);
+        return field(words('editor-parts.attr.href'), id, input);
       },
       chooseImage: async (slot, current, opener) => {
         if (!mediaUi) return;
@@ -3153,7 +3161,7 @@ function renderProps() {
     // A list's plugin display (display-templates.md §3): chosen among the plugins' when the server has
     // them (§8, PR 4); until then not offered as a name to type. A source that has one keeps it.
     if (node.type === 'Collection' && attr.name === 'display') continue;
-    const words = (node.type === 'Field' ? fieldAttrWords(node.props.type, attr.name) : null) ?? ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
+    const attrWords = (node.type === 'Field' ? fieldAttrWords(node.props.type, attr.name) : null) ?? ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
     // A field named here takes a name from its new words or kind in the same edit (one undo for both).
     const follows = node.type === 'Field' && ['type', 'label', 'autocomplete'].includes(attr.name);
     const set = (value) => apply((doc) => {
@@ -3164,10 +3172,10 @@ function renderProps() {
         for (const name of ['min', 'max', 'step']) if (Object.hasOwn(node.props, name)) sf.edit.setProp(doc, path, name, null);
       }
       if (follows) followName(doc, path);
-    }, path, { name: attr.name, words });
+    }, path, { name: attr.name, words: attrWords });
     // A picture: chosen from those uploaded; its address typed under 「アドレスを入力」 (media.md §4.5).
     if (node.type === 'Image' && attr.name === 'src') {
-      panel.append(...imageSourceControls(path, node, attr, words));
+      panel.append(...imageSourceControls(path, node, attr, attrWords));
       continue;
     }
     // A picture's own size: read from the picture, at the end under 「元のサイズ」.
@@ -3175,7 +3183,7 @@ function renderProps() {
     // A link's address (a button, a menu's item, a picture's): the site's pages to choose from (site.md §6.2).
     if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {
       const picker = linkPicker({ id: `f-${attr.name}`, value: node.props[attr.name], choices: linkChoicesNow, optional: !attr.required, onChange: (v) => set(v === '' && !attr.required ? null : v) });
-      panel.append(field(words, attr.name, picker.el, picker.labelled));
+      panel.append(field(attrWords, attr.name, picker.el, picker.labelled));
       continue;
     }
     // The page a form shows after sending (forms.md §5.1): chosen among the site's pages. Without the
@@ -3187,10 +3195,10 @@ function renderProps() {
       for (const c of choices) select.add(new Option(sourceShown() && c.value !== '' && !c.missing ? `${c.label} (${c.value})` : c.label, c.value));
       select.value = node.props.thanks ?? '';
       select.addEventListener('change', () => set(select.value === '' ? null : select.value));
-      panel.append(field(words, attr.name, select));
+      panel.append(field(attrWords, attr.name, select));
       const note = document.createElement('p');
       note.className = 'note';
-      note.textContent = '送信を受け付けたあとに表示するページです。公開していないページや削除したページを選んだときは、決まったページ（「送信しました」）を表示します。';
+      note.textContent = words('editor.form.thanks-note');
       panel.append(note);
       continue;
     }
@@ -3198,7 +3206,7 @@ function renderProps() {
     if (node.type === 'Field' && node.props.type === 'date' && (attr.name === 'min' || attr.name === 'max')) {
       const input = Object.assign(document.createElement('input'), { type: 'date', value: node.props[attr.name] ?? '' });
       input.addEventListener('change', () => set(input.value === '' ? null : input.value));
-      panel.append(field(words, attr.name, input));
+      panel.append(field(attrWords, attr.name, input));
       continue;
     }
     // A list's type and the field it is grouped by: chosen from the site's types (data.md §5).
@@ -3207,7 +3215,7 @@ function renderProps() {
       continue;
     }
     const control = attrControl(attr, node.props[attr.name], set);
-    panel.append(field(words, attr.name, control));
+    panel.append(field(attrWords, attr.name, control));
   }
   // A heading, words, a button or a picture (nocode-plugins.md §3.5, v1's A6): on a part's own page, made
   // a slot or not; on any other page, a slot marked (written by hand, or brought from a part) taken off.
@@ -3223,58 +3231,58 @@ function renderProps() {
     const actions = document.createElement('div');
     actions.className = 'table-actions';
     actions.append(
-      button('行を追加', () => tableEdit(tablePath, 'row')),
-      button('列を追加', () => tableEdit(tablePath, 'column')),
-      button('最後の列を削除', () => tableEdit(tablePath, 'drop-column')),
+      button(words('editor.table.add-row'), () => tableEdit(tablePath, 'row')),
+      button(words('editor.table.add-column'), () => tableEdit(tablePath, 'column')),
+      button(words('editor.table.drop-column'), () => tableEdit(tablePath, 'drop-column')),
     );
     panel.append(actions);
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま入力できます。行やセルを 1 つ追加するときは、選ぶと表示される ＋ を使います。表を選んで「スマホ表示での形」を「項目名の下に内容を並べる」にすると、スマートフォンでは行ごとに見出しの下に内容を表示します。';
+    note.textContent = words('editor.table.note');
     panel.append(note);
   }
   // What the site must have for each way a list is shown (data.md §9.2): said where it is chosen.
   if (node.type === 'Collection') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = '表示形式の「表」はデータの種類に表の列があるとき、「ロゴを並べる」はロゴの画像があるときに使えます（無いと何も表示されません）。ロゴは、1 つ目の分類が大きく、2 つ目が中くらい、3 つ目からは小さく並びます。分類の切り替え方の「絞り込みボタン」と「タブ」は、プラグイン「一覧の絞り込み」を有効にしたサイトで使えます（無効のときは、分類の見出しへのリンクになります）。表のタイトルは、表示形式が「表」のときに表の上に表示されます。アドレス項目のリンクの開き方を「新しいタブで開く」にすると、アドレスの項目から作るリンク（ロゴ・カードのボタン・表）が新しいタブで開きます（データどうしのリンクと分類へのリンクは同じタブのまま）。';
+    note.textContent = words('editor.collection.note');
     panel.append(note);
   }
   if (node.type === 'LangSwitch') {
     const note = document.createElement('p');
     note.className = 'note';
     note.textContent = siteLangs.length > 1
-      ? '公開すると、このページのほかの言語の版（公開中のもの）へのリンクと、現在の言語名が表示されます。現在の言語名を「表示しない」にすると、リンクだけになります。ふつうはヘッダーに置きます。ほかの言語の版が無いか公開していないときは、何も表示されません。プレビューでは枠だけを表示します。'
-      : 'このサイトには言語の設定が無いため、公開しても何も表示されません。';
+      ? words('editor.lang-switch.note')
+      : words('editor.lang-switch.no-langs');
     panel.append(note);
   }
   if (node.type === 'Form' || node.type === 'Field') {
     const note = document.createElement('p');
     note.className = 'note';
     // What a kind's own settings do (forms.md §2.3).
-    const kindNote = node.type === 'Field' ? {
-      checkboxes: '複数選択を必須にすると、1 つも選ばずに送信したときは受け付けず、入力し直すよう表示します。',
-      date: '選べる最初の日・最後の日を入力すると、その外の日は送信できません。',
-      number: '最小値・最大値・刻みのどれかを入力すると、上下の矢印で増減できる数値の欄になり、範囲の外や刻みに合わない数値は送信できません。',
-    }[node.props.type] ?? '' : '';
+    const fieldNote = {
+      checkboxes: 'editor.form.field-note.checkboxes',
+      date: 'editor.form.field-note.date',
+      number: 'editor.form.field-note.number',
+    }[node.props.type] ?? 'editor.form.field-note';
     note.textContent = node.type === 'Field'
-      ? `見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。${kindNote}`
+      ? words(fieldNote)
       : formsOn
-        ? '送信された内容は、一覧画面の「お問い合わせ」に届きます。メールで知らせるには、管理者が「お問い合わせ」画面の「メール通知」で設定します。欄は ＋ で追加し、欄を選ぶと種類や必須を変更できます。プレビューでは送信できません。'
-        : 'このサーバーの構成では、フォームの送信先がありません。公開すると「このフォームは、いまは送れません」と表示され、送信ボタンは押せません。送信先は、WebGenEngine 単独で動かし、サーバー管理者が公開サイトのアドレスを設定すると使えるようになります。';
+        ? words('editor.form.note')
+        : words('editor.form.no-endpoint');
     panel.append(note);
   }
   if (node.type === 'Embed') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'Google マップの「共有」→「地図を埋め込む」でコピーした HTML を、そのまま「埋め込むアドレス」に貼り付けられます。YouTube の動画は、動画のアドレスか「埋め込む」の HTML を貼り付けると、Cookie を使わない形で埋め込みます（開始時刻も引き継ぎます）。埋め込めるのは Google マップ、YouTube の動画、このサイトのページ（/ で始まるアドレス）だけです。プレビューでは中身を読み込まず、枠だけを表示します。';
+    note.textContent = words('editor.embed.note');
     panel.append(note);
   }
   // A divider, a quotation and a disclosure (rendering.md §7.17).
   const framedNote = {
-    Divider: '区切り線は、前後の内容を区切る横線です。横並びのグループの中では縦線になります。色の付いたセクションの中でも見える色で表示します。',
-    Quote: '引用の中には文章だけを置けます（Enter で次の段落）。出典を入力すると引用の下に表示され、出典のアドレスも入力すると出典がリンクになります。',
-    Details: '公開したページでは、見出しの行を押すと中身が開き、もう一度押すと閉じます（キーボードでも開閉できます）。編集中は中身を書けるよう、常に開いて表示します。最初から開いておくには「最初の状態」を「開いた状態」にします。中には文章・ボタン・画像・埋め込み・表・引用・区切り線を置けます。',
+    Divider: words('editor.divider.note'),
+    Quote: words('editor.quote.note'),
+    Details: words('editor.details.note'),
   }[node.type];
   if (framedNote) {
     const note = document.createElement('p');
@@ -3285,18 +3293,17 @@ function renderProps() {
   if (node.type === 'List' || node.type === 'ListItem') {
     const note = document.createElement('p');
     note.className = 'note';
-    const writing = node.type === 'List' ? '項目はプレビューの上でそのまま入力できます。Enter で次の項目です。' : '';
-    note.textContent = `${writing}空の項目で Enter を押すと、リストを抜けて文章になります。項目の先頭で Backspace を押すと、前の項目とつながります（最初の項目は文章に戻ります）。行頭の記号（点か番号か）は、リストを選んで変更します。リストの中にリストは置けません。文章の先頭に「・」「- 」「1. 」と入力すると、その文章がリストになります（すぐ Ctrl+Z を押すと文章に戻ります）。`;
+    note.textContent = words(node.type === 'List' ? 'editor.list.note.list' : 'editor.list.note.item');
     panel.append(note);
   }
 
   if (comp.kind === 'text') {
     const note = document.createElement('p');
     note.className = 'note';
-    const linking = linkAllowedIn(node.type) ? '文字を選んで Ctrl+K（または上のツールバーの「リンク」）でリンクにできます。' : '';
-    const enter = node.type === 'ListItem' ? 'Enter で次の項目' : 'Enter で次の段落';
-    const marking = markAllowedIn(node.type, 'Color') ? '選んだ文字の色・マーカー・下線は、上のツールバーから付けられます（下線は Ctrl+U でも）。' : '';
-    note.textContent = `文字はプレビューの上でそのまま入力できます。Ctrl+B で太字、Ctrl+I で斜体、${enter}、Shift+Enter で改行、Esc で入力を終えます。${linking}${marking}`;
+    const linking = linkAllowedIn(node.type);
+    const enter = words(node.type === 'ListItem' ? 'editor.text.enter.item' : 'editor.text.enter.paragraph');
+    const marking = markAllowedIn(node.type, 'Color');
+    note.textContent = words(linking ? (marking ? 'editor.text.note.link-mark' : 'editor.text.note.link') : (marking ? 'editor.text.note.mark' : 'editor.text.note'), { enter });
     panel.append(note);
   }
   if (comp.kind === 'raw') {
@@ -3309,16 +3316,16 @@ function renderProps() {
     ta.value = node.raw;
     ta.readOnly = trusted && !admin;
     ta.addEventListener('change', () => apply((doc) => sf.edit.setRaw(doc, path, ta.value), path));
-    panel.append(field('内容', 'raw', ta));
+    panel.append(field(words('editor.html.content'), 'raw', ta));
     const note = document.createElement('p');
     note.className = 'note';
     note.textContent = rawTrusted === null || !trusted
-      ? `HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。${rawTrusted !== null && admin ? '管理者は、書いたとおりに公開することを許可できます。' : ''}`
-      : `HTML はプレビューでは実行しません。管理者の許可により、公開するときに書いたとおりに公開されます（スクリプトも動きます）。内容を変更すると許可が解除され、安全でない部分が取り除かれます。プラグインのスクリプトがあるページでは、HTML の中のスクリプトは動きません。${admin ? '' : '内容を変更できるのは管理者だけです。'}`;
+      ? words(rawTrusted !== null && admin ? 'editor.html.note.admin' : 'editor.html.note')
+      : words(admin ? 'editor.html.note.trusted' : 'editor.html.note.trusted-locked');
     panel.append(note);
     if (rawTrusted !== null && admin) {
       const content = node.raw;
-      panel.append(button(trusted ? '許可を取り消す' : '書いたとおりに公開することを許可…', () => trustRawHtml(content, !trusted)));
+      panel.append(button(trusted ? words('editor.html.untrust') : words('editor.html.trust'), () => trustRawHtml(content, !trusted)));
     }
   }
   // The block saved as one of the site's parts (nocode-plugins.md §3.1), to be put on other pages too:
@@ -3328,7 +3335,7 @@ function renderProps() {
     const wrap = document.createElement('div');
     wrap.className = 'part-save';
     // Read as pressed: the panel is not drawn again for a change inside the block (its words, undo).
-    const save = button('共通パーツとして保存…', (e) => {
+    const save = button(words('editor.part.save'), (e) => {
       const at = state.selected;
       const now = at && nodeAt(state.doc, at);
       if (!now) return;
@@ -3350,7 +3357,7 @@ function renderProps() {
     });
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = '選んだまとまりを、ほかのページにも置ける共通パーツにします。直すと、置いたすべてのページに反映されます。';
+    note.textContent = words('editor.part.save-note');
     wrap.append(save, note);
     panel.append(wrap);
   }
@@ -3404,12 +3411,12 @@ function flushTyping() {
   } catch (e) {
     state.sourceError = e;
     frameWrap.classList.add('stale');
-    status(`ソースのエラー（${describeError(e)}）。プレビューは最後に正しく読めた内容のままです`, 'error');
+    status(words('editor.source.error-preview', { error: describeError(e) }), 'error');
     renderLayoutCheck();
     return;
   }
   commit(text);
-  status('ソースの変更をプレビューに反映しました', 'ok');
+  status(words('editor.source.applied'), 'ok');
 }
 
 textarea.addEventListener('input', () => {
@@ -3509,18 +3516,18 @@ const saving = {
 // The page's request to publish (review.mjs), once loaded at start-up; null without one.
 let review = null;
 
-const clock = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit' });
-const dateClock = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const clock = new Intl.DateTimeFormat(wordsLocale(), { hour: '2-digit', minute: '2-digit' });
+const dateClock = new Intl.DateTimeFormat(wordsLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 function showSaveState(kind) {
   const el = $('save-state');
   const text = {
-    pending: '未保存の変更があります',
-    saving: '保存中…',
-    saved: saving.savedAt ? `保存しました ${clock.format(saving.savedAt)}` : '',
-    failed: '保存できませんでした。再試行しています',
-    blocked: 'サーバーに保存できませんでした',
-    conflict: '別の画面で保存された変更があります',
+    pending: words('editor.save-state.pending'),
+    saving: words('editor.save-state.saving'),
+    saved: saving.savedAt ? words('editor.save-state.saved', { at: clock.format(saving.savedAt) }) : '',
+    failed: words('editor.save-state.failed'),
+    blocked: words('editor.save-state.blocked'),
+    conflict: words('editor.save-state.conflict'),
   }[kind];
   el.textContent = text;
   el.className = `save-state ${kind === 'failed' || kind === 'blocked' || kind === 'conflict' ? 'error' : ''}`;
@@ -3538,8 +3545,8 @@ function showSaveState(kind) {
   const live = !moving && !behind && state.source === saving.publishedSource && !state.editing?.dirty;
   const pub = $('publish');
   pub.disabled = live;
-  pub.textContent = live ? '公開済み' : '公開';
-  pub.title = live ? '公開中のページと同じ内容です' : moving ? `公開して、アドレスを ${addressShown(sitePaths.path)} に変更` : behind ? '公開し直して、「元のページが更新されました」の表示を消す' : '今の内容を公開';
+  pub.textContent = words(live ? 'editor.published' : 'editor.publish');
+  pub.title = live ? words('editor.publish.title.live') : moving ? words('editor.publish.title.moving', { path: addressShown(sitePaths.path) }) : behind ? words('editor.publish.title.behind') : words('editor.publish.title.default');
 }
 
 // The save state when nothing is running: what the header shows after a no-op.
@@ -3624,7 +3631,7 @@ async function saveDraft() {
     // The front that signs people in refused (server.md §6): a retry would be refused too.
     saving.failed = 'refused';
     showSaveState('blocked');
-    status(serverMessage(res, '保存する権限がありません。書いた内容はこの画面に残っています'), 'error');
+    status(serverMessage(res, words('editor.save.forbidden')), 'error');
     // Signed out while writing (standalone.md §5): signed in again in place, the save is sent again.
     if (signedOut(res)) offerSignIn(resumeSaving);
   } else if (isFormClosed(res)) {
@@ -3638,14 +3645,14 @@ async function saveDraft() {
     // A layout's parts where they may not stand, or a layout without its Content (source-format.md
     // §14): the same text would be refused again, so there is no retry; the next change tries again.
     saving.failed = 'refused';
-    saving.closed = Number.isInteger(res.line) ? `ソースの ${res.line} 行目：${res.message}` : res.message;
+    saving.closed = Number.isInteger(res.line) ? words('editor.template.error-at', { line: res.line, message: res.message }) : res.message;
     showSaveState('blocked');
     status(saving.closed, 'error');
   } else if (res.reason === 'deleted') {
     // Deleted from the list of posts meanwhile: saves are refused until it is restored there.
     saving.failed = 'refused';
     showSaveState('blocked');
-    status(`${deletedHelp()}書いた内容はこの画面に残っていますが、保存されていません。`, 'error');
+    status(words('editor.save.deleted', { deleted: deletedHelp() }), 'error');
   } else {
     saving.failed = res.reason ?? 'unknown';
     // No answer: the text may be saved all the same; kept to know it again (lostSaveFound).
@@ -3670,7 +3677,7 @@ function cannotOpen(words) {
 
 function resumeSaving() {
   saving.failed = null;
-  status('ログインし直しました', 'ok');
+  status(words('editor.signed-in-again'), 'ok');
   saveNow();
 }
 
@@ -3682,7 +3689,7 @@ function serverMessage(res, fallback) {
 // A POST to the save API, answered in its own form, or as 'blocked' / 'network' like the store's.
 async function postJson(url, body) {
   try {
-    const res = await fetch(url, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1' }, body: JSON.stringify(body) });
+    const res = await fetch(url, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
   } catch {
@@ -3694,7 +3701,7 @@ async function postJson(url, body) {
 // read where the server offers it; the panel is drawn again with them.
 async function loadRawTrusted() {
   if (!serverMode || ping?.rawHtml !== true) return;
-  const res = await fetch(`../api/pages/${pageId}/raw-html`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  const res = await fetch(`../api/pages/${pageId}/raw-html`, { cache: 'no-store', headers: langHeader }).then((r) => r.json()).catch(() => null);
   rawTrusted = res?.ok === true && Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : null;
   propsKey = null;
   if (!state.editing) renderProps();
@@ -3703,23 +3710,23 @@ async function loadRawTrusted() {
 // An admin allows an Html's content to go out as written (asked first, saved first: the server trusts
 // only what is in the saved draft), or takes that back (the published page is written again at once).
 async function trustRawHtml(content, trust) {
-  if (trust && !window.confirm('この HTML を、書いたとおりに公開することを許可します。スクリプトや埋め込みは、サイトを見る人のブラウザで動きます。ページの文章を HTML として読むスクリプトなら、ほかの人が書いた文章も実行されることがあります。内容を変更すると、許可は解除されます。')) return;
+  if (trust && !window.confirm(words('editor.html.trust.confirm'))) return;
   if (trust) {
     await saveNow();
     if (saving.conflict || state.source !== saving.savedSource) {
-      status(saving.closed ?? '保存できていないため、許可できません', 'error');
+      status(saving.closed ?? words('editor.html.trust.unsaved'), 'error');
       return;
     }
   }
   const res = await postJson(`../api/pages/${pageId}/raw-html`, { content, trust });
   if (!res.ok) {
-    status(typeof res.message === 'string' ? res.message : (trust ? '許可できませんでした。もう一度押してください' : '許可を取り消せませんでした。もう一度押してください'), 'error');
+    status(typeof res.message === 'string' ? res.message : words(trust ? 'editor.html.trust.failed' : 'editor.html.untrust.failed'), 'error');
     return;
   }
   rawTrusted = Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : rawTrusted;
-  status(trust
-    ? (res.rewritten === true ? '許可しました。公開中のページを書き直しました' : '許可しました。公開すると、この HTML は書いたとおりに公開されます')
-    : (res.rewritten === true ? '許可を取り消し、公開中のページを書き直しました' : '許可を取り消しました'), 'ok');
+  status(words(trust
+    ? (res.rewritten === true ? 'editor.html.trust.done-rewritten' : 'editor.html.trust.done')
+    : (res.rewritten === true ? 'editor.html.untrust.done-rewritten' : 'editor.html.untrust.done')), 'ok');
   propsKey = null;
   if (!state.editing) renderProps();
 }
@@ -3742,7 +3749,7 @@ function showMeta(meta) {
     showPathNote();
   }
   showDescriptionCount();
-  document.title = `${meta.title} – エディタ`;
+  document.title = words('editor.doc-title', { title: meta.title });
 }
 
 // "サイトを見る" opens where a site's page is written now (else where it will be).
@@ -3755,14 +3762,14 @@ function siteAddress() {
 function showPathNote() {
   const moving = sitePaths.livePath !== null && sitePaths.livePath !== sitePaths.path;
   $('page-path-note').hidden = !moving;
-  $('page-path-note').textContent = moving ? `公開中のアドレスは ${addressShown(sitePaths.livePath)}。次に公開すると変わります` : '';
+  $('page-path-note').textContent = moving ? words('editor.path-note.moving', { path: addressShown(sitePaths.livePath) }) : '';
 }
 
 // The address as a name (exhibitors.html → exhibitors, en/index.html → en/), with .html after it
 // where it is added (site.md §3.1). The top page's is empty: its address is the site's own.
 function showPathName(path) {
   $('page-path').value = nameOfPath(path);
-  $('page-path').placeholder = path === 'index.html' ? '（トップ）' : '例: access';
+  $('page-path').placeholder = words(path === 'index.html' ? 'editor.path.placeholder.top' : 'editor.path.placeholder.other');
   showPathExt();
 }
 function showPathExt() {
@@ -3776,27 +3783,27 @@ const descriptionValue = () => $('page-description').value.replace(/\s+/g, ' ').
 
 function showDescriptionCount() {
   const n = [...descriptionValue()].length;
-  $('page-description-count').textContent = n === 0 ? '未入力（空の場合、検索結果には本文の一部が表示されます）' : `${n} / 300 文字`;
+  $('page-description-count').textContent = n === 0 ? words('editor.description.empty') : words('editor.description.count', { count: n });
   $('page-description-open').classList.toggle('filled', n > 0);
 }
 
 // What the server says of a title for search results or of noindex it refused (wp-import.md §12.9).
 const SEO_REFUSALS = {
-  'invalid-seo-title': '検索結果のタイトルは 1 行・120 文字以内にしてください。書字方向を変える文字や表示されない文字は使えません',
-  'invalid-noindex': '「検索エンジンに表示しない」を保存できませんでした',
+  'invalid-seo-title': words('editor.seo.refusal.title'),
+  'invalid-noindex': words('editor.seo.refusal.noindex'),
 };
 
 async function saveSiteMeta(said = null) {
   const title = cleanTitle($('page-title').value);
   // Left empty, the address is the site's own: the top page's alone.
   const emptied = $('page-path').value.trim() === '' && sitePaths.path !== 'index.html';
-  const { path, problem } = emptied ? { path: null, problem: '名前を入力してください（例: access）' } : readAddress('', $('page-path').value, [], pageId);
+  const { path, problem } = emptied ? { path: null, problem: words('editor.meta.address-empty') } : readAddress('', $('page-path').value, [], pageId);
   if (!title) {
-    status('タイトルは 1 行、120 文字以内にしてください', 'error');
+    status(words('editor.meta.invalid-title'), 'error');
     return;
   }
   if (!path) {
-    status(`アドレス：${problem}`, 'error');
+    status(words('editor.meta.invalid-address', { problem }), 'error');
     $('page-path').setAttribute('aria-invalid', 'true');
     return;
   }
@@ -3805,12 +3812,12 @@ async function saveSiteMeta(said = null) {
   const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue(), ...(seo?.changes ?? {}) });
   if (!res.ok) {
     const why = {
-      'path-taken': `アドレス「${addressShown(path)}」は、ほかのページ（ゴミ箱のページを含む）が使っています`,
-      'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで入力してください',
-      'invalid-description': '説明文は 300 文字以内にしてください',
+      'path-taken': words('editor.meta.path-taken', { path: addressShown(path) }),
+      'invalid-path': words('editor.meta.invalid-path'),
+      'invalid-description': words('editor.meta.invalid-description'),
       ...SEO_REFUSALS,
     }[res.reason];
-    status(why ?? serverMessage(res, 'タイトルとアドレスを保存できませんでした'), 'error');
+    status(why ?? serverMessage(res, words('editor.meta.save-failed.site')), 'error');
     return;
   }
   if (seo) seoBox?.saved(res.meta, seo);
@@ -3819,10 +3826,10 @@ async function saveSiteMeta(said = null) {
   showPathNote();
   // A new path makes "公開" pressable even when the content is the one published.
   showSaveState(restingSaveState());
-  document.title = `${title} – エディタ`;
+  document.title = words('editor.doc-title', { title });
   const moving = sitePaths.livePath !== null && sitePaths.livePath !== path;
-  const what = said ?? 'タイトル・アドレス・説明文';
-  status(moving ? `保存しました。次に公開すると、アドレスが ${addressShown(path)} に変わります` : saving.publishedSource !== null ? `${what}を保存しました。公開中のページにも反映されています` : `${what}を保存しました`, 'ok');
+  const what = said ?? words('editor.meta.saved-what.site');
+  status(moving ? words('editor.meta.saved-moving', { path: addressShown(path) }) : saving.publishedSource !== null ? words('editor.meta.saved-live', { what }) : words('editor.meta.saved', { what }), 'ok');
 }
 
 // A part's own page (nocode-plugins.md §3.2): its name to show, in the title's field; no address, date
@@ -3832,29 +3839,29 @@ function showPartMeta(meta) {
   partMetaNow = typeof meta?.label === 'string' ? meta : { label: partsUi.core.partNameOf(pageId), slots: [] };
   $('page-name').hidden = true;
   $('page-meta').hidden = false;
-  document.querySelector('label[for="page-title"]').textContent = '共通パーツの名前';
-  Object.assign($('page-title'), { value: partMetaNow.label, maxLength: 40, title: '共通パーツの名前（ページ一覧と、追加するときのメニューに表示されます）' });
+  document.querySelector('label[for="page-title"]').textContent = words('editor.part-meta.label');
+  Object.assign($('page-title'), { value: partMetaNow.label, maxLength: 40, title: words('editor.part-meta.label-title') });
   $('page-date').hidden = true;
   $('page-address').hidden = true;
   $('page-description-open').hidden = true;
-  document.title = `${partMetaNow.label} – 共通パーツ – エディタ`;
+  document.title = words('editor.doc-title.part', { label: partMetaNow.label });
 }
 
 async function savePartMeta() {
   const label = $('page-title').value.trim();
   // (The name the part has already is taken as it is, as the server does: one made before the rule.)
   if (!partsUi.core.labelOk(label, partMetaNow?.label ?? null)) {
-    status('共通パーツの名前は、1 行・40 文字以内で入力してください。書字方向を変える文字や表示されない文字は使えません', 'error');
+    status(words('editor.part-meta.invalid'), 'error');
     return;
   }
   const res = await postJson(`../api/pages/${pageId}/meta`, { label, slots: partMetaNow.slots });
   if (!res.ok) {
-    status(serverMessage(res, '共通パーツの名前を保存できませんでした'), 'error');
+    status(serverMessage(res, words('editor.part-meta.save-failed')), 'error');
     return;
   }
   partMetaNow = res.meta ?? { label, slots: partMetaNow.slots };
-  document.title = `${label} – 共通パーツ – エディタ`;
-  status('共通パーツの名前を保存しました', 'ok');
+  document.title = words('editor.doc-title.part', { label });
+  status(words('editor.part-meta.saved'), 'ok');
 }
 
 // `said`: what the status line names as saved, when not the toolbar's fields (the right panel's). The
@@ -3880,19 +3887,19 @@ async function saveMetaNow(said = null) {
   const title = cleanTitle($('page-title').value);
   const date = $('page-date').value;
   if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    status('タイトルは 1 行・120 文字以内で、日付は必ず入力してください', 'error');
+    status(words('editor.meta.invalid-post'), 'error');
     return;
   }
   const seo = seoBox?.body();
   const res = await postJson(`../api/pages/${pageId}/meta`, { title, date, description: descriptionValue(), ...(seo?.changes ?? {}) });
   if (!res.ok) {
-    status(res.reason === 'invalid-description' ? '説明文は 300 文字以内にしてください' : SEO_REFUSALS[res.reason] ?? serverMessage(res, 'タイトルと日付を保存できませんでした'), 'error');
+    status(res.reason === 'invalid-description' ? words('editor.meta.invalid-description') : SEO_REFUSALS[res.reason] ?? serverMessage(res, words('editor.meta.save-failed.post')), 'error');
     return;
   }
   if (seo) seoBox?.saved(res.meta, seo);
-  document.title = `${title} – エディタ`;
-  const what = said ?? 'タイトル・日付・説明文';
-  status(saving.publishedSource !== null ? `${what}を保存しました。公開中のページにも反映されています` : `${what}を保存しました`, 'ok');
+  document.title = words('editor.doc-title', { title });
+  const what = said ?? words('editor.meta.saved-what.post');
+  status(saving.publishedSource !== null ? words('editor.meta.saved-live', { what }) : words('editor.meta.saved', { what }), 'ok');
 }
 
 /**
@@ -3912,12 +3919,12 @@ function seoPanel(meta) {
   hint.setAttribute('aria-live', 'polite');
   input.setAttribute('aria-describedby', 'page-seo-title-hint');
   const box = el('input', { type: 'checkbox', id: 'page-noindex', checked: meta.noindex === true });
-  const boxNote = el('p', { className: 'note', id: 'page-noindex-note', textContent: '公開しても検索結果に表示されず、サイトマップにも入りません。ページへのリンクはたどられます。' });
+  const boxNote = el('p', { className: 'note', id: 'page-noindex-note', textContent: words('editor.seo.noindex-note') });
   box.setAttribute('aria-describedby', 'page-noindex-note');
-  const locked = el('p', { className: 'note', hidden: true, textContent: '公開中のページの検索エンジンでの表示は、公開できる人（編集者・管理者）だけが変更できます。' });
-  const element = el('fieldset', { className: 'term-group seo-settings' }, el('legend', { textContent: '検索エンジンでの表示' }),
-    el('div', { className: 'field' }, el('label', { htmlFor: 'page-seo-title', textContent: '検索結果のタイトル' }), input), hint,
-    el('label', { className: 'term-check' }, box, '検索エンジンに表示しない'), boxNote, locked);
+  const locked = el('p', { className: 'note', hidden: true, textContent: words('editor.seo.locked') });
+  const element = el('fieldset', { className: 'term-group seo-settings' }, el('legend', { textContent: words('editor.seo.legend') }),
+    el('div', { className: 'field' }, el('label', { htmlFor: 'page-seo-title', textContent: words('editor.seo.title-label') }), input), hint,
+    el('label', { className: 'term-check' }, box, words('editor.seo.noindex-label')), boxNote, locked);
   const showHint = () => {
     const problem = seoTitleProblem(seoTitleValue(input.value));
     // A site's top page (and its translations) shows the site's name alone, as the toolbar's title says.
@@ -3934,9 +3941,9 @@ function seoPanel(meta) {
       return;
     }
     input.value = seoTitleValue(input.value);
-    saveMeta('検索結果のタイトル');
+    saveMeta(words('editor.seo.title-label'));
   });
-  box.addEventListener('change', () => saveMeta('「検索エンジンに表示しない」'));
+  box.addEventListener('change', () => saveMeta(words('editor.seo.noindex-what')));
   function update() {
     const off = saving.publishedSource !== null && Array.isArray(currentAccount()?.can) && !currentAccount().can.includes('publish');
     input.disabled = off;
@@ -4001,30 +4008,30 @@ function uploadControl(path) {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    status('画像をアップロードしています…');
+    status(words('editor.image.uploading'));
     let blob;
     try {
       blob = await imageForUpload(file);
     } catch {
-      status('この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください', 'error');
+      status(words('editor.image.not-image'), 'error');
       return;
     }
     if (blob.size > IMAGE_MAX) {
-      status('画像が大きすぎます（2.5MB まで）。小さくしてから選んでください', 'error');
+      status(words('editor.image.too-large-here'), 'error');
       return;
     }
     const res = await postJson('../api/media', { data: await base64Of(blob), name: uploadName(file) });
     if (!res.ok) {
-      const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください', 'too-large': '画像が大きすぎます（2.5MB まで）', 'too-many-pixels': '画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください' }[res.reason];
-      status(serverMessage(res, why ?? '画像をアップロードできませんでした。もう一度選んでください'), 'error');
+      const why = { 'not-image': words('editor.image.not-image'), 'too-large': words('editor.image.too-large'), 'too-many-pixels': words('editor.image.too-many-pixels') }[res.reason];
+      status(serverMessage(res, why ?? words('editor.image.upload-failed')), 'error');
       return;
     }
     putImage(path, res);
   });
-  wrap.append(button('画像を選択…', () => input.click()), input);
+  wrap.append(button(words('editor.image.choose'), () => input.click()), input);
   // One uploaded before (media.md §4.2): chosen as an upload's answer, its size with it.
   if (mediaUi) {
-    wrap.append(button('メディアから選択…', async (e) => {
+    wrap.append(button(words('editor.media.choose'), async (e) => {
       const chosen = await mediaUi.chooseMedia({ kind: 'image', current: nodeAt(state.doc, path)?.props?.src ?? '', opener: e.currentTarget });
       if (chosen) putImage(path, chosen);
     }));
@@ -4048,21 +4055,22 @@ function putImage(path, res, field = null) {
     sf.edit.setProp(doc, path, 'height', size?.height ?? null);
   }, path, field);
   if (!done) return;
-  const what = replaced ? '画像を置き換えました' : '画像を挿入しました';
-  status(!hasAlt ? `${what}。代替テキストも入力してください` : replaced ? `${what}。代替テキストが新しい画像に合っているか確認してください` : what, 'ok');
+  status(words(replaced
+    ? (hasAlt ? 'editor.image.replaced.has-alt' : 'editor.image.replaced.no-alt')
+    : (hasAlt ? 'editor.image.inserted.has-alt' : 'editor.image.inserted.no-alt')), 'ok');
 }
 
 // Sends a PDF; its answer ({ src }), or null after saying why it was not taken.
 async function sendPdf(file) {
   if (file.size > IMAGE_MAX) {
-    status('PDF が大きすぎます（2.5MB まで）。ページを分けるか、小さくしてから選んでください', 'error');
+    status(words('editor.pdf.too-large-here'), 'error');
     return null;
   }
-  status('PDF をアップロードしています…');
+  status(words('editor.pdf.uploading'));
   const res = await postJson('../api/media', { data: await base64Of(file), kind: 'document', name: uploadName(file) });
   if (!res.ok) {
-    const why = { 'not-pdf': 'この形式は使えません。PDF を選んでください', 'too-large': 'PDF が大きすぎます（2.5MB まで）' }[res.reason];
-    status(serverMessage(res, why ?? 'PDF をアップロードできませんでした。もう一度選んでください'), 'error');
+    const why = { 'not-pdf': words('editor.pdf.not-pdf'), 'too-large': words('editor.pdf.too-large') }[res.reason];
+    status(serverMessage(res, why ?? words('editor.pdf.upload-failed')), 'error');
     return null;
   }
   return res;
@@ -4086,10 +4094,10 @@ function documentControl(path) {
     if (!res) return;
     putPdf(path, res.src, file.name);
   });
-  wrap.append(button('PDF を選択…', () => input.click()), input);
+  wrap.append(button(words('editor.pdf.choose'), () => input.click()), input);
   // One uploaded before (media.md §4.2), named after the name it was uploaded with, as one sent now.
   if (mediaUi) {
-    wrap.append(button('メディアから選択…', async (e) => {
+    wrap.append(button(words('editor.media.choose'), async (e) => {
       const chosen = await mediaUi.chooseMedia({ kind: 'document', current: nodeAt(state.doc, path)?.props?.href ?? '', opener: e.currentTarget });
       if (chosen) putPdf(path, chosen.src, chosen.name ?? '');
     }));
@@ -4097,7 +4105,7 @@ function documentControl(path) {
   // Below the row, not beside the button, so it reads as one paragraph.
   const note = document.createElement('p');
   note.className = 'note';
-  note.textContent = '申請書などの PDF を、このボタンで開けるようにします（2.5MB まで）。アップロードした PDF は、ページを公開する前でも、アドレスを知っていれば誰でも開けます。公開してよいものだけを選んでください。';
+  note.textContent = words('editor.pdf.note');
   const all = document.createDocumentFragment();
   all.append(wrap, note);
   return all;
@@ -4108,26 +4116,26 @@ function putPdf(path, src, fileName) {
   // Read now: the panel is not rebuilt when only the words change, so a node kept from
   // when it was built could still say "ボタン" after the writer has retyped them.
   const node = nodeAt(state.doc, path);
-  const plain = node?.type === 'Button' && node.children?.length === 1 && node.children[0].type === 'text' && node.children[0].value === 'ボタン';
+  const plain = node?.type === 'Button' && node.children?.length === 1 && node.children[0].type === 'text' && node.children[0].value === words('editor-parts.sample.button');
   const label = fileName.replace(/\.pdf$/i, '').trim();
   apply((doc) => {
     sf.edit.setProp(doc, path, 'href', src);
-    if (plain && label) sf.edit.setInline(doc, path, [{ type: 'text', value: `${label}（PDF）` }]);
+    if (plain && label) sf.edit.setInline(doc, path, [{ type: 'text', value: words('editor.pdf.button-label', { label }) }]);
   }, path);
-  status(plain && label ? 'PDF をリンクしました。ボタンの文字はファイル名から付けています。プレビューで編集できます' : 'PDF をリンクしました。ボタンを押すと、この PDF が開きます', 'ok');
+  status(words(plain && label ? 'editor.pdf.linked-named' : 'editor.pdf.linked'), 'ok');
 }
 
 // Shown when an answer did not come from the API (requirements §3.3: a WAF on rental servers).
-const WAF_HELP = 'サーバーの防御機能（WAF）が保存を止めた可能性があります。サーバーの管理画面で、この管理画面のアドレスを WAF の対象から除外してください。書いた内容はこの画面に残っています。';
+const WAF_HELP = words('editor.waf-help');
 // The words for this page when it was deleted from the list (posts-core.mjs).
 const deletedHelp = () => deletedWords({ site: siteMode, blog: ping?.blog === true, post: postInSite, id: pageId, types: dataTypes.length > 0 });
 
 // `publishing`: "公開" was pressed; it says that nothing was published and to press it again after.
 function showConflict(publishing = false) {
   showSaveState('conflict');
-  status(publishing ? '別の画面でこのページが先に保存されたため、公開しませんでした。どちらの内容を残すか選んでから、もう一度「公開」を押してください' : 'このページは別の画面でも編集され、そちらが先に保存されました。どちらを残しますか', 'error', [
-    { label: 'そちらを読み込む', run: takeTheirs },
-    { label: 'こちらで上書きする', run: keepMine },
+  status(words(publishing ? 'editor.conflict.publishing' : 'editor.conflict.editing'), 'error', [
+    { label: words('editor.conflict.take-theirs'), run: takeTheirs },
+    { label: words('editor.conflict.keep-mine'), run: keepMine },
   ]);
 }
 
@@ -4137,7 +4145,7 @@ function takeTheirs() {
   Object.assign(saving, { conflict: null, revision: theirs.revision, savedSource: theirs.source, savedAt: theirs.savedAt });
   replaceSource(theirs.source);
   showSaveState('saved');
-  status('別の画面で保存された内容を読み込みました', 'ok', { label: '元に戻す', run: undo });
+  status(words('editor.conflict.loaded-theirs'), 'ok', { label: words('editor.undo'), run: undo });
 }
 
 function keepMine() {
@@ -4221,28 +4229,28 @@ function choosePlaceholderText(left, i) {
   selectOnly(at);
   elementFor(at)?.scrollIntoView({ block: 'nearest' });
   frameWrap.focus({ preventScroll: true });
-  const words = placeholderUi.placeholderChosenWords(left, i);
-  status(words, '', i + 1 < left.length ? { label: '次の仮の文を選ぶ', run: () => {
+  const wordsOut = placeholderUi.placeholderChosenWords(left, i);
+  status(wordsOut, '', i + 1 < left.length ? { label: words('editor.placeholder.next-text'), run: () => {
     // Read again (one may have been written over meanwhile): the next after this one, else the first.
     const now = placeholderTextsLeft();
     if (now.length === 0) return;
     const next = now.findIndex((p) => comparePaths(p.path, at) > 0);
     choosePlaceholderText(now, next >= 0 ? next : 0);
   } } : []);
-  return words;
+  return wordsOut;
 }
 
 // Says why it does not go on (`what`: 公開, 予約, 公開を依頼) with a way to the first one; true when it stopped.
 function stopForPlaceholders(what) {
   const left = placeholdersLeft();
   if (left.length === 0) return false;
-  status(insertUi.patterns.placeholderWords(left, what), 'error', { label: left[0].kind === 'image' ? 'その写真を選ぶ' : 'その地図を選ぶ', run: () => {
+  status(insertUi.patterns.placeholderWords(left, what), 'error', { label: words(left[0].kind === 'image' ? 'editor.placeholder.choose-image' : 'editor.placeholder.choose-map'), run: () => {
     selectOnly(left[0].path);
     elementFor(left[0].path)?.scrollIntoView({ block: 'nearest' });
     // Where it is put right in the settings (below the preview on a narrow screen): in sight, and the
     // keyboard on it. A picture's button to choose one; a map's field to paste its HTML in.
     const props = $('props');
-    const at = left[0].kind === 'image' ? [...props.querySelectorAll('button')].find((b) => b.textContent === '画像を選択…') : props.querySelector('#f-src');
+    const at = left[0].kind === 'image' ? [...props.querySelectorAll('button')].find((b) => b.textContent === words('editor.image.choose')) : props.querySelector('#f-src');
     at?.scrollIntoView({ block: 'center' });
     at?.focus({ preventScroll: true });
   } });
@@ -4251,11 +4259,12 @@ function stopForPlaceholders(what) {
 
 async function publish() {
   if (state.sourceError) {
-    status('ソースにエラーがあります。修正してから公開してください', 'error');
+    status(words('editor.publish.source-error'), 'error');
     return;
   }
-  if (stopForPlaceholders('公開')) return;
-  if (askPlaceholderTexts('公開') !== null) return;
+  const action = words('editor.placeholder.action.publish');
+  if (stopForPlaceholders(action)) return;
+  if (askPlaceholderTexts(action) !== null) return;
   await saveNow();
   // Pressed again before choosing: the choice stays offered (not words without its buttons).
   if (saving.conflict) {
@@ -4263,7 +4272,7 @@ async function publish() {
     return;
   }
   if (state.source !== saving.savedSource) {
-    status(saving.closed ?? '保存できていないため、公開できません', 'error');
+    status(saving.closed ?? words('editor.publish.unsaved'), 'error');
     return;
   }
   const source = state.source;
@@ -4291,25 +4300,25 @@ async function publish() {
   }
   if (!res.ok) {
     if (res.reason === 'blocked') status(WAF_HELP, 'error');
-    else if (res.reason === 'network') status('サーバーに接続できないため、公開できませんでした。接続を確認して、もう一度押してください', 'error');
+    else if (res.reason === 'network') status(words('editor.publish.network'), 'error');
     // A Part that cannot be expanded (nocode-plugins.md §2.5): the way to it.
     else if (partsUi && partsUi.core.partRefusalWords(res, partLabelOf) && partPath(res.part)) {
       const at = partPath(res.part);
-      status(partsUi.core.partRefusalWords(res, partLabelOf), 'error', { label: '該当箇所を選択', run: () => {
+      status(partsUi.core.partRefusalWords(res, partLabelOf), 'error', { label: words('editor.publish.select-problem'), run: () => {
         selectOnly(at);
         elementFor(at)?.scrollIntoView({ block: 'nearest' });
       } });
     }
     // A file this editor did not write is never replaced (site.md §4).
-    else if (res.reason === 'path-occupied') status(`アドレス（${addressShown(res.path ?? '')}）に、WebGenEngine 以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サーバー管理者にファイルの削除か移動を依頼してください`, 'error');
+    else if (res.reason === 'path-occupied') status(words('editor.publish.path-occupied', { path: addressShown(res.path ?? '') }), 'error');
     // A form refused (forms.md §2): the way to the form or field it names, where it is put right.
     else if (res.reason === 'form-invalid' && problemPath(state.doc, res)) {
       const at = problemPath(state.doc, res);
-      status(serverMessage(res, '公開できませんでした'), 'error', { label: '該当箇所を選択', run: () => {
+      status(serverMessage(res, words('editor.publish.failed')), 'error', { label: words('editor.publish.select-problem'), run: () => {
         selectOnly(at);
         elementFor(at)?.scrollIntoView({ block: 'nearest' });
       } });
-    } else status(serverMessage(res, '公開できませんでした。もう一度押してください'), 'error');
+    } else status(serverMessage(res, words('editor.publish.failed-retry')), 'error');
     if (signedOut(res)) offerSignIn();
     review?.refused(res);
     return;
@@ -4328,18 +4337,18 @@ async function publish() {
   if (translationOf) $('lang-bar-stale').hidden = true;
   showSaveState(restingSaveState());
   renderHistory();
-  const actions = [{ label: '公開を取り消す', run: () => undoPublish(res.version.id) }];
-  if (serverMode) actions.push({ label: 'サイトを見る', run: () => window.open(SITE_URL, '_blank', 'noopener') });
-  const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに反映しました'
-    : userPartOpen ? '公開しました。この共通パーツを置いた公開中のページに反映しました'
-      : layoutOpen ? '公開しました。このレイアウトを使う公開中のページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
+  const actions = [{ label: words('editor.publish.undo'), run: () => undoPublish(res.version.id) }];
+  if (serverMode) actions.push({ label: words('editor.publish.view-site'), run: () => window.open(SITE_URL, '_blank', 'noopener') });
+  const what = hasParts && isPart(pageId) ? words('editor.publish.done.site-part')
+    : userPartOpen ? words('editor.publish.done.user-part')
+      : layoutOpen ? words('editor.publish.done.layout') : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : words('editor.publish.done');
   // Published, but a file of the site could not be written (the server's folder full, say): said
   // instead, the file being as it was (site.md §3.3).
   // On a server, the site may show it only some minutes later (a cache in front, requirements §3.3).
   const unsaved = unsavedWords(res.unsaved);
-  status(unsaved || shownLater(`${what}（${clock.format(res.version.at)}）`, serverMode), unsaved ? 'error' : 'ok', actions);
+  status(unsaved || shownLater(words('editor.publish.done-at', { what, at: clock.format(res.version.at) }), serverMode), unsaved ? 'error' : 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
-  scheduling?.afterPublish().then((note) => note && !unsaved && status(shownLater(`${what}（${clock.format(res.version.at)}）。${note}`, serverMode), 'ok', actions));
+  scheduling?.afterPublish().then((note) => note && !unsaved && status(shownLater(words('editor.publish.done-at-note', { what, at: clock.format(res.version.at), note }), serverMode), 'ok', actions));
   review?.published();
 }
 
@@ -4399,13 +4408,13 @@ async function addSlot(path) {
   const before = state.source;
   const [list, impact] = await Promise.all([
     siteList(),
-    fetch(`../api/pages/${pageId}/impact`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null),
+    fetch(`../api/pages/${pageId}/impact`, { cache: 'no-store', headers: langHeader }).then((r) => r.json()).catch(() => null),
   ]);
   readUserParts(list);
   const node = nodeAt(state.doc, path);
   if (state.source !== before || !node || !core.SLOT_TYPES.includes(node.type) || typeof node.props.slot === 'string') {
     slotSwitchAgain();
-    status('共通パーツの内容が変わったため、差し込み口にしませんでした。もう一度チェックを付けてください', 'error');
+    status(words('editor.slot.add-changed'), 'error');
     return;
   }
   const children = sf.toJSON(state.doc).children;
@@ -4436,7 +4445,7 @@ async function addSlot(path) {
     return;
   }
   const label = core.slotMetaFrom(core.slotsOf(sf.toJSON(state.doc).children), partRows.get(name)?.slots ?? partMetaNow?.slots ?? []).find((s) => s.name === slot)?.label ?? slot;
-  status(`「${label}」を差し込み口にしました。公開すると、この共通パーツを置いたページごとに内容を変えられるようになります`, 'ok', { label: '元に戻す', run: undo });
+  status(words('editor.slot.added', { label }), 'ok', { label: words('editor.undo'), run: undo });
 }
 
 // Releases the slot of the block at `path`: on a part's own page, the same on every page once published;
@@ -4452,9 +4461,8 @@ function takeSlotOff(path) {
     slotSwitchAgain();
     return;
   }
-  status(!userPartOpen ? '差し込み口を解除しました'
-    : live ? `差し込み口「${label}」を解除しました。公開すると、どのページでも共通パーツの内容になり、各ページでこの差し込み口に入れた内容は表示されなくなります`
-      : `差し込み口「${label}」を解除しました`, 'ok', { label: '元に戻す', run: undo });
+  status(!userPartOpen ? words('editor.slot.removed')
+    : words(live ? 'editor.slot.removed-live' : 'editor.slot.removed-named', { label }), 'ok', { label: words('editor.undo'), run: undo });
 }
 
 // Before a part is published: its slots' names as its source has them now (kept with the names
@@ -4475,7 +4483,7 @@ async function partReady() {
   // The pages it changes by name, and the Fills of theirs that would not fit the part as it is now
   // (v1's A7): a slot by its name now, else as it was named before. Where the server does not answer
   // that (a front before it), the count as before.
-  const impact = core.partImpactWords ? await fetch(`../api/pages/${pageId}/impact`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null) : null;
+  const impact = core.partImpactWords ? await fetch(`../api/pages/${pageId}/impact`, { cache: 'no-store', headers: langHeader }).then((r) => r.json()).catch(() => null) : null;
   const slotLabel = (slot) => slots.find((s) => s.name === slot)?.label ?? row?.slots.find((s) => s.name === slot)?.label ?? slot;
   const ask = impact?.wge === 1 && impact.ok === true ? core.partImpactWords(label, impact, slotLabel) : core.publishImpactWords(label, row?.usesLive);
   return ask === null || window.confirm(ask);
@@ -4485,11 +4493,10 @@ async function partReady() {
 // now shows it for addresses the site does not have, as the server says (standalone.md §8.2). Behind
 // a front WebGenEngine writes no .htaccess: the web server that serves the site is set up for it.
 function notFoundPublished(htaccess) {
-  const done = '公開しました（/404.html）';
-  if (!htaccess || typeof htaccess.state !== 'string') return `${done}。サイトに無いアドレスでこのページを表示するには、ウェブサーバーの設定が必要です。サーバー管理者に伝えてください`;
-  if (htaccess.notFound === 'block') return `${done}。サイトに無いアドレスを開くと、このページが表示されます`;
-  if (htaccess.notFound === 'operator') return `${done}。サイトの .htaccess にサーバー管理者の ErrorDocument 404 の設定があるため、サイトに無いアドレスではそちらが表示されます`;
-  return `${done}。サイトの .htaccess に設定が無いため、サイトに無いアドレスではまだこのページは表示されません。サーバー管理者に伝えてください`;
+  if (!htaccess || typeof htaccess.state !== 'string') return words('editor.publish.not-found.no-htaccess');
+  if (htaccess.notFound === 'block') return words('editor.publish.not-found.block');
+  if (htaccess.notFound === 'operator') return words('editor.publish.not-found.operator');
+  return words('editor.publish.not-found.none');
 }
 
 // Before asking for the page to be published (review.mjs): what is written is saved first, as
@@ -4498,14 +4505,15 @@ async function readyToAsk() {
   // Typing in the source counts as soon as it is asked (it is read 0.3 s after the last key otherwise).
   if (textarea.value !== state.source) flushTyping();
   if (state.sourceError) {
-    status('ソースにエラーがあります。修正してから依頼してください', 'error');
+    status(words('editor.review.source-error'), 'error');
     return null;
   }
-  if (stopForPlaceholders('公開を依頼')) return null;
-  if (askPlaceholderTexts('公開を依頼') !== null) return null;
+  const action = words('editor.placeholder.action.request');
+  if (stopForPlaceholders(action)) return null;
+  if (askPlaceholderTexts(action) !== null) return null;
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) {
-    status('保存できていないため、依頼できません', 'error');
+    status(words('editor.review.unsaved'), 'error');
     return null;
   }
   // The version asked for is published as it is: its forms' and fields' names stay (forms.md §2.1).
@@ -4519,9 +4527,9 @@ async function undoPublish(versionId, unpublish = false) {
   if (!res.ok) {
     // A part pages on the site use (nocode-plugins.md §2.6), or a version before naming a part gone.
     if (res.reason === 'part-in-use' && partsUi) status(partsUi.core.inUseWords(partLabelOf(partsUi.core.partNameOf(pageId)), res.pages, 'unpublish'), 'error');
-    else if (!unpublish && partsUi?.core.partRefusalWords(res, partLabelOf)) status(`公開を取り消せません。前の版は、${partsUi.core.partRefusalWords(res, partLabelOf)}`, 'error');
-    else if (unpublish) status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。履歴を開き直して、もう一度押してください' : serverMessage(res, '非公開にできませんでした'), 'error');
-    else status(res.reason === 'not-live' ? 'すでに別の版が公開されているため、取り消せません。履歴から復元してください' : serverMessage(res, '公開を取り消せませんでした'), 'error');
+    else if (!unpublish && partsUi?.core.partRefusalWords(res, partLabelOf)) status(words('editor.unpublish.previous-part', { why: partsUi.core.partRefusalWords(res, partLabelOf) }), 'error');
+    else if (unpublish) status(res.reason === 'not-live' ? words('editor.unpublish.not-live') : serverMessage(res, words('editor.unpublish.failed')), 'error');
+    else status(res.reason === 'not-live' ? words('editor.undo-publish.not-live') : serverMessage(res, words('editor.undo-publish.failed')), 'error');
     renderHistory();
     return;
   }
@@ -4535,18 +4543,18 @@ async function undoPublish(versionId, unpublish = false) {
   renderHistory();
   // On a server, the site may show it only some minutes later (a cache in front, requirements §3.3).
   const done = (text) => status(shownLater(text, serverMode), 'ok');
-  if (unpublish && layoutOpen) done('非公開にしました。このレイアウトを使っていたページは、今の決まった見た目に戻りました。内容は下書きに残っています');
-  else if (!unpublish && layoutOpen) done(res.published ? '公開を取り消しました。このレイアウトを使うページは、前の内容に戻りました' : '公開を取り消しました。このレイアウトを使っていたページは、今の決まった見た目に戻りました');
-  else if (unpublish) done(hasParts && isPart(pageId) ? '非公開にしました。どのページにも表示されていません。内容は下書きに残っています' : '非公開にしました。サイトには表示されません。内容は下書きに残っているので、もう一度「公開」を押せば元に戻ります');
-  else if (hasParts && isPart(pageId)) done(res.published ? '公開を取り消しました。すべてのページが前の内容に戻りました' : '公開を取り消しました。どのページにも表示されていません');
-  else done(res.published ? '公開を取り消しました。公開中のページは前の内容に戻りました' : '公開を取り消しました。このページは公開されていません');
+  if (unpublish && layoutOpen) done(words('editor.unpublish.done.layout'));
+  else if (!unpublish && layoutOpen) done(words(res.published ? 'editor.undo-publish.done.layout-prev' : 'editor.undo-publish.done.layout-none'));
+  else if (unpublish) done(words(hasParts && isPart(pageId) ? 'editor.unpublish.done.site-part' : 'editor.unpublish.done'));
+  else if (hasParts && isPart(pageId)) done(words(res.published ? 'editor.undo-publish.done.site-part-prev' : 'editor.undo-publish.done.site-part-none'));
+  else done(words(res.published ? 'editor.undo-publish.done.prev' : 'editor.undo-publish.done.none'));
 }
 
 // Asked first: the page leaves the public site at once, and one click does not bring it back.
 async function unpublishPage(versionId) {
-  const what = hasParts && isPart(pageId) ? 'ヘッダー・フッターを非公開にしますか？\nすべてのページに表示されなくなります。'
-    : layoutOpen ? 'このレイアウトを非公開にしますか？\nこのレイアウトを使っていたページは、レイアウトの無い今の決まった見た目に戻ります。内容は下書きに残ります。'
-    : userPartOpen ? 'この共通パーツを非公開にしますか？\n公開中のページで使われているときは、非公開にできません。新しくページに置くこともできなくなります。内容は下書きに残ります。' : 'このページを非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。';
+  const what = words(hasParts && isPart(pageId) ? 'editor.unpublish.confirm.site-part'
+    : layoutOpen ? 'editor.unpublish.confirm.layout'
+    : userPartOpen ? 'editor.unpublish.confirm.user-part' : 'editor.unpublish.confirm');
   if (!window.confirm(what)) return;
   await undoPublish(versionId, true);
 }
@@ -4557,26 +4565,33 @@ $('publish').addEventListener('click', publish);
 // written is saved first, as for 「公開」.
 let scheduling = null;
 async function scheduleReady() {
-  if (state.sourceError) return 'ソースにエラーがあります。修正してから予約してください';
-  if (placeholdersLeft().length > 0) return insertUi.patterns.placeholderWords(placeholdersLeft(), '予約');
-  const chosen = askPlaceholderTexts('予約');
+  if (state.sourceError) return words('editor.schedule.source-error');
+  const action = words('editor.placeholder.action.schedule');
+  if (placeholdersLeft().length > 0) return insertUi.patterns.placeholderWords(placeholdersLeft(), action);
+  const chosen = askPlaceholderTexts(action);
   if (chosen !== null) return chosen;
   await saveNow();
-  if (saving.conflict || state.source !== saving.savedSource) return '保存できていないため、予約できません';
+  if (saving.conflict || state.source !== saving.savedSource) return words('editor.schedule.unsaved');
   // The version scheduled is published as it is: its forms' and fields' names stay (forms.md §2.1).
   namedHere.clear();
   return null;
 }
+
+const HISTORY_KIND_KEYS = {
+  publish: 'editor.history.kind.publish',
+  request: 'editor.history.kind.request',
+  import: 'editor.history.kind.import',
+};
 
 async function renderHistory() {
   const panel = $('history');
   if (panel.hidden) return;
   const versions = await store.listVersions();
   const h = document.createElement('h2');
-  h.textContent = '履歴';
+  h.textContent = words('editor.history.title');
   const note = document.createElement('p');
   note.className = 'note';
-  note.textContent = '公開した版と、10 分ごとの自動保存が残ります。版を復元しても、公開するまでサイトは変わりません。';
+  note.textContent = words('editor.history.note');
   const list = document.createElement('ol');
   // "非公開に戻す" is apart from the rows: it takes the page off the site, not back to a version.
   // A site's first page stays up, as in the list of pages.
@@ -4585,29 +4600,29 @@ async function renderHistory() {
   if (liveVersion && !(siteMode && pageId === 'top')) {
     off = document.createElement('p');
     off.className = 'live-note';
-    off.append('公開中です。', button('非公開にする', () => unpublishPage(liveVersion.id), 'needs-publish'));
+    off.append(words('editor.history.live-prefix'), button(words('editor.history.unpublish'), () => unpublishPage(liveVersion.id), 'needs-publish'));
   }
   for (const v of versions) {
     const li = document.createElement('li');
     // "import": the draft a theme's header or footer replaced (theme-import.md §11).
-    const label = `${{ publish: '公開', request: '公開の依頼', import: 'インポート前の下書き' }[v.kind] ?? '自動保存'} ${dateClock.format(v.at)}`;
+    const label = words('editor.history.version-label', { kind: words(HISTORY_KIND_KEYS[v.kind] ?? 'editor.history.kind.autosave'), at: dateClock.format(v.at) });
     const text = document.createElement('span');
     text.textContent = label;
     if (v.live) {
       const live = document.createElement('span');
       live.className = 'live';
-      live.textContent = '公開中';
+      live.textContent = words('editor.history.live');
       li.append(text, live);
     } else {
       li.append(text);
     }
-    li.append(button('この版を復元', () => restoreVersion(v.id, label)));
+    li.append(button(words('editor.history.restore'), () => restoreVersion(v.id, label)));
     list.append(li);
   }
   if (versions.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = 'まだ版はありません。公開すると、ここに残ります。';
+    empty.textContent = words('editor.history.empty');
     panel.replaceChildren(h, empty);
     return;
   }
@@ -4618,11 +4633,11 @@ async function restoreVersion(id, label) {
   const source = await store.getVersion(id);
   if (source === null) return;
   if (source === state.source) {
-    status('今の内容と同じです');
+    status(words('editor.history.same'));
     return;
   }
   replaceSource(source);
-  status(`「${label}」の版を復元しました`, 'ok', { label: '元に戻す', run: undo });
+  status(words('editor.history.restored', { label }), 'ok', { label: words('editor.undo'), run: undo });
 }
 
 $('history-toggle').addEventListener('click', () => {
@@ -4640,8 +4655,8 @@ $('history-toggle').addEventListener('click', () => {
 
 // A value in the screen's words; null is none set.
 function alignValueWords(type, attr, value) {
-  if (value === null) return '指定なし';
-  if (attr === 'columns') return `${value} 列`;
+  if (value === null) return words('editor.layout.unset');
+  if (attr === 'columns') return words('editor.layout.columns', { count: value });
   const def = components.get(type)?.attributes.find((a) => a.name === attr);
   return VALUES_OF[attr]?.[value] ?? (def?.type === 'space' ? SPACE_WORDS[value] ?? value : VALUES[value] ?? value);
 }
@@ -4659,7 +4674,7 @@ function renderLayoutCheck() {
   if (!alignUi || !toggle) return;
   const found = layoutFindings();
   toggle.querySelector('.count').textContent = found.length > 0 ? String(found.length) : '';
-  toggle.setAttribute('aria-label', found.length > 0 ? `配置のチェック（${found.length} 件）` : '配置のチェック');
+  toggle.setAttribute('aria-label', found.length > 0 ? words('editor.layout.toggle.count', { count: found.length }) : words('editor.layout.title'));
   const panel = $('layout-check');
   if (panel.hidden) {
     layoutKey = null;
@@ -4670,28 +4685,28 @@ function renderLayoutCheck() {
   if (key === layoutKey) return;
   layoutKey = key;
   const h = document.createElement('h2');
-  h.textContent = '配置のチェック';
+  h.textContent = words('editor.layout.title');
   const note = document.createElement('p');
   note.className = 'note';
-  note.textContent = '公開ページで揃わない所や、余分な空白になる所を一覧にします。修正は揃え方・間隔の指定か削除で行い、元に戻す（Ctrl+Z）で戻せます。';
-  const empty = (words) => Object.assign(document.createElement('p'), { className: 'empty', textContent: words });
+  note.textContent = words('editor.layout.note');
+  const empty = (text) => Object.assign(document.createElement('p'), { className: 'empty', textContent: text });
   if (state.sourceError) {
-    panel.replaceChildren(h, empty('ソースのエラーを修正すると、チェックできます。'));
+    panel.replaceChildren(h, empty(words('editor.layout.source-error')));
     return;
   }
   if (found.length === 0) {
-    panel.replaceChildren(h, note, empty('配置のずれは見つかりませんでした。'));
+    panel.replaceChildren(h, note, empty(words('editor.layout.empty')));
     return;
   }
   const list = document.createElement('ol');
   for (const f of found) {
     const li = document.createElement('li');
-    const words = alignUi.driftWords(f, ALIGN_WORDS);
+    const drift = alignUi.driftWords(f, ALIGN_WORDS);
     const text = document.createElement('span');
     const fix = document.createElement('span');
     fix.className = 'note';
-    fix.textContent = words.fix;
-    text.append(words.what, fix);
+    fix.textContent = drift.fix;
+    text.append(drift.what, fix);
     // Pointing at a finding outlines its block in the preview.
     const show = (on) => {
       state.hover = on ? f.path : null;
@@ -4701,10 +4716,10 @@ function renderLayoutCheck() {
     li.addEventListener('pointerleave', () => show(false));
     li.addEventListener('focusin', () => show(true));
     li.addEventListener('focusout', () => show(false));
-    li.append(text, button('選択', () => selectFinding(f.key)), button('修正', () => fixFinding(f.key)));
+    li.append(text, button(words('editor.layout.select'), () => selectFinding(f.key)), button(words('editor.layout.fix'), () => fixFinding(f.key)));
     list.append(li);
   }
-  const all = button('まとめて修正…', openFixAll);
+  const all = button(words('editor.layout.fix-all'), openFixAll);
   all.className = 'fix-all';
   panel.replaceChildren(h, note, list, all);
 }
@@ -4717,7 +4732,7 @@ function currentFinding(key) {
   if (!f) {
     layoutKey = null;
     renderLayoutCheck();
-    status('ページが変わったため、一覧を更新しました');
+    status(words('editor.layout.updated'));
   }
   return f;
 }
@@ -4736,7 +4751,7 @@ const removesBlock = (f) => f.kind === 'empty-box' || f.kind === 'empty-text';
 function fixInDoc(doc, keys) {
   const now = alignUi.findDrifts(schema, doc);
   const picked = keys.map((k) => alignUi.findingOf(now, k));
-  if (picked.some((f) => !f)) throw new Error('ページが変わったため、修正しませんでした。一覧を確認してから、もう一度押してください');
+  if (picked.some((f) => !f)) throw new Error(words('editor.layout.changed-before-fix'));
   alignUi.applyFixes(sf, doc, picked);
 }
 
@@ -4749,7 +4764,7 @@ function fixFinding(key) {
   const focused = panel.contains(document.activeElement);
   const at = layoutFindings().findIndex((x) => x.key === key);
   if (apply((doc) => fixInDoc(doc, [key]), removesBlock(f) ? null : f.path)) {
-    status(`${name}を${removesBlock(f) ? '削除' : '修正'}しました`, 'ok', { label: '元に戻す', run: undo });
+    status(words(removesBlock(f) ? 'editor.layout.fixed-remove' : 'editor.layout.fixed', { name }), 'ok', { label: words('editor.undo'), run: undo });
     if (focused) {
       const rows = panel.querySelectorAll('li');
       const next = rows[Math.min(at, rows.length - 1)]?.querySelector('button:last-of-type');
@@ -4789,18 +4804,18 @@ function openFixAll() {
   const dialog = document.createElement('dialog');
   dialog.className = 'align-dialog';
   dialog.setAttribute('aria-labelledby', 'align-dialog-title');
-  const h = Object.assign(document.createElement('h2'), { id: 'align-dialog-title', textContent: 'まとめて修正' });
-  const note = Object.assign(document.createElement('p'), { className: 'note', textContent: '修正する項目を選び、修正前と修正後のページを見比べてから適用します。ほかの部品に揃える修正は、多い方に合わせる推定なので、選んだときだけ行います。適用したあとも、元に戻す（Ctrl+Z）1 回で戻せます。' });
+  const h = Object.assign(document.createElement('h2'), { id: 'align-dialog-title', textContent: words('editor.fix-all.title') });
+  const note = Object.assign(document.createElement('p'), { className: 'note', textContent: words('editor.fix-all.note') });
   const list = document.createElement('ul');
   list.className = 'align-choices';
   const boxes = found.map((f, i) => {
-    const words = alignUi.driftWords(f, ALIGN_WORDS);
+    const drift = alignUi.driftWords(f, ALIGN_WORDS);
     const li = document.createElement('li');
     const label = document.createElement('label');
     const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: alignUi.chosenAtFirst(f), id: `align-choice-${i}` });
     label.htmlFor = box.id;
-    const fix = Object.assign(document.createElement('span'), { className: 'note', textContent: words.fix });
-    label.append(words.what, fix);
+    const fix = Object.assign(document.createElement('span'), { className: 'note', textContent: drift.fix });
+    label.append(drift.what, fix);
     li.append(box, label);
     list.append(li);
     return box;
@@ -4808,18 +4823,18 @@ function openFixAll() {
   const views = document.createElement('div');
   views.className = 'group';
   views.setAttribute('role', 'group');
-  views.setAttribute('aria-label', 'プレビュー');
-  const before = button('修正前', () => show('before'));
-  const after = button('修正後', () => show('after'));
+  views.setAttribute('aria-label', words('editor.fix-all.preview'));
+  const before = button(words('editor.fix-all.before'), () => show('before'));
+  const after = button(words('editor.fix-all.after'), () => show('after'));
   views.append(before, after);
-  const frameEl = Object.assign(document.createElement('iframe'), { title: 'まとめて修正のプレビュー' });
+  const frameEl = Object.assign(document.createElement('iframe'), { title: words('editor.fix-all.preview-title') });
   frameEl.setAttribute('sandbox', 'allow-same-origin');
   const diff = Object.assign(document.createElement('p'), { className: 'align-diff' });
   diff.setAttribute('aria-live', 'polite');
   const actions = document.createElement('div');
   actions.className = 'align-actions';
-  const go = button('適用', () => applyChosen(), 'primary');
-  actions.append(go, button('キャンセル', () => dialog.close()));
+  const go = button(words('editor.fix-all.apply'), () => applyChosen(), 'primary');
+  actions.append(go, button(words('editor.fix-all.cancel'), () => dialog.close()));
   dialog.append(h, note, list, views, frameEl, diff, actions);
 
   let view = 'after';
@@ -4839,7 +4854,7 @@ function openFixAll() {
     const n = chosen().length;
     go.disabled = n === 0;
     const d = changedLines(source, plan.source);
-    diff.textContent = n === 0 ? '修正する項目を選んでください。' : `${n} 件を修正します。ソースの変更: −${d.removed} 行 +${d.added} 行`;
+    diff.textContent = n === 0 ? words('editor.fix-all.empty') : words('editor.fix-all.summary', { count: n, removed: d.removed, added: d.added });
     show(view);
   }
   // The first block that changes, in sight (the empty frame's own load, on being put in, comes first).
@@ -4861,11 +4876,11 @@ function openFixAll() {
     if (textarea.value !== state.source) flushTyping();
     // What was previewed is what is applied: not over a page changed since.
     if (state.source !== source) {
-      status('ページが変わったため、適用しませんでした。もう一度「まとめて修正…」を開いてください', 'error');
+      status(words('editor.fix-all.changed-before-apply'), 'error');
       return;
     }
     if (apply((doc) => fixInDoc(doc, picked.map((f) => f.key)), null)) {
-      status(`${picked.length} 件を修正しました`, 'ok', { label: '元に戻す', run: undo });
+      status(words('editor.fix-all.done', { count: picked.length }), 'ok', { label: words('editor.undo'), run: undo });
       // The button that opened the window was made again with the list: the focus goes to the list.
       ($('layout-check').querySelector('.fix-all') ?? $('layout-toggle')).focus();
     }
@@ -4897,7 +4912,7 @@ const sourceShown = () => !workspace.classList.contains('no-source');
 
 function showSource(on) {
   if (!on && state.sourceError) {
-    status('ソースのエラーを修正してから閉じてください', 'error');
+    status(words('editor.source.close-error'), 'error');
     return;
   }
   workspace.classList.toggle('no-source', !on);
@@ -4922,7 +4937,7 @@ $('undo').addEventListener('click', undo);
 $('redo').addEventListener('click', redo);
 $('reset').addEventListener('click', () => {
   replaceSource(sample);
-  status('サンプルに戻しました', 'ok', { label: '元に戻す', run: undo });
+  status(words('editor.reset.done'), 'ok', { label: words('editor.undo'), run: undo });
 });
 
 function setWidth(mobile) {
@@ -4978,7 +4993,7 @@ function onKey(e) {
     // After Esc ends editing, the next Esc climbs to the parent, then clears the selection.
     // selectOnly, since select() would start editing again.
     selectOnly(state.selected && state.selected.length > 1 ? state.selected.slice(0, -1) : null);
-    if (onCanvas) say(state.selected ? chosenBlockWords(placeOf(state.selected)) : '部品の選択を解除しました。');
+    if (onCanvas) say(state.selected ? chosenBlockWords(placeOf(state.selected)) : words('editor.canvas.deselected'));
   }
 }
 
@@ -5022,11 +5037,11 @@ function canvasKey(action) {
     state.cut = null;
     drawOverlay();
     status('');
-    say('移動をやめました。');
+    say(words('editor.canvas.cancel-cut'));
     return;
   }
   if (state.sourceError) {
-    say('ソースにエラーがあります。修正してから操作してください。');
+    say(words('editor.canvas.source-error'));
     return;
   }
   if (action === 'enter') return enterSelected();
@@ -5053,7 +5068,7 @@ function enterSelected() {
   }
   const inside = step(drawnBlocks(), path, 'child');
   if (inside.path) chooseByKey(inside.path);
-  else say('この部品には、ここで入力する文字がありません。設定は右の欄で変更できます。');
+  else say(words('editor.canvas.no-inline'));
 }
 
 // Ctrl+X: the block waits, marked, for where it goes (nothing is taken out until Ctrl+V). Said by the
@@ -5063,7 +5078,7 @@ function cutSelected() {
   const name = blockName(nodeAt(state.doc, path));
   state.cut = { path, source: state.source, name };
   drawOverlay();
-  status(cutWords(name), '', { label: '移動をやめる', run: () => canvasKey('cancel-cut') });
+  status(cutWords(name), '', { label: words('editor.canvas.stop-move'), run: () => canvasKey('cancel-cut') });
 }
 
 // Ctrl+V: the block cut goes where pasteTarget says, as one move (one step of 元に戻す). What becomes
@@ -5101,13 +5116,13 @@ function pasteCut() {
   state.cut = null;
   if (args.noop) {
     drawOverlay();
-    say(`${cut.name}は、すでにその位置にあります。`);
+    say(words('editor.canvas.already-there', { name: cut.name }));
     return;
   }
   const before = state.source;
   moveBlock(cut.path, args);
   if (state.source === before) return;
-  status(movedWords(placeOf(state.selected)), 'ok', { label: '元に戻す', run: undo });
+  status(movedWords(placeOf(state.selected)), 'ok', { label: words('editor.undo'), run: undo });
 }
 
 // ------------------------------------------------------------------- start
@@ -5132,7 +5147,7 @@ if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping?.wge === 1 && ping.ok === false) {
   // The front refused (signed out, or the server behind it is down): never fall back to this browser's copy.
-  status(serverMessage(ping, 'サーバーが編集を受け付けませんでした'), 'error');
+  status(serverMessage(ping, words('editor.server.refused')), 'error');
   throw new Error('the save API refused the editor');
 }
 // Which edition (editions.md §6): opened without /e/<id>, the page goes to itself under it, so that
@@ -5157,7 +5172,7 @@ if (ping?.wge === 1 && ping.blog === true && ping.site !== true && pageId === 't
 // screen): an admin chooses what kind of site it is first (site-settings.md §5), before the first page
 // is opened here, so that it does not start as the sample.
 if (ping?.wge === 1 && ping.site !== true && ping.blog !== true && pageId === 'top' && Array.isArray(ping.account?.can) && ping.account.can.includes('admin')) {
-  const settings = await fetch('../api/settings', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  const settings = await fetch('../api/settings', { cache: 'no-store', headers: langHeader }).then((r) => r.json()).catch(() => null);
   if (settings?.wge === 1 && settings.ok === true && settings.firstTime === true) {
     location.replace('settings.html');
     await new Promise(() => {});
@@ -5180,20 +5195,20 @@ const siteName = siteMode && typeof ping.siteName === 'string' ? ping.siteName :
 // A site's languages (i18n.md §8): nothing of them shows without.
 if (siteMode && Array.isArray(ping.langs) && ping.langs.length > 1 && ping.langs.every((l) => typeof l === 'string')) siteLangs = ping.langs;
 pageLang = partLang(pageId) && isPart(pageId) ? partLang(pageId) : siteLangs[0] ?? 'ja';
-if (siteMode) $('posts-link').textContent = ping.blog === true ? '一覧' : 'ページ一覧';
+if (siteMode) $('posts-link').textContent = words(ping.blog === true ? 'editor.posts-link.blog' : 'editor.posts-link.site');
 if (hasParts && isPart(pageId)) {
   SITE_URL = SITE_ROOT;
-  const name = pageId.startsWith(HEADER) ? 'ヘッダー' : 'フッター';
-  $('page-name').textContent = siteLangs.length > 1 ? `${name}（${LANG_WORDS[pageLang] ?? pageLang}のすべてのページに共通）` : `${name}（すべてのページに共通）`;
-  document.title = `${name} – エディタ`;
+  const name = words(pageId.startsWith(HEADER) ? 'editor.part-name.header' : 'editor.part-name.footer');
+  $('page-name').textContent = siteLangs.length > 1 ? words('editor.page-name.part-lang', { name, lang: LANG_WORDS[pageLang] ?? pageLang }) : words('editor.page-name.part-all', { name });
+  document.title = words('editor.doc-title', { title: name });
 }
 // One of the site's own parts (nocode-plugins.md §3.2): edited here alone, named by its name; seen on
 // the pages that put it.
 userPartOpen = siteMode && partsUi !== null && partsUi.core.isUserPartId(pageId);
 if (userPartOpen) {
   SITE_URL = SITE_ROOT;
-  $('page-name').textContent = `共通パーツ「${partsUi.core.partNameOf(pageId)}」`;
-  document.title = '共通パーツ – エディタ';
+  $('page-name').textContent = words('editor.page-name.user-part', { name: partsUi.core.partNameOf(pageId) });
+  document.title = words('editor.doc-title.part-default');
 }
 // A layout (classic-theme-import.md §3.7.5): edited here as the header is, its frames shown with
 // sample values; made when first opened, from the look the site has without it (§8.3 の 7).
@@ -5201,8 +5216,8 @@ layoutOpen = siteMode && layoutUi !== null && layoutUi.layoutsOffered(ping) ? la
 if (layoutOpen) {
   SITE_URL = SITE_ROOT;
   const name = layoutUi.layoutTitle(layoutOpen.kind, layoutOpen.lang ? LANG_WORDS[layoutOpen.lang] ?? layoutOpen.lang : null);
-  $('page-name').textContent = `${name}（このレイアウトのページすべてに共通）`;
-  document.title = `${name} – エディタ`;
+  $('page-name').textContent = words('editor.page-name.layout', { name });
+  document.title = words('editor.doc-title', { title: name });
 }
 $('view-site').href = SITE_URL;
 // The header, footer and a site's first page start from a short page of their own, not the sample.
@@ -5211,11 +5226,11 @@ $('view-site').href = SITE_URL;
 const blogTitle = typeof ping?.blogTitle === 'string' ? ping.blogTitle : '';
 const mainPart = hasParts && isPart(pageId) && partLang(pageId) ? partSource(await siteList(), pageId.startsWith(HEADER) ? HEADER : FOOTER) : null;
 const firstSource = mainPart !== null && readable(mainPart) ? mainPart
-  : userPartOpen ? '<Stack gap="sm">\n  <Heading level="2" slot="heading">見出し</Heading>\n  <Text slot="text">文章を入れてください。</Text>\n</Stack>\n'
-  : layoutOpen ? layoutUi.layoutSource(layoutOpen.kind, { blogTitle: blogTitle || 'ブログ' })
+  : userPartOpen ? `<Stack gap="sm">\n  <Heading level="2" slot="heading">${words('editor-parts.sample.heading')}</Heading>\n  <Text slot="text">${words('editor-parts.sample.text')}</Text>\n</Stack>\n`
+  : layoutOpen ? layoutUi.layoutSource(layoutOpen.kind, { blogTitle: blogTitle || words('editor.default.blog-title') })
   : hasParts && isPart(pageId)
-    ? (siteMode ? partTemplate(pageId.startsWith(HEADER) ? HEADER : FOOTER, siteName) : partTemplate(pageId, blogTitle || 'ブログ', SITE_ROOT.startsWith('http') ? SITE_ROOT : null))
-    : !siteMode ? sample : pageId === NOT_FOUND ? notFoundTemplate() : postTemplate(siteName || 'トップページ');
+    ? (siteMode ? partTemplate(pageId.startsWith(HEADER) ? HEADER : FOOTER, siteName) : partTemplate(pageId, blogTitle || words('editor.default.blog-title'), SITE_ROOT.startsWith('http') ? SITE_ROOT : null))
+    : !siteMode ? sample : pageId === NOT_FOUND ? notFoundTemplate() : postTemplate(siteName || words('editor.default.top-title'));
 let page;
 // With the API there, the page opens from the server or not at all (server.md §6.3): this browser's
 // copy is only for the editor served without the API (serve.mjs, where ping is no answer of its).
@@ -5225,7 +5240,7 @@ if (ping?.wge === 1) {
     // Deleted from the list of posts, refused by the front (its words as they are) or not answered.
     // The page for addresses not found is not made while another page has its address (site.md §11).
     const notFoundTaken = siteMode && pageId === NOT_FOUND && opened.refused.reason === 'path-taken';
-    cannotOpen(opened.refused.reason === 'deleted' ? deletedHelp() : notFoundTaken ? 'アドレス /404.html を、ほかのページ（ゴミ箱のページを含む）が使っているため、見つからないときのページを作成できません。そのページのアドレスを変更してから開き直してください。' : opened.refused.message);
+    cannotOpen(opened.refused.reason === 'deleted' ? deletedHelp() : notFoundTaken ? words('editor.not-found.taken') : opened.refused.message);
     // A session that ended (standalone.md §5): signed in again, the page opens again.
     if (signedOut(opened.refused)) offerSignIn(() => location.reload());
     await new Promise(() => {});
@@ -5265,7 +5280,7 @@ if (serverMode) {
   if (siteLangs.length > 1 && typeof page.meta?.lang === 'string') pageLang = page.meta.lang;
   if (siteLangs.length > 1 && typeof page.meta?.of === 'string') {
     translationOf = page.meta.of;
-    $('lang-bar-of').textContent = `${LANG_WORDS[pageLang] ?? pageLang}版です。`;
+    $('lang-bar-of').textContent = words('editor.lang-bar.of', { lang: LANG_WORDS[pageLang] ?? pageLang });
     $('lang-bar-stale').hidden = page.meta.stale !== true;
     $('lang-bar').hidden = false;
   }
@@ -5282,7 +5297,7 @@ if (readable(page.draft.source)) {
 } else {
   // The sample is saved over the unreadable draft on the next autosave.
   setSource(sample);
-  status('保存されていた下書きを読めなかったため、サンプルを開きました', 'error');
+  status(words('editor.draft.unreadable'), 'error');
 }
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();

@@ -490,6 +490,32 @@
 
 - 9 つのファイルを HEAD のものに戻した写しで、新しい `words.test.mjs` を回すと 3 つ落ちる：表の鍵がコードで使われていない（6）、移したファイルに日本語がある（8）、`media.html` の日本語に鍵が付いていない（9）
 
+## 16. 段 1d で移したもの・決めたこと（2026-12-14）
+
+### 16.1 移したもの
+
+- 表へ移したファイル：`editor.mjs`・`index.html`（`words.test.mjs` の `MOVED` に入れた）
+- 表（日本語・英語とも同じ鍵）：`editor` 448 鍵、`editor-parts` 177 鍵（部品・属性・値・見本の名前）。計 625 鍵。日本語の文は移す前と 1 字も変えていない
+- `index.html`：`data-words-groups="editor editor-parts"`、`words-boot.js`、`data-words` / `data-words-title` / `data-words-placeholder` / `data-words-aria-label` を付与。`#layout-toggle` のテキストは `<span class="count"></span>` と分けるため `<span data-words="editor.page.layout-toggle">配置</span>` で包んだ
+- `editor.mjs`：読み込み直後に `applyWords()`。`Intl.DateTimeFormat` のロケールを `wordsLocale()` へ。`fetch('../api/...')`（`pages`・`raw-html`・`impact`・`settings`・`postJson`）に見出し `'x-wge-lang': wordsLang()` を付けた（§14.2 の 9）
+
+### 16.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **エディタの既定見本・PDF ボタン文字**（`editor-parts.sample.*`、`editor.pdf.button-label`、`editor.default.blog-title`、`editor.default.top-title`）：`editor.mjs` の `MOVED` 入りに合わせ、表から引く形にした。日本語モードでは従来と 1 字も変わらない
+2. **`#layout-toggle` の `<span>` 分割**：子要素 `.count` があるためテキストを `<span>` で包み、`words.test.mjs` の「`data-words` 要素は子要素を持たない」規則を守った
+3. **`index.html` の `#page-title` 属性順**：`posts-core.test.mjs` が `/<input id="page-title"[^>]* title="([^"]*)">/` で元の `title` を読むため、`data-words-title` を `title` の前に置いた
+4. **プレースホルダ確認の動作語**（`editor.placeholder.action.*`）：`patterns.mjs`（段 1b）の `cannot {what}` に合わせて、英語では `"publish"`・`"request publishing"`・`"schedule"` を渡す（`ja` は従来どおり `"公開"`・`"公開を依頼"`・`"予約"`）
+
+### 16.3 確かめたこと
+
+- `packages/editor/words.test.mjs`：18 件すべて通過（`MOVED` に入れた `editor.mjs`・`index.html` に日本語残り 0）
+- `packages/editor` の node 一式：1,380 件すべて通過（失敗 0）
+
+### 16.4 確かめていないこと・ほかの段への申し送り
+
+- Playwright による実ブラウザでの英語画面の通し（1280px・375px）と、英語を母語にする人による文言の見直しは未実施
+- 段 1c（`placeholders-core.mjs` 等）を移す際、`placeholderTextWords(found, what)` の英語版は `editor.placeholder.action.*` が渡す `"publish"`・`"request publishing"`・`"schedule"` を受ける形に合わせる
+
 ## 17. 段 1b で作ったもの・決めたこと（2026-12-14）
 
 ### 17.1 作ったもの
@@ -564,6 +590,40 @@
 
 - Playwright による実ブラウザでの英語画面の通し（1280px・375px）と、英語を母語にする人による文言の見直しは未実施
 - 段 3 で `plugins.html`（`plugins.mjs` が `source-core.mjs` を動的 import する）を移す際、`plugins.html` の `data-words-groups` に `source` を足す（それまでは英語で日本語に戻るか未移設範囲のまま）
+
+## 19. 段 2a：サイト設定・SEO・フォント・アドレスの転送・レイアウト
+
+- 移したファイル（11）：
+  - サイト設定：`settings.html`・`settings.mjs`・`settings-core.mjs`（152 鍵：`words/<言語>/settings.json`）
+  - SEO：`seo-core.mjs`（5 鍵：`words/<言語>/seo.json`）
+  - フォント：`design.html`・`design.mjs`・`design-core.mjs`（82 鍵：`words/<言語>/design.json`）
+  - アドレスの転送：`redirects.html`・`redirects.mjs`・`redirects-core.mjs`（67 鍵：`words/<言語>/redirects.json`）
+  - レイアウト：`layout-core.mjs`（43 鍵：`words/<言語>/layout.json`）
+- いつも読む表（`packages/editor/words.mjs` の `ALWAYS`）に `'design'`・`'layout'`・`'seo'` を足した（`design-core.mjs`・`layout-core.mjs`・`seo-core.mjs` は `editor.mjs` や `posts.mjs` からも読み込まれるため、`index.html`・`posts.html` とのぶつかりを避ける）。`settings`・`redirects` はそれぞれの HTML の `data-words-groups` だけで読む
+- 日付と時刻の扱い：
+  - `design.mjs` の履歴日時は `toLocaleString(wordsLocale(), …)` に移した
+  - `settings-core.mjs` の `zoneOffset`（`new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })`）は GMT オフセット取得用のため `'en-US'` のままにした
+  - `redirects-core.mjs` の `originOf` は月日・年月日の表鍵（`redirects.origin.day`・`redirects.origin.day-year`）で組み、日本語の表示を変えずに英語化できるようにした
+- 確かめたこと：
+  - `node --test packages/editor/words.test.mjs`（18/18 通過）
+  - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
+  - `WGE_LANG=en` で `settings-core.mjs`・`seo-core.mjs`・`design-core.mjs`・`redirects-core.mjs`・`layout-core.mjs` の 44 箇所の代表値を調べ、日本語・全角記号・未解決の鍵が無いことを確かめた
+
+## 20. 段 2b：色・スタイル（テーマ・パレット）
+
+- 移したファイル（5）：
+  - テーマ（色・スタイル）：`theme.html`・`theme.mjs`・`theme-core.mjs`（143 鍵：`words/<言語>/theme-ui.json`）
+  - パレット・読みやすさ：`palette-core.mjs`・`theme-palette.mjs`（129 鍵：`words/<言語>/palette.json`）
+- 表のグループ名と鍵の付け方：
+  - `theme` をグループ名にすると `wp-export-core.mjs` の項目名文字列（`theme.name`・`theme.version`・`theme.stylesheet` など）と衝突するため、`theme-ui` にした
+  - `theme-ui.size.md`・`space.md`・`logo.md` は `words.test.mjs` のファイル名判定（`.md`）を避けるため `theme-ui.*.medium` にした
+  - `theme-core.mjs` は `types.mjs`（`themeUnsavedWords`）から読まれるため、`words.mjs` の `ALWAYS` に `'theme-ui'` を追加した（`palette` は `theme.html` の `data-words-groups` で読む）
+  - `theme-core.mjs` の `historyLabel`（`new Intl.DateTimeFormat('en', …)`）は数値の `YYYY/MM/DD HH:MM:SS` 成形用のため `'en'` のままにした
+- 段 4 へ送ったもの：`theme-parts.mjs` と `theme-parts-core.mjs` は `import.html`（WordPress からインポート）に属し、`import-core.test.mjs` が `theme-parts.mjs` 内の日本語文字列を直接検査しているため、段 4（`import`）でまとめて移す
+- 確かめたこと：
+  - `node --test packages/editor/words.test.mjs`（18/18 通過）
+  - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
+  - `WGE_LANG=en` で `theme-core.mjs`・`palette-core.mjs` の代表 16 値を調べ、日本語・全角記号・未解決の鍵が無いことを確かめた
 
 ## 22. 段 2d で移したもの・決めたこと（2026-12-15）
 
