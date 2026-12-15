@@ -497,5 +497,9 @@
   "editor.share.revoked": "The link is turned off. It no longer shows the draft.",
   "editor.share.revoke-failed": "Couldn't turn it off. Please try again.",
   "editor.share.too-many": "There can be up to {max} active links. Turn off a link you don't use, then create one.",
-  "editor.share.make-failed": "Couldn't create the link. Check your connection and try again."
+  "editor.share.make-failed": "Couldn't create the link. Check your connection and try again.",
+  "editor.save-state.with-live": "{saved} · {live}",
+  "editor.save-state.live.changed": "Changes not published yet",
+  "editor.save-state.live.same": "Same as the published page",
+  "editor.save-state.live.never": "Not published yet"
 }

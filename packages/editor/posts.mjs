@@ -96,10 +96,12 @@ const said = (res, fallback) => (typeof res.message === 'string' && res.message 
 
 // A site's page: where it is written now, and where it goes when next published.
 function pageState(page) {
-  if (!siteMode || page.kind === 'post') return [dateLabel(page.date), words(page.published ? 'posts.state.published' : 'posts.state.draft')].filter(Boolean).join(words('posts.state.separator'));
+  // Published, with a draft saved since that the site does not show (editor-ux.md §3.20).
+  const changed = page.published && page.unpublishedChanges === true;
+  if (!siteMode || page.kind === 'post') return [dateLabel(page.date), words(changed ? 'posts.state.changed' : page.published ? 'posts.state.published' : 'posts.state.draft')].filter(Boolean).join(words('posts.state.separator'));
   if (!page.published) return words('posts.state.draft');
   if (page.livePath && page.livePath !== page.path) return words('posts.state.moving', { path: addressShown(page.livePath) });
-  return words('posts.state.published');
+  return words(changed ? 'posts.state.changed' : 'posts.state.published');
 }
 
 function render(pages, list = $('post-list'), empty = words(kindWords.empty)) {
