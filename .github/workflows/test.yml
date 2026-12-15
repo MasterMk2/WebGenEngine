@@ -60,7 +60,7 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test.php
       - name: Standalone tests
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone.php
-      - name: Standalone editions tests (stage 1: the ledger, /e/<id>/, cron and --rebuild over every edition)
+      - name: Standalone editions tests (stage 1 — the ledger, /e/<id>/, cron and --rebuild over every edition)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone-editions.php
       - name: Words tests (the admin screens' words in a language; a request's language, never a path)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-words.php
