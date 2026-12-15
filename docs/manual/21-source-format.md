@@ -100,7 +100,7 @@ WGE のページ・記事・共通パーツは、画面で編集したものも�
 | 部品 | 属性 | 置ける所・中身 |
 |---|---|---|
 | `Form` | `name`（名前、必須）・`aria-label`（文字）・`thanks`（文字。送信を受け付けたあとに開くサイトのページの id） | 中には `Field`・`Submit`・`Text` だけ。`Form` の中に `Form` は置けません |
-| `Field`（入力欄） | `type`（`text`・`email`・`tel`・`textarea`・`select`・`checkbox`・`radio`・`checkboxes`・`date`・`number`、必須）・`name`（名前、必須）・`label`（文字、必須）・`required`（`true`）・`autocomplete`・`options`（選択肢）・`hint`（文字）・`min`・`max`・`step`（文字） | `Form` の中だけ。中身なし |
+| `Field`（入力欄） | `type`（`text`・`email`・`tel`・`textarea`・`select`・`checkbox`・`radio`・`checkboxes`・`date`・`number`、必須）・`name`（名前、必須）・`label`（文字、必須）・`required`（`true`）・`autocomplete`（`name`・`family-name`・`given-name`・`organization`・`email`・`tel`・`postal-code`・`address-level1`・`address-level2`・`address-line1`・`address-line2`）・`options`（選択肢）・`hint`（文字）・`min`・`max`・`step`（文字） | `Form` の中だけ。中身なし |
 | `Submit`（送信ボタン） | なし | `Form` の中だけ。中身は文 |
 
 ### 共通パーツ
