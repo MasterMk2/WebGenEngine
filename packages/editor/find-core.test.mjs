@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionsFor, candidates, findRows, fold, keyName, MAX_ROWS, moveChoice, opensFind, pagesOf, RECENT_ROWS, termsOf } from './find-core.mjs';
+import { actionsFor, addressRow, candidates, findRows, fold, keyName, looksLikeAddress, MAX_ROWS, moveChoice, opensFind, pagesOf, RECENT_ROWS, termsOf } from './find-core.mjs';
 
 const writer = { name: 'kaku', role: 'writer', can: ['edit'] };
 const admin = { name: 'kan', role: 'admin', can: ['edit', 'publish', 'admin'] };
@@ -122,4 +122,48 @@ test('↑↓ go around the ends; Home and End go to them; none where nothing is 
 test('each kind has its word', async () => {
   const { kindWord } = await import('./find-core.mjs');
   assert.deepEqual(['action', 'screen', 'page', 'post', 'entry', 'x'].map(kindWord), ['操作', '画面', 'ページ', '記事', 'データ', '']);
+});
+
+test('an address of the site pasted: its page or post, opened in the editor; nothing for another site', () => {
+  const ping = both('a', { siteUrl: 'https://fest.example/' });
+  const site = {
+    ok: true,
+    pages: [{ id: '20261205-c3d4', title: 'ステージの時間割' }],
+    sitePages: [
+      { id: 'top', title: 'トップ', path: 'index.html' },
+      { id: 'access', title: 'アクセス', path: 'access.html' },
+      { id: 'guide', title: '案内', path: 'guide/index.html' },
+    ],
+  };
+  const open = (q, p = ping, l = site) => {
+    const row = addressRow(q, p, l);
+    return row === null ? null : [row.kind, row.label, row.href];
+  };
+  assert.equal(looksLikeAddress('https://fest.example/access.html'), true);
+  assert.equal(looksLikeAddress('/access/'), true);
+  assert.equal(looksLikeAddress('アクセス'), false);
+  assert.equal(looksLikeAddress('https://fest.example/ access'), false, 'words after it are words');
+  assert.deepEqual(open('https://fest.example/access.html'), ['page', 'アクセス', 'index.html#p=access']);
+  assert.deepEqual(open('  https://fest.example/access.html?from=x#map '), ['page', 'アクセス', 'index.html#p=access'], 'a query or a place in the page is no matter');
+  assert.deepEqual(open('https://fest.example/'), ['page', 'トップ', 'index.html#p=top']);
+  assert.deepEqual(open('https://fest.example/guide/'), ['page', '案内', 'index.html#p=guide']);
+  assert.deepEqual(open('/access.html'), ['page', 'アクセス', 'index.html#p=access']);
+  assert.deepEqual(open('https://fest.example/blog/20261205-c3d4/'), ['post', 'ステージの時間割', 'index.html#p=20261205-c3d4']);
+  assert.equal(addressRow('https://fest.example/access.html', ping, site).sub, '貼ったアドレスのページ');
+  // Another site, another scheme of the same host, a page the list does not know, words: none.
+  assert.equal(open('https://elsewhere.example/access.html'), null);
+  assert.equal(open('https://fest.example.evil.example/access.html'), null);
+  assert.equal(open('https://fest.example/nothing/'), null);
+  assert.equal(open('https://fest.example/blog/'), null);
+  assert.equal(open('アクセス'), null);
+  // A site in a folder (an edition's own address): its pages are under it, and a path may name it.
+  const inFolder = both('a', { siteUrl: 'https://fest.example/2026/' });
+  assert.deepEqual(open('https://fest.example/2026/access.html', inFolder), ['page', 'アクセス', 'index.html#p=access']);
+  assert.deepEqual(open('/2026/access.html', inFolder), ['page', 'アクセス', 'index.html#p=access']);
+  assert.equal(open('https://fest.example/access.html', inFolder), null, 'outside its folder');
+  // Without the site's address only a path is read; without the list, nothing.
+  assert.equal(open('https://fest.example/access.html', { wge: 1 }), null);
+  assert.deepEqual(open('/access.html', { wge: 1 }), ['page', 'アクセス', 'index.html#p=access']);
+  assert.equal(open('/access.html', ping, null), null);
+  assert.equal(open('/access.html', ping, { ok: false }), null);
 });

@@ -485,5 +485,9 @@
   "editor.share.revoked": "リンクを無効にしました。このリンクではもう見られません。",
   "editor.share.revoke-failed": "無効にできませんでした。もう一度お試しください。",
   "editor.share.too-many": "有効なリンクは {max} 件までです。使わないリンクを無効にしてから作成してください。",
-  "editor.share.make-failed": "リンクを作成できませんでした。通信状態を確認して、もう一度お試しください。"
+  "editor.share.make-failed": "リンクを作成できませんでした。通信状態を確認して、もう一度お試しください。",
+  "editor.save-state.with-live": "{saved} ｜ {live}",
+  "editor.save-state.live.changed": "未公開の変更あり",
+  "editor.save-state.live.same": "公開中の内容と同じ",
+  "editor.save-state.live.never": "まだ公開していません"
 }

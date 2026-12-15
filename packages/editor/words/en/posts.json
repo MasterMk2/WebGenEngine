@@ -182,5 +182,6 @@
   "posts.years.count-in": "{count} places",
   "posts.years.more": "{count} more (open the page to see them)",
   "posts.years.open": "Open",
-  "posts.years.open-label": "Open “{name}” in the editor"
+  "posts.years.open-label": "Open “{name}” in the editor",
+  "posts.state.changed": "Published · changes not published yet"
 }

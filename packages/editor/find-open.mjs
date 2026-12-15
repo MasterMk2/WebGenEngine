@@ -3,7 +3,7 @@
 // under it (the combobox and listbox of WAI-ARIA): typing finds, ↑↓ choose, Enter or a click
 // opens, Esc closes and gives the focus back. What there is to find and its order: find-core.mjs.
 
-import { candidates, findRows, kindWord, moveChoice } from './find-core.mjs';
+import { addressRow, candidates, findRows, kindWord, looksLikeAddress, moveChoice } from './find-core.mjs';
 import { words } from './words.mjs';
 
 let box = null;
@@ -15,6 +15,9 @@ let shown = [];
 let chosen = -1;
 let back = null;
 let pagesNote = '';
+// What an address pasted is looked up in: ping (the site's address) and the list of pages.
+let pingNow = null;
+let listedNow = null;
 
 function make() {
   box = Object.assign(document.createElement('dialog'), { className: 'find-dialog' });
@@ -83,7 +86,10 @@ function open(row) {
 }
 
 function draw(first = 0) {
-  shown = findRows(all, field.value);
+  // An address of the site pasted opens its page; words find as before.
+  const address = looksLikeAddress(field.value);
+  const byAddress = address ? addressRow(field.value, pingNow, listedNow) : null;
+  shown = byAddress !== null ? [byAddress] : findRows(all, field.value);
   const rows = shown.map((row, i) => {
     const li = Object.assign(document.createElement('li'), { id: `find-row-${i}`, className: 'find-row' });
     li.setAttribute('role', 'option');
@@ -98,7 +104,8 @@ function draw(first = 0) {
     return li;
   });
   list.replaceChildren(...rows);
-  const counted = field.value.trim() === '' ? '' : shown.length === 0 ? words('common.find.none') : words('common.find.count', { count: shown.length });
+  const missed = address && byAddress === null && listedNow !== null && shown.length === 0;
+  const counted = field.value.trim() === '' ? '' : missed ? words('common.find.address-none') : shown.length === 0 ? words('common.find.none') : words('common.find.count', { count: shown.length });
   said.textContent = [counted, pagesNote].filter(Boolean).join(' ');
   choose(shown.length > 0 ? first : -1);
 }
@@ -115,6 +122,8 @@ export async function openFind(nav) {
   }
   back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const { ping, answered, screens } = nav();
+  pingNow = ping;
+  listedNow = null;
   all = candidates(ping, answered, screens);
   pagesNote = words('common.find.loading');
   field.value = '';
@@ -130,6 +139,7 @@ export async function openFind(nav) {
   }
   const ok = listed?.wge === 1 && listed.ok === true;
   all = candidates(ping, answered, screens, ok ? listed : null);
+  listedNow = ok ? listed : null;
   pagesNote = ok ? '' : words('common.find.unread');
   // What is typed meanwhile stays, and so does the first row's choice.
   if (box.open) draw();
