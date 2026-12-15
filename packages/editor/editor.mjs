@@ -18,6 +18,7 @@ import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
 import { choicesFromText, fieldAttrShown, fieldAttrWords, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, thanksChoices, withOwnNames } from './forms-core.mjs';
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
+import * as pictureCore from './picture-drop-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
@@ -1908,6 +1909,13 @@ function watchPreview(d) {
     if (/^format|^history|^insertParagraph$|^insertFromDrop$|^deleteByDrag$/.test(e.inputType)) e.preventDefault();
   });
   d.addEventListener('paste', (e) => {
+    // A picture alone (a screenshot) goes in as a picture, after the words being written.
+    const pictures = e.clipboardData.getData('text/plain') === '' ? pastedPictures(e) : [];
+    if (pictures.length > 0) {
+      e.preventDefault();
+      onPicturesPaste(pictures);
+      return;
+    }
     if (!state.editing) return;
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain').replace(/\r?\n/g, ' ');
@@ -1932,6 +1940,11 @@ function watchPreview(d) {
     else afterLoad = () => select(null);
   }, true);
   d.defaultView.addEventListener('scroll', () => drawOverlay());
+  // While words are written the pointer goes through the overlay: files dragged there land here
+  // (editor-ux.md §3.14). The preview's own points are the overlay's.
+  d.addEventListener('dragover', (e) => onFilesOver(e, { x: e.clientX, y: e.clientY }));
+  d.addEventListener('dragleave', (e) => { if (!e.relatedTarget) onFilesLeave(); });
+  d.addEventListener('drop', (e) => onFilesDrop(e, { x: e.clientX, y: e.clientY }));
 }
 
 // Clicks on the editor's own controls end editing first, so they act on saved text.
@@ -2155,6 +2168,157 @@ insertPoint.addEventListener('pointerleave', (e) => {
   if (e.relatedTarget === overlay) return;
   state.insertAt = null;
   drawOverlay();
+});
+
+// -------------------------------------------------- pictures dropped or pasted (editor-ux.md §3.14)
+// A picture from the computer dropped on the preview, or pasted (a screenshot, a photo copied), is
+// sent as 「画像を選択…」 sends it and put in the page: on a picture of the page, one file replaces it;
+// elsewhere the pictures go where the drop's line shows, or after the chosen block for a paste
+// (picture-drop-core.mjs). With the server only: without it there is nowhere to send them.
+
+const pictureRoom = {
+  typeAt: (p) => nodeAt(state.doc, p)?.type ?? null,
+  // A box a picture may stand in: the page, or a container whose rules take one (not a Part: it holds its Fills only).
+  canHold: (type) => type != null && type !== 'Part' && (type === 'document' || components.get(type)?.kind === 'container') && placeable(type, 'Image'),
+  count: (p) => nodeAt(state.doc, p)?.children?.length ?? 0,
+};
+let pictureDrop = null; // { plan, guide } while files are dragged over the preview
+
+function pictureDropAt(point, count) {
+  if (state.sourceError || !previewDoc()?.querySelector('main')) return null;
+  const path = hitPath(point);
+  const node = path && nodeAt(state.doc, path);
+  const t = dropTarget(NO_SOURCE, point);
+  const plan = pictureCore.dropPlan({ hit: node ? { path, type: node.type } : null, target: t, count }, pictureRoom);
+  if (!plan) return null;
+  if (plan.kind === 'replace') return { plan, rect: elementFor(plan.path)?.getBoundingClientRect() ?? null };
+  // The line where they go: the drop target's own when the place is its own, else none (it climbed).
+  const guide = samePath(plan.parent, t.parent) && plan.index === t.index ? t.guide : null;
+  return { plan, guide, rect: guide ? null : elementFor(plan.parent)?.getBoundingClientRect() ?? null };
+}
+
+function drawPictureDrop() {
+  drawOverlay();
+  if (!pictureDrop) return;
+  if (pictureDrop.rect) addBox('target', pictureDrop.rect);
+  if (pictureDrop.guide) addGuide(pictureDrop.guide, 'insert');
+}
+
+function onFilesOver(e, point) {
+  if (!pictureCore.carriesFiles(e.dataTransfer?.types)) return;
+  e.preventDefault();
+  if (!serverMode) {
+    e.dataTransfer.dropEffect = 'none';
+    return;
+  }
+  // The files themselves are not read before the drop: how many is known then only, so one is assumed.
+  pictureDrop = pictureDropAt(point, 1);
+  e.dataTransfer.dropEffect = pictureDrop ? 'copy' : 'none';
+  drawPictureDrop();
+}
+
+function onFilesLeave() {
+  if (!pictureDrop) return;
+  pictureDrop = null;
+  drawOverlay();
+}
+
+function onFilesDrop(e, point) {
+  if (!pictureCore.carriesFiles(e.dataTransfer?.types)) return;
+  e.preventDefault();
+  pictureDrop = null;
+  drawOverlay();
+  const files = Array.from(e.dataTransfer.files ?? []);
+  if (!serverMode) {
+    status(words('editor.image.drop.no-server'), 'error');
+    return;
+  }
+  const { pictures } = pictureCore.picturesIn(files);
+  const at = pictures.length > 0 ? pictureDropAt(point, pictures.length) : null;
+  putPictures(files, at?.plan ?? null);
+}
+
+// A paste of pictures (a screenshot, or files copied): where pastePlan says.
+function onPicturesPaste(files) {
+  if (!serverMode) {
+    status(words('editor.image.drop.no-server'), 'error');
+    return;
+  }
+  const { pictures } = pictureCore.picturesIn(files);
+  const top = state.doc?.children?.length ?? 0;
+  const plan = pictures.length > 0 ? pictureCore.pastePlan({ selected: state.selected, count: pictures.length }, { ...pictureRoom, top }) : null;
+  putPictures(files, plan);
+}
+
+// The files a paste carries that are pictures, or none (words copied stay words).
+function pastedPictures(e) {
+  const files = Array.from(e.clipboardData?.files ?? []);
+  return files.some((f) => pictureCore.PICTURE_TYPES.includes(f.type)) ? files : [];
+}
+
+// Sends the pictures one after another and puts each in as it comes back: the first replaces, or all
+// go in one after another from the place. What was not a picture, and what was over the limit, is said.
+async function putPictures(files, plan) {
+  const { pictures, notPictures, over } = pictureCore.picturesIn(files);
+  if (pictures.length === 0) {
+    status(words(notPictures > 0 ? 'editor.image.not-image' : 'editor.image.drop.none'), 'error');
+    return;
+  }
+  if (!plan) {
+    status(words('editor.image.drop.no-place'), 'error');
+    return;
+  }
+  if (state.sourceError) {
+    status(words('editor.source.error.edit'), 'error');
+    return;
+  }
+  if (state.editing) finishEditing();
+  if (plan.kind === 'replace') {
+    const res = await uploadPicture(pictures[0]);
+    if (res && nodeAt(state.doc, plan.path)?.type === 'Image') putImage(plan.path, res);
+    else if (res) status(words('editor.image.drop.moved'), 'error');
+    return;
+  }
+  let put = 0;
+  for (const [i, file] of pictures.entries()) {
+    const say = pictures.length > 1 ? words('editor.image.drop.uploading', { n: i + 1, count: pictures.length }) : undefined;
+    const res = await uploadPicture(file, say);
+    if (!res) return; // why is said; those already in stay
+    const at = { parent: plan.parent, index: plan.index + put };
+    if (!pictureCore.stillFits(at, pictureRoom)) {
+      status(words('editor.image.drop.moved'), 'error');
+      return;
+    }
+    const size = imageSizeProps(res.width, res.height);
+    const node = { type: 'Image', props: { src: res.src, alt: '', ...(size ? { width: size.width, height: size.height } : {}) } };
+    const path = [...at.parent, at.index];
+    if (!apply((doc) => sf.edit.insert(doc, at.parent, at.index, node), path)) return;
+    put++;
+  }
+  const left = [];
+  if (notPictures > 0) left.push(words('editor.image.drop.not-pictures', { count: notPictures }));
+  if (over > 0) left.push(words('editor.image.drop.over', { count: over, max: pictureCore.MAX_PICTURES }));
+  status([words(put > 1 ? 'editor.image.drop.inserted-many' : 'editor.image.inserted.no-alt', { count: put }), ...left].join(' '), 'ok');
+}
+
+overlay.addEventListener('dragover', (e) => onFilesOver(e, overlayPoint(e)));
+overlay.addEventListener('dragleave', (e) => { if (!overlay.contains(e.relatedTarget)) onFilesLeave(); });
+overlay.addEventListener('drop', (e) => onFilesDrop(e, overlayPoint(e)));
+// Files let go anywhere else in the editor are not opened by the browser in its place (the page would be lost).
+window.addEventListener('dragover', (e) => { if (pictureCore.carriesFiles(e.dataTransfer?.types)) e.preventDefault(); });
+window.addEventListener('drop', (e) => {
+  if (!pictureCore.carriesFiles(e.dataTransfer?.types)) return;
+  e.preventDefault();
+  onFilesLeave();
+});
+// A paste outside the preview's words and outside the fields: pictures only (a block cut is pasted by the keys).
+document.addEventListener('paste', (e) => {
+  const t = e.target;
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable) return;
+  const files = pastedPictures(e);
+  if (files.length === 0) return;
+  e.preventDefault();
+  onPicturesPaste(files);
 });
 
 // The menu lists the everyday blocks first; the boxes for layout come after a rule.
@@ -4008,25 +4172,8 @@ function uploadControl(path) {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    status(words('editor.image.uploading'));
-    let blob;
-    try {
-      blob = await imageForUpload(file);
-    } catch {
-      status(words('editor.image.not-image'), 'error');
-      return;
-    }
-    if (blob.size > IMAGE_MAX) {
-      status(words('editor.image.too-large-here'), 'error');
-      return;
-    }
-    const res = await postJson('../api/media', { data: await base64Of(blob), name: uploadName(file) });
-    if (!res.ok) {
-      const why = { 'not-image': words('editor.image.not-image'), 'too-large': words('editor.image.too-large'), 'too-many-pixels': words('editor.image.too-many-pixels') }[res.reason];
-      status(serverMessage(res, why ?? words('editor.image.upload-failed')), 'error');
-      return;
-    }
-    putImage(path, res);
+    const res = await uploadPicture(file);
+    if (res) putImage(path, res);
   });
   wrap.append(button(words('editor.image.choose'), () => input.click()), input);
   // One uploaded before (media.md §4.2): chosen as an upload's answer, its size with it.
@@ -4037,6 +4184,31 @@ function uploadControl(path) {
     }));
   }
   return wrap;
+}
+
+// One picture sent as 「画像を選択…」 sends it (made smaller first, media.mjs): the server's answer
+// ({ src, width, height }), or null after saying why it was not taken. `say`: what is said while it
+// goes (a drop of several says which one).
+async function uploadPicture(file, say = words('editor.image.uploading')) {
+  status(say);
+  let blob;
+  try {
+    blob = await imageForUpload(file);
+  } catch {
+    status(words('editor.image.not-image'), 'error');
+    return null;
+  }
+  if (blob.size > IMAGE_MAX) {
+    status(words('editor.image.too-large-here'), 'error');
+    return null;
+  }
+  const res = await postJson('../api/media', { data: await base64Of(blob), name: uploadName(file) });
+  if (!res.ok) {
+    const why = { 'not-image': words('editor.image.not-image'), 'too-large': words('editor.image.too-large'), 'too-many-pixels': words('editor.image.too-many-pixels') }[res.reason];
+    status(serverMessage(res, why ?? words('editor.image.upload-failed')), 'error');
+    return null;
+  }
+  return res;
 }
 
 // An uploaded picture into an Image block. The size the server read keeps room for the picture before
