@@ -14,6 +14,8 @@
   <span class="page-name" id="site-name" data-words="posts.list.blog">記事一覧</span>
   <!-- The ways in to the other screens are the navigation's on the left (editor-ux.md §4.1.1, admin-nav.mjs). -->
   <div class="group end">
+    <!-- The drafts not yet on the site, published together (editor-ux.md §3.17): a site's lists only. -->
+    <button type="button" id="publish-together" class="needs-publish" hidden title="まだサイトに出ていない下書きを選んで、まとめて公開します" data-words-title="posts.batch.open-title" data-words="posts.batch.open">まとめて公開…</button>
     <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden data-words="posts.view-site">サイトを見る</a>
   </div>
   <p class="edition-bar" id="edition-bar" hidden></p>

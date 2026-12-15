@@ -3005,6 +3005,10 @@ final class Api
         if ($this->schedules !== null && $path === '/api/schedules') {
             return $method === 'GET' ? $this->listSchedules() : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
+        // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
+        if ($path === '/api/unpublished') {
+            return $method === 'GET' ? self::reply(200, ['ok' => true, 'pages' => $this->listUnpublished()]) : self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
         if ($this->cron !== null && $path === '/api/cron') {
             return $method === 'GET' ? self::reply(200, ['ok' => true] + $this->cron->status()) : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
@@ -5253,6 +5257,43 @@ final class Api
      *
      * @return list<array{id: string, title: string, date: string|null, description: string, published: bool, savedAt: int|null, seoTitle?: string, noindex?: true}>
      */
+    /**
+     * The pages, posts and the site's header and footer whose draft is not what is on the site (never
+     * published, or changed since), with the draft's revision to publish (editor-ux.md §3.17). The
+     * header and footer first: they go on every page, and each page published after carries them.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function listUnpublished(): array
+    {
+        $rows = $this->db->query('SELECT p.id, p.draft_revision, p.draft_saved_at, CASE WHEN v.source IS NULL OR v.source <> p.draft_source THEN 1 ELSE 0 END AS changed
+            FROM pages p LEFT JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
+        $changed = [];
+        foreach ($rows as $r) {
+            if ((int) $r['changed'] === 1) {
+                $changed[(string) $r['id']] = ['revision' => (int) $r['draft_revision'], 'savedAt' => $r['draft_saved_at'] !== null ? (int) $r['draft_saved_at'] : null];
+            }
+        }
+        $out = [];
+        foreach ($this->hasParts() ? $this->listParts() : [] as $part) {
+            if (isset($changed[$part['id']])) {
+                $out[] = ['id' => $part['id'], 'kind' => 'part', 'published' => $part['published']] + (isset($part['lang']) ? ['lang' => $part['lang']] : []) + $changed[$part['id']];
+            }
+        }
+        // A site with a blog lists its pages and its posts apart (each sorted its own way), pages first.
+        $lists = $this->site !== null && $this->blog !== null ? [...$this->listPages(false, 'page'), ...$this->listPages(false, 'post')] : $this->listPages(false);
+        foreach ($lists as $page) {
+            if (!isset($changed[$page['id']])) {
+                continue;
+            }
+            $kind = $this->isPost($page['id']) ? 'post' : 'page';
+            $out[] = ['id' => $page['id'], 'kind' => $kind, 'title' => $page['title'], 'published' => $page['published']]
+                + (isset($page['path']) ? ['path' => $page['path']] : []) + (isset($page['lang']) ? ['lang' => $page['lang']] : [])
+                + $changed[$page['id']];
+        }
+        return $out;
+    }
+
     private function listPages(bool $publishedOnly, ?string $kind = null): array
     {
         $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description, m.seo_title, m.noindex FROM pages p LEFT JOIN page_meta m ON m.id = p.id

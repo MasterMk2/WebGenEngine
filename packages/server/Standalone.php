@@ -151,6 +151,8 @@ final class Standalone
         // Publishing at a set time (operations.md §2): seen by all who write, set and cancelled as
         // publishing is. Cron's state shows the server's paths, so admins only (operations.md §1).
         ['GET', '#^/api/schedules$#D', 'edit'],
+        // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
+        ['GET', '#^/api/unpublished$#D', 'publish'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:schedule|unschedule)$#D', 'publish'],
         ['GET', '#^/api/cron$#D', 'admin'],
         // The limits of time and memory this PHP was found to have, and measuring them again after the

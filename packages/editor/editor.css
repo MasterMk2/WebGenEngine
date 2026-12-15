@@ -1726,3 +1726,27 @@ body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
 .share-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .share-list li.share-empty { display: block; color: var(--muted); }
 .share-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
+
+/* 「まとめて公開」's box (editor-ux.md §3.17, publish-batch.mjs): the drafts not yet on the site, a box
+   to tick each, now or at one time, and what came of each row once sent. */
+.batch-dialog { width: min(36rem, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
+.batch-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.batch-dialog h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.batch-lead { margin: 0 0 12px; font-size: 0.9rem; line-height: 1.6; }
+.batch-all { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+.batch-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.batch-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.batch-list li.batch-empty { display: block; color: var(--muted); }
+.batch-list label { flex: 1 1 14rem; min-width: 0; }
+.batch-note { color: var(--muted); font-size: 0.85rem; }
+.batch-result { flex: 1 0 100%; font-size: 0.85rem; padding-left: 1.6em; }
+.batch-result:empty { display: none; }
+.batch-result.ok { color: var(--ok); }
+.batch-result.error { color: var(--danger); }
+.batch-when { display: grid; gap: 6px; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.batch-when legend { padding: 0 4px; font-size: 0.9rem; }
+.batch-later { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.batch-zone { color: var(--muted); font-size: 0.85rem; }
+.batch-said:empty { display: none; }
+.batch-said { margin: 10px 0 0; }
+.batch-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }

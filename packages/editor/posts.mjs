@@ -828,6 +828,19 @@ if (ping.ok === false) {
   const admin = mayBeAdmin(ping.account);
   // The backups and cron (operations.md): a line while cron is not running, for admins.
   if (admin) showOperations();
+  // The drafts not yet on the site, published together (editor-ux.md §3.17): a module of its own, loaded once pressed.
+  if (siteMode) {
+    const together = $('publish-together');
+    together.hidden = false;
+    together.addEventListener('click', async () => {
+      const ui = await import('./publish-batch.mjs').catch(() => null);
+      if (ui === null) {
+        status(words('posts.batch.unread'), 'error');
+        return;
+      }
+      ui.openBatch({ call, said, refresh, langNames: LANG_WORDS });
+    });
+  }
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;
