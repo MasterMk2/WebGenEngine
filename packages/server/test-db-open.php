@@ -131,6 +131,44 @@ final class TestDb
     }
 
     /**
+     * A port on 127.0.0.1 no one listens on now, as the system gives one, for PHP's built-in server
+     * (php -S). A number drawn at random could be one the runner's own connections hold (the system
+     * gives those from 32768 up): the server then never starts, and every request reads 0 (seen on a
+     * loaded MariaDB job). Falls back to a drawn one where the system gives none.
+     */
+    public static function freePort(): int
+    {
+        $probe = @stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
+        if ($probe === false) {
+            return random_int(20000, 32000);
+        }
+        $name = (string) stream_socket_get_name($probe, false);
+        fclose($probe);
+        $port = (int) substr($name, (int) strrpos($name, ':') + 1);
+        return $port > 0 ? $port : random_int(20000, 32000);
+    }
+
+    /**
+     * Waits until PHP's built-in server ($proc, started on $port) answers, while it runs: at most
+     * $seconds (a loaded runner may take seconds to start PHP). Whether it answered.
+     *
+     * @param resource $proc
+     */
+    public static function waitForServer($proc, int $port, float $seconds = 10.0): bool
+    {
+        $until = microtime(true) + $seconds;
+        while (microtime(true) < $until && proc_get_status($proc)['running']) {
+            $sock = @fsockopen('127.0.0.1', $port, $errno, $error, 0.1);
+            if ($sock !== false) {
+                fclose($sock);
+                return true;
+            }
+            usleep(50_000);
+        }
+        return false;
+    }
+
+    /**
      * Whether to run a check of SQLite's own: always on SQLite; never on MySQL, where it is counted
      * as skipped, by $what, and told at the end.
      */

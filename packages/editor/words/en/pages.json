@@ -23,5 +23,22 @@
   "pages.address.taken": "“{title}” already uses this address",
   "pages.embed.video": "Video (YouTube): {title} (ID {id})",
   "pages.embed.video-at": "Video (YouTube): {title} (ID {id} · from {time})",
-  "pages.date": "{month}/{day}/{year}"
+  "pages.date": "{month}/{day}/{year}",
+  "pages.inbox.title": "Your turn",
+  "pages.inbox.none": "Nothing is waiting for you right now",
+  "pages.inbox.more": "{count} more (this shows up to {shown})",
+  "pages.inbox.untitled": "(Untitled)",
+  "pages.inbox.rejected": "Sent back. You can fix it and ask again",
+  "pages.inbox.rejected-why": "Sent back: {reason}",
+  "pages.inbox.review": "Publish requested",
+  "pages.inbox.review-changed": "Publish requested (changed since)",
+  "pages.inbox.schedule-failed": "It could not be published at the scheduled time",
+  "pages.inbox.inquiries": "{count} unread inquiries",
+  "pages.inbox.changed": "Published, with changes not published yet",
+  "pages.inbox.changed-more": "{count} more pages with changes not published yet",
+  "pages.inbox.kind.rejected": "Sent back",
+  "pages.inbox.kind.review": "Awaiting review",
+  "pages.inbox.kind.schedule": "Scheduled",
+  "pages.inbox.kind.inquiry": "Inquiries",
+  "pages.inbox.kind.changed": "Not published"
 }

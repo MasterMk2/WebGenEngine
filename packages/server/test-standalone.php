@@ -533,7 +533,7 @@ $outside = [
     ['POST', '/api/users/Admin/role'], ['POST', '/api/users/admin/delete'],
     ['GET', '/api/account/second-factor/begin'], ['POST', '/api/account'], ['POST', '/api/account/second-factor/enable'],
     ['POST', '/api/account/sessions/0123/end'], ['POST', '/api/account/sessions/0123456789ABCDEF/end'], ['GET', '/api/account/sessions'],
-    ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme'], ['POST', '/api/types/dry-run'],
+    ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme/x'], ['PUT', '/api/editions/site/settings'], ['POST', '/api/types/dry-run'],
     ['POST', '/api/theme/history'], ['GET', '/api/theme/restore'], ['POST', '/api/theme/restore/x'],
     ['POST', '/api/types/history'], ['GET', '/api/types/restore'], ['POST', '/api/types/restore/x'], ['POST', '/api/types/history/types-20000101-000000.json'],
     ['POST', '/api/settings/history'], ['GET', '/api/settings/restore'], ['POST', '/api/settings/restore/x'], ['POST', '/api/settings/history/site-20000101-000000.json'],
@@ -2496,7 +2496,7 @@ check($code === 0 && str_contains($out, 'chief'), 'making an admin from the comm
 // and the entry took the data folder's SQLite file, where no one was (401 after signing in).
 $tzWeb = $site . '-screen-web';
 mkdir($tzWeb . '/site', 0775, true);
-$tzPort = random_int(20000, 59999);
+$tzPort = TestDb::freePort();
 $tzOrigin = "http://127.0.0.1:{$tzPort}";
 $tzEnv = ['WGE_DATA' => $tzWeb, 'WGE_SITE_DIR' => $tzWeb . '/site', 'WGE_ORIGIN' => $tzOrigin, 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_BLOG_TITLE' => '時差の日記', 'WGE_SECOND_FACTOR' => 'optional', 'WGE_BACKUPS' => '0']
     + array_diff_key(getenv(), array_flip(['WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR']));
@@ -2507,12 +2507,7 @@ stream_get_contents($tzPipes[1]);
 stream_get_contents($tzPipes[2]);
 proc_close($tzAdd);
 $tzServer = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$tzPort}", TestDb::entryRouter($tzWeb, __DIR__ . '/standalone-entry.php')], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $tzPipes, null, $tzEnv);
-for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $tzPort, $errno, $errstr, 0.1)) === false; $i++) {
-    usleep(50_000);
-}
-if ($sock !== false) {
-    fclose($sock);
-}
+TestDb::waitForServer($tzServer, $tzPort);
 $tzCookie = '';
 $tzHttp = static function (string $method, string $path, ?array $input = null) use ($tzOrigin, &$tzCookie): array {
     $headers = ["Origin: {$tzOrigin}", 'Content-Type: application/json', 'X-WGE-Request: 1'] + ($tzCookie === '' ? [] : [3 => "Cookie: {$tzCookie}"]);
@@ -3881,7 +3876,7 @@ mkdir("{$uiWeb}/plugins/map", 0775, true);
 file_put_contents("{$uiWeb}/plugins/map/plugin.json", json_encode(['version' => 1, 'id' => 'map'] + $uiMap, JSON_UNESCAPED_UNICODE));
 file_put_contents("{$uiWeb}/plugins/map/admin.mjs", "export {};\n");
 file_put_contents("{$uiWeb}/plugins/map/admin.css", "body {}\n");
-$uiPort = random_int(20000, 59999);
+$uiPort = TestDb::freePort();
 $uiOrigin = "http://127.0.0.1:{$uiPort}";
 $uiEnv = ['WGE_DATA' => $uiWeb, 'WGE_SITE_DIR' => "{$uiWeb}/site", 'WGE_ORIGIN' => $uiOrigin, 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_SECOND_FACTOR' => 'optional']
     + array_diff_key(getenv(), array_flip(['WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_DATA', 'WGE_HOME']));
@@ -3892,12 +3887,7 @@ stream_get_contents($uiPipes[1]);
 stream_get_contents($uiPipes[2]);
 proc_close($uiAdd);
 $uiServer = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$uiPort}", TestDb::entryRouter($uiWeb, __DIR__ . '/standalone-entry.php')], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $uiPipes, null, $uiEnv);
-for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $uiPort, $errno, $errstr, 0.1)) === false; $i++) {
-    usleep(50_000);
-}
-if ($sock !== false) {
-    fclose($sock);
-}
+TestDb::waitForServer($uiServer, $uiPort);
 $uiCookie = '';
 /** [status, the header lines as sent, body]. */
 $uiHttp = static function (string $method, string $path, array $headers = [], ?array $input = null) use ($uiOrigin, &$uiCookie): array {
@@ -3946,7 +3936,7 @@ proc_close($uiServer);
 // three times at most, so that what is checked below is the router, not the start.
 $uiDevUp = false;
 for ($try = 0; $try < 3 && !$uiDevUp; $try++) {
-    $uiDevPort = random_int(20000, 59999);
+    $uiDevPort = TestDb::freePort();
     $uiDev = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$uiDevPort}", '-t', dirname(__DIR__), __DIR__ . '/router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $uiPipes, null, ['WGE_DATA' => "{$uiRoot}/dev-data"] + array_diff_key(getenv(), array_flip(['WGE_DATA', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE'])));
     for ($i = 0; $i < 200 && proc_get_status($uiDev)['running'] && ($sock = @fsockopen('127.0.0.1', $uiDevPort, $errno, $errstr, 0.1)) === false; $i++) {
         usleep(50_000);
@@ -4093,6 +4083,8 @@ check(in_array('account_prefs', Backups::KEPT, true) && in_array('account_prefs'
 [$status, $headers, $body] = $lg('GET', '/editor/words/en/nav.json', null, null);
 [$bootStatus, $bootHeaders] = $lgSa->handle('GET', '/editor/words-boot.js', '', ['host' => $host]);
 check($status === 200 && str_starts_with($headers['Content-Type'] ?? '', 'application/json') && ($body['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'] ?? '', 'text/javascript'), 'the words\' tables and words-boot.js are served before signing in');
+[$lookStatus, $lookHeaders] = $lgSa->handle('GET', '/editor/look-boot.js', '', ['host' => $host]);
+check($lookStatus === 200 && str_starts_with($lookHeaders['Content-Type'] ?? '', 'text/javascript'), 'look-boot.js (the editor\'s look, admin-look.md) is served before signing in');
 check($lgSa->handle('GET', '/editor/words/../../server/words/ja/auth.json', '', ['host' => $host])[0] === 404 && $lgSa->handle('GET', '/editor/words/en/nav.php', '', ['host' => $host])[0] === 404, 'no path out of the editor\'s folder, nor a file of another kind');
 // Where the second step is required, one who has not set it up yet may still choose the language (admin-english.md §14.2 3), and nothing else is opened.
 $lgReq = new Standalone($lgAccounts, $lgApi, $lgDb, $packages, $lgSite, ['http://127.0.0.1:8770'], null, $now, secondFactorRequired: true);

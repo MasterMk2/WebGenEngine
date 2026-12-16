@@ -1,5 +1,5 @@
 {
-  "account-mail.title": "Email notifications",
+  "account-mail.heading": "Email notifications",
   "account-mail.lead": "Receive emails when someone signs in from a new device or requests publishing. Registration is optional.",
   "account-mail.remove": "Remove email address",
   "account-mail.label": "Email address",

@@ -465,6 +465,22 @@ $noUrl = new Api($db, $siteDir, $format, $renderer, $now, blog: new Blog('合成
 check($noUrl->redirectLines() === [] && (rowOf($list, '/map.html')['lineWhy'] ?? null) === 'no-site-url' && (rowOf($list, '/map.html')['page'] ?? null) === true, 'without the site\'s address: no line, the pages still');
 $noUrl = null;
 
+// A script's name (/old-form.php, /contact.cgi/): the site's block refuses it before a 301 line could send
+// it on (Apache decides Require first; test-apache.php's E), and no page is put there: no line, stopped.
+// A line of one left in a block (as WebGenEngine wrote them before) sends nothing on: still WebGenEngine's.
+$redirects->add([['from' => '/old-form.php', 'kind' => 'page', 'id' => 'access'], ['from' => '/contact.cgi/', 'kind' => 'page', 'id' => 'access']], 'import', null, 1);
+$api->syncRedirects();
+[, $list] = $api->handle('GET', '/api/redirects', '', []);
+$script = rowOf($list, '/old-form.php') ?? [];
+check(($script['line'] ?? null) === false && ($script['lineWhy'] ?? null) === 'script' && ($script['page'] ?? null) === false && ($script['state'] ?? null) === 'none' && (rowOf($list, '/contact.cgi/')['lineWhy'] ?? null) === 'script' && !in_array('/fest/old-form.php', array_column($api->redirectLines(), 0), true), 'a script\'s name: no line, no page, stopped: ' . json_encode($script));
+check(Htaccess::refusedName('/fest/old.php') && Htaccess::refusedName('/x.PHP7/') && !Htaccess::refusedName('/fest/index.php/2024/x/') && Redirects::refusedName('/old.cgi') && !Redirects::refusedName('/old.html'), 'a script\'s name is the last name\'s');
+file_put_contents($ht . '/.htaccess', Htaccess::site(null, [...$api->redirectLines(), ['/fest/old-form.php', '/fest/']]));
+check(Security::siteState($ht, true, [], static fn (): array => $api->redirectLines())['state'] === 'ok', 'a script\'s line left in a block: still WebGenEngine\'s');
+file_put_contents($ht . '/.htaccess', Htaccess::site(null, [...$api->redirectLines(), ['/fest/elsewhere/', '/fest/']]));
+check(Security::siteState($ht, true, [], static fn (): array => $api->redirectLines())['state'] === 'changed', 'another line the database does not have: a change, as before');
+$redirects->delete(['/old-form.php', '/contact.cgi/']);
+$api->syncRedirects();
+
 // The limit of the lines: past it, a page only.
 $many = array_map(static fn (int $n): array => ['from' => '/many/' . $n . '/', 'kind' => 'page', 'id' => 'access'], range(1, Redirects::MAX_LINES + 5));
 $redirects->add($many, 'import', null, 1);

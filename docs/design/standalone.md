@@ -84,6 +84,8 @@
 | GET | `/api/pages/{id}/versions`、`/versions/{n}` | `edit` |
 | POST | `/api/pages/{id}/presence` | `edit`（エディタの心拍。変更の記録に残さず、セッションの放置の時刻を延ばさない。editor-ux.md §6.1） |
 | GET | `/api/presence` | `edit`（一覧の「編集中」の印。セッションの放置の時刻を延ばさない） |
+| GET・POST | `/api/pages/{id}/preview-links`、POST `/api/pages/{id}/preview-links/{番号}/revoke` | `publish`（ログインなしで下書きを見せる期限つきのリンク。editor-ux.md §3.15） |
+| GET | `/preview/{印}/…` | だれでも（印が使えるうちだけ。そのページと決まった種類のファイルだけを、sandbox の CSP と noindex つきで返す。ほかは 404。editor-ux.md §3.15） |
 | POST | `/api/pages/{id}/publish`、`/undo-publish`、`/delete`、`/restore` | `publish` |
 | GET | `/api/plugins` | `admin`（plugins.md §5） |
 | POST | `/api/plugins/{id}/enable`、`/disable` | `admin` |
@@ -97,6 +99,8 @@
 | POST | `/api/inquiries/{番号}/read`、`/delete`、`/api/inquiries/delete`（まとめて） | `publish` |
 | GET・POST | `/api/inquiries/notify`、POST `/api/inquiries/notify/test`・`/api/inquiries/notify/add` | `admin`（届いたことのメールの通知の設定と、試しに送る。2026-12-09。宛先を足すだけの道は 2026-12-12。mail.md §4.7） |
 | GET・POST | `/api/rules`、POST `/api/rules/test` | `admin`（フォームのルール。テストは何も送らず作らない。2026-12-11。rules.md §6） |
+| GET | `/api/year-check/{西暦}` | `edit`（その年・令和の年・「第◯回」が残っているページの一覧。読むだけ。editor-ux.md §3.18） |
+| GET | `/api/unpublished` | `publish`（サイトに出ていない下書きの一覧。まとめて公開する箱が読む。editor-ux.md §3.17） |
 | GET・POST | 予約（`/api/schedules`・`/api/pages/{id}/schedule`・`/unschedule`）、cron の状態（`/api/cron`）、バックアップ（`/api/backups`・`/api/backups/{id}/restore`） | operations.md §2・§3 の表（予約は `edit`／`publish`、ほかは `admin`） |
 | POST | `/api/users/{名前}/second-factor` | `admin`（その人の 2 段階認証を外す。§10.6） |
 | GET | `/api/account` | ログインしていれば（自分の 2 段階認証の状態とセッションの一覧、表示する言語。§10、admin-english.md §4.1） |

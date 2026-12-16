@@ -230,6 +230,27 @@ function setSetting(string $file, string $from, string $to): void
 }
 $page = "<Section>\n  <Heading level=\"1\">合成の祭へようこそ</Heading>\n</Section>\n";
 
+// E (standalone-editions.md §0.7): an edition's folder served as a host of its own (localhost:8101 is
+// /var/www/e/site/2027, localhost:8102 the site's top, /var/www/e/site; test-apache.sh). The 301 lines
+// WebGenEngine writes in the folder's block send its old addresses on from that host's root, whatever
+// their form; the top's block keeps scripts from running in the folder too; and the folder's lines say
+// nothing of the same files at the top's /2027/. With and without mod_headers and mod_rewrite alike.
+$e = 'http://localhost:8101';
+$topE = 'http://localhost:8102';
+foreach (['/old' => '/new/', '/old/' => '/new/'] as $from => $to) {
+    [$status, $headers] = http('GET', $e . $from);
+    check($status === 301 && str_ends_with((string) ($headers['location'] ?? ''), $to), "E: {$from} at the edition's own address goes on to {$to} ({$status} " . ($headers['location'] ?? '') . ')');
+}
+// A script's name is refused by the block before mod_alias sends it on (Require is decided before the
+// fixups where a .htaccess's RedirectMatch is): its 301 line does nothing, at the site's top too.
+refused("{$e}/old.php", 'E: an old address of a script\'s name, though it has a 301 line');
+[$status] = http('GET', "{$e}/");
+check($status === 200, "E: the folder's top page at its own address ({$status})");
+refused("{$e}/evil.php", 'E: a script in the edition\'s folder, at its own address');
+refused("{$topE}/2027/evil.php", 'E: and at the site\'s top');
+[$status] = http('GET', "{$topE}/2027/old");
+check($status !== 301, "E: the folder's lines say nothing of the top's /2027/old ({$status})");
+
 if (in_array('--no-headers', $argv, true)) {
     // Without mod_headers the site's block skips its <IfModule> (standalone.md §8.2): everything is
     // served as before, never a 500, only without nosniff from Apache. The editor's PHP says it itself.
@@ -308,6 +329,8 @@ check($status === 401 && (json_decode($body, true)['login'] ?? null) === true &&
 [$status, $headers, $body] = http('GET', "{$a}/editor/words/en/nav.json");
 [$bootStatus, $bootHeaders, $boot] = http('GET', "{$a}/editor/words-boot.js");
 check($status === 200 && (json_decode($body, true)['nav.item.home'] ?? null) === 'Home' && str_contains($headers['content-type'] ?? '', 'json') && $bootStatus === 200 && str_contains($bootHeaders['content-type'] ?? '', 'javascript') && str_contains($boot, 'wge_lang'), "A: the words' tables and words-boot.js come with the editor ({$status}, {$bootStatus})");
+[$lookStatus, $lookHeaders, $look] = http('GET', "{$a}/editor/look-boot.js");
+check($lookStatus === 200 && str_contains($lookHeaders['content-type'] ?? '', 'javascript') && str_contains($look, 'wge-look'), "A: look-boot.js comes with the editor ({$lookStatus})");
 [$status, , $body] = http('GET', "{$a}/api/ping", null, ['X-WGE-Lang' => 'en']);
 check($status === 401 && (json_decode($body, true)['message'] ?? null) === 'Please sign in. If you have been away for a while, sign in again.', "A: the server's words in English, from its own tables ({$status})");
 // The editor's answers are PHP's, each saying nosniff once (Standalone::HEADERS): its page, its files, the API.

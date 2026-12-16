@@ -20,7 +20,7 @@ namespace WebGenEngine\Server;
 final class Updates
 {
     /** This version of WebGenEngine. tools/build-rental.php --version= writes a release's here. */
-    public const VERSION = '0.2.0';
+    public const VERSION = '0.4.0';
     /**
      * The release keys an update must be signed with: their names and Ed25519 public keys (base64).
      * Keep this constant on one line (Updates::stamp() and tools/build-update.php read it as one).

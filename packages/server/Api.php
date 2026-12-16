@@ -9,6 +9,11 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+// Links that show a page's draft to someone not signed in (PreviewLinks, editor-ux.md §3.15).
+require_once __DIR__ . '/PreviewLinks.php';
+// Last year still written in the pages, for a new year's site (YearCheck, editor-ux.md §3.18).
+require_once __DIR__ . '/YearCheck.php';
+
 use PDO;
 use WebGenEngine\Source\Displays;
 use WebGenEngine\Source\Document;
@@ -232,6 +237,29 @@ final class Api
          * sanitized, as before.
          */
         private readonly bool $rawHtml = false,
+        /**
+         * Links that show a page's draft to someone not signed in (PreviewLinks, editor-ux.md §3.15):
+         * GET and POST /api/pages/<id>/preview-links, and preview() for the server in front to answer
+         * {base}/preview/<token>/… with. Given only by Standalone's entry, at the root: a front has no
+         * way in for them (it would have to relay them), nor an edition. False: none, as before.
+         */
+        private readonly bool $previewLinks = false,
+        /**
+         * The live edition at the site's root of a server on its own (standalone-editions.md §2.4):
+         * it writes the site's .htaccess, so its old addresses go on there while past editions are
+         * kept in folders beside it ($reserved, whose addresses it never sends on). False: as before
+         * (behind a front, where the server keeps editions, none goes out).
+         */
+        private readonly bool $atRoot = false,
+        /**
+         * The site is an edition seen at an address of its own (editions.md §14.11, standalone-
+         * editions.md §0.6, §0.7): its 301 lines, from that host's "/", go to its own folder's
+         * .htaccess (the entry and Standalone write them there, never in the site's top's), which only
+         * Apache reads; so the pages put at the old addresses that are neither a folder nor a page's
+         * file are put as a folder's too (Redirects::stubOf's $asFolder), for a web server that reads
+         * no .htaccess. False: as before.
+         */
+        private readonly bool $siteAway = false,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -2983,7 +3011,9 @@ final class Api
                 // The site's time zone, for the editor's "today" (a new post's date; site-settings.md §12).
                 + ($this->schedules !== null ? ['timeZone' => $this->schedules->timeZone()] : [])
                 // Raw HTML of admins, where the operator allowed it (rendering.md §7.23).
-                + ($this->rawHtmlOn() ? ['rawHtml' => true] : []));
+                + ($this->rawHtmlOn() ? ['rawHtml' => true] : [])
+                // Links that show a draft to someone not signed in (editor-ux.md §3.15).
+                + ($this->previewLinks && $this->site !== null ? ['previewLinks' => true] : []));
         }
         // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
         if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
@@ -2992,6 +3022,14 @@ final class Api
         // The pages' schedules and cron's state (operations.md). Without them, these are not here.
         if ($this->schedules !== null && $path === '/api/schedules') {
             return $method === 'GET' ? $this->listSchedules() : self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
+        if ($path === '/api/unpublished') {
+            return $method === 'GET' ? self::reply(200, ['ok' => true, 'pages' => $this->listUnpublished()]) : self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        // Last year's year, its 令和 and the 第N回 still in the pages, for a new year's site (editor-ux.md §3.18).
+        if (preg_match('#^/api/year-check/(\d{4})$#D', $path, $m) === 1) {
+            return $method === 'GET' ? self::reply(200, ['ok' => true, 'year' => (int) $m[1], 'pages' => $this->yearCheck((int) $m[1])]) : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
         if ($this->cron !== null && $path === '/api/cron') {
             return $method === 'GET' ? self::reply(200, ['ok' => true] + $this->cron->status()) : self::reply(405, ['ok' => false, 'reason' => 'method']);
@@ -3083,6 +3121,11 @@ final class Api
         // Old addresses sent on (redirects.md §5). Not here where none are kept: not found, as before.
         if ($this->redirects() !== null && preg_match('#^/api/redirects(?:/(delete))?$#D', $path, $m) === 1) {
             return $this->redirectsWay($method, $m[1] ?? null, $body, $headers);
+        }
+        // A page's links that show its draft to someone not signed in (editor-ux.md §3.15): listed, made
+        // and made unusable. Where they are not given (a front, an edition, a blog alone), not found.
+        if ($this->previewLinks && $this->site !== null && preg_match('#^/api/pages/(' . self::PAGE_ID . ')/preview-links(?:/(\d{1,9})/revoke)?$#D', $path, $m) === 1) {
+            return $this->previewLinksWay($method, $m[1], isset($m[2]) ? (int) $m[2] : null, $body, $headers);
         }
         if (preg_match('#^/api/pages/(' . self::PAGE_ID . ')/([a-z-]+)(?:/(\d{1,9}))?$#D', $path, $m) !== 1) {
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
@@ -3402,8 +3445,13 @@ final class Api
                 if ($this->isNotFoundId($pageId)) {
                     return self::reply(409, ['ok' => false, 'reason' => 'not-found-page']);
                 }
-                // A published page is taken back first, so nothing on the site changes here.
-                return $this->result($store->delete());
+                // A published page is taken back first, so nothing on the site changes here. Its links
+                // that show its draft go with it, never back with a restore (editor-ux.md §3.15).
+                $deleted = $this->result($store->delete());
+                if ($this->previewLinks && $deleted[0] === 200) {
+                    (new PreviewLinks($this->db, $this->now))->revokeAll($pageId);
+                }
+                return $deleted;
             case 'restore':
                 return $this->result($store->restore());
             // A post's categories and tags, all at once (taxonomy.md §4). Where there are none, not found as before.
@@ -4797,10 +4845,13 @@ final class Api
         return $this->site !== null || $this->blog !== null ? $this->redirects : null;
     }
 
-    /** Where the server keeps editions (editions.md): none goes out, and no page's path that changes adds one. */
+    /**
+     * Where the server keeps editions (editions.md): none goes out, and no page's path that changes adds
+     * one. The live edition at a server on its own's root goes on with them (standalone-editions.md §2.4).
+     */
     private function redirectsStopped(): bool
     {
-        return $this->edition !== null || $this->past || $this->reserved !== [];
+        return $this->edition !== null || $this->past || ($this->reserved !== [] && !$this->atRoot);
     }
 
     /**
@@ -4834,7 +4885,8 @@ final class Api
         foreach ($all as $from => $row) {
             $target = $targets[$row['kind'] . ':' . $row['id']] ?? ['address' => null, 'title' => null];
             $address = $target['address'];
-            $stub = Redirects::stubOf($from);
+            // Seen at an address of its own, an address of any form but a script's has its page (as a folder's).
+            $stub = Redirects::stubOf($from, $this->siteAway);
             $state = match (true) {
                 $this->redirectsStopped() => 'edition',
                 $address === null => 'not-live',
@@ -4848,6 +4900,8 @@ final class Api
                 $why['line'] = match (true) {
                     $root === null => 'no-site-url',
                     !Redirects::lineable($from) || !Redirects::lineable('/' . $address) => 'not-ascii',
+                    // A script's name: the site's block refuses it before any 301 line (Redirects::refusedName).
+                    Redirects::refusedName($from) => 'script',
                     count($plan['lines']) >= Redirects::MAX_LINES => 'too-many',
                     default => null,
                 };
@@ -5231,9 +5285,90 @@ final class Api
      *
      * @return list<array{id: string, title: string, date: string|null, description: string, published: bool, savedAt: int|null, seoTitle?: string, noindex?: true}>
      */
+    /**
+     * The pages, posts and the site's header and footer whose draft is not what is on the site (never
+     * published, or changed since), with the draft's revision to publish (editor-ux.md §3.17). The
+     * header and footer first: they go on every page, and each page published after carries them.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function listUnpublished(): array
+    {
+        $rows = $this->db->query('SELECT p.id, p.draft_revision, p.draft_saved_at, CASE WHEN v.source IS NULL OR v.source <> p.draft_source THEN 1 ELSE 0 END AS changed
+            FROM pages p LEFT JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
+        $changed = [];
+        foreach ($rows as $r) {
+            if ((int) $r['changed'] === 1) {
+                $changed[(string) $r['id']] = ['revision' => (int) $r['draft_revision'], 'savedAt' => $r['draft_saved_at'] !== null ? (int) $r['draft_saved_at'] : null];
+            }
+        }
+        $out = [];
+        foreach ($this->hasParts() ? $this->listParts() : [] as $part) {
+            if (isset($changed[$part['id']])) {
+                $out[] = ['id' => $part['id'], 'kind' => 'part', 'published' => $part['published']] + (isset($part['lang']) ? ['lang' => $part['lang']] : []) + $changed[$part['id']];
+            }
+        }
+        // A site with a blog lists its pages and its posts apart (each sorted its own way), pages first.
+        $lists = $this->site !== null && $this->blog !== null ? [...$this->listPages(false, 'page'), ...$this->listPages(false, 'post')] : $this->listPages(false);
+        foreach ($lists as $page) {
+            if (!isset($changed[$page['id']])) {
+                continue;
+            }
+            $kind = $this->isPost($page['id']) ? 'post' : 'page';
+            $out[] = ['id' => $page['id'], 'kind' => $kind, 'title' => $page['title'], 'published' => $page['published']]
+                + (isset($page['path']) ? ['path' => $page['path']] : []) + (isset($page['lang']) ? ['lang' => $page['lang']] : [])
+                + $changed[$page['id']];
+        }
+        return $out;
+    }
+
+    /**
+     * The pages whose draft (or title or description) still says $year, its 令和 year, or a 第N回: each
+     * with up to five of the places, as text with a little around it. Nothing is changed: the editor
+     * lists them and opens each one (editor-ux.md §3.18).
+     */
+    private function yearCheck(int $year): array
+    {
+        $pages = [];
+        foreach ($this->hasParts() ? $this->listParts() : [] as $part) {
+            $pages[] = ['id' => $part['id'], 'kind' => 'part', 'title' => '', 'description' => ''];
+        }
+        $lists = $this->site !== null && $this->blog !== null ? [...$this->listPages(false, 'page'), ...$this->listPages(false, 'post')] : $this->listPages(false);
+        foreach ($lists as $page) {
+            $pages[] = ['id' => $page['id'], 'kind' => $this->isPost($page['id']) ? 'post' : 'page', 'title' => $page['title'], 'description' => $page['description'] ?? ''];
+        }
+        $out = [];
+        foreach ($pages as $page) {
+            $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+            $q->execute([$page['id']]);
+            $source = $q->fetchColumn();
+            $text = implode("\n", [$page['title'], $page['description'], is_string($source) ? self::textOfSource($source) : '']);
+            $found = YearCheck::find($text, $year);
+            if ($found['count'] === 0) {
+                continue;
+            }
+            $out[] = ['id' => $page['id'], 'kind' => $page['kind'], 'title' => $page['title']] + $found;
+        }
+        return $out;
+    }
+
+    // The words of a source as a reader sees them: the tags taken out, the text of the attributes that
+    // are words (alt, title, label, caption, text, description) kept; addresses (src, href) are not words.
+    private static function textOfSource(string $source): string
+    {
+        $words = [];
+        if (preg_match_all('/\b(?:alt|title|label|caption|text|description|placeholder)="([^"]*)"/u', $source, $m) > 0) {
+            $words = $m[1];
+        }
+        $text = preg_replace('/<[^>]*>/u', ' ', $source) ?? '';
+        return html_entity_decode(implode("\n", [...explode("\n", $text), ...$words]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
     private function listPages(bool $publishedOnly, ?string $kind = null): array
     {
-        $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description, m.seo_title, m.noindex FROM pages p LEFT JOIN page_meta m ON m.id = p.id
+        $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description, m.seo_title, m.noindex,
+            CASE WHEN p.published IS NOT NULL AND (v.source IS NULL OR v.source <> p.draft_source) THEN 1 ELSE 0 END AS changed
+            FROM pages p LEFT JOIN page_meta m ON m.id = p.id LEFT JOIN versions v ON v.page = p.id AND v.id = p.published
             WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
         $pages = [];
         foreach ($rows as $r) {
@@ -5259,6 +5394,11 @@ final class Api
             }
             if ((int) ($r['noindex'] ?? 0) === 1) {
                 $page['noindex'] = true;
+            }
+            // Published, with a draft saved since that is not what the site shows (editor-ux.md §3.20):
+            // only in the lists of the admin screens, never in what is made for the public site.
+            if (!$publishedOnly && (int) $r['changed'] === 1) {
+                $page['unpublishedChanges'] = true;
             }
             // A site's page: where it goes when next published, and where it is now (site.md §3).
             // A post's categories and tags, when it has any (taxonomy.md §4).
@@ -5565,6 +5705,52 @@ final class Api
     // A post of a site's blog (site.md §9), at blog/<id>/index.html: written as a blog writes its
     // posts, with the site's header and footer, and its addresses from the site's root and its
     // pictures (../media/…, the site's media) made relative to it, as a site's page two folders down.
+    /**
+     * A post as written to the blog (writePost), from $source: in the posts' layout or the blog's frame,
+     * with its parts, header and footer as published. $note as sitePageHtml's. Throws what rendering throws.
+     */
+    private function postHtml(string $pageId, string $source, bool $note): string
+    {
+        $meta = $this->metaOf($pageId);
+        $title = $meta['title'] ?? $pageId;
+        $doc = $this->format->parse($source);
+        // Its own Html, before its layout and parts are put in (rawFor, rendering.md §7.23.4).
+        $own = self::rawContents($doc);
+        $this->site->relink($doc, 2);
+        // In the posts' layout (classic-theme-import.md §3.7): its PostTitle, PostDate and the rest in
+        // place of the blog's own frame. A post set to none, and every post while there is none, as before.
+        $layout = $this->layoutOff($pageId) ? null : $this->layoutOf(Site::layoutId('post'), 2);
+        // No heading 1 first in its own text (looked at before its parts are put in).
+        $noTitleFirst = self::titleAt($doc) === null;
+        // A heading 1 first in its text that says other words than its title stays its title, and
+        // the layout's PostTitle is left empty: one heading 1, none of its words lost.
+        $ownTitle = self::titleAt($doc) !== null && self::titleAt($doc, $title) === null;
+        if ($layout !== null) {
+            $doc = $this->inLayout($layout, $doc, $title);
+        }
+        $doc = $this->expandIn($doc, 2, $note ? $pageId : null);
+        // Its title moved out of its text, or never in it (a post made while the posts' layout was
+        // published: no heading 1 at all, its Html boxes' <h1> counted, its parts put in: though a part
+        // holds none, part-heading1), the frame writes it (§8.3 の 2). A post with a heading 1
+        // elsewhere than first keeps it as its title, as before.
+        $frameTitle = $layout === null && $noTitleFirst && ($this->titleMoved($pageId) || !self::hasHeading1($doc)) ? $title : null;
+        $header = $this->partOf(Site::HEADER, 2);
+        $footer = $this->partOf(Site::FOOTER, 2);
+        self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
+        $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $ownTitle ? null : $title, 'date' => (string) ($meta['date'] ?? '')]]);
+        // Titled with the site's name, a post being written in the blog's language, the site's main
+        // one (rendering.md §5.2, §7.22.6); its own title for search results and noindex over them,
+        // when set (wp-import.md §12.9).
+        $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang())));
+        // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
+        $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', $this->rawFor($pageId, $own, $doc), $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+        if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
+            [$newer, $older] = $this->neighboursOf($pageId);
+            $html = $this->blogOut()->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
+        }
+        return $html;
+    }
+
     private function writePost(string $pageId, ?string $source): void
     {
         $file = $this->blogDir() . '/' . $pageId . '/index.html';
@@ -5578,44 +5764,8 @@ final class Api
             $this->notePartProblems($pageId, []);
             return;
         }
-        $meta = $this->metaOf($pageId);
-        $title = $meta['title'] ?? $pageId;
         try {
-            $doc = $this->format->parse($source);
-            // Its own Html, before its layout and parts are put in (rawFor, rendering.md §7.23.4).
-            $own = self::rawContents($doc);
-            $this->site->relink($doc, 2);
-            // In the posts' layout (classic-theme-import.md §3.7): its PostTitle, PostDate and the rest in
-            // place of the blog's own frame. A post set to none, and every post while there is none, as before.
-            $layout = $this->layoutOff($pageId) ? null : $this->layoutOf(Site::layoutId('post'), 2);
-            // No heading 1 first in its own text (looked at before its parts are put in).
-            $noTitleFirst = self::titleAt($doc) === null;
-            // A heading 1 first in its text that says other words than its title stays its title, and
-            // the layout's PostTitle is left empty: one heading 1, none of its words lost.
-            $ownTitle = self::titleAt($doc) !== null && self::titleAt($doc, $title) === null;
-            if ($layout !== null) {
-                $doc = $this->inLayout($layout, $doc, $title);
-            }
-            $doc = $this->expandIn($doc, 2, $pageId);
-            // Its title moved out of its text, or never in it (a post made while the posts' layout was
-            // published: no heading 1 at all, its Html boxes' <h1> counted, its parts put in: though a part
-            // holds none, part-heading1), the frame writes it (§8.3 の 2). A post with a heading 1
-            // elsewhere than first keeps it as its title, as before.
-            $frameTitle = $layout === null && $noTitleFirst && ($this->titleMoved($pageId) || !self::hasHeading1($doc)) ? $title : null;
-            $header = $this->partOf(Site::HEADER, 2);
-            $footer = $this->partOf(Site::FOOTER, 2);
-            self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
-            $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $ownTitle ? null : $title, 'date' => (string) ($meta['date'] ?? '')]]);
-            // Titled with the site's name, a post being written in the blog's language, the site's main
-            // one (rendering.md §5.2, §7.22.6); its own title for search results and noindex over them,
-            // when set (wp-import.md §12.9).
-            $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang())));
-            // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
-            $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', $this->rawFor($pageId, $own, $doc), $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
-            if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
-                [$newer, $older] = $this->neighboursOf($pageId);
-                $html = $this->blogOut()->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
-            }
+            $html = $this->postHtml($pageId, $source, true);
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
@@ -5758,6 +5908,231 @@ final class Api
         }
     }
 
+    /**
+     * A site's page as written to $path (writeSitePage), from $source: the page in its layout, with its
+     * parts, header and footer as published. $note: what its parts found is noted for the page (the
+     * list's); a draft's preview (PreviewLinks) notes nothing. Throws what rendering throws.
+     */
+    // ------------------------------------------------------------ a draft shown by a link (editor-ux.md §3.15)
+
+    /**
+     * What every answer under {base}/preview/<token>/ carries: its page is a draft no one signed in to
+     * see it, so nothing of it runs (sandbox without scripts, forms nor the origin's rights: a draft's
+     * Html, an Embed or a plugin's part can do nothing with the editor's cookie), no search engine keeps
+     * it, it is never put in a frame, the token goes to no one in a Referer, and nothing keeps a copy.
+     */
+    public const PREVIEW_HEADERS = [
+        'Content-Security-Policy' => "sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'none'; img-src * data: blob:; media-src *; style-src * 'unsafe-inline'; font-src * data:; frame-src https:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        'X-Robots-Tag' => 'noindex, nofollow, noarchive',
+        'Referrer-Policy' => 'no-referrer',
+        'Cache-Control' => 'no-store, private',
+        'X-Frame-Options' => 'DENY',
+        'X-Content-Type-Options' => 'nosniff',
+    ];
+
+    /** The site's files a link may show besides its page, by what they end with: never a page or a script. */
+    private const PREVIEW_FILES = [
+        'css' => 'text/css; charset=utf-8', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif',
+        'webp' => 'image/webp', 'avif' => 'image/avif', 'ico' => 'image/x-icon', 'woff' => 'font/woff', 'woff2' => 'font/woff2',
+        'ttf' => 'font/ttf', 'otf' => 'font/otf', 'pdf' => 'application/pdf', 'mp4' => 'video/mp4', 'webm' => 'video/webm', 'mp3' => 'audio/mpeg',
+    ];
+
+    /**
+     * Where a page's draft is shown under {base}/preview/<token>/, as its published page would be
+     * written ("" for the top page, "about/", "blog/<id>/"): a site's page or a post of its blog,
+     * made and not deleted; null for the rest (the header and footer, the parts, the layouts, things
+     * of data types, the page for addresses not found), which have no page of their own to show.
+     */
+    private function previewPathOf(string $pageId): ?string
+    {
+        if ($this->site === null || $this->isPart($pageId) || $this->isEntryId($pageId) || $this->isNotFoundId($pageId) || !$this->isLoaded($pageId) || $this->isDeleted($pageId)) {
+            return null;
+        }
+        if ($this->isPost($pageId)) {
+            return 'blog/' . $pageId . '/';
+        }
+        $path = $this->pathOf($pageId);
+        return $path === 'index.html' ? '' : (str_ends_with($path, '/index.html') ? substr($path, 0, -strlen('index.html')) : $path);
+    }
+
+    /**
+     * A page's links (editor-ux.md §3.15): GET lists those open (never their tokens: only a hash is
+     * kept), POST makes one for {"hours": 24|72|168} and gives its address once, and POST …/<n>/revoke
+     * makes one unusable at once. Those who publish only (Standalone::ROUTES): a link shows the draft
+     * to anyone who has it, which is as much as publishing it to them.
+     */
+    private function previewLinksWay(string $method, string $pageId, ?int $revoke, string $body, array $headers): array
+    {
+        $at = $this->previewPathOf($pageId);
+        if ($at === null) {
+            return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $links = new PreviewLinks($this->db, $this->now);
+        if ($method === 'GET' && $revoke === null) {
+            return self::reply(200, ['ok' => true, 'links' => $links->open($pageId), 'hours' => PreviewLinks::HOURS, 'max' => PreviewLinks::MAX_OPEN]);
+        }
+        if ($method !== 'POST') {
+            return self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        [$problem, $input] = self::postInput($body, $headers);
+        if ($problem !== null) {
+            return $problem;
+        }
+        if ($revoke !== null) {
+            return $links->revoke($pageId, $revoke) ? self::reply(200, ['ok' => true]) : self::reply(404, ['ok' => false, 'reason' => 'no-link']);
+        }
+        $made = $links->make($pageId, is_int($input['hours'] ?? null) ? $input['hours'] : 0, self::actorOf($headers));
+        if (is_string($made)) {
+            return $made === 'hours' ? self::reply(400, ['ok' => false, 'reason' => 'bad-request']) : self::reply(409, ['ok' => false, 'reason' => 'too-many', 'max' => PreviewLinks::MAX_OPEN]);
+        }
+        // From the server's base, as the editor's own pages are under it ("preview/<token>/about/").
+        return self::reply(200, ['ok' => true, 'id' => $made['id'], 'until' => $made['until'], 'path' => 'preview/' . $made['token'] . '/' . $at]);
+    }
+
+    /**
+     * The answer under {base}/preview/<token>/<rest> (the server in front gives it as it is): the
+     * draft of the token's page, rendered now as it would be published (its header, footer and parts
+     * as published), at the address its published page would have, with a line that says it is a
+     * draft; style.css as the pages would have it; the site's pictures, fonts and documents its page
+     * reads; and the same 404 for anything else, whatever the token (a token not known, past its time,
+     * made unusable, or its page deleted, says nothing more than a wrong address).
+     *
+     * @return array{0: int, 1: array<string, string>, 2: string}
+     */
+    public function preview(string $token, string $rest): array
+    {
+        $none = [404, ['Content-Type' => 'text/plain; charset=utf-8'] + self::PREVIEW_HEADERS, "not found\n"];
+        // Plain paths only, every part beginning with a letter, a digit, "-" or "_" (no hidden files, no "..").
+        if (!$this->previewLinks || preg_match('#^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*(?:[A-Za-z0-9_-][A-Za-z0-9._-]*)?$#D', $rest) !== 1 || str_contains($rest, '..')) {
+            return $none;
+        }
+        $this->termsNow = null;
+        $this->pluginPartsNow = null;
+        $this->pluginDisplaysNow = null;
+        $this->displaysUsable = [];
+        $this->blogNow = null;
+        $this->layoutTable = null;
+        $this->titlesTable = null;
+        try {
+            $link = (new PreviewLinks($this->db, $this->now))->pageOf($token);
+            $at = $link === null ? null : $this->previewPathOf($link['page']);
+            if ($link === null || $at === null) {
+                return $none;
+            }
+            $pageId = $link['page'];
+            // Its folder without its last "/": sent there, so that its addresses (../style.css) read as on the site.
+            if (str_ends_with($at, '/') && $rest === substr($at, 0, -1)) {
+                return [302, ['Location' => basename($rest) . '/', 'Content-Type' => 'text/plain; charset=utf-8'] + self::PREVIEW_HEADERS, ''];
+            }
+            if ($rest === $at || (($at === '' || str_ends_with($at, '/')) && $rest === $at . 'index.html')) {
+                $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+                $q->execute([$pageId]);
+                $source = $q->fetchColumn();
+                $source = is_string($source) ? $source : (new PageStore($this->db, $pageId, $this->now))->publishedSource();
+                if ($source === null) {
+                    return $none;
+                }
+                try {
+                    // Rendered as publishing would, noting nothing for the list (a draft's parts are its own business).
+                    $html = $this->isPost($pageId) ? $this->postHtml($pageId, $source, false) : $this->sitePageHtml($pageId, $source, $this->pathOf($pageId), false);
+                } catch (SourceError | RenderError | PartError | TemplateError) {
+                    return [500, ['Content-Type' => 'text/plain; charset=utf-8'] + self::PREVIEW_HEADERS, "This draft cannot be shown now.\n"];
+                }
+                return [200, ['Content-Type' => 'text/html; charset=utf-8'] + self::PREVIEW_HEADERS, $this->previewMarked($html, $link['until'])];
+            }
+            // The stylesheet the pages read, as writing them would write it.
+            if ($rest === 'style.css' || ($this->withBlog() && $rest === 'blog/style.css')) {
+                return [200, ['Content-Type' => 'text/css; charset=utf-8'] + self::PREVIEW_HEADERS, $this->renderer->stylesheet()];
+            }
+            // The site's other files its page reads (pictures, fonts, documents), as the site gives them to anyone.
+            $type = self::PREVIEW_FILES[strtolower(pathinfo($rest, PATHINFO_EXTENSION))] ?? null;
+            $root = realpath($this->siteDir);
+            $file = $type === null || $root === false ? false : realpath($this->siteDir . '/' . $rest);
+            if ($file === false || !str_starts_with($file, $root . DIRECTORY_SEPARATOR) || !is_file($file) || ($bytes = file_get_contents($file)) === false) {
+                return $none;
+            }
+            // A font is read with CORS, and this page's origin is opaque (sandbox): any origin may read the site's files.
+            return [200, ['Content-Type' => $type, 'Access-Control-Allow-Origin' => '*'] + self::PREVIEW_HEADERS, $bytes];
+        } catch (PageNotLoaded) {
+            return $none;
+        } catch (\PDOException) {
+            return [500, ['Content-Type' => 'text/plain; charset=utf-8'] + self::PREVIEW_HEADERS, "storage\n"];
+        }
+    }
+
+    /**
+     * A draft's page as a link shows it: said noindex and no-referrer in its head too (a copy saved
+     * from the browser says them still), and a line at its top that it is a draft, until when the
+     * link shows it, in the page's language (Japanese, else English).
+     */
+    private function previewMarked(string $html, int $until): string
+    {
+        $head = '<meta name="robots" content="noindex, nofollow, noarchive"><meta name="referrer" content="no-referrer">';
+        $html = preg_replace('/<head\b[^>]*>/i', '$0' . $head, $html, 1) ?? $html;
+        $zone = $this->schedules?->timeZone() ?? date_default_timezone_get();
+        $when = (new \DateTimeImmutable('@' . intdiv($until, 1000)))->setTimezone(new \DateTimeZone($zone))->format('Y-m-d H:i');
+        $ja = preg_match('/<html\b[^>]*\blang="ja/i', $html) === 1;
+        $words = $ja ? 'これは公開前の下書きのプレビューです。このリンクは ' . $when . ' まで使えます。' : 'This is a preview of an unpublished draft. This link works until ' . $when . '.';
+        $line = '<div role="note" style="position:sticky;top:0;z-index:2147483647;margin:0;padding:.5em 1em;background:#fff4ce;color:#3d2e00;border-bottom:1px solid #d9c27a;font:14px/1.5 system-ui,sans-serif;text-align:center">' . htmlspecialchars($words, ENT_QUOTES) . '</div>';
+        return preg_replace('/<body\b[^>]*>/i', '$0' . $line, $html, 1) ?? $html;
+    }
+
+    private function sitePageHtml(string $pageId, string $source, string $path, bool $note): string
+    {
+        $meta = $this->metaOf($pageId);
+        $title = $meta['title'] ?? (self::TITLES[$pageId] ?? $pageId);
+        // The page for addresses not found is shown at any address, however deep (site.md §11): its
+        // addresses are the site's path from the host's root (/fest/…), never ../ (Site::up).
+        $notFound = $this->isNotFoundId($pageId);
+        $depth = $notFound ? ($this->notFoundRoot() ?? 0) : Site::depth($path);
+        // With languages (i18n.md §3–§5): the page's own language, the links to its pair's other pages
+        // on the site in the head and the language switch, and its language's header and footer.
+        $lang = $this->langs() === null ? null : $this->langOf($pageId);
+        $renderer = $this->rendererAt($depth, $path, $lang);
+        $renderer = $this->formsIn($renderer, $pageId);
+        // The blog's latest posts and categories, and links to it, where the site has one (rendering.md §7.21).
+        $renderer = $this->blogIn($renderer, $depth, Site::up($depth) . 'blog/');
+        $doc = $this->format->parse($source);
+        // Its own Html, before its layout and parts are put in (rawFor, rendering.md §7.23.4).
+        $own = self::rawContents($doc);
+        // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
+        $this->site->relink($doc, $depth);
+        // The page in its layout (classic-theme-import.md §3.7.4), before the parts: a layout names them too.
+        $layout = $this->pageLayout($pageId, $lang, $depth);
+        if ($layout !== null) {
+            $doc = $this->inLayout($layout, $doc);
+        }
+        // The site's parts in their places (nocode-plugins.md §2.5), its layout's too: what they found
+        // is noted for this page (the list's).
+        $doc = $this->expandIn($doc, $depth, $note ? $pageId : null);
+        // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
+        $icon = $notFound ? $this->site->iconAt($depth) : null;
+        $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
+        // Search Console's token on the site's top page; Google Analytics or Google Tag Manager on each
+        // (analytics.md, tag-manager.md). The
+        // top page says it is the site's for search engines (rendering.md §5.1).
+        $head += $this->googleHead($depth, !$notFound && $path === 'index.html') + $this->siteData(!$notFound && $path === 'index.html');
+        if ($lang !== null && !$notFound) {
+            $pair = $this->livePair($pageId, $path);
+            $renderer = $renderer->withLangSwitch(fn (string $indent, array $props = []): ?string => $this->langSwitch($pair, $lang, $depth, $indent, $props));
+            $head += $this->alternates($pair);
+        }
+        // Only the published versions of the header and footer go in: never their drafts. The
+        // page being written is marked in the menus that ask for it (rendering.md §7.13).
+        [$header, $headerLang] = $this->partFor(Site::HEADER, $lang, $depth);
+        [$footer, $footerLang] = $this->partFor(Site::FOOTER, $lang, $depth);
+        // The page for addresses not found is no page of the menus: none is marked on it.
+        self::markCurrentIn($notFound ? null : $path, $depth, $doc, $header, $footer);
+        // Titled with the site's name in the page's language; the top page and its translations
+        // with the name alone (rendering.md §5.2).
+        $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
+        // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
+        $head = $this->seoHead($pageId, Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top));
+        // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
+        $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', $this->rawFor($pageId, $own, $doc), $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
+        return $html;
+    }
+
     private function writeSitePage(string $pageId, ?string $source, bool $move): void
     {
         if ($this->isPart($pageId)) {
@@ -5781,58 +6156,8 @@ final class Api
             return;
         }
         $path = $move || $live === null ? $this->pathOf($pageId) : $live;
-        $meta = $this->metaOf($pageId);
-        $title = $meta['title'] ?? (self::TITLES[$pageId] ?? $pageId);
-        // The page for addresses not found is shown at any address, however deep (site.md §11): its
-        // addresses are the site's path from the host's root (/fest/…), never ../ (Site::up).
-        $notFound = $this->isNotFoundId($pageId);
-        $depth = $notFound ? ($this->notFoundRoot() ?? 0) : Site::depth($path);
-        // With languages (i18n.md §3–§5): the page's own language, the links to its pair's other pages
-        // on the site in the head and the language switch, and its language's header and footer.
-        $lang = $this->langs() === null ? null : $this->langOf($pageId);
-        $renderer = $this->rendererAt($depth, $path, $lang);
-        $renderer = $this->formsIn($renderer, $pageId);
-        // The blog's latest posts and categories, and links to it, where the site has one (rendering.md §7.21).
-        $renderer = $this->blogIn($renderer, $depth, Site::up($depth) . 'blog/');
         try {
-            $doc = $this->format->parse($source);
-            // Its own Html, before its layout and parts are put in (rawFor, rendering.md §7.23.4).
-            $own = self::rawContents($doc);
-            // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
-            $this->site->relink($doc, $depth);
-            // The page in its layout (classic-theme-import.md §3.7.4), before the parts: a layout names them too.
-            $layout = $this->pageLayout($pageId, $lang, $depth);
-            if ($layout !== null) {
-                $doc = $this->inLayout($layout, $doc);
-            }
-            // The site's parts in their places (nocode-plugins.md §2.5), its layout's too: what they found
-            // is noted for this page (the list's).
-            $doc = $this->expandIn($doc, $depth, $pageId);
-            // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
-            $icon = $notFound ? $this->site->iconAt($depth) : null;
-            $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
-            // Search Console's token on the site's top page; Google Analytics or Google Tag Manager on each
-            // (analytics.md, tag-manager.md). The
-            // top page says it is the site's for search engines (rendering.md §5.1).
-            $head += $this->googleHead($depth, !$notFound && $path === 'index.html') + $this->siteData(!$notFound && $path === 'index.html');
-            if ($lang !== null && !$notFound) {
-                $pair = $this->livePair($pageId, $path);
-                $renderer = $renderer->withLangSwitch(fn (string $indent, array $props = []): ?string => $this->langSwitch($pair, $lang, $depth, $indent, $props));
-                $head += $this->alternates($pair);
-            }
-            // Only the published versions of the header and footer go in: never their drafts. The
-            // page being written is marked in the menus that ask for it (rendering.md §7.13).
-            [$header, $headerLang] = $this->partFor(Site::HEADER, $lang, $depth);
-            [$footer, $footerLang] = $this->partFor(Site::FOOTER, $lang, $depth);
-            // The page for addresses not found is no page of the menus: none is marked on it.
-            self::markCurrentIn($notFound ? null : $path, $depth, $doc, $header, $footer);
-            // Titled with the site's name in the page's language; the top page and its translations
-            // with the name alone (rendering.md §5.2).
-            $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
-            // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
-            $head = $this->seoHead($pageId, Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top));
-            // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', $this->rawFor($pageId, $own, $doc), $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
+            $html = $this->sitePageHtml($pageId, $source, $path, true);
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;

@@ -18,12 +18,16 @@ import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
 import { choicesFromText, fieldAttrShown, fieldAttrWords, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, thanksChoices, withOwnNames } from './forms-core.mjs';
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
+import * as pictureCore from './picture-drop-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
+import { liveStateKey, liveStateOf } from './live-state-core.mjs';
+import { editorHrefOf, pageForHref } from './walk-core.mjs';
 import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
+import { previewable } from './preview-share-core.mjs';
 
 applyWords();
 const langHeader = { 'x-wge-lang': wordsLang() };
@@ -702,6 +706,7 @@ const pinged = new Promise((done) => {
 });
 
 frame.addEventListener('load', () => {
+  hideWalk();
   frame.contentWindow.scrollTo(0, previewScroll);
   watchPreview(previewDoc());
   drawOverlay();
@@ -905,6 +910,7 @@ overlay.addEventListener('pointerdown', (e) => {
 overlay.addEventListener('pointermove', (e) => {
   const point = overlayPoint(e);
   if (!pointer) {
+    if (e.pointerType !== 'touch') walkHover(point);
     const path = hitPath(point);
     const at = insertPointAt(point);
     if (!samePath(path, state.hover) || !sameInsert(at, state.insertAt)) {
@@ -923,6 +929,7 @@ overlay.addEventListener('pointermove', (e) => {
     const moved = Math.hypot(point.x - pointer.start.x, point.y - pointer.start.y);
     if (moved < 5 || !pointer.drag || pointer.drag.length === 0) return;
     pointer.dragging = true;
+    hideWalk();
     state.selected = pointer.drag;
     renderProps();
     renderBackdrop();
@@ -966,6 +973,7 @@ overlay.addEventListener('pointerleave', (e) => {
   if (pointer) return;
   // Moving onto the insertion point keeps it; it sits above the overlay.
   if (e.relatedTarget === insertPoint) return;
+  if (e.relatedTarget !== walkTo) hideWalk();
   state.hover = null;
   state.insertAt = null;
   drawOverlay();
@@ -976,6 +984,7 @@ overlay.addEventListener('wheel', (e) => {
   e.preventDefault();
   frame.contentWindow.scrollBy(e.deltaX, e.deltaY);
   drawOverlay();
+  placeWalk();
 }, { passive: false });
 
 // ------------------------------------------------- editing text in place
@@ -1712,6 +1721,16 @@ function fillLinkBox(href) {
     }
   }
   if (existing) actions.append(button(words('editor.link.remove'), removeLink));
+  // The page the link goes to, opened from here without the pointer (§3.16): the address saved, not one being typed.
+  const goes = existing ? walkTarget(href) : null;
+  if (goes) {
+    const b = button(words('editor.walk.link-box'), () => {
+      closeLinkBox(false);
+      walkOver(goes.id);
+    });
+    b.title = words('editor.walk.open-title', { title: goes.title });
+    actions.append(b);
+  }
   actions.append(button(words('common.cancel'), () => closeLinkBox(true)));
   linkBox.replaceChildren(label, picker.el, hint, problem, actions);
   picker.input.addEventListener('keydown', (e) => {
@@ -1908,6 +1927,13 @@ function watchPreview(d) {
     if (/^format|^history|^insertParagraph$|^insertFromDrop$|^deleteByDrag$/.test(e.inputType)) e.preventDefault();
   });
   d.addEventListener('paste', (e) => {
+    // A picture alone (a screenshot) goes in as a picture, after the words being written.
+    const pictures = e.clipboardData.getData('text/plain') === '' ? pastedPictures(e) : [];
+    if (pictures.length > 0) {
+      e.preventDefault();
+      onPicturesPaste(pictures);
+      return;
+    }
     if (!state.editing) return;
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain').replace(/\r?\n/g, ' ');
@@ -1931,7 +1957,14 @@ function watchPreview(d) {
     else if (result === 'changed') afterLoad = pick;
     else afterLoad = () => select(null);
   }, true);
-  d.defaultView.addEventListener('scroll', () => drawOverlay());
+  d.defaultView.addEventListener('scroll', () => { drawOverlay(); placeWalk(); });
+  // While words are written the pointer goes through the overlay: links are seen here (§3.16).
+  d.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') walkHover({ x: e.clientX, y: e.clientY }); });
+  // While words are written the pointer goes through the overlay: files dragged there land here
+  // (editor-ux.md §3.14). The preview's own points are the overlay's.
+  d.addEventListener('dragover', (e) => onFilesOver(e, { x: e.clientX, y: e.clientY }));
+  d.addEventListener('dragleave', (e) => { if (!e.relatedTarget) onFilesLeave(); });
+  d.addEventListener('drop', (e) => onFilesDrop(e, { x: e.clientX, y: e.clientY }));
 }
 
 // Clicks on the editor's own controls end editing first, so they act on saved text.
@@ -1945,6 +1978,98 @@ document.addEventListener('pointerdown', (e) => {
 window.addEventListener('pagehide', () => {
   finishEditing();
   saveNow();
+});
+
+// ------------------------------------------------------- walking the site
+// A link in the preview to another of the site's pages, or to a post (editor-ux.md §3.16): the pointer
+// on it shows a button beside it that opens that page's editor, after the page open is saved. Pressing
+// the link itself still chooses its block or puts the caret in its words; the button is the one way
+// over. Without the pointer: the link box and the block's toolbar have the same button.
+
+const walkTo = $('walk-to');
+let walkAt = null;
+let walkHide = null;
+
+// The page a link's address opens, or null (somewhere else, the page open, the list not read).
+function walkTarget(href) {
+  if (!siteListNow) return null;
+  return pageForHref(href, siteListNow, { from: sitePaths.livePath ?? sitePaths.path ?? '', current: PAGE });
+}
+
+// Under the pointer at `point` (the preview's own points): the button beside the link it is on.
+function walkHover(point) {
+  if (!siteListNow || walkTo.contains(document.activeElement)) return;
+  const a = previewDoc()?.elementFromPoint(point.x, point.y)?.closest?.('a[href]');
+  const page = a ? walkTarget(a.getAttribute('href')) : null;
+  if (!page) {
+    if (walkAt && !walkHide) walkHide = setTimeout(hideWalk, 400);
+    return;
+  }
+  clearTimeout(walkHide);
+  walkHide = null;
+  if (walkAt?.el === a && walkAt.id === page.id) return;
+  walkAt = { ...page, el: a };
+  walkTo.textContent = words('editor.walk.open', { title: page.title });
+  walkTo.title = words('editor.walk.open-title', { title: page.title });
+  walkTo.hidden = false;
+  placeWalk();
+}
+
+// Right under the link, touching it so the pointer can go over; above it when there is no room below.
+function placeWalk() {
+  if (!walkAt) return;
+  if (!walkAt.el.isConnected) {
+    hideWalk();
+    return;
+  }
+  const wrap = frameWrap.getBoundingClientRect();
+  const f = $('preview').getBoundingClientRect();
+  const r = walkAt.el.getBoundingClientRect();
+  const w = walkTo.offsetWidth;
+  const h = walkTo.offsetHeight;
+  let top = f.top - wrap.top + r.bottom;
+  if (top + h > wrap.height && f.top - wrap.top + r.top - h >= 0) top = f.top - wrap.top + r.top - h;
+  const left = Math.max(4, Math.min(f.left - wrap.left + r.left, wrap.width - w - 4));
+  Object.assign(walkTo.style, { left: `${left}px`, top: `${Math.max(4, top)}px` });
+}
+
+function hideWalk() {
+  clearTimeout(walkHide);
+  walkHide = null;
+  walkAt = null;
+  walkTo.hidden = true;
+}
+
+// Saved first (what is being written too): a page that could not be saved is not left.
+async function walkOver(id) {
+  if (state.editing) finishEditing();
+  status(words('editor.walk.saving'));
+  await saveNow();
+  if (restingSaveState() !== 'saved') {
+    status(words('editor.walk.unsaved'), 'error');
+    return;
+  }
+  location.href = editorHrefOf(id);
+}
+
+walkTo.addEventListener('pointerenter', () => {
+  clearTimeout(walkHide);
+  walkHide = null;
+});
+walkTo.addEventListener('pointerleave', (e) => {
+  if (e.relatedTarget === overlay || frame.contains(e.relatedTarget)) return;
+  hideWalk();
+});
+walkTo.addEventListener('click', () => {
+  const page = walkAt;
+  hideWalk();
+  if (page) walkOver(page.id);
+});
+walkTo.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    hideWalk();
+    frameWrap.focus();
+  }
 });
 
 // ------------------------------------------------------- block toolbar
@@ -1963,7 +2088,9 @@ const trailTypes = (path) => path.map((_, i) => nodeAt(state.doc, path.slice(0, 
 
 function renderBlockbar() {
   const path = state.selected;
-  const key = path ? JSON.stringify([path, trailTypes(path)]) : null;
+  // With the page its link goes to (§3.16): drawn again when the link changes, or the list is read.
+  const href = path ? nodeAt(state.doc, path)?.props?.href : null;
+  const key = path ? JSON.stringify([path, trailTypes(path), typeof href === 'string' ? walkTarget(href)?.id ?? null : null]) : null;
   if (key === blockbarKey) return;
   blockbarKey = key;
   blockbar.replaceChildren();
@@ -2042,7 +2169,15 @@ function renderBlockbar() {
   dup.title = words('editor.blockbar.duplicate.title');
   const del = button(words('editor.blockbar.delete'), removeSelected, 'danger');
   del.title = words('editor.blockbar.delete.title');
-  blockbar.append(handle, crumbs, ...textTools, sep(), up, down, sep(), add, dup, del);
+  // A button's (or another block's) own link to another page (§3.16), read again when pressed.
+  const goes = typeof node?.props?.href === 'string' ? walkTarget(node.props.href) : null;
+  const walk = goes ? button(words('editor.walk.blockbar'), () => {
+    const now = state.selected && nodeAt(state.doc, state.selected);
+    const page = typeof now?.props?.href === 'string' ? walkTarget(now.props.href) : null;
+    if (page) walkOver(page.id);
+  }) : null;
+  if (walk) walk.title = words('editor.walk.open-title', { title: goes.title });
+  blockbar.append(handle, crumbs, ...textTools, sep(), up, down, sep(), add, dup, del, ...(walk ? [sep(), walk] : []));
 }
 
 // Above the block when there is room, else below it, so the toolbar never covers what is selected
@@ -2155,6 +2290,157 @@ insertPoint.addEventListener('pointerleave', (e) => {
   if (e.relatedTarget === overlay) return;
   state.insertAt = null;
   drawOverlay();
+});
+
+// -------------------------------------------------- pictures dropped or pasted (editor-ux.md §3.14)
+// A picture from the computer dropped on the preview, or pasted (a screenshot, a photo copied), is
+// sent as 「画像を選択…」 sends it and put in the page: on a picture of the page, one file replaces it;
+// elsewhere the pictures go where the drop's line shows, or after the chosen block for a paste
+// (picture-drop-core.mjs). With the server only: without it there is nowhere to send them.
+
+const pictureRoom = {
+  typeAt: (p) => nodeAt(state.doc, p)?.type ?? null,
+  // A box a picture may stand in: the page, or a container whose rules take one (not a Part: it holds its Fills only).
+  canHold: (type) => type != null && type !== 'Part' && (type === 'document' || components.get(type)?.kind === 'container') && placeable(type, 'Image'),
+  count: (p) => nodeAt(state.doc, p)?.children?.length ?? 0,
+};
+let pictureDrop = null; // { plan, guide } while files are dragged over the preview
+
+function pictureDropAt(point, count) {
+  if (state.sourceError || !previewDoc()?.querySelector('main')) return null;
+  const path = hitPath(point);
+  const node = path && nodeAt(state.doc, path);
+  const t = dropTarget(NO_SOURCE, point);
+  const plan = pictureCore.dropPlan({ hit: node ? { path, type: node.type } : null, target: t, count }, pictureRoom);
+  if (!plan) return null;
+  if (plan.kind === 'replace') return { plan, rect: elementFor(plan.path)?.getBoundingClientRect() ?? null };
+  // The line where they go: the drop target's own when the place is its own, else none (it climbed).
+  const guide = samePath(plan.parent, t.parent) && plan.index === t.index ? t.guide : null;
+  return { plan, guide, rect: guide ? null : elementFor(plan.parent)?.getBoundingClientRect() ?? null };
+}
+
+function drawPictureDrop() {
+  drawOverlay();
+  if (!pictureDrop) return;
+  if (pictureDrop.rect) addBox('target', pictureDrop.rect);
+  if (pictureDrop.guide) addGuide(pictureDrop.guide, 'insert');
+}
+
+function onFilesOver(e, point) {
+  if (!pictureCore.carriesFiles(e.dataTransfer?.types)) return;
+  e.preventDefault();
+  if (!serverMode) {
+    e.dataTransfer.dropEffect = 'none';
+    return;
+  }
+  // The files themselves are not read before the drop: how many is known then only, so one is assumed.
+  pictureDrop = pictureDropAt(point, 1);
+  e.dataTransfer.dropEffect = pictureDrop ? 'copy' : 'none';
+  drawPictureDrop();
+}
+
+function onFilesLeave() {
+  if (!pictureDrop) return;
+  pictureDrop = null;
+  drawOverlay();
+}
+
+function onFilesDrop(e, point) {
+  if (!pictureCore.carriesFiles(e.dataTransfer?.types)) return;
+  e.preventDefault();
+  pictureDrop = null;
+  drawOverlay();
+  const files = Array.from(e.dataTransfer.files ?? []);
+  if (!serverMode) {
+    status(words('editor.image.drop.no-server'), 'error');
+    return;
+  }
+  const { pictures } = pictureCore.picturesIn(files);
+  const at = pictures.length > 0 ? pictureDropAt(point, pictures.length) : null;
+  putPictures(files, at?.plan ?? null);
+}
+
+// A paste of pictures (a screenshot, or files copied): where pastePlan says.
+function onPicturesPaste(files) {
+  if (!serverMode) {
+    status(words('editor.image.drop.no-server'), 'error');
+    return;
+  }
+  const { pictures } = pictureCore.picturesIn(files);
+  const top = state.doc?.children?.length ?? 0;
+  const plan = pictures.length > 0 ? pictureCore.pastePlan({ selected: state.selected, count: pictures.length }, { ...pictureRoom, top }) : null;
+  putPictures(files, plan);
+}
+
+// The files a paste carries that are pictures, or none (words copied stay words).
+function pastedPictures(e) {
+  const files = Array.from(e.clipboardData?.files ?? []);
+  return files.some((f) => pictureCore.PICTURE_TYPES.includes(f.type)) ? files : [];
+}
+
+// Sends the pictures one after another and puts each in as it comes back: the first replaces, or all
+// go in one after another from the place. What was not a picture, and what was over the limit, is said.
+async function putPictures(files, plan) {
+  const { pictures, notPictures, over } = pictureCore.picturesIn(files);
+  if (pictures.length === 0) {
+    status(words(notPictures > 0 ? 'editor.image.not-image' : 'editor.image.drop.none'), 'error');
+    return;
+  }
+  if (!plan) {
+    status(words('editor.image.drop.no-place'), 'error');
+    return;
+  }
+  if (state.sourceError) {
+    status(words('editor.source.error.edit'), 'error');
+    return;
+  }
+  if (state.editing) finishEditing();
+  if (plan.kind === 'replace') {
+    const res = await uploadPicture(pictures[0]);
+    if (res && nodeAt(state.doc, plan.path)?.type === 'Image') putImage(plan.path, res);
+    else if (res) status(words('editor.image.drop.moved'), 'error');
+    return;
+  }
+  let put = 0;
+  for (const [i, file] of pictures.entries()) {
+    const say = pictures.length > 1 ? words('editor.image.drop.uploading', { n: i + 1, count: pictures.length }) : undefined;
+    const res = await uploadPicture(file, say);
+    if (!res) return; // why is said; those already in stay
+    const at = { parent: plan.parent, index: plan.index + put };
+    if (!pictureCore.stillFits(at, pictureRoom)) {
+      status(words('editor.image.drop.moved'), 'error');
+      return;
+    }
+    const size = imageSizeProps(res.width, res.height);
+    const node = { type: 'Image', props: { src: res.src, alt: '', ...(size ? { width: size.width, height: size.height } : {}) } };
+    const path = [...at.parent, at.index];
+    if (!apply((doc) => sf.edit.insert(doc, at.parent, at.index, node), path)) return;
+    put++;
+  }
+  const left = [];
+  if (notPictures > 0) left.push(words('editor.image.drop.not-pictures', { count: notPictures }));
+  if (over > 0) left.push(words('editor.image.drop.over', { count: over, max: pictureCore.MAX_PICTURES }));
+  status([words(put > 1 ? 'editor.image.drop.inserted-many' : 'editor.image.inserted.no-alt', { count: put }), ...left].join(' '), 'ok');
+}
+
+overlay.addEventListener('dragover', (e) => onFilesOver(e, overlayPoint(e)));
+overlay.addEventListener('dragleave', (e) => { if (!overlay.contains(e.relatedTarget)) onFilesLeave(); });
+overlay.addEventListener('drop', (e) => onFilesDrop(e, overlayPoint(e)));
+// Files let go anywhere else in the editor are not opened by the browser in its place (the page would be lost).
+window.addEventListener('dragover', (e) => { if (pictureCore.carriesFiles(e.dataTransfer?.types)) e.preventDefault(); });
+window.addEventListener('drop', (e) => {
+  if (!pictureCore.carriesFiles(e.dataTransfer?.types)) return;
+  e.preventDefault();
+  onFilesLeave();
+});
+// A paste outside the preview's words and outside the fields: pictures only (a block cut is pasted by the keys).
+document.addEventListener('paste', (e) => {
+  const t = e.target;
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable) return;
+  const files = pastedPictures(e);
+  if (files.length === 0) return;
+  e.preventDefault();
+  onPicturesPaste(files);
 });
 
 // The menu lists the everyday blocks first; the boxes for layout come after a rule.
@@ -3529,7 +3815,6 @@ function showSaveState(kind) {
     blocked: words('editor.save-state.blocked'),
     conflict: words('editor.save-state.conflict'),
   }[kind];
-  el.textContent = text;
   el.className = `save-state ${kind === 'failed' || kind === 'blocked' || kind === 'conflict' ? 'error' : ''}`;
   $('view-site').hidden = !serverMode || saving.publishedSource === null;
   // Published or taken back: who may change the post's categories and tags (and its featured picture), and what it says.
@@ -3543,6 +3828,11 @@ function showSaveState(kind) {
   // A translation behind its original is published again to say it follows it, even unchanged (i18n.md §2).
   const behind = translationOf !== null && !$('lang-bar-stale').hidden;
   const live = !moving && !behind && state.source === saving.publishedSource && !state.editing?.dirty;
+  // Saved: whether the site shows it too (editor-ux.md §3.20). Only once saved, so that it never
+  // stands beside "未保存の変更があります".
+  const liveKey = kind === 'saved' ? liveStateKey(liveStateOf({ serverMode, source: state.source, publishedSource: saving.publishedSource, moving, behind })) : null;
+  el.textContent = liveKey === null ? text : text === '' ? words(liveKey) : words('editor.save-state.with-live', { saved: text, live: words(liveKey) });
+  el.dataset.live = liveKey === null ? '' : liveKey.slice('editor.save-state.live.'.length);
   const pub = $('publish');
   pub.disabled = live;
   pub.textContent = words(live ? 'editor.published' : 'editor.publish');
@@ -4008,25 +4298,8 @@ function uploadControl(path) {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    status(words('editor.image.uploading'));
-    let blob;
-    try {
-      blob = await imageForUpload(file);
-    } catch {
-      status(words('editor.image.not-image'), 'error');
-      return;
-    }
-    if (blob.size > IMAGE_MAX) {
-      status(words('editor.image.too-large-here'), 'error');
-      return;
-    }
-    const res = await postJson('../api/media', { data: await base64Of(blob), name: uploadName(file) });
-    if (!res.ok) {
-      const why = { 'not-image': words('editor.image.not-image'), 'too-large': words('editor.image.too-large'), 'too-many-pixels': words('editor.image.too-many-pixels') }[res.reason];
-      status(serverMessage(res, why ?? words('editor.image.upload-failed')), 'error');
-      return;
-    }
-    putImage(path, res);
+    const res = await uploadPicture(file);
+    if (res) putImage(path, res);
   });
   wrap.append(button(words('editor.image.choose'), () => input.click()), input);
   // One uploaded before (media.md §4.2): chosen as an upload's answer, its size with it.
@@ -4037,6 +4310,31 @@ function uploadControl(path) {
     }));
   }
   return wrap;
+}
+
+// One picture sent as 「画像を選択…」 sends it (made smaller first, media.mjs): the server's answer
+// ({ src, width, height }), or null after saying why it was not taken. `say`: what is said while it
+// goes (a drop of several says which one).
+async function uploadPicture(file, say = words('editor.image.uploading')) {
+  status(say);
+  let blob;
+  try {
+    blob = await imageForUpload(file);
+  } catch {
+    status(words('editor.image.not-image'), 'error');
+    return null;
+  }
+  if (blob.size > IMAGE_MAX) {
+    status(words('editor.image.too-large-here'), 'error');
+    return null;
+  }
+  const res = await postJson('../api/media', { data: await base64Of(blob), name: uploadName(file) });
+  if (!res.ok) {
+    const why = { 'not-image': words('editor.image.not-image'), 'too-large': words('editor.image.too-large'), 'too-many-pixels': words('editor.image.too-many-pixels') }[res.reason];
+    status(serverMessage(res, why ?? words('editor.image.upload-failed')), 'error');
+    return null;
+  }
+  return res;
 }
 
 // An uploaded picture into an Image block. The size the server read keeps room for the picture before
@@ -5253,6 +5551,14 @@ if (serverMode) {
   // Who else has this page open (editor-ux.md §6.1): a module of its own, so that a front without its
   // way, or a page not answered, says nothing. Told only: saving keeps its 409.
   import('./presence.mjs').then((m) => m.startPresence(pageId, $('presence-bar'))).catch(() => {});
+  // A link that shows this page's saved draft to someone not signed in (editor-ux.md §3.15): where the
+  // server gives them, for a site's page or post, to those who publish (the button's needs-publish).
+  if (previewable(pageId, ping)) {
+    $('share-preview').hidden = false;
+    $('share-preview').addEventListener('click', () => {
+      import('./preview-share.mjs').then((m) => m.openShare(pageId, { headers: langHeader, format: (d) => dateClock.format(d) })).catch(() => {});
+    });
+  }
   // "サンプルに戻す" is for trying the editor alone; on the server it would replace a real page.
   $('reset').hidden = true;
   postInSite = siteMode && page.meta?.kind === 'post';

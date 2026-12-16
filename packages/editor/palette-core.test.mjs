@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { validateTheme } from '../source/js/render.mjs';
+import { createRenderer, validateTheme } from '../source/js/render.mjs';
 import {
-  COLOR_KEYS, contrast, DARK, DECOR_CHOICES, DECOR_TICKS, decorChoice, decorTicked, DERIVED, failureWords, luminance, mainColorSuggestion, mix, onColor, PAIRS, paletteColors, paletteOf, PALETTES,
+  COLOR_KEYS, contrast, DARK, DECOR_CHOICES, DECOR_TICKS, decorChoice, decorTicked, DERIVED, failureWords, KINDS, luminance, mainColorSuggestion, mix, onColor, PAIRS, paletteColors, paletteOf, PALETTES,
   parseColor, ratioWords, readability, REQUIRED, resolveColors, SUGGESTION_MARGIN, toHex, withDecorChoice, withDecorTick, withLightness, withMainColor, withPalette,
 } from './palette-core.mjs';
 import { themeGroups } from './theme-core.mjs';
@@ -128,7 +128,13 @@ test('the standard scheme is the default theme\'s colours', () => {
 });
 
 test('every scheme × every pair is WCAG 2.2 AA, and the renderer takes every scheme', () => {
-  assert.ok(PALETTES.length >= 7 && PALETTES.length <= 10, 'about eight');
+  assert.deepEqual(KINDS.map((k) => k.id), ['white', 'pale', 'dark']);
+  for (const kind of KINDS) {
+    const n = PALETTES.filter((p) => p.kind === kind.id).length;
+    assert.ok(n >= 4 && n <= 9, `${kind.id}: a few schemes (${n})`);
+    assert.match(kind.name, /[぀-ヿ一-鿿]/);
+  }
+  assert.ok(PALETTES.every((p) => KINDS.some((k) => k.id === p.kind)), 'every scheme is of a kind');
   let checked = 0;
   for (const p of PALETTES) {
     assert.match(p.name, /[぀-ヿ一-鿿]/);
@@ -147,7 +153,44 @@ test('every scheme × every pair is WCAG 2.2 AA, and the renderer takes every sc
   }
   assert.equal(checked, PALETTES.length * PAIRS.length);
   assert.equal(new Set(PALETTES.map((p) => p.id)).size, PALETTES.length);
-  assert.equal(new Set(PALETTES.map((p) => paletteColors(p).primary)).size, PALETTES.length, 'each has its own main colour');
+  assert.equal(new Set(PALETTES.map((p) => JSON.stringify(paletteColors(p)))).size, PALETTES.length, 'each has its own colours');
+  // Within a kind each has its own main colour (a pale scheme may share one with a white scheme).
+  for (const kind of KINDS) {
+    const of = PALETTES.filter((p) => p.kind === kind.id);
+    assert.equal(new Set(of.map((p) => paletteColors(p).primary)).size, of.length, kind.id);
+  }
+});
+
+test('the kinds: a white page, a page of a little of the main colour, a dark page that writes its warning and marker', () => {
+  const lum = (hex) => luminance(c(hex));
+  const renderer = (colors) => createRenderer(schema, { ...defaults, color: colors }, baseCss);
+  for (const p of PALETTES) {
+    const colors = paletteColors(p);
+    const dark = p.kind === 'dark';
+    // The page's words are lighter than its ground only on a dark page, and the published stylesheet
+    // then asks the browser for its dark parts (rendering.md §4.1).
+    assert.equal(lum(colors.background) < lum(colors.text), dark, p.id);
+    assert.equal(renderer(colors).stylesheet({}).includes('\n  color-scheme: dark;\n'), dark, `${p.id}: color-scheme`);
+    if (p.kind === 'white') assert.equal(colors.background, '#ffffff', p.id);
+    if (p.kind === 'pale') {
+      // A pale ground: lighter than its light ground, not white, still a light page.
+      assert.notEqual(colors.background, '#ffffff', p.id);
+      assert.ok(lum(colors.background) > lum(colors.subtle) && lum(colors.background) > 0.85, p.id);
+    }
+    if (dark) {
+      // The light ground of a dark page is a little lighter than the page, its dark ground darker.
+      assert.ok(lum(colors.subtle) > lum(colors.background) && lum(colors.inverse) < lum(colors.background), p.id);
+      // base.css's warning and marker are for a light page (rendering.md §7.18.4): a dark scheme writes its own.
+      assert.match(colors.alert, /^#[0-9a-f]{6}$/, p.id);
+      assert.match(colors.marker, /^#[0-9a-f]{6}$/, p.id);
+      // The marker still stands out from the page.
+      assert.ok(contrast(c(colors.marker), c(colors.background)) >= 1.4, `${p.id}: marker`);
+    } else {
+      assert.ok(!Object.hasOwn(colors, 'alert') && !Object.hasOwn(colors, 'marker'), p.id);
+    }
+  }
+  // The default theme's stylesheet is as it was (no color-scheme).
+  assert.ok(!renderer(defaults.color).stylesheet({}).includes('color-scheme'));
 });
 
 test('the words on a main colour: white, or the dark one where that reads better', () => {
@@ -194,8 +237,8 @@ test('a new main colour: the words on it, and the colours made from the old one,
   assert.equal(next.color['on-primary'], DARK);
   for (const k of Object.keys(DERIVED)) assert.equal(next.color[k], toHex(DERIVED[k](p, bg)), k);
   assert.equal(next.color['on-inverse'], onColor(DERIVED.inverse(p, bg)));
-  // Every scheme made from a main colour could have been the one it was made from.
-  const derived = PALETTES.filter((x) => typeof x.primary === 'string');
+  // Every scheme of the kind made from a main colour could have been the one it was made from.
+  const derived = PALETTES.filter((x) => typeof x.primary === 'string' && x.kind === 'white');
   assert.deepEqual(paletteOf(next), { palette: null, mainChanged: true, from: derived });
   // Chosen by hand: the light ground stays, and the scheme is no longer one of the list.
   const hand = withMainColor({ ...theme, color: { ...theme.color, subtle: '#fafafa' } }, '#ffd400');
@@ -212,10 +255,64 @@ test('a new main colour: the words on it, and the colours made from the old one,
   assert.equal(paletteOf({ ...defaults, color: { ...defaults.color, text: '#000000' } }), null);
 });
 
+test('a white page stays white whatever main colour it is given, a very light one too (it is not taken for a pale scheme)', () => {
+  // A main colour of channels 247 and more makes a pale ground that rounds to white.
+  const light = ['#ffffff', '#f8f8f8', '#fafafa', '#f7fbff', '#fff8f0'];
+  for (const palette of PALETTES.filter((x) => x.kind === 'white')) {
+    for (const hex of light) {
+      const t = withMainColor(withPalette(defaults, palette), hex);
+      assert.equal(t.color.background, '#ffffff', `${palette.id} ${hex}`);
+      const next = withMainColor(t, '#3366cc');
+      assert.equal(next.color.background, '#ffffff', `${palette.id} ${hex} → #3366cc`);
+      // The main colour's suggestion goes the same way.
+      const s = mainColorSuggestion(t);
+      assert.notEqual(s, null, `${palette.id} ${hex}`);
+      assert.equal(s.theme.color.background, '#ffffff', `${palette.id} ${hex}: suggestion ${s.color}`);
+    }
+  }
+  // A theme on a white page whose colours are not a scheme's (chosen by hand) keeps its page too.
+  const hand = { ...defaults, color: { ...defaults.color, primary: '#f9f9f9', subtle: '#fafafa' } };
+  assert.equal(withMainColor(hand, '#3366cc').color.background, '#ffffff');
+});
+
+test('a new main colour on a pale or a dark page: the page and the colours its kind made follow, as that kind makes them', () => {
+  for (const kind of ['pale', 'dark']) {
+    const schemes = PALETTES.filter((x) => x.kind === kind);
+    const [first, second] = schemes;
+    const theme = withPalette(defaults, first);
+    // Its main colour changed to another scheme's of the kind: that scheme, every colour of it.
+    const to = withMainColor(theme, paletteColors(second).primary);
+    assert.deepEqual(to.color, paletteColors(second), `${first.id} → ${second.id}`);
+    assert.deepEqual(paletteOf(to), { palette: second, mainChanged: false });
+    // Another colour: the scheme of the kind with it, and paletteOf says it is one of the kind's changed.
+    const next = withMainColor(theme, '#3366cc');
+    assert.deepEqual(next.color, paletteColors({ kind, primary: '#3366cc' }), kind);
+    assert.deepEqual(paletteOf(next), { palette: null, mainChanged: true, from: schemes });
+    // Chosen by hand: the light ground stays; the page's ground follows (it is the kind's).
+    const hand = withMainColor({ ...theme, color: { ...theme.color, subtle: '#abcdef' } }, '#3366cc');
+    assert.equal(hand.color.subtle, '#abcdef');
+    assert.equal(hand.color.background, paletteColors({ kind, primary: '#3366cc' }).background);
+    assert.equal(paletteOf(hand), null);
+    // A page's ground chosen by hand: it is a white page's scheme to this screen, the ground stays.
+    const own = withMainColor({ ...theme, color: { ...theme.color, background: '#fafafa' } }, '#3366cc');
+    assert.equal(own.color.background, '#fafafa');
+  }
+  // A dark scheme's warning and marker follow it; those chosen by hand stay.
+  const dark = withPalette(defaults, PALETTES.find((x) => x.kind === 'dark'));
+  const red = withMainColor(dark, '#ff9aa2');
+  assert.equal(red.color.marker, paletteColors({ kind: 'dark', primary: '#ff9aa2' }).marker);
+  assert.equal(red.color.alert, paletteColors({ kind: 'dark', primary: '#ff9aa2' }).alert);
+  const kept = withMainColor({ ...dark, color: { ...dark.color, marker: '#554400' } }, '#ff9aa2');
+  assert.equal(kept.color.marker, '#554400');
+  validateTheme(schema, red);
+});
+
 test('the main colour\'s suggestion: the same hue, the nearest lightness, every pair it is in readable', () => {
-  const tryColors = ['#1e88e5', '#ffd400', '#00a040', '#ff6600', '#e91e63', '#888888', '#ffffff', '#40c4ff', '#7fffd4', '#ff0000'];
+  // Colours that read poorly as the main colour of each kind: too light on a light page, too dark on a dark one.
+  const light = ['#1e88e5', '#ffd400', '#00a040', '#ff6600', '#e91e63', '#888888', '#ffffff', '#40c4ff', '#7fffd4', '#ff0000'];
+  const tryWith = { white: light, pale: light, dark: ['#1e88e5', '#0b57d0', '#00a040', '#ff0000', '#e91e63', '#888888', '#000000', '#653a9b', '#7c4f22', '#17693b'] };
   for (const palette of PALETTES) {
-    for (const hex of tryColors) {
+    for (const hex of tryWith[palette.kind]) {
       const theme = withMainColor(withPalette(defaults, palette), hex);
       const s = mainColorSuggestion(theme);
       assert.notEqual(s, null, `${palette.id} ${hex}`);
@@ -261,6 +358,17 @@ test('the suggestion is the nearest lightness that reads (and keeps the hue)', (
     const lighter = withLightness(s.color, hsl(s.color).l + 0.006);
     const left = readability(withMainColor(theme, lighter).color, SUGGESTION_MARGIN).failing.filter((x) => x.uses.includes('primary') || x.uses.includes('on-primary'));
     assert.ok(left.length > 0, `${hex}: ${lighter} would read too, so ${s.color} is not the nearest`);
+  }
+  // On a dark page the suggestion is lighter, and one step darker does not read.
+  const dark = PALETTES.find((x) => x.kind === 'dark');
+  for (const hex of ['#1e88e5', '#00a040', '#e91e63', '#653a9b']) {
+    const theme = withMainColor(withPalette(defaults, dark), hex);
+    const s = mainColorSuggestion(theme);
+    assert.equal(s.darker, false, hex);
+    assert.equal(hsl(s.color).hueOrder, hsl(hex).hueOrder, `${hex} → ${s.color}`);
+    const darker = withLightness(s.color, hsl(s.color).l - 0.006);
+    const left = readability(withMainColor(theme, darker).color, SUGGESTION_MARGIN).failing.filter((x) => x.uses.includes('primary') || x.uses.includes('on-primary'));
+    assert.ok(left.length > 0, `${hex}: ${darker} would read too, so ${s.color} is not the nearest`);
   }
 });
 

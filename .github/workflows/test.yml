@@ -60,6 +60,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test.php
       - name: Standalone tests
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone.php
+      - name: Standalone editions tests (stage 1 — the ledger, /e/<id>/, cron and --rebuild over every edition)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone-editions.php
       - name: Words tests (the admin screens' words in a language; a request's language, never a path)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-words.php
       - name: Plugin developer tools tests (tools/check-plugin.php; the JSON Schemas held to the server's checks)
@@ -84,6 +86,12 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-hosts.php
       - name: Page for addresses not found tests (404.html, its .htaccess line)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
+      - name: links that show a draft (docs/design/editor-ux.md §3.15)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-preview-links.php
+      - name: drafts published together (docs/design/editor-ux.md §3.17)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-publish-together.php
+      - name: last year still in the pages (docs/design/editor-ux.md §3.18)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-year-check.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
       - name: Google Tag Manager tests (the container ID, never with Google Analytics, the site's file first)
@@ -200,7 +208,7 @@ jobs:
           WGE_UPGRADE_FROM: ${{ runner.temp }}/wge-older
         run: |
           status=0
-          for test in test-db.php test-db-upgrade.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-external-login.php test-standalone.php test.php; do
+          for test in test-db.php test-db-upgrade.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-preview-links.php test-publish-together.php test-year-check.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-external-login.php test-standalone.php test-standalone-editions.php test.php; do
             started=$(date +%s)
             php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || { status=1; echo "FAILED: $test"; }
             echo "$test: $(( $(date +%s) - started )) s"

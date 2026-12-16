@@ -694,6 +694,7 @@
   - `security.title.php-ver` は `words.test.mjs` のファイル名判定（`.php`）を避けるため `.php-ver` にした
   - `account-mail` の「確認コード」を単独で書かない約束（`wording.md`）を `words/ja/account-mail.json` にも広げ、`account-mail-core.test.mjs` で `account.html` の `data-words` 属性と `words/ja/account-mail.json` を合わせて検査する形に更新した
   - `security-core.mjs` の `agoWords` は日本語で数字から始まる相対時刻（`3 分前` など）にだけ先頭空白を補い、英語で二重空白にならないようにした
+  - メール通知の節の見出しは `account-mail.heading` にした（`.title` にしない）。`<グループ>.name`・`<グループ>.title` は画面の名前としてプラグインのラベルに使えない名前（`Plugins::SCREEN_NAMES`）に数えられ、`packages/server/test.php` が両者の一致を照合する。節の見出しは画面の名前ではないので、`inquiry.heading`・`rules.heading` と同じく `.heading` を使う
 - 残ること（段 3b 以降の接続）：
   - `account-mail-core.mjs` が使う `timeLabel`（`inquiries-core.mjs`、段 2c、接続済み）と、`security-core.mjs` が使う `ago`・`localLabel`（`operations-core.mjs`、段 3b）および `rewriteWords`（`updates-core.mjs`、段 3b）は、段 3b がそろうとすべて英語になる
 - 確かめたこと：

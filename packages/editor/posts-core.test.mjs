@@ -127,10 +127,11 @@ test("today is the date in the site's time zone", () => {
   assert.equal(siteZone({ ok: true }), 'Asia/Tokyo', 'a server that does not say (a front\'s edition): Japan\'s');
   assert.equal(siteZone(null), 'Asia/Tokyo');
   assert.equal(today(new Date('2026-11-23T16:00:00Z'), 'Mars/Base'), '2026-11-24', 'a zone the browser does not know: Japan\'s, not an error');
-  // The list's callers pass the site's zone (posts.mjs: a new post's date, a deleted page's; starter.mjs: the year).
+  // The list's callers pass the site's zone (posts.mjs: a new post's date, a deleted page's, the year
+  // looked for in 「去年の表記を探す」; starter.mjs: the year).
   const posts = readFileSync(new URL('./posts.mjs', import.meta.url), 'utf8');
   const starter = readFileSync(new URL('./starter.mjs', import.meta.url), 'utf8');
-  assert.deepEqual([...posts.matchAll(/\btoday\(([^)]*\))?[^)]*\)/g)].map((m) => m[0]), ['today(new Date(page.deletedAt), zone)', 'today(new Date(), zone)']);
+  assert.deepEqual([...posts.matchAll(/\btoday\(([^)]*\))?[^)]*\)/g)].map((m) => m[0]), ['today(new Date(page.deletedAt), zone)', 'today(new Date(), zone)', 'today(new Date(), zone)']);
   assert.match(starter, /today\(new Date\(\), siteZone\(ping\)\)/);
 });
 

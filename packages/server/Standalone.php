@@ -19,12 +19,16 @@ final class Standalone
 {
     /** A page's id, as Api reads it. */
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
+    /** An edition's id, as Editions::ID (written out, so that every request is answered without Editions.php). */
+    private const EDITION = '[a-z0-9][a-z0-9-]{0,31}';
     /** The editor's beat (editor-ux.md §6.1): not in the record of changes, never counted as using the session. */
     private const PRESENCE = '#^/api/pages/([a-z0-9][a-z0-9-]{0,63})/presence$#D';
     /** A beat counts for this long after it, and one this far ahead of the clock is a wrong clock's (§6.1). */
     private const PRESENCE_MS = 120_000;
     /** Rows a session may have at most (its tabs and pages); the oldest go. */
     private const PRESENCE_ROWS = 20;
+    /** A link's token that shows a page's draft, as PreviewLinks::TOKEN (written out, as the others). */
+    private const PREVIEW_TOKEN = '[A-Za-z0-9_-]{43}';
     /** A backup's id, as Backups::ID (written out: the table is read where Backups.php is not loaded). */
     private const BACKUP = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore|update)(?:-[2-9])?';
 
@@ -88,6 +92,12 @@ final class Standalone
         ['POST', self::PRESENCE, 'edit'],
         ['GET', '#^/api/presence$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
+        // A page's links that show its draft to someone not signed in (editor-ux.md §3.15): listed, made
+        // and made unusable by those who publish, as a link shows the draft as publishing would. The
+        // draft shown by one to anyone who has it, sandboxed (Api::preview); handle() keeps its headers.
+        ['GET', '#^/api/pages/' . self::PAGE . '/preview-links$#D', 'publish'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/preview-links(?:/\d{1,9}/revoke)?$#D', 'publish'],
+        ['GET', '#^/preview/' . self::PREVIEW_TOKEN . '(?:/[A-Za-z0-9._/-]*)?$#D', 'open'],
         // A part's: the pages its publishing would change, asked before it is published (nocode-plugins.md §2.6).
         ['GET', '#^/api/pages/' . self::PAGE . '/impact$#D', 'publish'],
         // Raw HTML of admins (rendering.md §7.23): which contents go out as written, seen by all who write
@@ -115,6 +125,20 @@ final class Standalone
         ['GET', '#^/api/reviews$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:request|withdraw)$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/reject$#D', 'publish'],
+        // The editions (standalone-editions.md §3): listed and made by admins, and the switch, its look
+        // first and taking the last one back (§2.3; the switch and its undo ask who one is again). An
+        // edition's settings come with the stage after; until then not here.
+        ['GET', '#^/api/editions$#D', 'admin'],
+        ['POST', '#^/api/editions$#D', 'admin'],
+        ['POST', '#^/api/editions/' . self::EDITION . '/switch(?:/preview)?$#D', 'admin'],
+        ['POST', '#^/api/editions/undo-switch$#D', 'admin'],
+        // Each kept in its own folder: the live one moved to one, and where the site's top sends (§0.5).
+        ['POST', '#^/api/editions/(?:folders|top)$#D', 'admin'],
+        // An edition's settings, theme and data types, their versions before, and taking one off (§2.3).
+        ['GET', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/history)?$#D', 'admin'],
+        ['POST', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/restore)?$#D', 'admin'],
+        ['POST', '#^/api/editions/' . self::EDITION . '/remove$#D', 'admin'],
+        ['POST', '#^/api/editions/' . self::EDITION . '/visibility$#D', 'admin'],
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
@@ -137,6 +161,9 @@ final class Standalone
         // Publishing at a set time (operations.md §2): seen by all who write, set and cancelled as
         // publishing is. Cron's state shows the server's paths, so admins only (operations.md §1).
         ['GET', '#^/api/schedules$#D', 'edit'],
+        // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
+        ['GET', '#^/api/unpublished$#D', 'publish'],
+        ['GET', '#^/api/year-check/\d{4}$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:schedule|unschedule)$#D', 'publish'],
         ['GET', '#^/api/cron$#D', 'admin'],
         // The limits of time and memory this PHP was found to have, and measuring them again after the
@@ -316,6 +343,15 @@ final class Standalone
      */
     public const EXTERNAL_CALLBACK = '/api/login/external/callback';
 
+    /**
+     * The ways under /e/<id>/ (standalone-editions.md §2.3): the editor's and the source's files, an
+     * edition's images, and its own pages, images, terms, requests, schedules and design. Signing in,
+     * the accounts, the forms, the server's ways and the site's settings are the root's only (the
+     * settings of an edition come with the editions' own ways). Who else has a page open is not here yet.
+     */
+    private const IN_EDITION = '#^/(?:editor/(?!plugin-ui/)[A-Za-z0-9._/-]*|source/[A-Za-z0-9._/-]*|media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)'
+        . '|api/(?:ping|pages(?:/[A-Za-z0-9._/-]*)?|deleted-pages|media(?:/[A-Za-z0-9._/-]*)?|terms(?:/[0-9/a-z]*)?|reviews|schedules|design(?:/[a-z-]*)?))$#D';
+
     private const NOT_FOUND = [404, ['Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, "not found\n"];
 
     /** @var list<string> */
@@ -341,6 +377,10 @@ final class Standalone
     private ?Words $words = null;
     /** The editor's Content-Security-Policy, with the hosts of the themes' fonts (policy()): on every answer. */
     private readonly string $policy;
+    /** What an edition's copy of this one is made with (forEdition()): read once by __clone, then gone. */
+    private ?array $cloneWith = null;
+    /** Before the paths of the record of changes: "/e/<id>" in an edition's copy, so the record says which. */
+    private string $auditPrefix = '';
 
     public function __construct(
         private readonly Accounts $accounts,
@@ -439,6 +479,45 @@ final class Standalone
          * extended and is short, a backup's ticket says a large one may be cut off. Null: nothing said.
          */
         private readonly ?Limits $limits = null,
+        /**
+         * The editions (standalone-editions.md §2): the one /e/<id>/ names, opened when asked, as
+         * ['api', 'db', 'siteDir', 'theme', 'copySamples', 'state']; a string says why it cannot be
+         * opened; null: no such edition. Null here: no /e/ at all (a server without editions, as before).
+         *
+         * @var (\Closure(string): (array<string, mixed>|string|null))|null
+         */
+        private readonly ?\Closure $edition = null,
+        /**
+         * The ways of the editions themselves (GET and POST /api/editions…, standalone-editions.md §3):
+         * [status, body], or null where the way is not here (404). Null: none of them.
+         *
+         * @var (\Closure(string, string, string, array<string, string>): (array{0: int, 1: array<string, mixed>}|null))|null
+         */
+        private readonly ?\Closure $editions = null,
+        /** The edition this one answers for, said by ping (id, label, state); null: none said, as before. */
+        private readonly ?array $here = null,
+        /**
+         * The database of the people and their sessions, where it is not $db: after a switch of editions
+         * the site at the root is the live edition's own, the people stay in the first's
+         * (standalone-editions.md §2.4). Who has a page open is kept there. Null: $db, as before.
+         */
+        private readonly ?\PDO $people = null,
+        /**
+         * A private edition's pages, for whoever is signed in (standalone-editions.md §3): given the id,
+         * the rest of the way after /view/<id>/, the way's base and the method, the file's answer, or null
+         * where no edition by that id is private (404). Null: no /view/ at all.
+         *
+         * @var (\Closure(string, string, string, string): (array{0: int, 1: array<string, string>, 2: string}|null))|null
+         */
+        private readonly ?\Closure $view = null,
+        /**
+         * Where the site the screens edit is an edition seen at an address of its own (editions.md
+         * §14.11, standalone-editions.md §0.6, §0.7): its folder, that host's root. The site's folder is
+         * then the site's top, another host's root, and its block says nothing of the edition's page
+         * for addresses not found nor of its old addresses (Api says them from that host's "/"): the
+         * edition's 301 lines go to the block of its own folder's .htaccess. Null: as before.
+         */
+        private readonly ?string $siteAwayDir = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -666,6 +745,19 @@ final class Standalone
         if (str_starts_with($raw, $base . '/editor/plugin-ui/')) {
             return $this->pluginUiReply ?? PluginUi::notFound($this->requestOrigin($headers));
         }
+        // A draft shown by a link (editor-ux.md §3.15): its own headers (Api::PREVIEW_HEADERS, a sandbox
+        // without scripts), never the editor's policy, which would let its scripts and frames run. An
+        // answer refused before it (another host) has the editor's headers, which allow no less.
+        if (str_starts_with($raw, $base . '/preview/')) {
+            return $reply;
+        }
+        // A private edition's page (standalone-editions.md §3): on the editor's origin, with its cookie,
+        // so it runs no script at all, sends no form and is framed by nothing; its pictures, styles and
+        // fonts load as on the site.
+        if ($this->view !== null && preg_match('#^' . preg_quote($base, '#') . '/view/#', $raw) === 1) {
+            $reply[1]['Content-Security-Policy'] = self::VIEW_POLICY;
+            return $reply;
+        }
         $reply[1]['Content-Security-Policy'] = $this->policy;
         // The page that frames a screen (§1.2, §9.1): its frames go to the way only, never elsewhere on
         // this origin. Failing to narrow it fails the page, never the guard.
@@ -719,6 +811,14 @@ final class Standalone
         // Plain paths only, as Front.php: no query, no escapes, no dot segments.
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
+        }
+        // A private edition's pages (standalone-editions.md §3): to whoever is signed in, whatever their role.
+        if ($this->view !== null && preg_match('#^/view/(' . self::EDITION . ')(/.*)?$#D', $target, $v) === 1) {
+            return $this->viewed($v[1], $v[2] ?? '', $method, $headers);
+        }
+        // An edition's own ways (standalone-editions.md §2.3): only where the server keeps editions.
+        if ($this->edition !== null && preg_match('#^/e/(' . self::EDITION . ')(/.*)$#D', $target, $e) === 1) {
+            return $this->inEdition($e[1], $e[2], $method, $body, $headers);
         }
         $route = self::routeOf($method, $target);
         if ($route === null) {
@@ -799,6 +899,10 @@ final class Standalone
             return $this->plugins === null ? self::json(404, ['ok' => false, 'reason' => 'not-found'])
                 : self::json(200, ['ok' => true, 'screens' => $this->pluginScreens()->screensFor($account['can'] ?? [])]);
         }
+        // A page's draft by a link (editor-ux.md §3.15), to anyone who has it: Api answers it as it is.
+        if ($method === 'GET' && preg_match('#^/preview/(' . self::PREVIEW_TOKEN . ')(?:/(.*))?$#D', $target, $m) === 1) {
+            return isset($m[2]) ? $this->api->preview($m[1], $m[2]) : [302, ['Location' => $m[1] . '/', 'Content-Type' => 'text/plain; charset=utf-8'] + Api::PREVIEW_HEADERS, ''];
+        }
         // Api is told who asks (review.md §4): the name signed in, never what the browser sent.
         $headers = ['x-svc-actor' => $account['name'] ?? ''] + $headers;
         if ($target === '/') {
@@ -837,6 +941,11 @@ final class Standalone
                 return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'account' => $account + $this->chosenLang($account['name'])] + $this->messageFor('enroll'));
             }
             [$status, $reply] = $this->api->handle('GET', '/api/ping', '', $headers);
+            // The live edition at the root, where the server keeps editions: ping says which (the
+            // editor's line and its menu of editions read it, editions.md §6). Its Api is as before.
+            if ($status === 200 && $this->here !== null && !isset($reply['edition'])) {
+                $reply['edition'] = $this->here;
+            }
             // While cron is not running, opening the editor tells the admins by e-mail what turned bad or
             // good again (security-status.md §13): sent once the answer is out, the answer unchanged.
             if ($status === 200) {
@@ -851,6 +960,29 @@ final class Standalone
             // told so: their page asks for them only then (updates.md §9; no 404 elsewhere).
             $updates = $this->updates !== null && ($account['role'] ?? null) === 'admin' ? ['updates' => true] : [];
             return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : []) + $this->chosenLang($account['name'])] + $updates : []));
+        }
+        // The editions, listed, made and switched (standalone-editions.md §3): where the entry gives no way, not here.
+        if ($target === '/api/editions' || str_starts_with($target, '/api/editions/')) {
+            if ($this->editions === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            // The switch and its undo change the whole published site: who one is, confirmed again
+            // (§2.3, standalone.md §10.6); and where PHP's time cannot be lifted and is short, run from
+            // the command line instead, as cron is (§2.5). Their looks first change nothing.
+            $input = self::input($body);
+            $weighty = $method === 'POST' && (preg_match('#^/api/editions/' . self::EDITION . '/switch$#D', $target) === 1
+                || (in_array($target, ['/api/editions/undo-switch', '/api/editions/folders'], true) && ($input['dryRun'] ?? false) !== true));
+            if ($weighty && ($token === null || !$this->accounts->identityConfirmed($token))) {
+                return $this->failed('reauth', 403);
+            }
+            if ($weighty && ($short = $this->limits?->cutShort()) !== null) {
+                return self::json(409, ['ok' => false, 'reason' => 'edition-time-limit', 'seconds' => $short,
+                    'message' => $target === '/api/editions/folders'
+                        ? "このサーバーでは処理時間を {$short} 秒より延ばせないため、フォルダへ移す操作は画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-folders --folder <フォルダ名> を実行してください（取り消しは --edition-switch-undo）"
+                        : "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開の切り替えは画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-switch <id> --archive-path <フォルダ> を実行してください（取り消しは --edition-switch-undo）"]);
+            }
+            $said = ($this->editions)($method, $target, $body, $headers);
+            return $said === null ? self::json(404, ['ok' => false, 'reason' => 'not-found']) : self::json($said[0], $said[1]);
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
@@ -1116,8 +1248,10 @@ final class Standalone
                 }
             }
             // Whether the site's folder has the block those lines are in: the screen says so (redirects.md §5).
+            // Seen at an address of its own, its own folder's (standalone-editions.md §0.7).
             if ($status === 200 && $method === 'GET' && $target === '/api/redirects') {
-                $reply['siteBlock'] = $this->siteHtaccess === false ? 'off' : (Htaccess::blockAt(is_file($this->siteDir . '/.htaccess') ? (string) @file_get_contents($this->siteDir . '/.htaccess') : '')[0] !== null ? 'on' : 'none');
+                $blockDir = $this->siteAwayDir ?? $this->siteDir;
+                $reply['siteBlock'] = $this->siteHtaccess === false ? 'off' : (Htaccess::blockAt(is_file($blockDir . '/.htaccess') ? (string) @file_get_contents($blockDir . '/.htaccess') : '')[0] !== null ? 'on' : 'none');
             }
             // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
             if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {
@@ -1552,7 +1686,9 @@ final class Standalone
 
     /**
      * The site's .htaccess block as the site is now (§8.2): with the page for addresses not found while
-     * it is published (site.md §11) and the old addresses' 301 lines (redirects.md §4), all from Api.
+     * it is published (site.md §11) and the old addresses' 301 lines (redirects.md §4), all from Api;
+     * neither where the site is seen at an address of its own ($siteAwayDir): its 301 lines then go to
+     * the block of its own folder's .htaccess, that host's root, and that block's state is said.
      *
      * @return array{state: string, scripts?: list<string>, notFound?: string}
      */
@@ -1560,8 +1696,13 @@ final class Standalone
     {
         // Where the block was once and is gone, written again whatever scripts are there; written, it is
         // kept at once as seen (security-status.md §4.8).
-        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
+        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->siteAwayDir !== null ? null : $this->api->notFoundAddress(), $this->siteAwayDir !== null ? [] : $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
         $this->security?->siteBlockWritten($written);
+        // No page for addresses not found there (standalone-editions.md §0.7: the same files are at
+        // <top>/<folder>/ too, where "/404.html" would be the top's).
+        if ($this->siteAwayDir !== null && is_dir($this->siteAwayDir)) {
+            return Htaccess::ensureSite($this->siteAwayDir, $this->siteHtaccess, $this->siteHtaccessSkip, null, $this->api->redirectLines());
+        }
         return $written;
     }
 
@@ -1707,21 +1848,21 @@ final class Standalone
         $now = ($this->now)();
         $session = hash('sha256', $token);
         $id = hash('sha256', $page . "\n" . $session . "\n" . $tab);
-        $this->db->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
+        $this->peopleDb()->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
         if (($input['leave'] ?? false) === true) {
-            $this->db->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$id]);
+            $this->peopleDb()->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$id]);
             return self::json(200, ['ok' => true, 'others' => [], 'elsewhere' => false]);
         }
-        $this->db->prepare('INSERT INTO page_presence (id, page, session, user, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at')->execute([$id, $page, $session, $name, $now]);
+        $this->peopleDb()->prepare('INSERT INTO page_presence (id, page, session, user, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at')->execute([$id, $page, $session, $name, $now]);
         // A session's rows beyond PRESENCE_ROWS, the oldest, go (tabs and pages it left without saying).
-        $mine = $this->db->prepare('SELECT id FROM page_presence WHERE session = ? ORDER BY seen_at DESC, id');
+        $mine = $this->peopleDb()->prepare('SELECT id FROM page_presence WHERE session = ? ORDER BY seen_at DESC, id');
         $mine->execute([$session]);
         $old = array_slice($mine->fetchAll(\PDO::FETCH_COLUMN), self::PRESENCE_ROWS);
         foreach ($old as $gone) {
-            $this->db->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$gone]);
+            $this->peopleDb()->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$gone]);
         }
         // Those with the page open now: sessions still there, people not disabled.
-        $q = $this->db->prepare('SELECT p.id, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.page = ? AND p.id <> ?');
+        $q = $this->peopleDb()->prepare('SELECT p.id, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.page = ? AND p.id <> ?');
         $q->execute([$page, $id]);
         $others = [];
         $elsewhere = false;
@@ -1742,14 +1883,20 @@ final class Standalone
     {
         $this->presenceTable();
         $now = ($this->now)();
-        $this->db->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
-        $q = $this->db->prepare('SELECT DISTINCT p.page, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.user <> ? ORDER BY p.page, p.user');
+        $this->peopleDb()->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
+        $q = $this->peopleDb()->prepare('SELECT DISTINCT p.page, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.user <> ? ORDER BY p.page, p.user');
         $q->execute([$name]);
         $pages = [];
         foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             $pages[(string) $row['page']][] = (string) $row['user'];
         }
         return self::json(200, ['ok' => true, 'pages' => (object) $pages]);
+    }
+
+    /** Where the people and their sessions are (and who has a page open). */
+    private function peopleDb(): \PDO
+    {
+        return $this->people ?? $this->db;
     }
 
     // The beats' rows: one a page, session (its token's hash, as sessions keeps it) and tab. Not backed
@@ -1759,19 +1906,128 @@ final class Standalone
         if ($this->presenceReady) {
             return;
         }
-        $this->db->exec('CREATE TABLE IF NOT EXISTS page_presence (
+        $this->peopleDb()->exec('CREATE TABLE IF NOT EXISTS page_presence (
             id TEXT PRIMARY KEY,
             page TEXT NOT NULL,
             session TEXT NOT NULL,
             user TEXT NOT NULL,
             seen_at INTEGER NOT NULL
         )');
-        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)');
+        $this->peopleDb()->exec('CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)');
         // The cleaning goes by seen_at, the count of a session's rows by session (the review of #261,
         // information 2): neither is served by the one above.
-        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_seen ON page_presence (seen_at)');
-        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_session ON page_presence (session)');
+        $this->peopleDb()->exec('CREATE INDEX IF NOT EXISTS page_presence_seen ON page_presence (seen_at)');
+        $this->peopleDb()->exec('CREATE INDEX IF NOT EXISTS page_presence_session ON page_presence (session)');
         $this->presenceReady = true;
+    }
+
+    /** A private edition's pages: nothing of the editor's runs there (standalone-editions.md §3). */
+    public const VIEW_POLICY = "default-src 'self' https: data:; style-src 'self' https: 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+    /**
+     * A private edition's page, /view/<id>/… (standalone-editions.md §3): only to someone signed in
+     * (any role; signed out, or their account stopped, from then on not); the sign-in page otherwise.
+     *
+     * @param array<string, string> $headers lower-case names
+     * @return array{0: int, 1: array<string, string>, 2: string}
+     */
+    private function viewed(string $id, string $rest, string $method, array $headers): array
+    {
+        if ($method !== 'GET' && $method !== 'HEAD') {
+            return [405, ['Allow' => 'GET, HEAD', 'Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, ''];
+        }
+        $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
+        if ($token === null || $this->accounts->session($token, false) === null) {
+            return [302, ['Location' => $this->base . '/editor/login.html', 'Cache-Control' => 'no-store'] + self::HEADERS, ''];
+        }
+        $base = $this->base . '/view/' . $id . '/';
+        if ($rest === '') {
+            return [301, ['Location' => $base, 'Cache-Control' => 'no-store'] + self::HEADERS, ''];
+        }
+        $reply = ($this->view)($id, substr($rest, 1), $base, $method);
+        return $reply ?? self::NOT_FOUND;
+    }
+
+    /**
+     * A request under /e/<id>/ (standalone-editions.md §2.3): one of the edition's own ways, asked by
+     * someone signed in, answered by this server's copy for that edition (forEdition()). Nothing of the
+     * edition is opened before the session is known; signing in is at the root.
+     *
+     * @param array<string, string> $headers lower-case names
+     * @return array{0: int, 1: array<string, string>, 2: string}
+     */
+    private function inEdition(string $id, string $inner, string $method, string $body, array $headers): array
+    {
+        if (preg_match(self::IN_EDITION, $inner) !== 1 || str_contains($inner, '..') || str_contains($inner, '//') || self::routeOf($method, $inner) === null) {
+            return self::NOT_FOUND;
+        }
+        // A change must come from the editor's own pages, as at the root (server.md §2.2).
+        if ($method === 'POST' && !$this->fromHere($headers)) {
+            return $this->refused('/e/' . $id . $inner, 403, 'forbidden');
+        }
+        $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
+        $account = $token === null ? null : $this->accounts->session($token, false);
+        if ($account === null) {
+            // The editor's pages go to the sign-in page at the root; ping says to sign in, as there.
+            if ($method === 'GET' && str_starts_with($inner, '/editor/')) {
+                return [302, ['Location' => $this->base . '/editor/login.html'] + self::HEADERS, ''];
+            }
+            $reply = $inner === '/api/ping'
+                ? self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true] + $this->messageFor('unauthenticated'))
+                : $this->refused('/e/' . $id . $inner, 401, 'unauthenticated');
+            if ($token !== null) {
+                $reply[1]['Set-Cookie'] = $this->cookieFor('');
+            }
+            return $reply;
+        }
+        $opened = ($this->edition)($id);
+        if ($opened === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'edition-unknown']);
+        }
+        if (is_string($opened)) {
+            // Why is the operator's to read on the server (a missing database, its site.json): not said here.
+            return self::json(503, ['ok' => false, 'reason' => 'edition-unavailable']);
+        }
+        // A past edition is seen, never changed (editions.md §9); but one kept in its own folder, whose
+        // addresses never move, is written as a live one (§14.3).
+        if ($method === 'POST' && ($opened['state'] ?? null) === 'past' && ($opened['folder'] ?? null) === null && str_starts_with($inner, '/api/')) {
+            return self::json(409, ['ok' => false, 'reason' => 'edition-past']);
+        }
+        return $this->forEdition($id, $opened)->respond($method, $this->base . $inner, $body, $headers);
+    }
+
+    /**
+     * This server's copy for an edition: its Api, database, folder and theme, the rest as here. What is
+     * the site's at the root (its forms, settings, plugins, import, source, .htaccess) is not in it, so
+     * its ways answer 404 there; nor are the editions' ways, so an edition is never opened from another.
+     *
+     * @param array<string, mixed> $opened
+     */
+    private function forEdition(string $id, array $opened): self
+    {
+        $this->cloneWith = [
+            'api' => $opened['api'], 'db' => $opened['db'], 'siteDir' => $opened['siteDir'],
+            'theme' => $opened['theme'] ?? null, 'copySamples' => (bool) ($opened['copySamples'] ?? false),
+            'forms' => null, 'formsOff' => null, 'rules' => null, 'siteAdmin' => null, 'plugins' => null, 'siteSource' => null,
+            'wpImport' => null, 'themeParts' => null, 'pluginFiles' => null, 'pluginAdopt' => null, 'security' => null,
+            'siteHtaccess' => false, 'secondFactorResetFile' => null, 'edition' => null, 'editions' => null, 'here' => null,
+        ];
+        try {
+            $copy = clone $this;
+        } finally {
+            $this->cloneWith = null;
+        }
+        $copy->auditPrefix = '/e/' . $id;
+        return $copy;
+    }
+
+    public function __clone()
+    {
+        // Readonly properties may be set again only here (PHP 8.3); forEdition() says with what.
+        foreach ($this->cloneWith ?? [] as $name => $value) {
+            $this->{$name} = $value;
+        }
+        $this->cloneWith = null;
     }
 
     private function isLive(string $target): bool
@@ -2045,7 +2301,7 @@ final class Standalone
         }
         $more = $this->auditMore ?? [];
         $this->auditMore = null;
-        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $path, 'status' => $status] + $more, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $this->auditPrefix . $path, 'status' => $status] + $more, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         file_put_contents($this->auditFile, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 

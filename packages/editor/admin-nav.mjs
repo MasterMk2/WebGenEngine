@@ -10,6 +10,9 @@
 import { editionOf } from './edition-core.mjs';
 import { markWords } from './security-core.mjs';
 import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf } from './nav-core.mjs';
+import { navIcon } from './nav-icons.mjs';
+import { keyName, opensFind } from './find-core.mjs';
+import { words } from './words.mjs';
 
 // A screen may leave the element out: it is made after the screen's toolbar, and the body takes the
 // class that gives it its column (editor.css), before anything else runs.
@@ -53,7 +56,10 @@ async function ask(name, ping) {
     case 'editions': {
       const { serverRoot } = await import('./editions-core.mjs').catch(() => ({ serverRoot: () => null }));
       const root = serverRoot(location.pathname);
-      return root === null ? 'no' : given(`${root}api/editions/${editionOf(ping).id}/settings`);
+      if (root === null) return 'no';
+      // A server on its own without editions yet: its list, given to admins only (standalone-editions.md §2.3).
+      const edition = editionOf(ping);
+      return given(edition === null ? `${root}api/editions` : `${root}api/editions/${edition.id}/settings`);
     }
     default: return 'no';
   }
@@ -77,14 +83,42 @@ function keep(key, answered) {
   }
 }
 
+// What the navigation knows, for 「探して開く」 (find-open.mjs): the same screens as it shows.
+let known = null;
+const mac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? '');
+
+// 「探して開く」's box, its module loaded the first time it is asked for (a front may not pass it: then
+// nothing happens, and the navigation is as before).
+let finding = null;
+function find() {
+  if (known === null) return;
+  finding ??= import('./find-open.mjs').catch(() => null);
+  finding.then((m) => m?.openFind(() => known));
+}
+
+// The button at the top of the navigation: 「探して開く」 and its key, for those who do not know it.
+function findButton() {
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'admin-nav-find', id: 'nav-find' });
+  button.setAttribute('aria-keyshortcuts', mac ? 'Meta+K' : 'Control+K');
+  const icon = navIcon('search');
+  if (icon) button.append(icon);
+  button.append(
+    Object.assign(document.createElement('span'), { className: 'admin-nav-label', textContent: words('common.find.open') }),
+    Object.assign(document.createElement('kbd'), { className: 'admin-nav-key', textContent: keyName(mac) }),
+  );
+  button.addEventListener('click', find);
+  return button;
+}
+
 function draw(ping, answered, screens = []) {
+  known = { ping, answered, screens };
   const here = currentOf(location.pathname, location.hash);
   const groups = new Map();
   for (const item of navItems(ping, answered, screens)) {
     if (!groups.has(item.group)) groups.set(item.group, []);
     groups.get(item.group).push(item);
   }
-  const parts = [];
+  const parts = [findButton()];
   let n = 0;
   for (const [group, items] of groups) {
     const list = document.createElement('ul');
@@ -96,7 +130,11 @@ function draw(ping, answered, screens = []) {
     }
     n += 1;
     for (const item of items) {
-      const link = Object.assign(document.createElement('a'), { id: `nav-${item.id}`, href: item.href, textContent: item.label });
+      // The icon, then the words in their own element: the counts rewrite the words alone (labelOf).
+      const link = Object.assign(document.createElement('a'), { id: `nav-${item.id}`, href: item.href });
+      const icon = navIcon(item.icon);
+      if (icon) link.append(icon);
+      link.append(Object.assign(document.createElement('span'), { className: 'admin-nav-label', textContent: item.label }));
       if (item.id === here) link.setAttribute('aria-current', 'page');
       const li = document.createElement('li');
       li.append(link);
@@ -107,6 +145,9 @@ function draw(ping, answered, screens = []) {
   nav.replaceChildren(...parts);
   nav.hidden = false;
 }
+
+// An item's words, without its icon (the element the counts rewrite).
+const labelOf = (link) => link.querySelector('.admin-nav-label') ?? link;
 
 // On a phone: 「メニュー」 at the end of the toolbar opens it as a list of full rows (editor.css).
 function addToggle() {
@@ -137,7 +178,7 @@ async function counts(ping) {
   const inquiries = document.getElementById('nav-inquiries');
   if (inquiries) {
     const data = await read('../api/inquiries/count');
-    if (data?.ok === true) inquiries.textContent = inquiriesLabel(data.unread);
+    if (data?.ok === true) labelOf(inquiries).textContent = inquiriesLabel(data.unread);
   }
   const security = document.getElementById('nav-security');
   if (!security || roleOf(ping.account) !== 'admin') {
@@ -149,7 +190,7 @@ async function counts(ping) {
   // Not this person's (signed out, the second step to set up): the item without a count.
   if (summary?.ok !== true && ['unauthenticated', 'forbidden', 'enroll'].includes(summary?.reason)) return;
   const failed = summary?.ok !== true;
-  security.textContent = markWords(failed ? null : summary, true);
+  labelOf(security).textContent = markWords(failed ? null : summary, true);
   security.classList.toggle('alert', failed || summary.alerts > 0);
 }
 
@@ -168,6 +209,13 @@ async function start() {
     return new Set();
   }
   addToggle();
+  // Ctrl+K (⌘K on a Mac) on any screen with the navigation, also from a field: the screens have no
+  // other use of it (the editor's, Ctrl+K for a link, has no navigation).
+  document.addEventListener('keydown', (e) => {
+    if (!opensFind(e, mac) || document.querySelector('dialog[open]:not(.find-dialog)')) return;
+    e.preventDefault();
+    find();
+  });
   const key = cacheKey(ping);
   const questions = questionsFor(ping);
   let answered = kept(key);

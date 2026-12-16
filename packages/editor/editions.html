@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>エディション – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
+<!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
+<script src="look-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
@@ -40,6 +42,16 @@
   <section aria-labelledby="new-title" id="new-section" hidden>
     <h2 id="new-title">新しいエディションを作成</h2>
     <form class="new-post edition-form" id="new-edition" novalidate>
+      <fieldset class="form-field" id="first-field" hidden>
+        <legend>今のサイト</legend>
+        <p class="posts-hint">はじめてエディションを作るときは、今のサイトにも名前を付けます。今のサイトは公開中のエディションになり、URL はそのままです。</p>
+        <label for="first-label">表示名</label>
+        <input id="first-label" maxlength="60" autocomplete="off" aria-describedby="first-label-note">
+        <p class="posts-hint" id="first-label-note">例: 2026 年度</p>
+        <label for="first-id">アドレスに使う名前</label>
+        <input id="first-id" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-describedby="first-id-note">
+        <p class="posts-hint" id="first-id-note">英小文字・数字・ハイフンで入力します（例: 2026）。あとから変更できません。</p>
+      </fieldset>
       <div class="form-field">
         <label for="new-label">表示名</label>
         <input id="new-label" maxlength="60" autocomplete="off" aria-describedby="new-label-note">

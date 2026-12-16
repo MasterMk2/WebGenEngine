@@ -88,6 +88,12 @@ $server[] = 'Design.php';
 // The site's kind, names, icon, theme and data types, chosen on the screen and checked as an
 // edition's are (docs/design/site-settings.md).
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
+// The editions: an edition made as a copy of another (docs/design/standalone-editions.md §3).
+$server[] = 'EditionCopy.php';
+// And switched: the pages put where pages left the root (standalone-editions.md §2.5).
+$server = [...$server, 'EditionSwitch.php', 'MovedPages.php', 'StoppedPages.php', 'TopPage.php'];
+// Their settings, theme and types, and how each is shown: a private one at /view/<id>/ (§3).
+$server = [...$server, 'EditionAdmin.php', 'EditionVisibility.php', 'PrivateView.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
 // The forms' rules (docs/design/rules.md).
@@ -123,6 +129,10 @@ $server[] = 'PluginUi.php';
 $server[] = 'Updates.php';
 // Old addresses sent on to where their pages are now (docs/design/redirects.md).
 $server[] = 'Redirects.php';
+// Links that show a page's draft to someone not signed in (docs/design/editor-ux.md §3.15).
+$server[] = 'PreviewLinks.php';
+// Last year still written in the pages (docs/design/editor-ux.md §3.18).
+$server[] = 'YearCheck.php';
 // The server's words in each language, and their tables (docs/design/admin-english.md).
 $server[] = 'Words.php';
 copyTree($repo . '/packages/server/words', $home . '/packages/server/words', static fn (string $f): bool => str_ends_with($f, '.json'));

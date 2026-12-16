@@ -1,5 +1,5 @@
 {
-  "account-mail.title": "メール通知",
+  "account-mail.heading": "メール通知",
   "account-mail.lead": "新しい端末からのログインや公開の依頼を、メールでお知らせします。登録は任意です。",
   "account-mail.remove": "メールアドレスを削除",
   "account-mail.label": "メールアドレス",

@@ -249,7 +249,19 @@ final class PrivateView
     /** A file of the edition's private place: never through a link, never out of it. */
     private function file(string $method, array $row, string $rest, string $base): array
     {
-        $dir = $this->editions->privateDirOf($row);
+        return self::fileOf($this->editions, $method, $row, $rest, $base);
+    }
+
+    /**
+     * A file of a private edition's folder, by the rest of the way after its base (a folder's
+     * index.html; a folder without its "/" sent on to it): none through a link, none outside the
+     * folder, none of a kind not served. Also a server on its own's (standalone-editions.md §3).
+     *
+     * @return array{0: int, 1: array<string, string>, 2: string}
+     */
+    public static function fileOf(Editions $editions, string $method, array $row, string $rest, string $base): array
+    {
+        $dir = $editions->privateDirOf($row);
         $real = realpath($dir);
         if ($real === false) {
             return self::notFound($method);

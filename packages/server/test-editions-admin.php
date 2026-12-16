@@ -1005,7 +1005,8 @@ $infoLive = "<Section>\n  <Heading level=\"1\">案内（公開中）</Heading>\n
 $made = [
     $publish('/e/src', 'top', $srcTop, ['title' => 'トップ', 'path' => 'index.html']),
     $publish('/e/src', 'info', $infoLive, ['title' => '案内', 'path' => 'info/a.html']),
-    $publish('/e/src', 'info-en', "<Section>\n  <Heading level=\"1\">Guide</Heading>\n  <Text><Link href=\"/\">Top</Link></Text>\n</Section>\n", ['title' => 'Guide', 'path' => 'en/info/a.html', 'lang' => 'en', 'of' => 'info']),
+    // Its id before its original's ("en-info" < "info"): the copy makes every page before tying a translation to its original.
+    $publish('/e/src', 'en-info', "<Section>\n  <Heading level=\"1\">Guide</Heading>\n  <Text><Link href=\"/\">Top</Link></Text>\n</Section>\n", ['title' => 'Guide', 'path' => 'en/info/a.html', 'lang' => 'en', 'of' => 'info']),
     $publish('/e/src', 'list', "<Section>\n  <Collection type=\"event\" />\n</Section>\n", ['title' => '企画', 'path' => 'list.html']),
     $publish('/e/src', 'part-header', "<Nav current=\"auto\">\n  <NavLink href=\"/\">トップ</NavLink>\n  <NavLink href=\"/info/a.html\">案内</NavLink>\n  <NavLink href=\"/list.html\">企画</NavLink>\n</Nav>\n", null),
     $publish('/e/src', 'part-footer', "<Text>合成の祭 運営</Text>\n", null),
@@ -1106,11 +1107,11 @@ $cpSite = $preview . '/cp1';
 $ids = static fn (array $list): array => array_values(array_map(static fn (array $p): string => $p['id'], $list));
 $sitePages = $ids($pages['sitePages'] ?? []);
 sort($sitePages);
-check($status === 200 && $sitePages === ['draftonly', 'info', 'info-en', 'list', 'top'] && ($pages['pages'] ?? null) === [], 'its pages are the pages copied, and no post: ' . json_encode($pages, JSON_UNESCAPED_UNICODE));
+check($status === 200 && $sitePages === ['draftonly', 'en-info', 'info', 'list', 'top'] && ($pages['pages'] ?? null) === [], 'its pages are the pages copied, and no post: ' . json_encode($pages, JSON_UNESCAPED_UNICODE));
 check(array_filter($pages['sitePages'] ?? [], static fn (array $p): bool => $p['published'] !== false || $p['livePath'] !== null) === [], 'each a draft, on the site nowhere yet');
 $paths = array_column($pages['sitePages'] ?? [], 'path', 'id');
 ksort($paths);
-check($paths === ['draftonly' => 'draft.html', 'info' => 'info/a.html', 'info-en' => 'en/info/a.html', 'list' => 'list.html', 'top' => 'index.html'] && (array_column($pages['sitePages'] ?? [], 'of', 'id')['info-en'] ?? null) === 'info', 'at the same addresses, the translation with its original: ' . json_encode($paths));
+check($paths === ['draftonly' => 'draft.html', 'en-info' => 'en/info/a.html', 'info' => 'info/a.html', 'list' => 'list.html', 'top' => 'index.html'] && (array_column($pages['sitePages'] ?? [], 'of', 'id')['en-info'] ?? null) === 'info', 'at the same addresses, the translation with its original: ' . json_encode($paths));
 $parts = $ids(array_filter($pages['parts'] ?? [], static fn (array $p): bool => $p['loaded'] === true));
 sort($parts);
 check($parts === ['part-footer', 'part-header', 'part-header-en'], 'its header and footer, the English header too: ' . json_encode($pages['parts'] ?? null));
@@ -1146,7 +1147,7 @@ check($status === 200, 'its editor shows the picture');
 
 // Published there, every link of every page reaches a file of its own folder.
 $ok = true;
-foreach (['part-header', 'part-footer', 'part-header-en', 'top', 'info', 'info-en', 'draftonly', 'list', 'data-event-x', 'data-event-y'] as $id) {
+foreach (['part-header', 'part-footer', 'part-header-en', 'top', 'info', 'en-info', 'draftonly', 'list', 'data-event-x', 'data-event-y'] as $id) {
     [$s, $r] = $post('/e/cp1/api/pages/' . $id . '/publish', ['revision' => 0]);
     if ($s !== 200) {
         $ok = false;

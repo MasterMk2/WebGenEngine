@@ -96,10 +96,12 @@ const said = (res, fallback) => (typeof res.message === 'string' && res.message 
 
 // A site's page: where it is written now, and where it goes when next published.
 function pageState(page) {
-  if (!siteMode || page.kind === 'post') return [dateLabel(page.date), words(page.published ? 'posts.state.published' : 'posts.state.draft')].filter(Boolean).join(words('posts.state.separator'));
+  // Published, with a draft saved since that the site does not show (editor-ux.md §3.20).
+  const changed = page.published && page.unpublishedChanges === true;
+  if (!siteMode || page.kind === 'post') return [dateLabel(page.date), words(changed ? 'posts.state.changed' : page.published ? 'posts.state.published' : 'posts.state.draft')].filter(Boolean).join(words('posts.state.separator'));
   if (!page.published) return words('posts.state.draft');
   if (page.livePath && page.livePath !== page.path) return words('posts.state.moving', { path: addressShown(page.livePath) });
-  return words('posts.state.published');
+  return words(changed ? 'posts.state.changed' : 'posts.state.published');
 }
 
 function render(pages, list = $('post-list'), empty = words(kindWords.empty)) {
@@ -828,6 +830,32 @@ if (ping.ok === false) {
   const admin = mayBeAdmin(ping.account);
   // The backups and cron (operations.md): a line while cron is not running, for admins.
   if (admin) showOperations();
+  // The drafts not yet on the site, published together (editor-ux.md §3.17): a module of its own, loaded once pressed.
+  if (siteMode) {
+    const together = $('publish-together');
+    together.hidden = false;
+    together.addEventListener('click', async () => {
+      const ui = await import('./publish-batch.mjs').catch(() => null);
+      if (ui === null) {
+        status(words('posts.batch.unread'), 'error');
+        return;
+      }
+      ui.openBatch({ call, said, refresh, langNames: LANG_WORDS });
+    });
+  }
+  // Last year still written in the pages (editor-ux.md §3.18): a module of its own, loaded once pressed.
+  if (siteMode) {
+    const years = $('find-years');
+    years.hidden = false;
+    years.addEventListener('click', async () => {
+      const ui = await import('./year-check.mjs').catch(() => null);
+      if (ui === null) {
+        status(words('posts.years.unread'), 'error');
+        return;
+      }
+      ui.openYears({ call, said, langNames: LANG_WORDS, edition, today: today(new Date(), zone) });
+    });
+  }
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;

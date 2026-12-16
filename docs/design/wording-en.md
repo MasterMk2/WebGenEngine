@@ -60,10 +60,12 @@
 | 記事一覧／ページ一覧／記事・ページ一覧 | Posts / Pages / Posts & pages | |
 | メディア | Media | |
 | お問い合わせ | Inquiries | 「Messages」と迷った。フォームの答えの一覧。持ち主に見てもらう |
+| コンテンツ（ナビのまとまり） | Content | 2026-12-15（editor-ux.md §4.1.2） |
 | デザイン（ナビのまとまり） | Design | |
 | 色・スタイル | Colors & style | |
 | フォント | Fonts | |
-| 管理（ナビのまとまり） | Administration | |
+| 設定（ナビのまとまり） | Settings | 2026-12-15。前の「管理（Administration）」を分けた |
+| ツール（ナビのまとまり） | Tools | 2026-12-15 |
 | プラグイン | Plugins | |
 | セキュリティ | Security | |
 | サイト設定 | Site settings | |
@@ -152,6 +154,7 @@
 | レイアウト／記事一覧／トップ | Layout / Posts list / Top page | 段 2a（`layout`） |
 | 既定値／既定値に戻す | Default / Reset to defaults | 段 2b（`theme-ui`） |
 | 配色／メインカラー／読みやすさ | Color scheme / Primary color / Readability | 段 2b（`palette`） |
+| 表示モード（自動・ライト・ダーク） | Appearance (Automatic / Light / Dark) | 管理画面の明るさ（admin-look.md。2026-12-15） |
 | 詳細設定 | Advanced settings | 段 2b（`theme-ui`） |
 | はじめにすること／未公開の下書き／最近の編集 | Getting started / Unpublished drafts / Recent edits | 段 3a（`home`） |
 | メール通知／メールアドレスの確認コード／メールに届いた確認コード | Email notifications / Email verification code / Verification code sent to your email | 段 3a（`account-mail`） |

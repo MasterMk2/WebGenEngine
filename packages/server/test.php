@@ -284,6 +284,8 @@ check($status === 200 && str_starts_with($headers['Content-Type'], 'text/javascr
 [$status, $headers, $out] = $call('GET', '/editor/words/en/nav.json');
 [$bootStatus, $bootHeaders] = $call('GET', '/editor/words-boot.js');
 check($status === 200 && str_starts_with($headers['Content-Type'], 'application/json') && (json_decode($out, true)['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'], 'text/javascript'), 'the words\' tables and words-boot.js are served for the editor');
+[$lookStatus, $lookHeaders] = $call('GET', '/editor/look-boot.js');
+check($lookStatus === 200 && str_starts_with($lookHeaders['Content-Type'], 'text/javascript'), 'look-boot.js (the editor\'s look before a page is drawn, admin-look.md) is served for the editor');
 foreach (['/server/Api.php', '/source/php/Renderer.php', '/editor/../server/Api.php', '/editor/editor.mjs?x=1', '/editor/%2e%2e/server/Api.php', '/site/index.html', '/'] as $path) {
     [$status] = $call('GET', $path);
     check($status === 404, "the front entry serves nothing else: {$path}");
@@ -5625,7 +5627,7 @@ sort($auKept);
 check(count($auReserved) >= 50 && $auKept === $auReserved, 'the names a label may not take are the editor\'s screens\', menu\'s and groups\', in Japanese and English (words/*/*.json, the pages\' titles): ' . json_encode([array_values(array_diff($auReserved, $auKept)), array_values(array_diff($auKept, $auReserved))], JSON_UNESCAPED_UNICODE));
 // Nor one of them followed by a bracket, as the menu's items with a count are (「セキュリティ（要対応 1）」).
 $auCounted = [];
-$auCounts = ['セキュリティ（要対応 1）', 'お問い合わせ（未読 3）', 'セキュリティ（確認できません）', 'Security (2 to fix)', 'Inquiries (3 unread)', 'Security (cannot be checked)', 'ﾎｰﾑ(1)', 'アカウント（2）', '管理（3）'];
+$auCounts = ['セキュリティ（要対応 1）', 'お問い合わせ（未読 3）', 'セキュリティ（確認できません）', 'Security (2 to fix)', 'Inquiries (3 unread)', 'Security (cannot be checked)', 'ﾎｰﾑ(1)', 'アカウント（2）', '設定（3）'];
 foreach (['ja', 'en'] as $auLang) {
     foreach (json_decode((string) file_get_contents(dirname(__DIR__) . "/editor/words/{$auLang}/nav.json"), true, 512, JSON_THROW_ON_ERROR) as $auWord) {
         if (is_string($auWord) && str_contains($auWord, '{')) {

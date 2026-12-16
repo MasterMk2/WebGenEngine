@@ -251,13 +251,17 @@ final class EditionCopy
         $db->beginTransaction();
         try {
             $meta = $db->prepare('INSERT INTO page_meta (id, title, date, description, path, seo_title, noindex) VALUES (?, ?, ?, ?, ?, ?, ?)');
-            $lang = null;
             foreach ($plan['take'] as $id => $page) {
                 // As a page is made: revision 0, never published, no versions (its history stays behind).
                 (new PageStore($db, $id))->load($page['source']);
                 if ($page['meta'] !== null) {
                     $meta->execute([$id, $page['meta']['title'], $page['meta']['date'], $page['meta']['description'], $page['meta']['path'], $page['meta']['seoTitle'], $page['meta']['noindex']]);
                 }
+            }
+            // A translation names its original, which must be made first: the pages come in their ids'
+            // order, where "en-exhibitors" is before "exhibitors", so they are tied once all are made.
+            $lang = null;
+            foreach ($plan['take'] as $id => $page) {
                 if (isset($page['of'])) {
                     // Not published here: behind nothing until it is (i18n.md §2).
                     $lang ??= $db->prepare('INSERT INTO page_lang (id, lang, "of", based_on) VALUES (?, ?, ?, NULL)');

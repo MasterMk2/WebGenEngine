@@ -1226,8 +1226,10 @@ $stopWeb = serve(8792, "{$public}/index.php");
 $stopWeb();
 check($status === 500 && programOf($public) === $broken, "7: trial.json left, but the state says the trial ended: the guard does nothing ({$status})");
 // 8: a self-check stopped by the server's limits is no failure of the version (tried again later).
+// The limit is set above what the check holds already: PHP leaves a limit below that as it was (and
+// says so only as a warning), and the check, grown past 16 MB on MySQL, then passed (CI, 2026-12-15).
 [$s8, $zip8] = repack($fx, '0.1.10', static function (array $files): array {
-    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    ini_set('memory_limit', '16M');\n    \$wgeTooMuch = str_repeat('x', 64_000_000);\n", $files['program/packages/server/standalone-entry.php']);
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    ini_set('memory_limit', (string) (memory_get_usage(true) + 8_000_000));\n    \$wgeTooMuch = str_repeat('x', 64_000_000);\n", $files['program/packages/server/standalone-entry.php']);
     return $files;
 });
 [, $home, $public, $data] = freshKit($fx, 'review-limits');

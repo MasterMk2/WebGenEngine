@@ -291,13 +291,30 @@ final class Redirects
     }
 
     /**
+     * Whether $from's last name is a script's (.php and the like, with its last "/" or not): the site's
+     * .htaccess block refuses it before a 301 line could send it on (Apache decides Require before the
+     * fixups where a .htaccess's RedirectMatch runs; test-apache.php's E), so it has no line, as it has no
+     * page (stubOf). As Htaccess::refusedName.
+     */
+    public static function refusedName(string $from): bool
+    {
+        return preg_match(self::SCRIPT_NAME, rtrim($from, '/')) === 1;
+    }
+
+    /**
      * Where the page put at the old address $from is, from the site's root: a folder's index.html,
      * or a file of a page (.html, .htm). Null where none is put: another file (an old "x.php" or a
      * picture), or a name a web server may run on the way.
+     *
+     * $asFolder: the site is an edition seen at an address of its own (Api's siteAway, standalone-
+     * editions.md §0.6), whose old addresses no 301 line sends on. There an address that is neither
+     * (/about, /feed, /old.aspx) has its page as a folder's (about/index.html): the web server sends
+     * /about on to /about/ (Apache's DirectorySlash, nginx's and Caddy's own), which the page sends on.
+     * A name a web server may run still has none.
      */
-    public static function stubOf(string $from): ?string
+    public static function stubOf(string $from, bool $asFolder = false): ?string
     {
-        $path = str_ends_with($from, '/') ? substr($from, 1) . 'index.html' : (preg_match('/\.html?$/Di', $from) === 1 ? substr($from, 1) : null);
+        $path = str_ends_with($from, '/') ? substr($from, 1) . 'index.html' : (preg_match('/\.html?$/Di', $from) === 1 ? substr($from, 1) : ($asFolder ? substr($from, 1) . '/index.html' : null));
         if ($path === null) {
             return null;
         }

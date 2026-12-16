@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-words="editor.page.title">WebGenEngine エディタ（試作）</title>
 <link rel="stylesheet" href="editor.css">
+<!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
+<script src="look-boot.js"></script>
 <!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
 <script src="words-boot.js"></script>
 </head>
@@ -49,6 +51,7 @@
   <div class="group end">
     <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" data-words="editor.publish.view-site" hidden>サイトを見る</a>
     <button type="button" id="layout-toggle" aria-pressed="false" aria-controls="layout-check" title="配置のチェック（揃わない所・余分な空白の一覧）" data-words-title="editor.page.layout-toggle-title" hidden><span data-words="editor.page.layout-toggle">配置</span><span class="count"></span></button>
+    <button type="button" id="share-preview" class="needs-publish" title="ログインしていない人にも、このページの下書きを見てもらうリンクを作成します" data-words-title="editor.share.open-title" data-words="editor.share.open" hidden>プレビューを共有</button>
     <button type="button" id="history-toggle" aria-pressed="false" aria-controls="history" data-words="editor.history.title">履歴</button>
     <button type="button" id="source-toggle" aria-pressed="false" title="ソースの表示・非表示 (Ctrl+/)" data-words-title="editor.page.source-title" data-words="editor.page.source">ソース</button>
     <button type="button" id="publish" class="primary needs-publish" data-words="editor.publish">公開</button>
@@ -73,6 +76,7 @@
       <button type="button" class="insert-point" id="insert-point" title="ここに部品を追加" aria-label="ここに部品を追加" data-words-title="editor.page.insert-point-title" data-words-aria-label="editor.page.insert-point-title" data-words="editor.blockbar.add" hidden>＋</button>
       <div class="insert-menu" id="insert-menu" role="menu" aria-label="追加する部品" data-words-aria-label="editor.insert.menu" hidden></div>
       <div class="link-box" id="link-box" role="dialog" aria-label="リンク" data-words-aria-label="editor.blockbar.link" hidden></div>
+      <button type="button" class="walk-to" id="walk-to" hidden></button>
       <div class="mark-menu" id="mark-menu" role="menu" aria-label="文字の色" data-words-aria-label="editor.page.mark-menu-label" data-keeps-editing hidden></div>
     </div>
   </section>
