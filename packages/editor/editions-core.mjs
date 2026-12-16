@@ -996,7 +996,7 @@ export function undoLines(u, kind, from, to, topToNew = true) {
 export function problemWords(p, kind = null) {
   const path = p.path ? `「${p.path}」` : '';
   const id = p.id ? `「${p.id}」` : '';
-  if (kind === 'folder-switch' && p.reason === 'path-occupied') return `準備中に戻す場所（確認用サイト）に、WebGenEngine 以外で置かれたファイル${path}があります。サーバー管理者にファイルの削除か移動を依頼してください。`;
+  if (kind === 'folder-switch' && p.reason === 'path-occupied') return `準備中に戻す場所に、WebGenEngine 以外で置かれたファイル${path}があります。サーバー管理者にファイルの削除か移動を依頼してください。`;
   if (kind === 'folder-switch' && p.reason === 'path-reserved') return `新しく公開するページ${path}の場所が、ほかのエディションのフォルダと重なります。そのページのアドレスを変更してください。`;
   // The move to folders (§14.4): what is chosen goes to its own folder, not a past one's.
   if (kind === 'folders' && p.reason === 'copy-path') return `${path}はフォルダへコピーできません。${p.message ?? ''}`;
@@ -1275,12 +1275,12 @@ export function visibilityOutcome(after, id, to) {
 }
 
 /** The server's refusal of a change of the way, in the screen's words. */
-export function visibilityRefusal(res, e) {
+export function visibilityRefusal(res, e, list = null) {
   if (res?.reason === 'confirm-needed' && e.state !== 'live') return `確認のために入力した表示名が違います。エディションの表示名「${e.label}」をそのまま入力してください（何も変更していません）。`;
   switch (res?.reason) {
     case 'path-occupied': {
       const paths = strings(res.paths).length > 0 ? strings(res.paths) : strings([res.path]);
-      return `戻す先（${placeWords(e)}）に、WebGenEngine 以外で置かれたファイルがあります: ${paths.join('、')}。サーバー管理者にファイルの削除か移動を依頼してから、もう一度押してください（何も変更していません）。`;
+      return `戻す先（${placeWords(e, list)}）に、WebGenEngine 以外で置かれたファイルがあります: ${paths.join('、')}。サーバー管理者にファイルの削除か移動を依頼してから、もう一度押してください（何も変更していません）。`;
     }
     case 'confirm-needed': return `確認のために入力した表示名が違います。公開中のエディションの表示名「${e.label}」をそのまま入力してください（何も変更していません）。`;
     case 'private-place': return '非公開の保管場所が公開されるフォルダの中にあるため、非公開にできません（何も変更していません）。サーバー管理者に連絡してください。';
@@ -1310,14 +1310,14 @@ export function visibilityDone(res, e, to, list = null) {
     n('stubsHidden') > 0 && `このエディションへの案内ページ ${n('stubsHidden')} 件を、サイトのトップから削除しました。`,
     n('stubsShown') > 0 && `案内ページ ${n('stubsShown')} 件を、サイトのトップに置き直しました。`,
     n('stubsDropped') > 0 && `案内ページ ${n('stubsDropped')} 件は、その場所に現在のサイトのページがあるため、置き直しませんでした。`,
-    strings(res?.leftBehind).length > 0 && `以前の場所（${placeWords(e)}）に、WebGenEngine 以外で置かれたファイルが残っています: ${strings(res.leftBehind).join('、')}（WebGenEngine は変更しません）。`,
+    strings(res?.leftBehind).length > 0 && `以前の場所（${placeWords(e, list)}）に、WebGenEngine 以外で置かれたファイルが残っています: ${strings(res.leftBehind).join('、')}（WebGenEngine は変更しません）。`,
   ].filter(Boolean);
   return { words, details };
 }
 
 /** What is where a private edition was served (the list's leftPublic and foreign), in lines for its row. */
-export function leftWords(e) {
-  const where = placeWords(e);
+export function leftWords(e, list = null) {
+  const where = placeWords(e, list);
   return [
     e.leftPublic > 0 && { kind: 'left', text: `${where}に、WebGenEngine が作成したファイルが ${e.leftPublic} 個残っています。「公開範囲」の「残ったファイルを削除」で削除できます。` },
     e.foreign > 0 && { kind: 'foreign', text: `${where}に、WebGenEngine 以外で置かれたファイル（または変更されたファイル）が ${e.foreign} 個あります。WebGenEngine は変更しないため、不要ならサーバー管理者に削除を依頼してください。` },
@@ -1325,10 +1325,10 @@ export function leftWords(e) {
 }
 
 /** What "片付ける" (sweep) did, in lines. */
-export function sweepDone(res, e) {
+export function sweepDone(res, e, list = null) {
   const swept = Number.isInteger(res?.swept) ? res.swept : 0;
   const foreign = res?.foreign !== null && typeof res?.foreign === 'object' ? res.foreign : null;
-  const words = swept > 0 ? `${placeWords(e)}から、WebGenEngine が作成したファイルを ${swept} 個削除しました。` : `${placeWords(e)}に、WebGenEngine が作成したファイルは残っていませんでした。`;
+  const words = swept > 0 ? `${placeWords(e, list)}から、WebGenEngine が作成したファイルを ${swept} 個削除しました。` : `${placeWords(e, list)}に、WebGenEngine が作成したファイルは残っていませんでした。`;
   const details = [];
   if (foreign !== null && count(foreign.count) > 0) {
     const sample = strings(foreign.sample);

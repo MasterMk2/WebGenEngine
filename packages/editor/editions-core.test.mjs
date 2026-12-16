@@ -462,6 +462,14 @@ test('a server on its own: where one being prepared is kept, and what changing i
   assert.equal(placeWords(at('noindex', { folder: '2028' }), on), '準備中の保管場所', 'kept in a folder once: still seen nowhere until made live');
   assert.equal(placeWords(at('noindex')), '確認用サイト', 'behind a front: as before');
   assert.equal(placeWords(at('noindex'), front), '確認用サイト');
+  // The row's notes, a refusal, a change's leftovers and a sweep say it as the panel does (the list given).
+  const left = at('noindex', { leftPublic: 2, foreign: 1 });
+  for (const l of leftWords(left, on)) assert.match(l.text, /^準備中の保管場所に/, l.text);
+  for (const l of leftWords(left, front)) assert.match(l.text, /^確認用サイトに/, l.text);
+  assert.match(visibilityRefusal({ reason: 'path-occupied', paths: ['a.html'] }, at('private'), on), /^戻す先（準備中の保管場所）に/);
+  assert.match(visibilityDone({ changed: true, leftBehind: ['a.html'] }, at('noindex'), 'private', on).details.at(-1), /以前の場所（準備中の保管場所）に/);
+  assert.match(sweepDone({ swept: 1 }, at('private'), on).words, /^準備中の保管場所から/);
+  assert.match(sweepDone({ swept: 1 }, at('private')).words, /^確認用サイトから/, 'unsaid: as before');
   for (const e of [{ ...live, visibility: 'public' }, { ...past, visibility: 'public' }, { ...live, folder: '2027', visibility: 'public' }]) {
     assert.equal(placeWords(e, on), placeWords(e), 'the other states: as before');
   }
