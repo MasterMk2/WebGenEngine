@@ -761,11 +761,13 @@ function wge_check_extensions(&$rows)
         array('xmlreader', 'ng', 'WordPress からの移行（大きな WXR の読み込み）に要る'),
         array('fileinfo', 'warn', 'アップロードされたファイルの種類の判定に使う。なければ自前で判定する'),
         array('sodium', 'warn', '更新の署名検証に使う。なければ同梱の純 PHP 実装で代替する'),
-        array('openssl', 'warn', '外への HTTPS 通信に使う。なければ更新は FTP でのアップロードになる'),
+        array('openssl', 'warn', '外への HTTPS 通信に使う。なければ curl で通信する。どちらでも通信できなければ、更新はリリースの 2 つのファイルを data/updates/inbox/ に置く方法になる'),
         array('curl', 'info', '外への通信に使う。openssl があれば、なくても通信できる'),
-        array('zip', 'warn', '更新パッケージの展開に使う。phar があれば代替できる'),
-        array('phar', 'warn', '更新パッケージの展開に使う。zip があれば代替できる'),
-        array('zlib', 'info', ''),
+        // WebGenEngine reads and writes its zip files itself (packages/server/Zip.php, with zlib): the
+        // update's package too (docs/design/updates.md §5).
+        array('zip', 'info', 'WebGenEngine は使わない（zip ファイルは zlib で読み書きする）'),
+        array('phar', 'info', 'WebGenEngine は使わない'),
+        array('zlib', 'warn', 'インストーラーと更新のファイルの展開に使う。なければインストーラーは使えず、更新もできない'),
         array('intl', 'info', '文字の正規化などに使う（任意）'),
         array('exif', 'info', '写真の向きや位置情報の処理に使う（任意）'),
         array('iconv', 'info', ''),
@@ -783,9 +785,6 @@ function wge_check_extensions(&$rows)
             $value .= '（' . OPENSSL_VERSION_TEXT . '）';
         }
         wge_add($rows, $g, $ext[0], $loaded ? 'ok' : $ext[1], $value, $loaded ? '' : $ext[2]);
-    }
-    if (!extension_loaded('zip') && !extension_loaded('phar')) {
-        wge_add($rows, $g, 'アーカイブの展開', 'warn', '手段なし', '更新は、本体一式を FTP でアップロードする方式になる');
     }
 }
 
@@ -1112,7 +1111,7 @@ function wge_check_outbound(&$rows)
         } else {
             wge_add($rows, $g, 'HTTPS（PHP のストリーム）', 'warn',
                 '接続できない' . ($status !== '' ? '（' . $status . '）' : '') . ' ' . wge_last_error(''),
-                '自動更新は、本体一式の FTP アップロードで代替する');
+                'curl で通信できなければ、更新はリリースの 2 つのファイルを data/updates/inbox/ に置く方法になる');
         }
     } else {
         wge_add($rows, $g, 'HTTPS（PHP のストリーム）', 'warn', 'allow_url_fopen か openssl がない', 'curl があればそちらを使う');

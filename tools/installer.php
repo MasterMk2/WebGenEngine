@@ -207,7 +207,7 @@ function wgi_notices($rows, $limited)
     }
     if ($outbound !== null) {
         $add('diag-outbound', '外部のサーバーに接続できませんでした',
-            '自動更新が使えない可能性があります。その場合、新しい版は一式を FTP でアップロードして更新します。自動更新を使う場合は、外部への接続が許されているかをサーバー会社に確認してください（詳細: ' . $outbound . '）。');
+            '自動更新が使えない可能性があります。その場合、新しい版は、リリースの 2 つのファイルをデータのフォルダに FTP で置いて更新します（詳細: wge-update.json と wge-update-<版>.zip を data/updates/inbox/ に置く）。自動更新を使う場合は、外部への接続が許されているかをサーバー会社に確認してください（詳細: ' . $outbound . '）。');
     }
     // Whatever else warns: said as it is.
     foreach ($rows as $row) {
@@ -1898,10 +1898,10 @@ summary { cursor: pointer; color: var(--accent); }
     <div class="actions"><button type="button" id="recheck">再確認</button></div>
     <div class="alt" id="alt" hidden>
       <h2>代わりの方法：一式を FTP で置く</h2>
-      <p>インストーラーが使えないサーバーでは、WebGenEngine の一式（フォルダ）を FTP で置いて設置できます。</p>
+      <p>インストーラーが使えないサーバーでは、WebGenEngine の一式（フォルダ）を FTP で置いて設置できます。一式はリリースのファイルには含まれていないため、PHP 8.3 以上が入ったパソコンで、WebGenEngine のソースコードから作ります。</p>
       <ol>
-        <li>配布元から、インストーラーの代わりに「手動で置く一式」を入手します。</li>
-        <li>一式の README.txt の手順で、編集画面のフォルダと WebGenEngine のフォルダを FTP で置き、settings.php に編集画面のアドレス・公開サイトのアドレス・公開サイトのフォルダを書きます。</li>
+        <li>WebGenEngine の GitHub のリリースのページから、このインストーラーと同じ版のソースコード（Source code）をダウンロードして展開し、そのフォルダで <code>php tools/build-rental.php 出力先のフォルダ</code> を実行します。</li>
+        <li>出力先にできた README.txt の手順で、編集画面のフォルダと WebGenEngine のフォルダを FTP で置き、settings.php に編集画面のアドレス・公開サイトのアドレス・公開サイトのフォルダを書きます。</li>
         <li>WebGenEngine のフォルダの data に first-admin.txt（セットアップ用パスフレーズ）を置き、編集画面のアドレスを開きます。</li>
       </ol>
     </div>
