@@ -855,3 +855,58 @@ test('how one in its own folder is shown: private is its folder not served, and 
   assert.equal(visibilityRefusal({ reason: 'confirm-needed' }, past), '確認のために入力した表示名が違います。エディションの表示名「2025 年のサイト」をそのまま入力してください（何も変更していません）。');
   assert.match(visibilityRefusal({ reason: 'confirm-needed' }, live), /公開中のエディションの表示名/, 'the live one: as before');
 });
+
+// ------------------------------------------------------------ the site at the root, before the ledger (standalone-editions.md §0.8)
+
+test('before the ledger, a server on its own says the site at the root apart: one row, live at the top, provisional', async () => {
+  const { readCurrent, rowsOf } = await import('./editions-core.mjs');
+  const said = { id: '2026', label: '2026 年度', state: 'live', atRoot: true, url: 'https://fest.example/', provisional: true };
+  const list = readList({ wge: 1, ok: true, editions: [], standalone: true, current: said });
+  assert.deepEqual(list.editions, [], 'the editions none, as before');
+  assert.deepEqual(list.current, { id: '2026', label: '2026 年度', state: 'live', url: 'https://fest.example/', createdAt: null, switchedAt: null, archivePath: null, visibility: 'public', leftPublic: 0, foreign: 0, provisional: true });
+  assert.deepEqual(rowsOf(list.editions, list.current), [list.current], 'its row is the list\'s one');
+  assert.equal(stateLine(list.current), '公開中');
+  assert.equal(editable(list.current), true, 'edited at the root');
+  assert.equal(readList({ wge: 1, ok: true, editions: [], standalone: true, current: { ...said, url: null } }).current.url, null, 'no address of the site: none');
+  assert.equal(readList({ wge: 1, ok: true, editions: [], standalone: true, current: { ...said, url: 'javascript:x' } }).current.url, null, 'only an http(s) address');
+  // Not in its form: none (the screen asks the name in empty fields, as before).
+  for (const bad of [null, 'x', { ...said, id: '2026!' }, { ...said, id: 7 }, { ...said, label: '' }, { ...said, label: 'あ'.repeat(61) }, { ...said, label: 'a\nb' }]) {
+    assert.equal(readCurrent(bad), null, JSON.stringify(bad));
+  }
+  assert.equal(readList({ wge: 1, ok: true, editions: [], standalone: true }).current, null, 'a server that says none');
+  // Once the ledger is there, the editions alone (it is one of them).
+  const kept = readList({ ...listed({ standalone: true }), current: said });
+  assert.equal(kept.current, null);
+  assert.deepEqual(rowsOf(kept.editions, kept.current).map((e) => e.id), ['2026', '2027']);
+  assert.deepEqual(rowsOf([], null), []);
+});
+
+test('the name of the site at the root the first time: as a new one\'s, and not the next one\'s address name', async () => {
+  const { firstProblems, firstSummary, PROVISIONAL_NOTE } = await import('./editions-core.mjs');
+  assert.deepEqual(firstProblems({ label: '2026 年度', id: '2026' }, '2027'), { label: null, id: null });
+  assert.deepEqual(firstProblems({ label: '2026 年度', id: '2026' }, ''), { label: null, id: null }, 'nothing typed for the next one yet');
+  // Early in a year the default is the next one's year: said at the site at the root's field.
+  const clash = firstProblems({ label: '2027 年度', id: '2027' }, '2027');
+  assert.equal(clash.label, null);
+  assert.match(clash.id, /次のエディションと同じです/);
+  assert.match(firstProblems({ label: ' ', id: '2026' }, '2027').label, /表示名を入力して/);
+  assert.match(firstProblems({ label: 'x', id: 'A' }, '2027').id, /英小文字/);
+  assert.equal(firstSummary({ label: ' 2026 年度 ', id: '2026' }), '今のサイトは「2026 年度」（アドレスに使う名前: 2026）として、公開中のエディションになります。URL は変わりません。');
+  assert.equal(firstSummary({ label: '', id: '2026' }), '今のサイトは公開中のエディションになります。URL は変わりません。', 'a name not yet right: not said');
+  assert.equal(firstSummary(null), '今のサイトは公開中のエディションになります。URL は変わりません。', 'its fields open');
+  assert.match(PROVISIONAL_NOTE, /今のサイトの名前を変更/);
+  assert.doesNotMatch(PROVISIONAL_NOTE, /まだありません/);
+  // What is sent: the name as the fields hold it (the server's default only for a client that names none).
+  assert.deepEqual(createBody({ way: 'copy', label: '2027 年度', id: '2027', from: '2026', what: {}, entries: [], first: { label: '2026 年度', id: '2026' } }).first, { id: '2026', label: '2026 年度' });
+});
+
+test('the row of the site at the root says the name it will be made with: its fields\', while right', async () => {
+  const { readCurrent, shownCurrent } = await import('./editions-core.mjs');
+  const current = readCurrent({ id: '2027', label: '2027 年度', state: 'live', atRoot: true, url: null, provisional: true });
+  assert.deepEqual(shownCurrent(current, { label: ' 2026 年度 ', id: '2026' }), { ...current, id: '2026', label: '2026 年度' }, 'renamed in its fields');
+  assert.equal(shownCurrent(current, { label: '2027 年度', id: '2027' }).id, '2027', 'as said');
+  assert.equal(shownCurrent(current, { label: '', id: '2026' }), current, 'a name not yet right: the one said');
+  assert.equal(shownCurrent(current, { label: 'x', id: '20 26' }), current);
+  assert.equal(shownCurrent(current, null), current);
+  assert.equal(shownCurrent(null, { label: 'x', id: 'x' }), null, 'none: none');
+});

@@ -44,13 +44,16 @@
     <form class="new-post edition-form" id="new-edition" novalidate>
       <fieldset class="form-field" id="first-field" hidden>
         <legend>今のサイト</legend>
-        <p class="posts-hint">はじめてエディションを作るときは、今のサイトにも名前を付けます。今のサイトは公開中のエディションになり、URL はそのままです。</p>
-        <label for="first-label">表示名</label>
-        <input id="first-label" maxlength="60" autocomplete="off" aria-describedby="first-label-note">
-        <p class="posts-hint" id="first-label-note">例: 2026 年度</p>
-        <label for="first-id">アドレスに使う名前</label>
-        <input id="first-id" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-describedby="first-id-note">
-        <p class="posts-hint" id="first-id-note">英小文字・数字・ハイフンで入力します（例: 2026）。あとから変更できません。</p>
+        <p class="posts-hint" id="first-summary">はじめてエディションを作るときは、今のサイトにも名前を付けます。今のサイトは公開中のエディションになり、URL はそのままです。</p>
+        <p class="edition-tools"><button type="button" id="first-open" aria-expanded="false" aria-controls="first-inputs" hidden>今のサイトの名前を変更</button></p>
+        <div class="form-field" id="first-inputs">
+          <label for="first-label">表示名</label>
+          <input id="first-label" maxlength="60" autocomplete="off" aria-describedby="first-label-note">
+          <p class="posts-hint" id="first-label-note">管理画面に表示される名前です（例: 2026 年度）。</p>
+          <label for="first-id">アドレスに使う名前</label>
+          <input id="first-id" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-describedby="first-id-note">
+          <p class="posts-hint" id="first-id-note">英小文字・数字・ハイフンで入力します（例: 2026）。次のエディションを作成したあとは変更できません。</p>
+        </div>
       </fieldset>
       <div class="form-field">
         <label for="new-label">表示名</label>
