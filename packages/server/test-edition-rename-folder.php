@@ -511,11 +511,22 @@ symlink($root . '/media-elsewhere', $siteDir . '/n28/media');
 check($status === 200 && ($body['ready'] ?? null) === false && in_array('folder-link', $reasons($body), true), 'its media/ a link: folder-link (no picture read through it): ' . $says($body['problems'] ?? $body));
 unlink($siteDir . '/n28/media');
 rename($root . '/media-elsewhere', $siteDir . '/n28/media');
-file_put_contents($root . '/secret.txt', 'not a picture of the site');
-symlink($root . '/secret.txt', $siteDir . '/n28/media/0123456789abcdef.png');
+// A picture a page uses, made a link (the operator's, to the same bytes elsewhere): refused, named (§9.7).
+[$status, $body] = $http('POST', '/e/2028/api/media', ['data' => base64_encode($png . '2028')]);
+$used = basename((string) ($body['src'] ?? ''));
+check($status === 200 && $sitePage('/e/2028', 'pic', '会場の写真', 'pic/index.html', $section('会場の写真', "  <Image src=\"{$body['src']}\" alt=\"会場\" />\n")) === 200 && str_contains((string) @file_get_contents($siteDir . '/n28/pic/index.html'), 'media/' . $used), 'a page of 2028 uses a picture: ' . $used);
+copy($siteDir . '/n28/media/' . $used, $root . '/picture-elsewhere.png');
+unlink($siteDir . '/n28/media/' . $used);
+symlink($root . '/picture-elsewhere.png', $siteDir . '/n28/media/' . $used);
+$before = $state();
+[$status, $body] = $http('POST', '/api/editions/2028/rename', ['folder' => 'q28', 'dryRun' => true]);
+check($status === 200 && ($body['ready'] ?? null) === false && in_array('folder-link', $reasons($body), true) && str_contains(implode("\n", array_column($body['problems'] ?? [], 'message')), $used), 'that picture a link: folder-link, the picture named: ' . $says($body['problems'] ?? $body));
 [$code, $out] = $run(['--edition-rename', '2028', '--folder', 'q28']);
-check($code === 0 && is_dir($siteDir . '/q28') && !file_exists($siteDir . '/q28/media/0123456789abcdef.png') && !is_link($siteDir . '/q28/media/0123456789abcdef.png') && is_link($siteDir . '/n28/media/0123456789abcdef.png'),
-    'a link in media/: never copied to the new folder, left where it is: ' . $out);
+check($code === 1 && (json_decode($out, true)['reason'] ?? null) === 'not-ready' && !file_exists($siteDir . '/q28') && $state() === $before, 'not renamed: nothing moved: ' . substr($out, 0, 300));
+unlink($siteDir . '/n28/media/' . $used);
+rename($root . '/picture-elsewhere.png', $siteDir . '/n28/media/' . $used);
+[$code, $out] = $run(['--edition-rename', '2028', '--folder', 'q28']);
+check($code === 0 && is_file($siteDir . '/q28/media/' . $used) && !is_link($siteDir . '/q28/media/' . $used) && str_contains((string) @file_get_contents($siteDir . '/q28/pic/index.html'), 'media/' . $used), 'the picture a file again: renamed, the picture with its page: ' . substr($out, 0, 300));
 // ------------------------------------------------ 転送を削除 that fails: the pages taken away put back
 $port2 = TestDb::freePort();
 $origin2 = "http://127.0.0.1:{$port2}";
@@ -534,6 +545,36 @@ check($status === 500 && ($body['reason'] ?? null) === 'rename-failed' && ($body
 $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
 [$status, $body] = $http('POST', '/api/editions/2028/rename', ['dropFolderRedirect' => 'n28']);
 check($status === 200 && $sendsTo($siteDir . '/n28/index.html') === null, 'then done: ' . $status);
+
+// ------------------------------------------------ a ping that publishes a page at its time (§9.7)
+// Where cron does not run, a ping publishes the pages whose time has come (Api::catchUp), with the site
+// opened as the request began. Begun before the live one moved (q28 → r28, not sending on), it publishes
+// nothing: no page in the old folder (made again); the next ping does, in the new one.
+$due = time() + 3;
+$http('POST', '/api/pages/later/load', ['initialSource' => $section('あとで公開'), 'meta' => ['title' => 'あとで公開', 'path' => 'later/index.html']]);
+[$status, $body] = $http('POST', '/api/pages/later/schedule', ['revision' => 0, 'at' => (new DateTimeImmutable('@' . $due))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d\TH:i:s')]);
+check($status === 200, 'a page of the live one set to be published in 3 seconds: ' . $status . ' ' . $says($body));
+while (time() <= $due) {
+    usleep(200_000);
+}
+$pinger = <<<'PHP'
+[, $origin, $cookie, $out] = $argv;
+$context = stream_context_create(['http' => ['method' => 'GET', 'header' => "Origin: {$origin}\r\nX-WGE-Request: 1\r\nCookie: {$cookie}", 'ignore_errors' => true, 'timeout' => 60]]);
+@file_get_contents($origin . '/api/ping', false, $context);
+$head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+file_put_contents($out, $head[0] ?? '?');
+PHP;
+@unlink($hold . '.held');
+touch($hold);
+$proc = proc_open([PHP_BINARY, '-r', $pinger, '--', $origin, $cookies['chief'], $root . '/pinged.txt'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pingPipes);
+check($waitFor($hold . '.held'), 'the ping waits (the tests\' hold) after the site was opened');
+[$code, $out] = $run(['--edition-rename', '2028', '--folder', 'r28', '--no-redirect']);
+unlink($hold);
+proc_close($proc);
+check($code === 0 && str_contains((string) @file_get_contents($root . '/pinged.txt'), ' 200') && !file_exists($siteDir . '/q28') && !file_exists($siteDir . '/r28/later/index.html'),
+    'renamed q28 → r28 meanwhile: the ping answers 200, publishes nothing, and q28/ is not made again: ' . (string) @file_get_contents($root . '/pinged.txt') . ' ' . json_encode([file_exists($siteDir . '/q28'), glob($siteDir . '/q28/*') ?: []]));
+[$status] = $http('GET', '/api/ping');
+check($status === 200 && str_contains((string) @file_get_contents($siteDir . '/r28/later/index.html'), 'あとで公開') && !file_exists($siteDir . '/q28'), 'the next ping publishes it, in the new folder r28/');
 
 proc_terminate($server);
 proc_close($server);

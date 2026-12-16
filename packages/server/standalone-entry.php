@@ -866,6 +866,26 @@ if (is_string($opened)) {
     return $refuse($opened);
 }
 ['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
+// A ping publishes the pages whose time has come where cron does not run (Api::catchUp), and writes pages
+// again: a write, though a request that only reads (edition-rename.md §9.7). Only under the editions'
+// lock, shared, taken without waiting, and while the live one is where the site was opened ($rootPlace);
+// else nothing now (the next ping, or cron). Held to its end. Where no ledger is kept: as before (no
+// lock file made).
+if ($editionsKept) {
+    $api->guardCatchUp(static function () use ($editions, $rootPlace, $rootOpened): ?\Closure {
+        $lock = $editions->lockShared();
+        if ($lock === null) {
+            return null;
+        }
+        if ($rootPlace($editions) !== $rootOpened) {
+            $editions->unlock($lock);
+            return null;
+        }
+        return static function () use ($editions, $lock): void {
+            $editions->unlock($lock);
+        };
+    });
+}
 // The first edition's settings as an edition's are read (Editions::SETTINGS, by the environment's
 // name): the site's as served, the operator's over the screen's.
 $editionEnv = static function (string $name) use ($operator, $data): string {
@@ -893,7 +913,34 @@ $settingsOf = static function (array $row, string $dir) use ($operator): \Closur
 // database and settings, so its 404 page, old addresses and contact forms are written there.
 // One kept in its own folder (editions.md §14.3) is opened the same way, written there: its addresses
 // from the root stay in it, but those to the other editions' folders, and it writes as a live one.
-$openAtRoot = static function (array $row) use ($editions, $databaseOf, $settingsOf, $packages, $site, $siteUrl, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox, $skip, $rawHtml, $movedPages): array|string {
+// The same for an edition's Api (/e/<id>/api/ping, §9.7): where it is written and what it keeps off and
+// links out to, as the row it was opened with says; read again (by its data folder, which no rename moves)
+// under the lock.
+$editionPlace = static fn (array $row): array => ['state' => $row['state'], 'visibility' => Editions::visibilityOf($row), 'folder' => $editions->folderOf($row), 'archive' => $row['archive_path'] ?? null,
+    'siteDir' => $editions->siteDirOf($row), 'reserved' => $editions->archiveFirsts($row['id']), 'urls' => $editions->outerUrls($row)];
+$guardEdition = static function (array $opened) use ($editions, $editionPlace): \Closure {
+    $was = $editionPlace($opened);
+    return static function () use ($editions, $editionPlace, $opened, $was): ?\Closure {
+        $lock = $editions->lockShared();
+        if ($lock === null) {
+            return null;
+        }
+        $now = null;
+        foreach ($editions->all() as $row) {
+            if ($row['dir'] === $opened['dir']) {
+                $now = $row;
+            }
+        }
+        if ($now === null || $editionPlace($now) !== $was) {
+            $editions->unlock($lock);
+            return null;
+        }
+        return static function () use ($editions, $lock): void {
+            $editions->unlock($lock);
+        };
+    };
+};
+$openAtRoot = static function (array $row) use ($editions, $databaseOf, $settingsOf, $packages, $site, $siteUrl, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox, $skip, $rawHtml, $movedPages, $guardEdition): array|string {
     $folder = $editions->folderOf($row);
     $dirOut = $folder === null ? $site : $editions->siteDirOf($row);
     $urlOut = $folder === null ? $siteUrl : $editions->siteUrlOf($row);
@@ -918,9 +965,10 @@ $openAtRoot = static function (array $row) use ($editions, $databaseOf, $setting
     if (is_string($o)) {
         return $o;
     }
+    $o['api']->guardCatchUp($guardEdition($row));
     return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $dirOut, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups, 'forms' => $o['forms']];
 };
-$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $rootPrivate, $rootLive, $rootFolder, $rootSiteDir, $reservedAtRoot, $rootOuter, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
+$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $rootPrivate, $rootLive, $rootFolder, $rootSiteDir, $reservedAtRoot, $rootOuter, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox, $guardEdition): array|string {
     // The live one is written at the root (§2.4): the one this request serves there is the site opened
     // above; another (the switch's new live one, the first again by its undo) is opened as it is.
     // Kept in its own folder, it is opened there as it is at the root (standalone-editions.md §0.5).
@@ -972,6 +1020,7 @@ $openEdition = static function (array $row) use ($editions, $api, $siteDb, $site
     if (is_string($o)) {
         return $o;
     }
+    $o['api']->guardCatchUp($guardEdition($row));
     return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $siteDir, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups];
 };
 $editionCopy = $editions === null ? null : new \WebGenEngine\Server\EditionCopy($editions, $openEdition, $format);
@@ -1837,6 +1886,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/' . Stand
     if (function_exists('set_time_limit')) {
         @set_time_limit(0);
     }
+}
+// (The tests' hold for a request that only reads, a ping among them: §9.7.)
+if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+    $holdForTest();
 }
 [$status, $replyHeaders, $out] = $standalone->handle(
     $_SERVER['REQUEST_METHOD'] ?? 'GET',

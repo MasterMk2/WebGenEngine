@@ -2544,9 +2544,16 @@ final class EditionSwitch
         if (!$this->linkFree($to) || !$this->linkFree($old)) {
             return [['reason' => 'folder-link', 'message' => $to . '/ か ' . $old . '/ までの途中にリンクがあります（サイトの外に書き込むことになるため、変更できません）']];
         }
-        // Its pictures are copied from the old folder: never through a link (what it leads to would be copied).
+        // Its pictures are copied from the old folder: never through a link (what it leads to would be
+        // copied), the folder nor a picture in it (the operator's: refused and named, never passed over,
+        // which would leave a page naming a picture not there; edition-rename.md §9.7).
         if (!$this->linkFree($old . '/media')) {
             return [['reason' => 'folder-link', 'message' => $old . '/media/ はリンクです（リンク先の画像を写すことになるため、変更できません）']];
+        }
+        $linked = array_values(array_filter(is_dir($this->siteDir . '/' . $old . '/media') ? (scandir($this->siteDir . '/' . $old . '/media') ?: []) : [], fn (string $name): bool => $name !== '.' && $name !== '..' && is_link($this->siteDir . '/' . $old . '/media/' . $name)));
+        if ($linked !== []) {
+            sort($linked, SORT_STRING);
+            return [['reason' => 'folder-link', 'path' => $old . '/media/' . $linked[0], 'message' => $old . '/media/ の ' . implode('、', array_slice($linked, 0, 5)) . (count($linked) > 5 ? ' ほか' : '') . ' はリンクです（リンク先を写すことになるため、変更できません。実際のファイルに置き換えてから、もう一度お試しください）']];
         }
         if (!$sameFirst && in_array($first, $this->editions->editionFirsts($row['id']), true)) {
             $problems[] = $taken('edition', $first . '/ はほかのエディションが使っています');
@@ -3089,7 +3096,7 @@ final class EditionSwitch
     /** The names of the pictures in $dir/media, as Api names them. @return list<string> */
     private function mediaNames(string $dir): array
     {
-        return array_values(array_filter(is_dir($dir . '/media') ? (scandir($dir . '/media') ?: []) : [], static fn (string $name): bool => preg_match(self::MEDIA_NAME, $name) === 1 && is_file($dir . '/media/' . $name) && !is_link($dir . '/media/' . $name)));
+        return array_values(array_filter(is_dir($dir . '/media') ? (scandir($dir . '/media') ?: []) : [], static fn (string $name): bool => preg_match(self::MEDIA_NAME, $name) === 1 && is_file($dir . '/media/' . $name)));
     }
 
     /**
@@ -3349,8 +3356,7 @@ final class EditionSwitch
             return [];
         }
         foreach (scandir($from . '/media') ?: [] as $name) {
-            // Never a link (what it leads to is not a picture WebGenEngine put there), nor over one.
-            if (preg_match(self::MEDIA_NAME, $name) !== 1 || is_file($to . '/media/' . $name) || is_link($to . '/media/' . $name) || is_link($from . '/media/' . $name) || ($only !== null && !in_array($name, $only, true))) {
+            if (preg_match(self::MEDIA_NAME, $name) !== 1 || is_file($to . '/media/' . $name) || ($only !== null && !in_array($name, $only, true))) {
                 continue;
             }
             if (!is_dir($to . '/media')) {
