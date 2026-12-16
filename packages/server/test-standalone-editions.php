@@ -172,6 +172,25 @@ if (TestDb::onMysql()) {
         [$status] = $http($method, $path, $method === 'POST' ? [] : null);
         check($status === 404, "{$method} {$path}: not an edition's way (404): {$status}");
     }
+    // The root's own ways asked from an edition's editor (one of the site's screens opened there): still
+    // 404 and nothing opened, but said in JSON with why, so that the screen says so rather than taking
+    // a page not the API's for a WAF's (standalone-editions.md §2.3, 2026-12-16).
+    foreach ([['GET', '/e/2027/api/redirects'], ['GET', '/e/2027/api/settings'], ['GET', '/e/2027/api/security/summary'], ['GET', '/e/2027/api/account'], ['POST', '/e/2027/api/backups']] as [$method, $path]) {
+        [$status, $body] = $http($method, $path, $method === 'POST' ? [] : null);
+        check($status === 404 && ($body['reason'] ?? null) === 'not-in-edition' && is_string($body['message'] ?? null) && $body['message'] !== '', "{$method} {$path}: the root's way, said as such: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
+    [$status, $body] = $http('GET', '/e/2027/api/nope');
+    check($status === 404 && !is_array($body), 'no way at all: as before, not an answer of the API: ' . $status);
+    // Signing out from an edition's editor ends the session (the root's: one for every edition).
+    $http('POST', '/api/login', ['name' => 'kaki', 'password' => 'writer-password-1'], 'leaver');
+    [$status] = $http('GET', '/e/2027/api/pages', null, 'leaver');
+    check($status === 200, 'signed in, an edition\'s pages open: ' . $status);
+    [$status, $body] = $http('POST', '/e/2027/api/logout', [], 'leaver');
+    check($status === 200 && ($body['ok'] ?? null) === true, 'signing out from an edition\'s editor: ' . $status . ' ' . json_encode($body));
+    [$status] = $http('GET', '/e/2027/api/pages', null, 'leaver');
+    check($status === 401, 'and that session is over, there: ' . $status);
+    [$status] = $http('GET', '/api/pages', null, 'leaver');
+    check($status === 401, 'and at the root: ' . $status);
     [$status, $body] = $http('GET', '/e/nope/api/ping');
     check($status === 404 && ($body['reason'] ?? null) === 'edition-unknown', 'an edition not kept: 404');
     [$status, , $headers] = $http('GET', '/e/2027/editor/index.html');

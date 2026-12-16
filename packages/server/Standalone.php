@@ -290,6 +290,8 @@ final class Standalone
      */
     private const MESSAGES = [
         'unauthenticated' => 'auth.unauthenticated',
+        // One of the root's ways asked from an edition's editor (inEdition()).
+        'not-in-edition' => 'auth.not-in-edition',
         'edit' => 'auth.edit',
         'publish' => 'auth.publish',
         'admin' => 'auth.admin',
@@ -1953,12 +1955,23 @@ final class Standalone
      * someone signed in, answered by this server's copy for that edition (forEdition()). Nothing of the
      * edition is opened before the session is known; signing in is at the root.
      *
+     * The root's own ways asked here (one of the site's screens opened in an edition's editor) answer
+     * 404 in JSON with why ("not-in-edition"), never opening anything, so that the screen says so and
+     * does not take the answer for a WAF's page; signing out is the root's, answered as there, since
+     * the session is one for every edition (2026-12-16).
+     *
      * @param array<string, string> $headers lower-case names
      * @return array{0: int, 1: array<string, string>, 2: string}
      */
     private function inEdition(string $id, string $inner, string $method, string $body, array $headers): array
     {
+        if ($method === 'POST' && $inner === '/api/logout') {
+            return $this->respond($method, $this->base . $inner, $body, $headers);
+        }
         if (preg_match(self::IN_EDITION, $inner) !== 1 || str_contains($inner, '..') || str_contains($inner, '//') || self::routeOf($method, $inner) === null) {
+            if (str_starts_with($inner, '/api/') && !str_contains($inner, '..') && !str_contains($inner, '//') && self::routeOf($method, $inner) !== null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-in-edition'] + $this->messageFor('not-in-edition'));
+            }
             return self::NOT_FOUND;
         }
         // A change must come from the editor's own pages, as at the root (server.md §2.2).
