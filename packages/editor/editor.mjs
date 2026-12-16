@@ -25,7 +25,7 @@ import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, moved
 import { backToSaved, lostSaveFound } from './save-core.mjs';
 import { liveStateKey, liveStateOf } from './live-state-core.mjs';
 import { editorHrefOf, pageForHref } from './walk-core.mjs';
-import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { oneAtATime, seoAsked, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
 import { previewable } from './preview-share-core.mjs';
 
@@ -4251,6 +4251,9 @@ function seoPanel(meta) {
   return {
     element,
     update,
+    // The two the request to publish tells (seoAsked), from the fields kept here: while a block's
+    // settings take the right panel, they are out of the document, and $() would give null.
+    search: () => seoAsked(fields()),
     // What goes with one save (`changes`), and that save's mark, to give back with its answer.
     body: () => state.body(fields()),
     // After a save the server answered (its meta) with that save's mark: what it keeps now is what this
@@ -5622,7 +5625,7 @@ if (serverMode && siteMode) loadLinkChoices();
 if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => saving.revision, ready: scheduleReady, status });
 // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
 // pass its files leaves the editor as it was.
-if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source, search: () => (seoBox ? { seoTitle: seoTitleValue($('page-seo-title').value), noindex: $('page-noindex').checked } : null) })).catch(() => null);
+if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source, search: () => seoBox?.search() ?? null })).catch(() => null);
 // A blog post's categories and tags (taxonomy.md §6.1), as the requests' module: none where the server
 // (or a front) does not answer their list. A writer may change a published post's no more than its title.
 if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInSite)) {
