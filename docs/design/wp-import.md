@@ -772,6 +772,7 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
 - サイトのソースの zip（site-export.md §2.1）：ページ・記事の項目に、設定があるときだけ `seoTitle`・`noindex` を書く。取り込みでは変えず、違えば事前チェックで言う
 - インポート：上の 5 の順で入れる。読む postmeta に `_yoast_wpseo_meta-robots-noindex`・`ssp_meta_robots` を足した（`ssp_meta_robots` はカスタムフィールドとして数えなくなった）
 - エディタ：右の欄の「検索エンジンでの表示」（`seo-core.mjs` が文字数と断る文字をサーバーと同じに見る）
+- 2026-12-16 の直し（マニュアル #358 を書く途中で見つかった食い違い）：移行用プラグインの zip の事前チェックの「主要プラグインのデータ」の行（`classic-import-core.mjs` の `pluginLines`）が、B11 のあとも「検索結果用のタイトルは報告だけです」のままだった。Yoast SEO・All in One SEO の行を、説明文と検索結果用のタイトルを入れ、「検索結果に表示しない」の設定も使う、と書き直した（Yoast は、置き換えられない変数が残るタイトルを入れないことも言う）。試験は `classic-import-core.test.mjs`
 
 **直す前に落ちた試験**
 
