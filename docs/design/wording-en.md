@@ -156,6 +156,10 @@
 | 配色／メインカラー／読みやすさ | Color scheme / Primary color / Readability | 段 2b（`palette`） |
 | 表示モード（自動・ライト・ダーク） | Appearance (Automatic / Light / Dark) | 管理画面の明るさ（admin-look.md。2026-12-15） |
 | 詳細設定 | Advanced settings | 段 2b（`theme-ui`） |
+| はじめにすること／未公開の下書き／最近の編集 | Getting started / Unpublished drafts / Recent edits | 段 3a（`home`） |
+| メール通知／メールアドレスの確認コード／メールに届いた確認コード | Email notifications / Email verification code / Verification code sent to your email | 段 3a（`account-mail`） |
+| セキュリティの状態／再チェック／対応が必要／確認をおすすめ／問題なし | Security status / Check again / Action required / Recommended checks / OK | 段 3a（`security`） |
+| 隔離／復元／確認済みにする | Quarantine / Restore / Mark as reviewed | 段 3a（`security`） |
 
 ### 3.x 段 2c で使った言葉（案。2026-12-15）
 
