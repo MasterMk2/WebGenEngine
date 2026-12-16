@@ -103,6 +103,35 @@ $namesLive = static function (string $live, string $when) use ($http): void {
     [$status, $body] = $http('GET', "/e/{$live}/api/ping");
     check($status === 200 && ($root['edition']['id'] ?? null) === $live && ($root['edition']['state'] ?? null) === 'live' && ($body['edition'] ?? null) === $root['edition'], "{$when}: ping under /e/{$live}/ names the live one as the root's does: " . json_encode([$root['edition'] ?? null, $body['edition'] ?? null], JSON_UNESCAPED_UNICODE));
 };
+// Publishing under the live one's address does all that publishing at the root does (standalone-
+// editions.md §2.4, 2026-12-17; before, none of it ran there): the site's block follows its 404 page
+// and its old addresses, the pages a form answers with are written again, and a page whose forms
+// cannot be told apart is not published. $folder: where the live one is kept ('' at the site's top);
+// the block is the site top's either way, never its folder's. Wants a page with a form published there.
+$liveAfterWork = static function (string $live, string $folder, string $when) use ($http, $publish, $siteDir): void {
+    $at = "/e/{$live}";
+    $in = $folder === '' ? '' : "{$folder}/";
+    $block = static fn (): string => (string) @file_get_contents($siteDir . '/.htaccess');
+    [$status, $body] = $http('POST', "{$at}/api/pages/part-404/publish", ['revision' => 0]);
+    $version = $body['published']['id'] ?? null;
+    [$status2] = $http('POST', "{$at}/api/pages/part-404/undo-publish", ['versionId' => $version, 'unpublish' => true]);
+    check($status === 200 && $status2 === 200 && !str_contains($block(), 'ErrorDocument 404'), "{$when}: the 404 page taken back under {$at}/: the block no longer names it, as from the root: {$status} {$status2} " . $block());
+    [$status] = $http('POST', "{$at}/api/pages/part-404/publish", ['revision' => 0]);
+    check($status === 200 && str_contains($block(), "ErrorDocument 404 /{$in}404.html"), "{$when}: published again there: named again: {$status} " . $block());
+    check($publish($at, 'moving', '移るお知らせ', 'move-a/index.html') === 200, "{$when}: a page published under {$at}/");
+    $http('POST', "{$at}/api/pages/moving/meta", ['title' => '移るお知らせ', 'path' => 'move-b/index.html']);
+    [$status] = $http('POST', "{$at}/api/pages/moving/publish", ['revision' => 0]);
+    check($status === 200 && str_contains($block(), "/{$in}move-a") && str_contains($block(), "/{$in}move-b/") && ($folder === '' || !is_file($siteDir . "/{$folder}/.htaccess")), "{$when}: moved there: its old address sent on by the site top's block: {$status} " . $block());
+    $answer = $siteDir . '/' . $in . '_wge/forms/sent.html';
+    $was = is_file($answer);
+    @unlink($answer);
+    check($was && $publish($at, 'another', 'もう一つ', 'another/index.html') === 200 && is_file($answer), "{$when}: a page published there writes the pages a form answers with again (one was taken away)");
+    $twice = "<Section>\n  <Form name=\"apply\">\n    <Field type=\"text\" name=\"a\" label=\"A\" />\n    <Submit>送る</Submit>\n  </Form>\n  <Form name=\"apply\">\n    <Field type=\"text\" name=\"b\" label=\"B\" />\n    <Submit>送る</Submit>\n  </Form>\n</Section>\n";
+    $http('POST', "{$at}/api/pages/twice/load", ['initialSource' => $twice]);
+    $http('POST', "{$at}/api/pages/twice/meta", ['title' => '二つのフォーム', 'path' => 'twice/index.html']);
+    [$status, $body] = $http('POST', "{$at}/api/pages/twice/publish", ['revision' => 0]);
+    check($status === 422 && ($body['problem'] ?? null) === 'form-name-twice' && !is_file($siteDir . '/' . $in . 'twice/index.html'), "{$when}: two forms of one name are not published there, as at the root: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE));
+};
 
 [$status] = $http('GET', '/api/editions', null, null);
 check($status === 401, 'before signing in, the editions are not listed: ' . $status);
@@ -164,7 +193,14 @@ if (TestDb::onMysql()) {
     check($status === 200 && ($body['edition']['state'] ?? null) === 'preparing' && ($body['edition']['id'] ?? null) === '2027', 'ping under /e/2027/ says that edition: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     check($publish('/e/2027', 'news', '2027年のお知らせ', 'news') === 200, 'a page of 2027 published under /e/2027/');
     check(is_file($data . '/editions/2027/site/news/index.html') && !is_file($siteDir . '/news/index.html'), 'written in its own folder, never at the root');
-    check(str_contains((string) @file_get_contents($data . '/editions/2027/site/news/index.html'), 'noindex'), 'one being prepared says noindex');    check(!str_contains((string) file_get_contents($siteDir . '/index.html'), 'noindex'), 'the root\'s pages as before');
+    check(str_contains((string) @file_get_contents($data . '/editions/2027/site/news/index.html'), 'noindex'), 'one being prepared says noindex');
+    check(!str_contains((string) file_get_contents($siteDir . '/index.html'), 'noindex'), 'the root\'s pages as before');
+    // Who has a page open is the site's (the root's way): an edition's beat is refused as its list is,
+    // in JSON (2026-12-17; before, one being prepared answered 500).
+    foreach (['/e/2027/api/pages/news/presence', '/e/2026/api/pages/top/presence'] as $path) {
+        [$status, $body] = $http('POST', $path, ['tab' => str_repeat('c', 22)]);
+        check($status === 404 && ($body['reason'] ?? null) === 'not-in-edition', "POST {$path}: the root's way, said as such: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
     [, $rootPages] = $http('GET', '/api/pages');
     [, $edPages] = $http('GET', '/e/2027/api/pages');
     check(!str_contains(json_encode($rootPages), '"news"') && str_contains(json_encode($edPages), '"news"') && !str_contains(json_encode($edPages), '"top"'), 'each lists its own pages');
@@ -336,6 +372,7 @@ if (TestDb::onMysql()) {
     $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
     check($status2 === 200 && preg_match('#Redirect(?:Match)?\s+301\s+\S*news#', $htaccess) === 1, 'a page moved at the root leaves a redirect: ' . $status2 . ' ' . json_encode($body2, JSON_UNESCAPED_UNICODE) . ' ' . $htaccess);
     check(is_file($siteDir . '/2026/index.html'), '2026\'s folder left as it is');
+    $liveAfterWork('2027', '', 'at the root');
 
     // The command line after the switch.
     [$code, $out, $err] = $run(['--rebuild']);
@@ -493,6 +530,7 @@ if (TestDb::onMysql()) {
     [$status] = $http('POST', '/api/pages/f1/publish', ['revision' => 0]);
     $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
     check($status === 200 && str_contains($htaccess, '/2026/folder-news') && str_contains($htaccess, '/2026/folder-topics/'), 'a page moved in it leaves a redirect: ' . $htaccess);
+    $liveAfterWork('2026', '2026', 'in its folder');
     [$code, $out, $err] = $run(['--rebuild']);
     check($code === 0 && is_file($siteDir . '/2026/folder-topics/index.html') && !is_file($siteDir . '/folder-topics/index.html') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2026/'), '--rebuild writes 2026 in its folder and leaves the top: ' . $out . $err);
     [$code, $out, $err] = $run(['--cron']);
@@ -597,6 +635,13 @@ if (TestDb::onMysql()) {
     check($status === 200 && str_contains($htaccess, '# BEGIN WebGenEngine') && !str_contains($htaccess, 'ErrorDocument 404') && preg_match('#Redirect(?:Match)?\s+301#', $htaccess) !== 1, 'publishing writes the block without them too: ' . $htaccess);
     check(str_contains((string) @file_get_contents($siteDir . '/2026/host-news/index.html'), 'host-topics/'), 'the page moved leaves a page that sends on, in its folder');
     check(str_contains((string) @file_get_contents($siteDir . '/2026/.htaccess'), 'RedirectMatch 301 ^/host-news/?$ /host-topics/'), 'and a 301 line in its folder\'s block');
+    // Under its own editor's address too (2026-12-17): the line in its folder's block, none at the top.
+    check($publish('/e/2026', 'h4', '別アドレスで移る', 'host-a/index.html') === 200, 'a page published under /e/2026/ at its own address');
+    $http('POST', '/e/2026/api/pages/h4/meta', ['title' => '別アドレスで移る', 'path' => 'host-b/index.html']);
+    [$status] = $http('POST', '/e/2026/api/pages/h4/publish', ['revision' => 0]);
+    $own = (string) @file_get_contents($siteDir . '/2026/.htaccess');
+    $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
+    check($status === 200 && str_contains($own, 'RedirectMatch 301 ^/host-a/?$ /host-b/') && preg_match('#Redirect(?:Match)?\s+301#', $htaccess) !== 1, 'moved under /e/2026/: the 301 line in its folder\'s block, as from the root, none at the top: ' . $status . ' ' . $own);
     // The screen of old addresses: the block is its folder's, its lines counted (standalone-editions.md §0.7).
     [$status, $body] = $http('GET', '/api/redirects');
     $moved = array_values(array_filter($body['redirects'] ?? [], static fn (array $r): bool => $r['from'] === '/host-news/'))[0] ?? [];

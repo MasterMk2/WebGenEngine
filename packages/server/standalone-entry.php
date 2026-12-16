@@ -1474,7 +1474,9 @@ $standalone = new Standalone(
             return null;
         }
         $edition = $openEdition($row);
-        return is_string($edition) ? $edition : $edition + ['state' => $row['state'], 'folder' => $editions->folderOf($row)];
+        // Whether it is stopped (private): the live one not stopped is the site at the root, whose
+        // publishing does the root's after-work at its address too (Standalone::forEdition).
+        return is_string($edition) ? $edition : $edition + ['state' => $row['state'], 'folder' => $editions->folderOf($row), 'private' => Editions::isPrivate($row)];
     },
     // GET /api/editions lists them (none before the first is made); POST makes one, the first time with
     // the site at the root named too (first: {id, label}). On MySQL or MariaDB there are none (§1.3).

@@ -454,6 +454,37 @@ test('a server on its own has no preview site: one being prepared is said to be 
   assert.match(visibilityChoices(at('noindex'), { standalone: false })[1].note, /確認用サイトをだれでも見られますが/);
 });
 
+test('a server on its own: where one being prepared is kept, and what changing its way does, never said of a preview site (2026-12-17)', () => {
+  const on = { standalone: true, top: null };
+  const front = { standalone: false, viewLink: 'https://front.example/view/{id}', viewOff: null, top: null };
+  const at = (visibility, more = {}) => ({ ...prep, visibility, ...more });
+  assert.equal(placeWords(at('noindex'), on), '準備中の保管場所');
+  assert.equal(placeWords(at('noindex', { folder: '2028' }), on), '準備中の保管場所', 'kept in a folder once: still seen nowhere until made live');
+  assert.equal(placeWords(at('noindex')), '確認用サイト', 'behind a front: as before');
+  assert.equal(placeWords(at('noindex'), front), '確認用サイト');
+  for (const e of [{ ...live, visibility: 'public' }, { ...past, visibility: 'public' }, { ...live, folder: '2027', visibility: 'public' }]) {
+    assert.equal(placeWords(e, on), placeWords(e), 'the other states: as before');
+  }
+  for (const [from, to] of [['noindex', 'public'], ['public', 'noindex'], ['noindex', 'private'], ['private', 'noindex'], ['private', 'public']]) {
+    for (const e of [at(from), at(from, { folder: '2028' })]) {
+      const lines = visibilityEffects(e, to, on);
+      assert.ok(lines.length > 0, `${from} → ${to}`);
+      for (const line of lines) assert.doesNotMatch(line, /確認用サイト|2028\//, `${from} → ${to}: ${line}`);
+    }
+  }
+  assert.match(visibilityEffects(at('noindex'), 'public', on)[0], /検索エンジンに表示される設定に戻します。.*公開を切り替えるまでサイトに表示されないのは、今までと同じです。$/);
+  assert.match(visibilityEffects(at('public'), 'noindex', on)[0], /検索エンジンに表示しない設定にします。.*公開を切り替えるまでサイトに表示されないのは、今までと同じです。$/);
+  assert.equal(visibilityEffects(at('noindex'), 'private', on)[0], '準備中の保管場所のページ・画像を、非公開の保管場所へ移します（WebGenEngine 以外で置かれたファイルは残ります）。');
+  assert.match(visibilityEffects(at('noindex'), 'private', on).at(-1), /この WebGenEngine にログインした人だけ/);
+  assert.equal(visibilityEffects(at('private'), 'noindex', on)[0], '非公開の保管場所から準備中の保管場所へ戻します（検索エンジンに表示しない設定で）。公開を切り替えるまで、サイトには表示されません。');
+  // Behind a front (its preview site), and the other states on its own: as before.
+  assert.match(visibilityEffects(at('noindex'), 'private', front)[0], /^確認用サイトのページ・画像を、非公開の保管場所へ移します。確認用サイトのアドレスでは見られなくなります/);
+  assert.match(visibilityEffects(at('private'), 'noindex', front)[0], /^非公開の保管場所から確認用サイトへ戻します/);
+  for (const [e, to] of [[{ ...live, visibility: 'public' }, 'noindex'], [{ ...live, visibility: 'private' }, 'public'], [{ ...past, visibility: 'public' }, 'noindex']]) {
+    assert.deepEqual(visibilityEffects(e, to, on), visibilityEffects(e, to, { ...front, viewLink: null }), JSON.stringify([e.state, e.visibility, to]));
+  }
+});
+
 test('a change whose answer did not come, and the refusals in words', () => {
   const after = (v, switching = false) => readList(listedOf([{ ...prep, visibility: v }], { switching }));
   assert.equal(visibilityOutcome(after('private'), '2028', 'private'), 'done');

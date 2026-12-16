@@ -350,7 +350,8 @@ final class Standalone
      * edition's images, and its own pages, images, terms, requests, schedules and design, and the list's
      * reads of its pages (the drafts to publish together, a year's check: 2026-12-16). Signing in,
      * the accounts, the forms, the server's ways and the site's settings are the root's only (the
-     * settings of an edition come with the editions' own ways). Who else has a page open is not here yet.
+     * settings of an edition come with the editions' own ways). Who else has a page open is the root's
+     * only, its beat under pages/ refused as the root's ways are (inEdition).
      */
     private const IN_EDITION = '#^/(?:editor/(?!plugin-ui/)[A-Za-z0-9._/-]*|source/[A-Za-z0-9._/-]*|media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)'
         . '|api/(?:ping|pages(?:/[A-Za-z0-9._/-]*)?|deleted-pages|unpublished|year-check/[0-9]{4}|media(?:/[A-Za-z0-9._/-]*)?|terms(?:/[0-9/a-z]*)?|reviews|schedules|design(?:/[a-z-]*)?))$#D';
@@ -384,6 +385,20 @@ final class Standalone
     private ?array $cloneWith = null;
     /** Before the paths of the record of changes: "/e/<id>" in an edition's copy, so the record says which. */
     private string $auditPrefix = '';
+    /**
+     * What publishing does beyond the pages, kept apart from the ways that share a part with it
+     * (standalone-editions.md §2.4, 2026-12-17): the site's .htaccess block (siteBlock: its folder, how
+     * the operator set it, the security status's record of it), and the contact forms' check of a page
+     * before it is published and their answer pages after. At the root, the root's own. In an edition's
+     * copy none (forEdition), but in the live one's (the site at the root) the root's, so that
+     * publishing at its address does what publishing at the root does. Never a way: an edition's copy
+     * answers only IN_EDITION's (inEdition), and the forms', settings' and security's ways keep their
+     * own fields, null there.
+     */
+    private readonly string $blockDir;
+    private readonly bool|string $blockMode;
+    private readonly ?Security $blockSecurity;
+    private readonly ?Forms $formPages;
 
     public function __construct(
         private readonly Accounts $accounts,
@@ -484,7 +499,8 @@ final class Standalone
         private readonly ?Limits $limits = null,
         /**
          * The editions (standalone-editions.md §2): the one /e/<id>/ names, opened when asked, as
-         * ['api', 'db', 'siteDir', 'theme', 'copySamples', 'state']; a string says why it cannot be
+         * ['api', 'db', 'siteDir', 'theme', 'copySamples', 'state', 'folder', 'private', and the live
+         * one's 'forms'] (forEdition); a string says why it cannot be
          * opened; null: no such edition. Null here: no /e/ at all (a server without editions, as before).
          *
          * @var (\Closure(string): (array<string, mixed>|string|null))|null
@@ -536,6 +552,10 @@ final class Standalone
         $this->cookie = !$this->secure ? 'wge-session' : ($base === '' ? '__Host-wge-session' : '__Secure-wge-session');
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
         $this->policy = self::policy([$theme, ...$fontThemes], $siteUrl);
+        $this->blockDir = $siteDir;
+        $this->blockMode = $siteHtaccess;
+        $this->blockSecurity = $security;
+        $this->formPages = $forms;
     }
 
     /**
@@ -1058,9 +1078,10 @@ final class Standalone
         }
         // A page whose forms could not be told apart, or with a form in the header, is not published
         // (forms.md §2), nor set to be published at a time: the version set then is the one that goes
-        // out, and cron publishes it without coming through here (operations.md §2).
-        if ($this->forms !== null && preg_match('#^/api/pages/(' . self::PAGE . ')/(?:publish|schedule)$#D', $target, $m) === 1) {
-            $problem = $this->forms->publishProblem($m[1], self::input($body)['revision'] ?? null);
+        // out, and cron publishes it without coming through here (operations.md §2). Under the live
+        // edition's address too (formPages).
+        if ($this->formPages !== null && preg_match('#^/api/pages/(' . self::PAGE . ')/(?:publish|schedule)$#D', $target, $m) === 1) {
+            $problem = $this->formPages->publishProblem($m[1], self::input($body)['revision'] ?? null);
             if ($problem !== null) {
                 return self::json(422, ['ok' => false] + $problem);
             }
@@ -1226,7 +1247,7 @@ final class Standalone
                     $reply['htaccess'] = array_intersect_key($htaccess, ['state' => true, 'notFound' => true]);
                 }
                 // The pages a form answers with, once a page has one (forms.md §5).
-                $this->forms?->writePages();
+                $this->formPages?->writePages();
             }
             // Pages put back from a backup may have published the page for addresses not found, or not.
             if ($status === 200 && preg_match('#^/api/backups/[^/]+/restore$#D', $target) === 1) {
@@ -1258,7 +1279,7 @@ final class Standalone
             }
             // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
             if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {
-                $this->forms?->writePages();
+                $this->formPages?->writePages();
             }
             return self::json($status, $reply);
         }
@@ -1691,7 +1712,9 @@ final class Standalone
      * The site's .htaccess block as the site is now (§8.2): with the page for addresses not found while
      * it is published (site.md §11) and the old addresses' 301 lines (redirects.md §4), all from Api;
      * neither where the site is seen at an address of its own ($siteAwayDir): its 301 lines then go to
-     * the block of its own folder's .htaccess, that host's root, and that block's state is said.
+     * the block of its own folder's .htaccess, that host's root, and that block's state is said. Its
+     * folder and setting are blockDir's and blockMode's: the root's, in the live edition's copy too
+     * (an edition's other copies write none, blockMode false).
      *
      * @return array{state: string, scripts?: list<string>, notFound?: string}
      */
@@ -1699,12 +1722,12 @@ final class Standalone
     {
         // Where the block was once and is gone, written again whatever scripts are there; written, it is
         // kept at once as seen (security-status.md §4.8).
-        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->siteAwayDir !== null ? null : $this->api->notFoundAddress(), $this->siteAwayDir !== null ? [] : $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
-        $this->security?->siteBlockWritten($written);
+        $written = Htaccess::ensureSite($this->blockDir, $this->blockMode, $this->siteHtaccessSkip, $this->siteAwayDir !== null ? null : $this->api->notFoundAddress(), $this->siteAwayDir !== null ? [] : $this->api->redirectLines(), hadBlock: $this->blockSecurity?->siteHadBlock() ?? false);
+        $this->blockSecurity?->siteBlockWritten($written);
         // No page for addresses not found there (standalone-editions.md §0.7: the same files are at
         // <top>/<folder>/ too, where "/404.html" would be the top's).
         if ($this->siteAwayDir !== null && is_dir($this->siteAwayDir)) {
-            return Htaccess::ensureSite($this->siteAwayDir, $this->siteHtaccess, $this->siteHtaccessSkip, null, $this->api->redirectLines());
+            return Htaccess::ensureSite($this->siteAwayDir, $this->blockMode, $this->siteHtaccessSkip, null, $this->api->redirectLines());
         }
         return $written;
     }
@@ -1969,7 +1992,11 @@ final class Standalone
         if ($method === 'POST' && $inner === '/api/logout') {
             return $this->respond($method, $this->base . $inner, $body, $headers);
         }
-        if (preg_match(self::IN_EDITION, $inner) !== 1 || str_contains($inner, '..') || str_contains($inner, '//') || self::routeOf($method, $inner) === null) {
+        // Who has a page open is the root's (its list is no edition's way either): an edition's beat is
+        // refused as the root's ways are, not answered with an edition's database for the people's
+        // (2026-12-17; one being prepared answered 500). The screens beat at the root from the live one.
+        $rootOnly = preg_match(self::PRESENCE, $inner) === 1;
+        if ($rootOnly || preg_match(self::IN_EDITION, $inner) !== 1 || str_contains($inner, '..') || str_contains($inner, '//') || self::routeOf($method, $inner) === null) {
             if (str_starts_with($inner, '/api/') && !str_contains($inner, '..') && !str_contains($inner, '//') && self::routeOf($method, $inner) !== null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-in-edition'] + $this->messageFor('not-in-edition'));
             }
@@ -2015,19 +2042,28 @@ final class Standalone
      * the site's at the root (its forms, settings, plugins, import, source, .htaccess) is not in it, so
      * its ways answer 404 there; nor are the editions' ways, so an edition is never opened from another.
      * The live one, the one the root's ping names, is named by its ping here as there (2026-12-17): the
-     * root's list, editor and home go to its address (standalone-editions.md §2.4).
+     * root's list, editor and home go to its address (standalone-editions.md §2.4). Not stopped
+     * (private), it is the site at the root: publishing there does what publishing at the root does
+     * (the site's block, its forms' check and answer pages: blockMode, blockSecurity, formPages), its
+     * ways still only IN_EDITION's. Whether it is stopped is the entry's to say ("private"); unsaid, it
+     * is taken to be, and none of that runs (as before).
      *
      * @param array<string, mixed> $opened
      */
     private function forEdition(string $id, array $opened): self
     {
+        $live = ($opened['state'] ?? null) === 'live' && ($this->here['id'] ?? null) === $id;
+        $theSite = $live && ($opened['private'] ?? true) === false;
         $this->cloneWith = [
             'api' => $opened['api'], 'db' => $opened['db'], 'siteDir' => $opened['siteDir'],
             'theme' => $opened['theme'] ?? null, 'copySamples' => (bool) ($opened['copySamples'] ?? false),
             'forms' => null, 'formsOff' => null, 'rules' => null, 'siteAdmin' => null, 'plugins' => null, 'siteSource' => null,
             'wpImport' => null, 'themeParts' => null, 'pluginFiles' => null, 'pluginAdopt' => null, 'security' => null,
             'siteHtaccess' => false, 'secondFactorResetFile' => null, 'edition' => null, 'editions' => null,
-            'here' => ($opened['state'] ?? null) === 'live' && ($this->here['id'] ?? null) === $id ? $this->here : null,
+            'here' => $live ? $this->here : null,
+            'blockMode' => $theSite ? $this->blockMode : false,
+            'blockSecurity' => $theSite ? $this->blockSecurity : null,
+            'formPages' => $theSite && ($opened['forms'] ?? null) instanceof Forms ? $opened['forms'] : null,
         ];
         try {
             $copy = clone $this;
