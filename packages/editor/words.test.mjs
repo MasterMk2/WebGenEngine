@@ -38,9 +38,10 @@ const SIDES = {
  */
 const MOVED = {
   editor: [
-    'account.html', 'account.mjs', 'admin-nav.mjs', 'align-core.mjs', 'data-core.mjs', 'design-core.mjs',
-    'design.html', 'design.mjs', 'editor.mjs', 'entries.mjs', 'external-core.mjs', 'external.mjs',
-    'featured-core.mjs', 'featured-panel.mjs', 'forms-core.mjs', 'http-store.mjs', 'index.html',
+    'account-mail-core.mjs', 'account-mail.mjs', 'account.html', 'account.mjs', 'admin-nav.mjs',
+    'align-core.mjs', 'data-core.mjs', 'design-core.mjs', 'design.html', 'design.mjs', 'editor.mjs',
+    'entries.mjs', 'external-core.mjs', 'external.mjs', 'featured-core.mjs', 'featured-panel.mjs',
+    'forms-core.mjs', 'home-core.mjs', 'home.html', 'home.mjs', 'http-store.mjs', 'index.html',
     'inquiries-core.mjs', 'inquiries.html', 'inquiries.mjs', 'insert-core.mjs', 'insert-menu.mjs',
     'keys-core.mjs', 'layout-core.mjs', 'link-core.mjs', 'lists-core.mjs', 'login.html', 'login.mjs',
     'media-library-core.mjs', 'media-library.mjs', 'media-page.mjs', 'media.html', 'nav-core.mjs',
@@ -48,7 +49,8 @@ const MOVED = {
     'plugin-host-core.mjs', 'plugin-host.mjs', 'plugin-ui-page.mjs', 'plugin-ui.html', 'posts.html',
     'posts.mjs', 'presence-core.mjs', 'presence.mjs', 'reauth.mjs', 'redirects-core.mjs',
     'redirects.html', 'redirects.mjs', 'review-core.mjs', 'review.mjs', 'rules-core.mjs',
-    'rules.html', 'rules.mjs', 'seo-core.mjs', 'session.mjs', 'settings-core.mjs', 'settings.html',
+    'rules.html', 'rules.mjs', 'security-core.mjs', 'security-ui.mjs', 'security.html',
+    'security.mjs', 'seo-core.mjs', 'session.mjs', 'settings-core.mjs', 'settings.html',
     'settings.mjs', 'setup.html', 'setup.mjs', 'slots.mjs', 'source-core.mjs', 'source.html',
     'source.mjs', 'terms-core.mjs', 'terms-panel.mjs', 'terms.html', 'terms.mjs', 'theme-core.mjs',
     'theme-palette.mjs', 'theme.html', 'theme.mjs', 'types-core.mjs', 'types.html', 'types.mjs',
@@ -56,7 +58,7 @@ const MOVED = {
   ],
   server: ['Accounts.php', 'Words.php'],
 };
-const NOT_YET = { 'account.html': ['mail-notices'] };
+const NOT_YET = {};
 
 function tablesOf(root) {
   const out = {};
