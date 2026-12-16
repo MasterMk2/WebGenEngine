@@ -4,7 +4,7 @@ import {
   answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionAbout, editionIn, editionPageHref, fileRows, manageRefusal, pendingWords, planLines, postsToChoose, problemWords,
   readEditions, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings, serverRoot, settingsBody,
   settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
-  OWN_VISIBILITY, leftWords, placeWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects,
+  OWN_VISIBILITY, leftWords, noPreviewWords, placeWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects,
   visibilityOutcome, visibilityRefusal,
   analyticsFrom, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, searchProblem, searchValue, tagManagerFrom, verificationFrom,
   editable, folderProblem, foldersBody, foldersDone, foldersOutcome, foldersTaken, folderSwitchBody, inFolders, isTopOf, lastSwitchWords, needsConfirm, readFoldersLook,
@@ -409,6 +409,15 @@ test('the front\'s way in to show a private one, or why there is none', () => {
   assert.match(viewLinkOf({ viewOff: 'origin-missing' }, e).reason, /WGE_VIEW_ORIGIN/);
   assert.match(viewLinkOf({ viewOff: 'same-host' }, e).reason, /同じホスト/);
   assert.match(viewLinkOf({}, e).reason, /サーバー管理者が設定すると表示されます/, 'a server that says nothing');
+});
+
+test('a preparing one with no address to be seen at: behind a front the operator sets one, on its own there is none to set', () => {
+  assert.equal(noPreviewWords({ viewLink: null, standalone: false }), '確認用サイトのアドレスは、サーバー管理者が設定すると表示されます');
+  assert.equal(noPreviewWords(null), '確認用サイトのアドレスは、サーバー管理者が設定すると表示されます');
+  const own = noPreviewWords({ standalone: true });
+  assert.match(own, /編集画面のプレビュー/);
+  assert.match(own, /関係者に見せる/);
+  assert.doesNotMatch(own, /サーバー管理者/, 'nothing an operator could set on a server on its own (standalone-editions.md §2.2)');
 });
 
 test('a server on its own shows a private one to whoever is signed in', () => {

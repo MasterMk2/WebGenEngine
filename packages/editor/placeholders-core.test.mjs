@@ -66,8 +66,8 @@ test('the blocks a page holds them in, in its order: paragraphs, cells, a disclo
 
 test('the words of the question and of the choice', () => {
   const two = [{ path: [0], words: '料金の目安：〇〇円から' }, { path: [1], words: 'いちばん伝えたいことを 1〜2 文で書きます。' }];
-  assert.equal(placeholderTextWords(two, '公開'), 'ひな形の仮の文が 2 か所に残っています（「料金の目安：〇〇円から」など）。このまま公開しますか？\n「キャンセル」を押すと、最初の仮の文を選択します。');
-  assert.equal(placeholderTextWords(two.slice(0, 1), '予約'), 'ひな形の仮の文が 1 か所に残っています（「料金の目安：〇〇円から」）。このまま予約しますか？\n「キャンセル」を押すと、その仮の文を選択します。');
+  assert.equal(placeholderTextWords(two, '公開'), '仮の文が 2 か所に残っています（「料金の目安：〇〇円から」など）。このまま公開しますか？\n「キャンセル」を押すと、最初の仮の文を選択します。');
+  assert.equal(placeholderTextWords(two.slice(0, 1), '予約'), '仮の文が 1 か所に残っています（「料金の目安：〇〇円から」）。このまま予約しますか？\n「キャンセル」を押すと、その仮の文を選択します。');
   assert.equal(placeholderChosenWords(two, 0), '仮の文「料金の目安：〇〇円から」を選択しました。書き換えるか、不要な場合は削除してください。ほかに 1 か所あります。');
   assert.equal(placeholderChosenWords(two, 1), '仮の文「いちばん伝えたいことを 1〜2 文で書き…」を選択しました。書き換えるか、不要な場合は削除してください。');
 });

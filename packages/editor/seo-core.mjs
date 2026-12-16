@@ -90,6 +90,17 @@ export function seoState(meta) {
 }
 
 /**
+ * The two as the request to publish tells them (review.mjs's window, review-core's askSearchNote): from
+ * the right panel's fields (`fields`: the title as typed, noindex as ticked), as each save's answer has
+ * set them (seoState's saved). Read from the panel that keeps them, never from the document by id: while
+ * a block's settings take the right panel, the fields are out of the document (editor-ids.test.mjs). Not
+ * the page's names as the editor read them either: a save since changes what the server keeps.
+ */
+export function seoAsked(fields) {
+  return { seoTitle: seoTitleValue(fields.seoTitle), noindex: fields.noindex === true };
+}
+
+/**
  * Jobs run one at a time, each after the one before it ends (resolved or not), in the order given: the
  * saves of a page's names (POST …/meta), so the server takes them in the order they were made and each
  * is made from what the one before it left (seoState's read). Gives a function taking a job (a function

@@ -656,6 +656,9 @@ test('the major plugins\' data: Yoast SEO with the posts and pages, Contact Form
   const checked = await sample();
   const lines = pluginLines(checked);
   assert.match(lines[0], /^Yoast SEO のデータ（記事・ページ 5 件）/);
+  // As the import does since B11 (wp-import.md §12.9): the title for search results is put in, not only reported.
+  assert.match(lines[0], /検索結果用のタイトルを「検索結果のタイトル」に入れ/);
+  assert.doesNotMatch(lines[0], /報告だけ/);
   assert.equal(lines.length, 1, 'Contact Form 7 and ACF are said in their own sections (cf7-import-core.mjs, acf-import-core.mjs)');
   // A site that discouraged search engines (blogPublic 0, the review of #253 I1): said once, with the SEO plugins' data.
   const hidden = pluginLines({ ...checked, site: { ...checked.site, blogPublic: 0 } });
@@ -667,6 +670,8 @@ test('the major plugins\' data: Yoast SEO with the posts and pages, Contact Form
   // All in One SEO's: the posts and pages it has, and those whose values were not read.
   const aioseo = pluginLines({ plugins: { aioseo: { posts: [{}, {}], unread: 3 } } });
   assert.match(aioseo[0], /^All in One SEO のデータ（記事・ページ 2 件）/);
+  assert.match(aioseo[0], /検索結果用のタイトルを「検索結果のタイトル」に入れ/);
+  assert.doesNotMatch(aioseo[0], /報告だけ/);
   assert.match(aioseo[1], /読めなかった記事・ページが 3 件/);
   assert.equal(pluginLines({ plugins: { aioseo: { posts: [], unread: 0 } } }).length, 1);
   assert.deepEqual(pluginLines({ plugins: { yoast: null, cf7: { forms: [] }, acf: null } }), []);

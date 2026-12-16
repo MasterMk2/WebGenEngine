@@ -73,7 +73,7 @@ test('はじめにすること: by what one may do, from how things are now', ()
 test('はじめにすること: the kind of site first, for an admin, while none is chosen', () => {
   const plain = { wge: 1, ok: true, account: admin };
   assert.deepEqual(firstSteps({ ping: plain, listed: { pages: [] }, firstTime: true }).map((s) => [s.key, s.href, s.also]), [['kind', 'settings.html', undefined]]);
-  assert.deepEqual(firstSteps({ ping: plain, listed: { pages: [] }, firstTime: true, importOn: true })[0].also, { text: 'WordPress から移行する場合はインポート', href: 'import.html' });
+  assert.deepEqual(firstSteps({ ping: plain, listed: { pages: [] }, firstTime: true, importOn: true })[0].also, { text: 'WordPress から移行する場合は、種類を設定してからインポート', href: 'import.html' }, 'the import after the kind: it refuses a site of none');
   assert.equal(firstSteps({ ping: plain, listed: { pages: [] }, firstTime: false }), null, 'the operator chose it: nothing to set');
   assert.equal(firstSteps({ ping: { ...plain, account: editor }, listed: { pages: [] }, firstTime: true }), null, 'not an editor\'s');
 });

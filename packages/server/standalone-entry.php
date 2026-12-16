@@ -493,7 +493,7 @@ if ($cli && in_array($args[0] ?? '', ['--db-export', '--db-import'], true)) {
 if ($cli && ($args[0] ?? '') === '--add-admin') {
     $name = strtolower($args[1] ?? '');
     if (!Accounts::validName($name) || count($args) !== 2) {
-        $refuse('usage: php packages/server/standalone-entry.php --add-admin <name> (lower-case letters, digits, "-" and "_", 32 at most), the password on standard input');
+        $refuse('usage: php index.php --add-admin <name> (lower-case letters, digits, "-" and "_", 32 at most), the password on standard input');
     }
     $password = readPassword("password for {$name}: ");
     $problem = $password === null ? 'password-chars' : Accounts::passwordProblem($password);
@@ -518,7 +518,7 @@ if ($cli && ($args[0] ?? '') === '--add-admin') {
 if ($cli && ($args[0] ?? '') === '--reset-2fa') {
     $name = strtolower($args[1] ?? '');
     if (!Accounts::validName($name) || count($args) !== 2) {
-        $refuse('usage: php packages/server/standalone-entry.php --reset-2fa <name>');
+        $refuse('usage: php index.php --reset-2fa <name>');
     }
     if (!$accounts->resetSecondFactor($name)['ok']) {
         $refuse("{$name} is no one here");
@@ -1284,7 +1284,7 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
         }
     }
     if ($usage) {
-        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--aioseo <aioseo.json>] [--forms <forms.json>] [--dry-run]');
+        $refuse('usage: php index.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--aioseo <aioseo.json>] [--forms <forms.json>] [--dry-run]');
     }
     [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line', $side['--links'], $side['--yoast'], $side['--forms'], $side['--aioseo']);
     if ($status !== 200) {
@@ -1398,7 +1398,9 @@ if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file>, --accept-htaccess public|site|site-configs|above, --measure-limits, --update, --rollback, --edition-switch <id> --archive-path <folder> or --edition-switch-undo');
+    // As put on a server, the public folder's index.php runs this file (tools/build-rental.php); while
+    // developing, this file itself.
+    $refuse('usage: php index.php --add-admin <name> | --reset-2fa <name> | --rebuild | --cron | --update | --rollback | --restore-backup <name> | --db-export <folder> | --db-import <folder> [--replace] | --import-wxr <file> | --accept-htaccess public|site|site-configs|above | --measure-limits | --edition-switch <id> --archive-path <folder> | --edition-switch-undo | --edition-folders --folder <name> | --edition-top <id> (while developing: php -S 127.0.0.1:8080 packages/server/standalone-entry.php, or php packages/server/standalone-entry.php --…)');
 }
 // The site's settings, theme and data types from the admins' screen (site-settings.md); a plugin's zip
 // taken into the site writes its types through the same (nocode-plugins.md §4.9).

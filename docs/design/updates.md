@@ -303,6 +303,15 @@ cron の 1 回（`Updates::cronStep`。`--cron` の最後、改ざん検知の�
      - 新規設置向けのインストーラーも配る場合は `php tools/build-installer.php <出力先>/wge-install.php`
   3. 出力された `wge-update.json` と `wge-update-<x.y.z>.zip` を確認し、タグ `v<x.y.z>` と GitHub Release（`MasterMk2/WebGenEngine`）を作成して 2 つの資産を添付・公開する（初回・毎回、持ち主の明示承認のうえで公開）
   4. ※ 鍵登録前（`Updates::KEYS = []`）に設置済みの一式は配布元を見に行かないため、公開鍵入りの一式へ 1 回だけ手動で置き換えると、以後の版から自動更新が働く
+- **案（2026-12-16、まだ通していない。採るか・公開するかは持ち主の判断）：移行用 WordPress プラグインの zip もリリースの資産に添える**
+  - きっかけ：v0.2.0〜v0.4.0 の資産は `wge-install.php`・`wge-update.json`・`wge-update-<版>.zip` の 3 つで、移行用プラグインの zip が無い。`packages/wp-exporter/readme.txt` の「インストール」と classic-theme-import.md（§1.4.6 で配り方を GitHub のリリースの zip に決めた）は「GitHub のリリースからダウンロード」と書く。マニュアル（12 章）は今、「リリースに含まれていないので、リポジトリから作る」と注意している
+  - 手順の 3（公開）の前に足す：
+    1. 手順 2 と同じ commit の書き出し（`git archive <sha>` を展開したフォルダ）で、`node tools/build-wp-exporter.mjs` を実行する（Node.js 22。WSL には node が無いので Windows 側で）。`dist/wge-exporter-<プラグインの版>.zip` ができる。道具は、プラグインの版がヘッダー・定数・readme.txt の `Stable tag` で揃っていること、`assets/classic-measure.js` が `packages/editor/classic-measure.mjs` と同じバイトであることを確かめ、違えば作らない
+    2. 2 回作って SHA-256 が同じことを確かめる（中の日付を固定しているので、同じファイルからは同じ zip になる）。中の名前が `wge-exporter/` の下だけで `tests/` が無いこと、ほかの資産と同じく個人のパス・鍵の文字列が無いことを走査する
+    3. ほかの 3 つの資産と一緒に添えて公開する（持ち主の明示承認のうえで。手順の 3 と同じ）
+  - 版：プラグインの版（今は 0.1.0。`wge-exporter.php` の `Version`）は本体の版と別に上げる。プラグインを変えないリリースでも、同じ版の同じ zip を毎回添える（readme.txt と画面の説明が「リリースから」と言うので、最新のリリースにいつもある形にする）。資産の名前に版が入るので、入手先を案内するときは `releases/latest` のページを指す（`releases/latest/download/<名前>` はプラグインの版が変わると切れる）
+  - 公開済みの v0.4.0 に後から添えるかも持ち主の判断（添えるのもリリースの変更なので、明示承認が要る）
+  - 添えたあとで直すもの：マニュアル 12 章の注意、classic-theme-import.md §1.4.7 の 5、画面の説明に入手先のリンクを足すか（同 §3.8 の「持ち主の判断を待つこと」の 4。今はプラグインの名前だけ）
 
 ## 11. データベースの形を変える版と巻き戻しの決まり
 

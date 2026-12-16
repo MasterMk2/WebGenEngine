@@ -2,7 +2,7 @@
 
 PHP で動く CMS です。ブラウザの画面でページを作ると、人が読めるソースとして保存され、公開するページは静的な HTML として書き出されます。国内のレンタルサーバー（PHP 8.3 以上と、SQLite か MySQL・MariaDB）に置けることを前提に作っています。
 
-**開発中です。** 配布する版（リリース）はまだありません。自動更新の署名の鍵もまだ無く、MySQL・MariaDB への保存はレンタルサーバーの実機ではまだ確かめていません（CI のサーバーで確かめています）。
+**開発中です。** 配布する版は [GitHub の Releases](https://github.com/MasterMk2/WebGenEngine/releases) にあります。設置にはインストーラー（`wge-install.php`）を使います（手順は [マニュアルの「設置する」](docs/manual/01-install.md)）。設置したあとの更新は配布元の署名を確かめてから当たり、修正版は自動で当たります（[マニュアルの「WebGenEngine の更新」](docs/manual/11-operations.md#webgenengine-の更新)）。国内のレンタルサーバーの実機での確認はまだで、MySQL・MariaDB への保存は CI のサーバーで確かめています。
 
 ## 特徴
 
@@ -20,7 +20,7 @@ PHP で動く CMS です。ブラウザの画面でページを作ると、人�
 | 運用 | ログイン（パスキー、2 段階認証）、役割（管理者・編集者・書き手）、承認の流れ、予約公開、バックアップと復元、お問い合わせフォームとメールの知らせ、安全性の状態の画面、改ざんの検知、Google アナリティクスとタグ マネージャー |
 | 取り込み | WordPress の書き出し（WXR）から記事・固定ページ・カテゴリー・タグと、元の URL からの転送。Yoast SEO・Contact Form 7・ACF のデータ。テーマの見た目（従来型テーマは移行用プラグインで測って推定、ブロックテーマはヘッダーとフッター） |
 
-設計と決めたことは [docs/design/](docs/design/) に、要件は [docs/requirements.md](docs/requirements.md) にあります。
+使い方（設置・ページの作成と公開・運用・WordPress からの移行・開発）は [マニュアル](docs/manual/README.md) にあります。設計と決めたことは [docs/design/](docs/design/) に、要件は [docs/requirements.md](docs/requirements.md) にあります。
 
 ## 構成
 

@@ -781,10 +781,12 @@ export function frontPageWords(front, done = false) {
 export function pluginLines(checked) {
   const p = checked.plugins ?? {};
   const lines = [];
-  if (p.yoast) lines.push(`Yoast SEO のデータ（記事・ページ ${p.yoast.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に入れます。検索結果用のタイトルは報告だけです）。`);
+  // What the import does with them (WpImport, wp-import.md §12.9 since B11): the description, the title
+  // for search results and the noindex put in; a Yoast title with variables left is not (its note says so).
+  if (p.yoast) lines.push(`Yoast SEO のデータ（記事・ページ ${p.yoast.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に、検索結果用のタイトルを「検索結果のタイトル」に入れ、「検索結果に表示しない」の設定も使います。置き換えられない変数が残るタイトルは入れません）。`);
   // All in One SEO's (wp-plugin-data.md §10.3): the posts and pages whose values were not read, said.
   if (p.aioseo) {
-    lines.push(`All in One SEO のデータ（記事・ページ ${p.aioseo.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に入れます。検索結果用のタイトルは報告だけです）。`);
+    lines.push(`All in One SEO のデータ（記事・ページ ${p.aioseo.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に、検索結果用のタイトルを「検索結果のタイトル」に入れ、「検索結果に表示しない」の設定も使います）。`);
     if (p.aioseo.unread > 0) lines.push(`All in One SEO の値を読めなかった記事・ページが ${p.aioseo.unread} 件あります。それらは抜粋か、ほかの SEO プラグインの説明文を使います。WordPress の画面で確認してください（All in One SEO の版が古いと読めないことがあります）。`);
   }
   // A site that discouraged search engines (site.json's blogPublic 0, the review of #253 I1): the SEO
