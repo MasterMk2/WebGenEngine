@@ -1496,6 +1496,21 @@ final class Editions
         return ['state' => $state, 'archive_path' => $state === 'past' ? $archivePath : null] + $row;
     }
 
+    /**
+     * The year at $nowMs (milliseconds) in $timeZone, the site's (standalone-editions.md §0.8): the id the
+     * site at the root takes by default when a server on its own makes the ledger. A zone PHP does not
+     * know (never one the entry lets start) is read as UTC.
+     */
+    public static function yearIn(string $timeZone, int $nowMs): string
+    {
+        try {
+            $zone = new \DateTimeZone($timeZone);
+        } catch (\Exception) {
+            $zone = new \DateTimeZone('UTC');
+        }
+        return (new \DateTimeImmutable('@' . intdiv($nowMs, 1000)))->setTimezone($zone)->format('Y');
+    }
+
     public static function validId(mixed $id): bool
     {
         return is_string($id) && preg_match('#^' . self::ID . '$#D', $id) === 1;
