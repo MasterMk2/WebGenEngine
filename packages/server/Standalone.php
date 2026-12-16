@@ -347,12 +347,13 @@ final class Standalone
 
     /**
      * The ways under /e/<id>/ (standalone-editions.md §2.3): the editor's and the source's files, an
-     * edition's images, and its own pages, images, terms, requests, schedules and design. Signing in,
+     * edition's images, and its own pages, images, terms, requests, schedules and design, and the list's
+     * reads of its pages (the drafts to publish together, a year's check: 2026-12-16). Signing in,
      * the accounts, the forms, the server's ways and the site's settings are the root's only (the
      * settings of an edition come with the editions' own ways). Who else has a page open is not here yet.
      */
     private const IN_EDITION = '#^/(?:editor/(?!plugin-ui/)[A-Za-z0-9._/-]*|source/[A-Za-z0-9._/-]*|media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)'
-        . '|api/(?:ping|pages(?:/[A-Za-z0-9._/-]*)?|deleted-pages|media(?:/[A-Za-z0-9._/-]*)?|terms(?:/[0-9/a-z]*)?|reviews|schedules|design(?:/[a-z-]*)?))$#D';
+        . '|api/(?:ping|pages(?:/[A-Za-z0-9._/-]*)?|deleted-pages|unpublished|year-check/[0-9]{4}|media(?:/[A-Za-z0-9._/-]*)?|terms(?:/[0-9/a-z]*)?|reviews|schedules|design(?:/[a-z-]*)?))$#D';
 
     private const NOT_FOUND = [404, ['Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, "not found\n"];
 

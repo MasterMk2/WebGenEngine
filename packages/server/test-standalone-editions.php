@@ -150,6 +150,16 @@ if (TestDb::onMysql()) {
     [, $rootPages] = $http('GET', '/api/pages');
     [, $edPages] = $http('GET', '/e/2027/api/pages');
     check(!str_contains(json_encode($rootPages), '"news"') && str_contains(json_encode($edPages), '"news"') && !str_contains(json_encode($edPages), '"top"'), 'each lists its own pages');
+    // The list's reads of its pages are its own: the drafts to publish together, and a year's check
+    // (what a new year's site is for). Before 2026-12-16 they were the root's ways only.
+    $http('POST', '/e/2027/api/pages/plan/load', ['initialSource' => $page('2027年の計画')]);
+    [$status, $body] = $http('GET', '/e/2027/api/unpublished');
+    $unpublished = array_column(is_array($body['pages'] ?? null) ? $body['pages'] : [], 'id');
+    check($status === 200 && in_array('plan', $unpublished, true) && !in_array('news', $unpublished, true), 'its drafts not yet published, its own: ' . $status . ' ' . json_encode($unpublished));
+    [, $rootBody] = $http('GET', '/api/unpublished');
+    check(!in_array('plan', array_column(is_array($rootBody['pages'] ?? null) ? $rootBody['pages'] : [], 'id'), true), 'never the root\'s');
+    [$status, $body] = $http('GET', '/e/2027/api/year-check/2026');
+    check($status === 200 && ($body['year'] ?? null) === 2026 && is_array($body['pages'] ?? null), 'a year\'s check of its pages: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/e/2027/api/pages', null, 'kaki');
     check($status === 200, 'a writer opens its pages too');
     [$status, $body] = $http('POST', '/e/2027/api/pages/news/publish', ['revision' => 1], 'kaki');
