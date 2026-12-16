@@ -94,7 +94,7 @@ export function enrollNeeded(ping) {
 
 /** Goes to one's own page, where the second step is set up. Never resolves. */
 export function goToEnroll() {
-  location.replace(rootPageHref('account.html#second-factor', location.pathname));
+  location.replace(rootPageHref('account.html#second-factor', globalThis.location?.pathname));
   return new Promise(() => {});
 }
 
@@ -151,7 +151,7 @@ export function showAccount(a, { beforeSignOut } = {}) {
   box.className = 'account';
   const who = document.createElement('a');
   who.className = 'link';
-  who.href = rootPageHref('account.html', location.pathname);
+  who.href = rootPageHref('account.html', globalThis.location?.pathname);
   // Another provider's account shows its display name, where it has one (external-login.md §8).
   who.textContent = words('session.who', { name: typeof a.display === 'string' && a.display !== '' ? a.display : a.name, role: ROLE_NAMES[a.role] ?? a.role });
   who.title = a.can.includes('admin') ? words('session.who.admin') : words('session.who.own');
@@ -162,7 +162,7 @@ export function showAccount(a, { beforeSignOut } = {}) {
     out.disabled = true;
     await beforeSignOut?.();
     await call('/logout', {});
-    location.replace(rootPageHref('login.html', location.pathname));
+    location.replace(rootPageHref('login.html', globalThis.location?.pathname));
   });
   // Where the second step is each one's choice and this person has not set it up (ping's account says
   // "suggested"): advised, with the way to it; not on the account page, which says it in its section
@@ -170,7 +170,7 @@ export function showAccount(a, { beforeSignOut } = {}) {
   if (a.secondFactor === 'suggested' && !/(?:^|\/)account\.html$/.test(globalThis.location?.pathname ?? '')) {
     const nudge = document.createElement('a');
     nudge.className = 'link second-factor-nudge';
-    nudge.href = rootPageHref('account.html#second-factor', location.pathname);
+    nudge.href = rootPageHref('account.html#second-factor', globalThis.location?.pathname);
     nudge.textContent = words('session.nudge');
     nudge.title = words('session.nudge.title');
     box.append(nudge);
@@ -273,7 +273,7 @@ function signInAgain() {
     }
     if (res.enroll === true) {
       // Signed in, but the second step must be set up first: on one's own page, in another tab, so this one keeps what was written.
-      problem.replaceChildren(...wordsParts('session.enroll-needed', { link: Object.assign(document.createElement('a'), { href: rootPageHref('account.html#second-factor', location.pathname), target: '_blank', className: 'link', textContent: words('session.enroll-needed.link') }) }));
+      problem.replaceChildren(...wordsParts('session.enroll-needed', { link: Object.assign(document.createElement('a'), { href: rootPageHref('account.html#second-factor', globalThis.location?.pathname), target: '_blank', className: 'link', textContent: words('session.enroll-needed.link') }) }));
       code.hidden = true;
       codeLabel.hidden = true;
       return;
@@ -295,7 +295,7 @@ function signInAgain() {
     const list = Object.assign(document.createElement('ul'), { className: 'passkey-notice-list' });
     list.append(...unseen.map((p) => Object.assign(document.createElement('li'), { textContent: addedWords(p) })));
     const go = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: words('common.continue') });
-    const look = Object.assign(document.createElement('a'), { href: rootPageHref('account.html#passkeys', location.pathname), target: '_blank', className: 'link', textContent: words('session.account-tab') });
+    const look = Object.assign(document.createElement('a'), { href: rootPageHref('account.html#passkeys', globalThis.location?.pathname), target: '_blank', className: 'link', textContent: words('session.account-tab') });
     go.addEventListener('click', () => {
       markSeen(unseen);
       d.close();
