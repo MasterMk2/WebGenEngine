@@ -11,7 +11,7 @@
 // #e=<id> always names an edition.
 
 import { status, text } from './admin-dom.mjs';
-import { STATE_WORDS, editable } from './edition-core.mjs';
+import { STATE_WORDS, editable, keyHeaders } from './edition-core.mjs';
 import { answerOf, editionAbout, manageRefusal, readList, serverRoot } from './editions-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
@@ -23,12 +23,15 @@ let single = false;
 // preview site there (standalone-editions.md §2.2).
 let standalone = false;
 const EDITION_WAY = /^\/editions\/[a-z0-9][a-z0-9-]{0,31}(?=\/)/;
+// The edition this page is about, as the list gave it when the page was opened (thisEdition): its writes
+// carry its key, so that another edition given its id meanwhile refuses them (edition-rename.md §8.2).
+let opened = null;
 
-async function ask(url, body) {
+async function ask(url, body, key = null) {
   let code = 0;
   let data = null;
   try {
-    const res = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...keyHeaders(key) }, body: JSON.stringify(body) });
     code = res.status;
     data = await res.json().catch(() => null);
   } catch {
@@ -41,7 +44,8 @@ async function ask(url, body) {
  * The server's own way (<root>/api…): its answer, or a refusal in the same form ("no-answer" when none
  * came). On its own, an edition's way (/editions/<id>/theme) is the site's (/theme).
  */
-export const call = (path, body) => ask(`${root}api${single ? path.replace(EDITION_WAY, '') : path}`, body);
+export const call = (path, body) => ask(`${root}api${single ? path.replace(EDITION_WAY, '') : path}`, body,
+  !single && opened !== null && EDITION_WAY.exec(path)?.[0] === `/editions/${opened.id}` ? opened.key ?? null : null);
 
 /** An edition's own way (<root>/e/<id>/api…), read only; the site's own, on its own. */
 export const callEdition = (id, path) => (single ? call(path) : ask(`${root}e/${id}/api${path}`));
@@ -122,6 +126,8 @@ export async function thisEdition(line, what) {
     return null;
   }
   document.title = `${e.label}の${what} – WebGenEngine`;
+  // The first only: read again later, the list may give another edition that took the id.
+  opened ??= e;
   return e;
 }
 

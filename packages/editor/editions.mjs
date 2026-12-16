@@ -27,7 +27,7 @@
 // the prepared posts, a past one there may be edited, and the last switch is said by what it was.
 
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
-import { STATE_WORDS } from './edition-core.mjs';
+import { STATE_WORDS, keyHeaders } from './edition-core.mjs';
 import {
   LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, manageRefusal, otherNameKey, pendingWords,
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
@@ -52,12 +52,17 @@ const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...l
 
 // The server's answer, or a refusal in the same form: "no-answer" when none came (answerOf). A server
 // on its own asks who one is again before a switch and its undo (standalone.md §10.6): asked, and the
-// change sent once more.
-async function call(path, body, again = false) {
+// change sent once more. A write of one edition carries the key the list gave with it ($key: the row the
+// panel was opened for, or the one a new one copies from): another edition with that id now refuses it
+// (edition-rename.md §8.2). A write of an edition's way given none takes its row's in the list as it is
+// now (every caller gives one: edition-key.test.mjs).
+const EDITION_WAY = /^\/editions\/([a-z0-9][a-z0-9-]{0,31})\//;
+async function call(path, body, { key = null, again = false } = {}) {
   let code = 0;
   let data = null;
+  const sent = key ?? (body === undefined ? null : editions.find((e) => e.id === EDITION_WAY.exec(path)?.[1])?.key ?? null);
   try {
-    const res = await fetch(`${root}api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`${root}api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...keyHeaders(sent) }, body: JSON.stringify(body) });
     code = res.status;
     data = await res.json().catch(() => null);
   } catch {
@@ -66,7 +71,7 @@ async function call(path, body, again = false) {
   const answer = answerOf(code, data);
   if (body !== undefined && !again && answer.reason === 'reauth') {
     const { confirmWho } = await import('./reauth.mjs');
-    if (await confirmWho(answer)) return call(path, body, true);
+    if (await confirmWho(answer)) return call(path, body, { key, again: true });
   }
   return answer;
 }
@@ -213,6 +218,8 @@ function renderList() {
   from.replaceChildren(...editions.map((e) => {
     const option = text('option', '', `${e.label}（${STATE_WORDS[e.state]}）`);
     option.value = e.id;
+    // The key of the one shown, sent with the new one made from it (edition-rename.md §8.2).
+    if (e.key) option.dataset.key = e.key;
     return option;
   }));
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
@@ -573,7 +580,7 @@ function settingsPanel(e) {
       save.disabled = true;
       save.textContent = '保存しています…';
       status(done, live === null ? '保存しています…' : '保存して、公開中のページに反映しています…');
-      const res = await call(`/editions/${e.id}/settings`, settingsBody(sent, loaded.hash));
+      const res = await call(`/editions/${e.id}/settings`, settingsBody(sent, loaded.hash), { key: e.key });
       save.disabled = false;
       save.textContent = '保存';
       if (res.ok === true) {
@@ -647,7 +654,7 @@ function removePanel(e) {
     go.disabled = true;
     go.textContent = '外しています…';
     status(done, '一覧から外しています…');
-    const res = await call(`/editions/${e.id}/remove`, { confirm: e.id });
+    const res = await call(`/editions/${e.id}/remove`, { confirm: e.id }, { key: e.key });
     go.textContent = '一覧から外す';
     if (res.ok === true) {
       open = null;
@@ -800,7 +807,7 @@ function renamePanel(e) {
     }
     setGo();
     timer = setTimeout(async () => {
-      const res = await call(`/editions/${e.id}/rename`, renameBody(e, t, true));
+      const res = await call(`/editions/${e.id}/rename`, renameBody(e, t, true), { key: e.key });
       if (n !== asked) return;
       look.classList.remove('loading');
       const problem = !moved && Array.isArray(res.problems) ? res.problems.find((x) => typeof x?.message === 'string') : null;
@@ -840,7 +847,7 @@ function renamePanel(e) {
     setGo();
     go.textContent = '変更しています…';
     status(done, moved ? '公開フォルダ名を変更しています。サイトが大きいと数分かかることがあります。この画面を閉じても、処理は最後まで続きます。' : '名前を変更しています…');
-    const res = await call(`/editions/${e.id}/rename`, renameBody(e, t));
+    const res = await call(`/editions/${e.id}/rename`, renameBody(e, t), { key: e.key });
     go.textContent = '名前を変更';
     running = false;
     const finished = async (details = []) => {
@@ -851,7 +858,9 @@ function renamePanel(e) {
       }
       open = null;
       await refresh();
-      notify(renameDone(e, t), 'ok', details);
+      // A private one's pages not written again with its new view (the server said why): said too.
+      const unwritten = typeof res.notRewritten === 'string' && typeof res.message === 'string' ? `${res.message}。` : null;
+      notify(unwritten === null ? renameDone(e, t) : `${renameDone(e, t)}${unwritten}`, unwritten === null ? 'ok' : 'warn', details);
     };
     if (res.ok === true) {
       const left = Array.isArray(res.leftInFolder) ? res.leftInFolder.filter((x) => typeof x === 'string') : [];
@@ -910,7 +919,7 @@ function renamePanel(e) {
         onclick: sends(async () => {
           if (!window.confirm(asked(old))) return;
           status(out, '転送を削除しています…');
-          const res = await call(`/editions/${e.id}/rename`, bodyOf(old));
+          const res = await call(`/editions/${e.id}/rename`, bodyOf(old), { key: e.key });
           if (res.ok === true) {
             open = null;
             await refresh();
@@ -995,7 +1004,7 @@ function visibilityPanel(e) {
     const was = go.textContent;
     go.textContent = '変更しています…';
     status(done, 'ページを更新しています。ページが多いと時間がかかることがあります…');
-    const res = await call(`/editions/${e.id}/visibility`, visibilityBody(to, stopping(to) ? typed.input.value.trim() : ''));
+    const res = await call(`/editions/${e.id}/visibility`, visibilityBody(to, stopping(to) ? typed.input.value.trim() : ''), { key: e.key });
     go.textContent = was;
     if (res.ok === true) {
       const said = visibilityDone(res, e, to, view);
@@ -1027,7 +1036,7 @@ function visibilityPanel(e) {
     const said = line();
     const ask = (body, okWords) => sends(async () => {
       status(said, '送信しています…');
-      const res = await call(`/editions/${e.id}/visibility`, { visibility: 'private', ...body });
+      const res = await call(`/editions/${e.id}/visibility`, { visibility: 'private', ...body }, { key: e.key });
       if (res.ok === true) {
         const out = okWords(res);
         open = null;
@@ -1229,7 +1238,7 @@ function switchPanel(e) {
       const sent = body();
       look.classList.add('loading');
       status(lookLine, '事前チェックしています…');
-      const res = await call(`/editions/${e.id}/switch/preview`, sent);
+      const res = await call(`/editions/${e.id}/switch/preview`, sent, { key: e.key });
       if (n !== asked) return;
       look.classList.remove('loading');
       const p = readPreview(res);
@@ -1335,7 +1344,7 @@ function switchPanel(e) {
     const said = (a) => (between
       ? `公開を切り替えました。「${e.label}」がフォルダ ${sent.folder}/ で公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${live.folder}/ に残っています。`
       : `公開を切り替えました。「${e.label}」が公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${a?.path ?? sent.archivePath}/${a?.url ? `（${a.url}）` : ''} に残りました。`);
-    const res = await call(`/editions/${e.id}/switch`, sent);
+    const res = await call(`/editions/${e.id}/switch`, sent, { key: e.key });
     const finish = () => {
       running = false;
       go.textContent = '公開を切り替え';
@@ -1663,6 +1672,8 @@ function topPanel() {
   const name = newId('t');
   const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '転送先' }));
   const targets = topTargets(editions);
+  // The key of each as the panel shows it (edition-rename.md §8.2).
+  const keyOf = (id) => targets.find((t) => t.id === id)?.key ?? null;
   for (const t of targets) {
     choices.append(h('label', {},
       h('input', { type: 'radio', name, value: t.id, checked: t.id === top?.id }),
@@ -1697,7 +1708,7 @@ function topPanel() {
     go.disabled = true;
     go.textContent = '変更しています…';
     status(done, '変更しています…');
-    const res = await call('/editions/top', { id });
+    const res = await call('/editions/top', { id }, { key: keyOf(id) });
     go.textContent = '転送先を変更';
     if (res.ok === true) {
       open = null;
@@ -1739,6 +1750,10 @@ const whatChosen = () => Object.fromEntries(WHAT.map((key) => [key, $(`copy-${ke
 // The types whose things are copied: kept while the same edition is the one copied from.
 let entriesChosen = new Set();
 let typesOf = null;
+
+// The key of the edition a new one copies from (copy.from, filesFrom), as the list it was chosen from said
+// it; none for one made from nothing, or the first time (the site at the root has none yet).
+const fromKey = (c) => (c.way === 'blank' || c.first !== null ? null : $('from').selectedOptions[0]?.dataset.key ?? null);
 
 function chosen() {
   const first = firstTime() ? { label: $('first-label').value, id: $('first-id').value.trim() } : null;
@@ -1851,7 +1866,7 @@ function refreshPlan() {
   planTimer = setTimeout(async () => {
     const asked = ++planAsked;
     box.classList.add('loading');
-    const res = await call('/editions', createBody(c, true));
+    const res = await call('/editions', createBody(c, true), { key: fromKey(c) });
     if (asked !== planAsked) return;
     box.classList.remove('loading');
     const plan = res.ok === true ? readPlan(res.plan) : null;
@@ -1911,7 +1926,7 @@ form.addEventListener('submit', async (event) => {
   button.disabled = true;
   button.textContent = '作成しています…';
   status(done, c.way === 'copy' ? '作成しています。ページや画像が多いと、時間がかかることがあります。' : '作成しています…');
-  const res = await call('/editions', createBody(c));
+  const res = await call('/editions', createBody(c), { key: fromKey(c) });
   const made = () => {
     const openIt = text('a', '', '編集画面を開く');
     openIt.href = `${root}e/${c.id}/editor/posts.html`;

@@ -63,11 +63,13 @@ final class EditionVisibility
      * {visibility: "public"|"noindex"|"private", confirm?: string, revoke?: bool, sweep?: bool}.
      * Making the live edition private needs its name tag in confirm (as taking one off needs its id,
      * §8.1). To a private one, revoke makes the cookies given before no longer taken, and sweep takes
-     * off where it was served the files WGE left there (those with the bytes WGE wrote; §5.1).
+     * off where it was served the files WGE left there (those with the bytes WGE wrote; §5.1). $key:
+     * what the screen was given with the edition it showed (edition-rename.md §3.4): another edition with
+     * the id now is refused (409 edition-changed), checked under the lock; null (a front): as before.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function change(string $id, mixed $input): array
+    public function change(string $id, mixed $input, ?string $key = null): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -84,8 +86,11 @@ final class EditionVisibility
                 return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $flag . ' は visibility: "private" と一緒に送ります（非公開の版のためのものです）']];
             }
         }
-        if ($this->editions->find($id) === null) {
+        if (($first = $this->editions->find($id)) === null) {
             return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+        }
+        if (Editions::changed($key, $first)) {
+            return Editions::changedRefusal();
         }
         // As a switch: its files move, so nothing else writes meanwhile (editions.md §6).
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
@@ -96,6 +101,9 @@ final class EditionVisibility
             $row = $this->editions->find($id);
             if ($row === null) {
                 return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+            }
+            if (Editions::changed($key, $row)) {
+                return Editions::changedRefusal();
             }
             return $this->changeLocked($row, $to, $input);
         } finally {

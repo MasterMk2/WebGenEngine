@@ -211,11 +211,30 @@
 11. 作成の欄の `new-id-note` は前段の形と共用なので、単独の形のときだけ画面が「あとから「名前を変更」で変えられます。」に差し替える（前段の形では名前を変えられないので元の文のまま）。`first-id-note` は単独の形でしか出ないので HTML を直した
 12. 作るときの `edition-folder`（409）は、名前を変えたエディションがそのフォルダを使っているとき `by`（そのエディションの id と表示名）と、その旨の文を返す。画面はそれを欄の下に出す
 
+**PR #367 の安全性レビュー（2026-12-17）で直した所**
+
+13. **id で引く根の道にも照合を入れた**（レビューの中）。`/api/editions/<id>/(settings|theme|types)`（`…/restore` も）・`remove`・`rename`（`dropRedirect` と事前チェックも）・`visibility`・`switch`・`switch/preview`、`/api/editions/top`（本文の `id`）。古い id が使い回されると、開いたままの一覧（`editions.mjs`）や色・スタイル・データの種類の画面（`edition-page.mjs`）から、別のエディションへ書けていた（PoC でテーマの上書き・一覧から外す・公開の切り替えまで通った）
+    - 一覧の各行（と、答えの `edition`・`editions`）に `key`（`Editions::keyOf`）を出す。単独の形の入口だけが足し、前段の形の一覧は今までと同じ
+    - `editions.mjs` は、パネルを開いた行の `key` を書き込みに付ける（トップの転送先は選んだ行の `key`）。`edition-page.mjs` は、開いたときに一覧から得たエディションの `key` を、そのエディションの道への書き込みに付ける（ヘッダーは同じ `X-WGE-Edition-Key`。`edition-core.mjs` の `keyHeaders`）
+    - サーバーは、書き込みを受ける部品（`EditionAdmin::post`・`EditionSwitch::preview`／`run`／`changeTop`・`EditionVisibility::change`・`EditionRename::rename`）に任意の引数 `$key` で渡し、**錠の中で読み直した行**の `key` と比べる（錠を取らない事前チェックと `dryRun` は、読んだ行と比べる）。違えば 409 `edition-changed`（`Editions::CHANGED` の文）で何もしない。`EditionAdmin` の設定・テーマ・型は共有の錠の中、ほかは排他の錠の中。名前の変更は排他の錠を取るので、比べてから書き終えるまでの間に名前が変わることはない
+    - `$key` は単独の形の入口だけが渡す。前段の形（`trusted-front.php`・`Front.php`）とコマンドラインは渡さず、答えは今と同じ（`test-editions.php` で、前段に別の key を送っても通ることを確かめる）。ヘッダーの無い要求も今までどおり
+    - 作成（`POST /api/editions`）の写し元（`copy.from`・`filesFrom`）も、2 度目の見直しで照合に入れた（下の 18）
+14. **作成と名前の変更の競合**（レビューの低）。写しでない作成は作成の錠だけを持つので、確かめてから INSERT までの間に「A → X（転送しない）、X → B（転送する）」が入ると、実在する X が転送の元になり、以後の名前の変更がすべて 500 になっていた。`Editions::make` のトランザクションで、INSERT のあと（データベースの書き込みの錠を持ったあと）に `renamedTo` を確かめ直し、転送の元なら巻き戻して 409 `edition-id-renamed` にする。同じ間に別のエディションがその id を取ったとき（主キーの重なり）は 409 `edition-exists`（前は 500）。前段の形は表が無いので何も変わらない
+15. **2 段階認証の設定が要るセッションと、役割の足りない人に、新しい id を言わない**（レビューの低）。`/e/<古い id>/…` で転送の表を引く前に、新しい id でその人が受ける断りを返す：設定が要るセッションには 403 `enroll`（ping は新しい id と同じく `account` つき）、エディタのページ・ファイルはログインの画面へ 302（ログインしていない人と同じ。ログインの画面が設定へ送る）、道の権限が足りない人には 403（`need` つき）。`/view/<古い id>/…` も、設定が要るセッションはログインの画面へ
+    - あわせて、`/view/<id>/…` そのものも、設定が要るセッションには見せない（前は、パスワードだけでログインしたまま非公開のエディションを見られた。standalone.md §10.3 の「設定のほかは何もできない」に合わせた）
+16. **非公開のエディションの書き出しの `/view/<古い id>/`**（レビューの低）。非公開のページの canonical と `og:url` は見る道のアドレスを含む。名前を変えたら、同じ排他の錠の中でそのエディションを開き、公開済みのページを書き直す（`EditionRename` の `$rewrite`、入口の `$openEdition` と `rebuildSite`）。書けた数を答えの `rewrote` に、書けなかったときは `notRewritten` と文を入れる（名前の変更はそのまま。画面は注意の色で出す）。公開サイトのフォルダは今までどおり 1 バイトも変わらない
+17. 情報の指摘：事前チェックの 2 度目の読み込みが null のとき 404 にした（外す操作が間に入ると 500 だった）。届かない `HEAD` の枝を消した（`HEAD` は道の表に無く、今までどおり 404）。要求の始まりから錠までの間に公開中の名前が変わっても根の後処理を飛ばさないよう、公開中かどうかを id でなく `dir`（入口の `$openEdition`）と key（`Standalone::forEdition`）で比べる。写しの ping は、そのときの id と表示名で公開中を名指す
+18. **2 度目の見直し（2026-12-17）で直した所**
+    - 作成の写し元（低）：開いたままの作成の欄で選んだ写し元の id を別のエディションが取ると、その中身が写っていた。画面は選んだ行の `key` を `X-WGE-Edition-Key` で送り（`editions.mjs` の `fromKey`。選択肢に行の key を持たせる。事前チェックの `dryRun` も）、`Editions::create` は任意の引数 `$fromKey` で受ける。`copy.from` は共有の錠の中で読み直した行と、`filesFrom` は（key があるときだけ）共有の錠を取って読み直した行と比べ、違えば 409 `edition-changed`（何も作らない）。単独の形の入口だけが渡し、前段の形とコマンドラインは今までどおり。画面は写し元の欄の下に理由を出す
+    - 一覧の行と key を別々の読みで作っていた（情報）：入口の包みが答えのあとに台帳を読み直して key を付けていたのをやめ、`Editions` の `keysSaid`（単独の形の入口だけが真）で、行を言う `describedOne`（と作成の答え）が同じ行から key を付ける
+    - 見張りの穴（情報）：`editions.mjs` の `call` は、key を渡されなかった `/editions/<id>/…` への書き込みに、そのときの一覧の行の key を付ける。`edition-key.test.mjs` に、`editions.mjs` の書き込みのうちエディションを名指すもの（作成を含む）がすべて `{ key: … }` を渡しているかの検査を足した（直す前は作成の 2 か所で落ちた）
+
 ### 8.3 エディタの書き込みの道
 
 - 付けた所（`/e/<id>/editor/` のページから、そのエディションの `/e/<id>/api/…` へ送るときだけ値が付く。根の道へは付かない）：`session.mjs` の `call`、`http-store.mjs`（ページの読み込み・下書き・公開・公開の取り消し）、`editor.mjs` の `postJson`（タイトル・説明・アドレス・Html・画像のアップロード）、`posts.mjs`、`entries.mjs`（閉じるときの keepalive の下書き）、`media-library.mjs`、`featured-panel.mjs`、`terms-panel.mjs`、`terms.mjs`、`preview-share.mjs`、`presence.mjs`（拍。今はエディションの道では送らない）、`plugin-host.mjs`（プラグインの画面の書き込みの中継）
-- 付けない所（`/e/<id>/` の下に書き込まない）：`editions.mjs`・`edition-page.mjs`（`/api/editions…` は根の道）、`inquiries.mjs`・`plugins.mjs`・`plugin-export.mjs`・`source.mjs`（サイト全体の画面。その道は `IN_EDITION` に無い）、`plugin-host-core.mjs`（中継の `fetch` は `plugin-host.mjs` のもの）
-- 試験 `edition-key.test.mjs` が、`x-wge-request` を送るすべてのモジュールを読み、付けているか上の除外の一覧にあるかを確かめる（新しい書き込みが付け忘れると落ちる）
+- 根の道 `/api/editions/<id>/…` へ書く画面（§8.2 の 13）：`editions.mjs`（パネルを開いた行の `key`。作成は写し元の行の `key`、§8.2 の 18）、`edition-page.mjs`（開いたときに一覧から得た `key`。色・スタイルとデータの種類の画面がこれで書く）。`edition-core.mjs` の `keyHeaders`
+- 付けない所（エディションを名指して書かない）：`inquiries.mjs`・`plugins.mjs`・`plugin-export.mjs`・`source.mjs`（サイト全体の画面。その道は `IN_EDITION` に無い）、`plugin-host-core.mjs`（中継の `fetch` は `plugin-host.mjs` のもの）
+- 試験 `edition-key.test.mjs` が、書き込み（`method: 'POST'`）を 1 か所ずつ、その方法から本文までの間で `editionHeaders(` か `keyHeaders(` を広げているかを確かめる（上の除外を除く）。前の版の `editions.mjs` と `edition-page.mjs` では落ちる
 - 値を覚える所：`session.mjs` の `pingOf` と `call('/ping')`、`admin-nav.mjs`、`posts.mjs`・`terms.mjs`・`media-page.mjs` の ping。最初の 1 回だけ（あとから読んだ ping で上書きしない）
 
 ### 8.4 id を使う所（§3.2 の表）
@@ -243,9 +262,10 @@
 
 ### 8.5 試験
 
-- `test-edition-rename.php`（新しい。CI の `test.yml` と `test-docker.sh` に足した。MySQL では飛ばす）：112 件。台帳が無いと 404 で何も書かない、管理者以外・ログインしていない・エディタのヘッダーの無い要求の断り、形の違う本文・id・表示名、重なる id、表示名だけの変更、最初の 2 行の時刻が同じでも鍵が違うこと、id を入れ替えたときの開いたままのタブの 409（読み込み・公開・形の違う値・読むだけの要求。何も書かれない）、新しいアドレスでは通ること、ヘッダーなしは今までどおり、転送しない（404、古い id で作れる、データのフォルダの文）、転送する（302、ログインしていない人には言わない、409、作成と名前の変更の `edition-id-renamed`、a → b → c、古い id に戻す、転送を削除）、非公開の見る道の 302、入れ替えのあとの名前の変更と取り消し、フォルダ式の `edition_folders`・`top_page` と取り消し、錠（409 `busy`、事前チェックは待たない）、コマンドライン、一覧から外すと転送の行も消えること、公開サイトのファイルが 1 バイトも変わらないこと
+- `test-edition-rename.php`（新しい。CI の `test.yml` と `test-docker.sh` に足した。MySQL では飛ばす）：157 件（2 度目の見直しで写し元の照合と `keysSaid` を足した。直す前は 5 件が落ちた。PR #367 の最初のレビューで 36 件足した。直す前は 36 件が落ちた：根の道の照合、一覧の key、非公開の書き直し、トップの転送先、2 段階認証の設定が要るセッションと役割の足りない人、作成の競合）。台帳が無いと 404 で何も書かない、管理者以外・ログインしていない・エディタのヘッダーの無い要求の断り、形の違う本文・id・表示名、重なる id、表示名だけの変更、最初の 2 行の時刻が同じでも鍵が違うこと、id を入れ替えたときの開いたままのタブの 409（読み込み・公開・形の違う値・読むだけの要求。何も書かれない）、新しいアドレスでは通ること、ヘッダーなしは今までどおり、転送しない（404、古い id で作れる、データのフォルダの文）、転送する（302、ログインしていない人には言わない、409、作成と名前の変更の `edition-id-renamed`、a → b → c、古い id に戻す、転送を削除）、非公開の見る道の 302、入れ替えのあとの名前の変更と取り消し、フォルダ式の `edition_folders`・`top_page` と取り消し、錠（409 `busy`、事前チェックは待たない）、コマンドライン、一覧から外すと転送の行も消えること、公開サイトのファイルが 1 バイトも変わらないこと
   - 照合（`Standalone::inEdition` の 409 `edition-changed`）を外すと 6 件が落ちることを確かめた
-- `test-editions.php`（前段の形）：`POST /api/editions/<id>/rename` が道の無いときと同じ答えで、何も変えず、表も作らない
+- `test-editions.php`（前段の形）：`POST /api/editions/<id>/rename` が道の無いときと同じ答えで、何も変えず、表も作らない。前段に別のエディションの `X-WGE-Edition-Key` を送っても書き込みは今までどおり通り、一覧に `key` は無い
+- 前段の形の `test-editions-admin.php`・`test-switch.php`・`test-edition-visibility.php`・`test-edition-folders.php` も、手を入れずに通る（共有の部品の答えが変わらない）
 - `test-security.php`：道の表に 1 行（全部の行に届くかの検査）
 - `test-standalone-editions.php`：ping の `edition` の完全一致の 2 か所を、`key` があることに合わせた
 - エディタ：`edition-core.test.mjs`、`edition-key.test.mjs`（新しい）、`editions-core.test.mjs`
@@ -255,6 +275,7 @@
 - 根の案内ページ（`MovedPages::page`）に書いた過去のエディションの表示名は、名前を変えても書き換えない（公開ファイルを動かさない段 A の方針）。次に切り替えたときに書かれる
 - データのフォルダの名前は作ったときの id のまま。名前を変えたエディションのフォルダと同じ名前の id では新しく作れない（`edition-folder` の文で言う）
 - コマンドラインに「転送を削除」は無い（画面と API だけ）
+- 非公開のエディションのページの書き直しは、名前の変更の排他の錠を持ったまま行う。ページが多い非公開のエディションでは、その間ほかの保存が 409 で待たされる（公開範囲の変更と同じ）
 - 前段の形（§2）と段 B（§4）
 - マニュアルの画像 `docs/manual/images/editions.png` の撮り直し
 
@@ -309,14 +330,14 @@
 
 ### 9.3 試験
 
-- `test-edition-rename-folder.php`（新しい。CI の `test.yml` と `test-docker.sh` に足した。MySQL では飛ばす）：116 件
+- `test-edition-rename-folder.php`（新しい。CI の `test.yml` と `test-docker.sh` に足した。MySQL では飛ばす）：122 件（§9.5 の照合 6 件を含む）
   - 断ること（何も変わらないこと）：事前チェックは本人確認なしで通り何も変えない。本人確認なしの実行・`folder: null`・`dryRun: 1`・`dryRun: "true"`・転送を削除が 403 `reauth`。書き手は事前チェックも 403。形の違う本文の 400、表示名の確認の 422 `confirm-needed`、準備ができていない 409 `not-ready`、公開フォルダが無い 422 `folder-none`（根の公開中・準備中）、名前の形（`Bad`・`media`・`blog/x`・`_wge`・`a/b/c`・`-x`・今のフォルダの中の `2026/sub`）、ぶつかる名前（根のページのフォルダ・根の案内ページの場所・ほかのエディションのフォルダ・転送している古いフォルダ・ほかの切り替えの `archive-taken`）、道のシンボリックリンク（`linked`・`linked/in` が `folder-link`）、時間の制限（409 とコマンドラインの文。事前チェックと表示名だけの変更は断らない）、錠（409 `busy`。事前チェックは待たない）
   - 段ごとの失敗から元に戻ること（コマンドラインで `WGE_TEST_SWITCH_FAIL`・`WGE_TEST_SWITCH_IO`）：`rename-folder`・`rename-stubs`・`rename-old`・`rename-ledger`、ハードリンクを断って 2 つ目のコピーを半分で失敗させる（古いフォルダの物を控えへ移す途中）、最初のコピーの失敗、公開中の `rename-top`。どれもサイトのファイル・台帳・案内ページ・トップの 1 枚・`folder_renames`・切り替えの記録が 1 バイトも変わらず、新しいフォルダと控えが残らない
   - 根に置く形の過去：新しいフォルダのページ・画像・切り替えで写したファイル、古いフォルダの案内ページ（行き先と canonical）、手で置いたファイルが残る（`leftInFolder`）、根の案内ページの行き先、台帳・`folder_renames`・`moved_pages`、一覧の `folderRenamedFrom`、切り替えの記録に入らない、前の切り替えの取り消しが 409 `switch-changed`、`--rebuild` が案内ページを変えない、自分の古いフォルダに戻す（手で置いたファイルがあると断る。`rename-folder`・`rename-old` で失敗させると自分の案内ページが元のバイトで戻る）、戻したあとの切り替えの取り消しが `folder-renamed` で断られ何も変わらない、転送を削除（2 回目は 404）、転送しない（古いフォルダが消える）、2 段の公開フォルダ名（`archive/26`。古いフォルダからの深さ、a → b → c で 2 つの古いフォルダがそれぞれの深さから新しいフォルダへ、転送を削除で空の `archive/` も消える）、id・表示名・公開フォルダ名を一度に
   - フォルダ式：過去（`edition_folders` と `archive_path`、根の案内ページ）、ほかのエディションの `/f27/news/` へのリンクが `--rebuild` のあとも `../f27/news/`（案内ページへ）、公開中（トップの 1 枚が新しいフォルダへ、根の区画の `ErrorDocument 404 /g28/404.html`、古いフォルダの `404.html` に案内ページを置かない、ブログの記事と目次は新しいフォルダに書かれ古いフォルダに案内ページ、`feed.xml` には置かない）、フォルダ式の切り替えの取り消しが `switch-changed`、コマンドラインの記録
   - 非公開：サイトのファイルが 1 バイトも変わらず、控えの案内ページの行き先と HTML と `folder_renames` が付け替わり、公開に戻すと新しいフォルダに書かれ案内ページが戻る
   - 別アドレス（`WGE_EDITION_URL`）：コマンドラインの事前チェック（新しいアドレスのドキュメントルートの案内、古いアドレスの設定を残す案内、案内ページの行き先が絶対の URL）と、実際の変更（古いフォルダの案内ページとトップの 1 枚が `https://k28.…/` へ、新しいフォルダに区画、根の区画に 404 と 301 の行が無い）
-- `test-edition-rename.php`（段 A）：`folder` を送ると 400 だった所を、準備中は 422 `folder-none`・形の違う値は 400 に、`--folder x` が usage だった所を値の無い `--folder` に直した（意図した変更）。114 件
+- `test-edition-rename.php`（段 A）：`folder` を送ると 400 だった所を、準備中は 422 `folder-none`・形の違う値は 400 に、`--folder x` が usage だった所を値の無い `--folder` に直した（意図した変更）。段 A の見直しの直しを取り込んだあと 159 件
 - 前段の形と共有の部品：`test-editions.php`・`test-edition-folders.php`・`test-edition-hosts.php`・`test-edition-visibility.php`・`test-switch.php`・`test-standalone-editions.php`・`test-security.php`・`test-site-source.php`・`test-sql-portable.php`・`test-db.php`・`test-operations.php` を手元で 1 回ずつ通した
 - エディタ：`editions-core.test.mjs` に 2 件（公開フォルダの有無と形・一覧の `folderRenamedFrom`、本文・事前チェックの読み・文・断り・結果）
 
@@ -332,3 +353,13 @@
 - 別アドレスのウェブサーバーの設定（新しいアドレスのドキュメントルート）は WGE はしない（`notes` で案内）。nginx・Caddy・Apache の実機では確かめていない
 - 前段の形（`Front.php`・`trusted-front.php`）には道を足していない（§2）
 - マニュアルの画像 `docs/manual/images/editions.png` の撮り直し
+
+### 9.5 段 A の見直しの直し（§8.2〜§8.6）との取り込み
+
+- 段 A の照合（`X-WGE-Edition-Key` を、錠の中で読み直した行の `Editions::keyOf` と比べ、違えば 409 `edition-changed`）は、段 B の公開フォルダ名の変更と転送を削除にも同じ形で効く
+  - `EditionRename::rename($id, $input, $key, $byOperator)`：本文を読んだあと（錠の外）に 1 回、`dryRun`（公開フォルダの事前チェックを含む）は読み直した行で 1 回、実行（`folder` があるもの・`dropFolderRedirect`）は `locked($id, $key, …)` の中で読み直した行で比べる。公開フォルダの変更は、その同じ錠の中で事前チェックをやり直してから `renameFolderNow` に進む。コマンドラインは key を渡さない（今までどおり）
+  - 入口の道（`$editionsWays` の rename）は段 A と同じく `x-wge-edition-key` を渡す。公開フォルダを動かすとき（`Standalone::movesFolder`）だけ、前に `folderBlocks(null)`、成功したら `afterSwitch()`、断られたら区画を戻す。本人確認・時間の制限は今までどおり `Standalone`（key の照合より前）
+  - 画面：「公開サイトのアドレスの変更」の事前チェックと実行、「公開サイトの古いアドレスからの転送」の「転送を削除」も `call(…, { key: e.key })` で送る（`edition-key.test.mjs` が見張る）
+- 名前を変えたあとの非公開の書き直し（段 A の `$rewrite`）は、公開フォルダ名と一緒に変えるときも、同じ錠の中で、公開フォルダの変更（非公開のエディションのファイルは動かさない）と台帳のトランザクションのあとに行う（`EditionRename::rewritePrivate` に 1 つにした）
+- 入口の公開中の Api の写しは、段 A の `dir` の比べ方に、段 B の「ほかの年のフォルダが要求の初めと同じ」を足した条件で使い回す
+- 試験：`test-edition-rename-folder.php` に、別のエディションの key を付けた公開フォルダ名の変更（事前チェック・実行・id と一緒）と転送を削除が 409 `edition-changed` で何も動かないこと、自分の key と key なし（コマンドライン）は今までどおりであることを足した。取り込む前の段 B（900ce5a）では、一覧に key が無く、別の key を付けた変更がそのまま通って公開フォルダが動くことを確かめた（その試験から先が連なって落ちる）

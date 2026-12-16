@@ -253,6 +253,16 @@ check($status === 409 && ($body['reason'] ?? null) === 'edition-time-limit' && s
 check($status === 200 && $status2 === 200, 'its look is not refused, nor a rename of the name tag alone');
 unlink($data . '/php-limits.json');
 $http('POST', '/api/editions/2028/rename', ['label' => '2028年']);
+// The key of the edition the screen showed (edition-rename.md §9.5): another edition's refused, its look
+// and the rename of its folder alike, checked under the lock; nothing moves.
+$keys = array_map(static fn (array $e): ?string => $e['key'] ?? null, $listed());
+check(is_string($keys['2026'] ?? null) && is_string($keys['2027'] ?? null) && $keys['2026'] !== $keys['2027'], 'each listed with its key: ' . $says($keys));
+foreach ([['folder' => 'y2026', 'confirm' => '2026年'], ['folder' => 'y2026', 'dryRun' => true], ['folder' => 'y2026', 'folderRedirect' => false, 'id' => '2024', 'confirm' => '2026年']] as $input) {
+    [$status, $body] = $http('POST', '/api/editions/2026/rename', $input, 'chief', ['X-WGE-Edition-Key: ' . $keys['2027']]);
+    check($status === 409 && ($body['reason'] ?? null) === 'edition-changed' && !is_dir($siteDir . '/y2026'), 'another edition\'s key: ' . $says($input) . ' → 409 edition-changed, nothing moved: ' . $status . ' ' . $says($body));
+}
+[$code, $out] = $run(['--edition-rename', '2026', '--folder', 'y2026', '--dry-run']);
+check($code === 0 && (json_decode($out, true)['ready'] ?? null) === true, 'the command line sends no key: as before');
 // The server's lock: held by another, refused; its look waits for none.
 $lock = fopen($data . '/.editions.lock', 'c');
 flock($lock, LOCK_EX);
@@ -278,7 +288,7 @@ foreach (['rename-folder' => null, 'rename-stubs' => null, 'rename-old' => null,
 $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
 $switches = $table('edition_switches', 'n');
 $note = (string) file_get_contents($siteDir . '/2026/extra/note.txt');
-[$status, $body] = $http('POST', '/api/editions/2026/rename', ['folder' => 'y2026', 'confirm' => '2026年']);
+[$status, $body] = $http('POST', '/api/editions/2026/rename', ['folder' => 'y2026', 'confirm' => '2026年'], 'chief', ['X-WGE-Edition-Key: ' . $keys['2026']]);
 check($status === 200 && ($body['changed'] ?? null) === true && ($body['folder']['to'] ?? null) === 'y2026' && ($body['folderRedirect'] ?? null) === true && ($body['stubs']['count'] ?? 0) >= 2
     && ($body['leftInFolder'] ?? null) === ['hand.txt'] && ($body['folderRenamedFrom'] ?? null) === ['2026'] && ($body['edition']['archivePath'] ?? null) === 'y2026' && !isset($body['rootNotWritten']),
     'renamed y2026: ' . $status . ' ' . $says(array_diff_key((array) $body, ['editions' => 1])));
@@ -333,7 +343,10 @@ $http('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1'
 [$status, $body] = $http('POST', '/api/editions/2026/rename', ['dropFolderRedirect' => 'y2026']);
 check($status === 403 && ($body['reason'] ?? null) === 'reauth' && is_dir($siteDir . '/y2026'), 'not confirmed again: refused, nothing taken away');
 $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
-[$status, $body] = $http('POST', '/api/editions/2026/rename', ['dropFolderRedirect' => 'y2026']);
+$before = $state();
+[$status, $body] = $http('POST', '/api/editions/2026/rename', ['dropFolderRedirect' => 'y2026'], 'chief', ['X-WGE-Edition-Key: ' . $keys['2027']]);
+check($status === 409 && ($body['reason'] ?? null) === 'edition-changed' && $state() === $before, '転送を削除 with another edition\'s key: 409 edition-changed, nothing taken away: ' . $status . ' ' . $says($body));
+[$status, $body] = $http('POST', '/api/editions/2026/rename', ['dropFolderRedirect' => 'y2026'], 'chief', ['X-WGE-Edition-Key: ' . $keys['2026']]);
 check($status === 200 && ($body['dropped'] ?? null) === 'y2026' && ($body['removed'] ?? 0) >= 2 && !file_exists($siteDir . '/y2026') && $table('folder_renames', 'old_path') === [] && !isset($listed()['2026']['folderRenamedFrom']),
     'the pages put in y2026/ taken away, the folder with them: ' . $says(array_diff_key((array) $body, ['editions' => 1])));
 [$status, $body] = $http('POST', '/api/editions/2026/rename', ['dropFolderRedirect' => 'y2026']);

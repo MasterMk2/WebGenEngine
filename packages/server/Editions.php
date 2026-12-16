@@ -100,6 +100,13 @@ final class Editions
          * and "/" are added; whoever is signed in sees it there. Null: WGE_VIEW_ORIGIN's, as before.
          */
         private readonly ?string $viewBase = null,
+        /**
+         * Whether each edition is said with its key (keyOf) where it is described (describedOne, the
+         * answer of making one): a server on its own's, whose screens send it back with their writes
+         * (edition-rename.md §8.2). Said from the row the rest is said from, never read apart (the
+         * second review of #367). False: as before (a front's).
+         */
+        private readonly bool $keysSaid = false,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -665,7 +672,8 @@ final class Editions
             // server that never renamed one (a front's, always) lists them as before.
             + ($renamedFrom !== [] ? ['renamedFrom' => $renamedFrom] : [])
             // And the old folders of the site still sending on to its folder (§4.3), likewise.
-            + (($folders = $this->folderRenamedFrom(self::stubKeyOf($row))) !== [] ? ['folderRenamedFrom' => $folders] : []);
+            + (($folders = $this->folderRenamedFrom(self::stubKeyOf($row))) !== [] ? ['folderRenamedFrom' => $folders] : [])
+            + ($this->keysSaid ? ['key' => self::keyOf($row)] : []);
     }
 
     /**
@@ -905,12 +913,15 @@ final class Editions
      * is made as a copy of the edition $copy.from names: its settings start from that one's, and its
      * pages, parts, things, design and pictures are copied as $copy says (EditionCopy); with $dryRun,
      * nothing is made, and the answer says what would be copied. Returns [status, body] as the API
-     * answers.
+     * answers. $fromKey: what the screen was given with the edition it copies from ($copy.from or
+     * $filesFrom; keyOf, edition-rename.md §8.2): another edition with that id now is refused (409
+     * edition-changed), checked where its row is read again under the server's lock. Null (a front, the
+     * command line): as before.
      *
      * @param \Closure(string): string $env the environment, by name
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function create(mixed $input, \Closure $env, ?EditionCopy $copier = null): array
+    public function create(mixed $input, \Closure $env, ?EditionCopy $copier = null, ?string $fromKey = null): array
     {
         // One at a time (the command line's and the front's): two made with one id never both pass
         // the checks, and one that fails never takes away the folder another made.
@@ -919,7 +930,7 @@ final class Editions
             return [500, ['ok' => false, 'reason' => 'storage']];
         }
         try {
-            return $this->createLocked($input, $env, $copier);
+            return $this->createLocked($input, $env, $copier, $fromKey);
         } finally {
             flock($handle, LOCK_UN);
             fclose($handle);
@@ -927,7 +938,7 @@ final class Editions
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */
-    private function createLocked(mixed $input, \Closure $env, ?EditionCopy $copier): array
+    private function createLocked(mixed $input, \Closure $env, ?EditionCopy $copier, ?string $fromKey): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -1037,7 +1048,25 @@ final class Editions
             }
         }
         if ($spec === null) {
-            return $this->make($id, $label, $first, $settings, $from, null, null);
+            if ($from === null || $fromKey === null || !$this->exist()) {
+                return $this->make($id, $label, $first, $settings, $from, null, null);
+            }
+            // Its files taken from the edition the screen named by its key (edition-rename.md §8.2): its
+            // row read again under the server's lock, shared, held while they are copied, so that no
+            // rename gives its id to another meanwhile (one holds the lock alone).
+            $lock = $this->lockShared();
+            if ($lock === null) {
+                return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::BUSY]];
+            }
+            try {
+                $from = $this->find($from['id']);
+                if ($from === null) {
+                    return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+                }
+                return self::changed($fromKey, $from) ? self::changedRefusal() : $this->make($id, $label, $first, $settings, $from, null, null);
+            } finally {
+                $this->unlock($lock);
+            }
         }
         // A copy: under the server's lock, shared, so that no switch nor taking one off moves the
         // edition copied meanwhile (editions.md §6); its row read again under it. A look takes none.
@@ -1054,6 +1083,11 @@ final class Editions
                         return [404, ['ok' => false, 'reason' => 'edition-unknown', 'key' => 'copy.from']];
                     }
                 }
+            }
+            // The one the screen chose, by its key (edition-rename.md §8.2): read again under the lock
+            // above (a look, as it reads).
+            if ($this->exist() && self::changed($fromKey, $source)) {
+                return self::changedRefusal();
             }
             [$refused, $plan] = $copier->plan($source, $checked, $spec);
             if ($refused !== null) {
@@ -1134,6 +1168,12 @@ final class Editions
             }
             $this->db->prepare("INSERT INTO editions (id, label, state, dir, archive_path, created_at, switched_at) VALUES (?, ?, 'preparing', ?, NULL, ?, NULL)")
                 ->execute([$id, $label, 'editions/' . $id, $now]);
+            // Its id checked again, now that this holds the database's write lock: a rename (under the
+            // server's lock, which a creation does not hold) may have made it an old id sent on since it was
+            // first checked (edition-rename.md §8.2, the review of #367). Made then, the table's rule breaks.
+            if ($this->renamedTo($id) !== null) {
+                throw new EditionIdTaken('edition-id-renamed');
+            }
             if ($private) {
                 $this->setVisibility($id, 'private');
             }
@@ -1152,6 +1192,15 @@ final class Editions
             if ($made) {
                 self::removeTree($dir);
             }
+            // Taken meanwhile by a rename: an old id sent on, or another edition's id now (its row there).
+            $taken = $e instanceof EditionIdTaken ? $e->getMessage() : ($e instanceof \PDOException && str_starts_with((string) $e->getCode(), '23') && $this->find($id) !== null ? 'edition-exists' : null);
+            if ($taken === 'edition-id-renamed') {
+                $by = (string) $this->renamedTo($id);
+                return [409, ['ok' => false, 'reason' => 'edition-id-renamed', 'id' => $by, 'message' => self::renamedRefusal($id, $this->find($by)['label'] ?? $by)]];
+            }
+            if ($taken === 'edition-exists') {
+                return [409, ['ok' => false, 'reason' => 'edition-exists']];
+            }
             error_log('wge: cannot make the edition ' . $id . ': ' . $e->getMessage());
             // The answer says a database server's error by its number alone (Db::errorShown); the log has it whole.
             return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => '作成できませんでした。何も変更していません: ' . Db::errorShown($e)] : [])];
@@ -1160,7 +1209,7 @@ final class Editions
         if (!is_dir($site)) {
             mkdir($site, 0775, true);
         }
-        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => self::isPrivate($row) ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($private ? ['visibility' => 'private', 'viewUrl' => $this->viewUrlOf($row)] : []), 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
+        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => self::isPrivate($row) ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($private ? ['visibility' => 'private', 'viewUrl' => $this->viewUrlOf($row)] : []) + ($this->keysSaid ? ['key' => self::keyOf($row)] : []), 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
     }
 
     private function makeTable(): void
@@ -1239,6 +1288,26 @@ final class Editions
     public static function keyOf(array $row): string
     {
         return $row['created_at'] . '-' . substr(hash('sha256', (string) $row['dir']), 0, 12);
+    }
+
+    /**
+     * Whether a write that names the edition by its id came from a screen opened for another one
+     * (edition-rename.md §3.4, §8.2: the review of #367): $key is what that screen was given with the
+     * edition (the list's row, ping), $row the edition with the id now, read under the server's lock
+     * where the write holds it. Null: none given (the command line, a front, a screen before it): as before.
+     */
+    public static function changed(?string $key, array $row): bool
+    {
+        return $key !== null && self::keyOf($row) !== $key;
+    }
+
+    /** What a write refused for changed() says: nothing was done. */
+    public const CHANGED = 'この画面を開いたあとに、このアドレスに使う名前のエディションが変わりました（名前の変更など）。何も変更していません。エディションの一覧を再読み込みしてから、もう一度お試しください';
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    public static function changedRefusal(): array
+    {
+        return [409, ['ok' => false, 'reason' => 'edition-changed', 'message' => self::CHANGED]];
     }
 
     /**
@@ -1893,4 +1962,9 @@ final class Editions
         }
         @rmdir($dir);
     }
+}
+
+/** An edition's id taken while it was being made (Editions::make): its refusal's reason. */
+final class EditionIdTaken extends \RuntimeException
+{
 }

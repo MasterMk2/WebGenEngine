@@ -60,6 +60,8 @@ export function readEditions(data) {
     ...(typeof e.folder === 'string' && FOLDER.test(e.folder) ? { folder: e.folder } : {}),
     // A private one on a server on its own (standalone-editions.md §3): where whoever is signed in sees it.
     ...(typeof e.viewUrl === 'string' && /^https?:\/\//.test(e.viewUrl) ? { viewUrl: e.viewUrl } : {}),
+    // What tells it from any other (edition-rename.md §3.4), sent back with the writes of it: a server on its own's.
+    ...(typeof e.key === 'string' && /^[0-9]{1,16}-[0-9a-f]{12}$/.test(e.key) ? { key: e.key } : {}),
     // Its old ids still sent on to it (edition-rename.md §3.3): said only where there are any.
     ...(Array.isArray(e.renamedFrom) && e.renamedFrom.some((old) => typeof old === 'string' && ID.test(old)) ? { renamedFrom: e.renamedFrom.filter((old) => typeof old === 'string' && ID.test(old)) } : {}),
     // And the old public folders still sending on to its folder (edition-rename.md §4.3), likewise.
@@ -177,6 +179,8 @@ export function refusal(res) {
     case 'edition-unknown': return field('from', 'コピー元のエディションが見つかりません。再読み込みしてください。');
     case 'edition-copy': return field(res.key === 'copy.entries' ? 'entries' : null, typeof res.message === 'string' ? res.message : 'コピーする内容の指定が正しくありません。');
     case 'copy-source': return field('from', 'コピー元のエディションを開けません。設定やファイルに誤りがないか、サーバー管理者に確認を依頼してください。');
+    // The one chosen to copy from has another id since this screen read the list (edition-rename.md §8.2).
+    case 'edition-changed': return field('from', 'コピー元に選んだエディションの名前が、この画面を開いたあとに変更されました（その名前は、今は別のエディションのものです）。何も作成していません。一覧を再読み込みしてから、もう一度選んでください。');
     case 'busy':
     case 'edition-switching': return field(null, '公開の切り替えなどの処理中です。終わってから、もう一度押してください。');
     case 'forbidden': return field(null, 'エディションを作成できるのは、サイトの管理者だけです。');
@@ -468,6 +472,8 @@ const REFUSED = {
   'not-folders': 'サイトのトップの転送先を選べるのは、公開中のエディションをフォルダに移したあとだけです。一覧を再読み込みしてください。',
   'switch-unknown': 'この操作は、今のサーバーの WebGenEngine では取り消せません。サーバー管理者に連絡してください。',
   'edition-private': '非公開のエディションが含まれるため、取り消せません。公開範囲を「公開」か「検索エンジンに表示しない」に変更してから、もう一度試してください。',
+  // The edition this screen showed has another id now, and another edition this one (edition-rename.md §8.2).
+  'edition-changed': 'この画面を開いたあとに、エディションの名前が変更されました（このアドレスに使う名前は、今は別のエディションのものです）。何も変更していません。一覧を再読み込みしてから、もう一度試してください。',
 };
 
 /** A refusal of a managing way in the screen's words; the server's detail where the words name only the kind of problem. */

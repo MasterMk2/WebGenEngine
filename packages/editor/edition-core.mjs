@@ -135,6 +135,13 @@ export function rememberEdition(ping, pathname = globalThis.location?.pathname) 
 }
 
 /**
+ * The header of a write that names an edition by its id at the server's root (/api/editions/<id>/…:
+ * the editions' list, the theme's, types' and settings' pages; edition-rename.md §8.2): $key, the one the
+ * list gave with the edition the screen shows. None where it is not one (a server before it, a front).
+ */
+export const keyHeaders = (key) => (typeof key === 'string' && KEY.test(key) ? { 'x-wge-edition-key': key } : {});
+
+/**
  * The header a write to $url carries (edition-rename.md §3.4): the key of the edition this page was
  * opened for, where it goes to that edition's own API; else none. The server refuses a write whose
  * edition is not the one at that address now (409 edition-changed), and writes nothing.
