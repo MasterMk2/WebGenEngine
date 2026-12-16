@@ -1121,6 +1121,12 @@ final class Editions
             }
             $this->db->prepare("INSERT INTO editions (id, label, state, dir, archive_path, created_at, switched_at) VALUES (?, ?, 'preparing', ?, NULL, ?, NULL)")
                 ->execute([$id, $label, 'editions/' . $id, $now]);
+            // Its id checked again, now that this holds the database's write lock: a rename (under the
+            // server's lock, which a creation does not hold) may have made it an old id sent on since it was
+            // first checked (edition-rename.md §8.2, the review of #367). Made then, the table's rule breaks.
+            if ($this->renamedTo($id) !== null) {
+                throw new EditionIdTaken('edition-id-renamed');
+            }
             if ($private) {
                 $this->setVisibility($id, 'private');
             }
@@ -1138,6 +1144,15 @@ final class Editions
             }
             if ($made) {
                 self::removeTree($dir);
+            }
+            // Taken meanwhile by a rename: an old id sent on, or another edition's id now (its row there).
+            $taken = $e instanceof EditionIdTaken ? $e->getMessage() : ($e instanceof \PDOException && str_starts_with((string) $e->getCode(), '23') && $this->find($id) !== null ? 'edition-exists' : null);
+            if ($taken === 'edition-id-renamed') {
+                $by = (string) $this->renamedTo($id);
+                return [409, ['ok' => false, 'reason' => 'edition-id-renamed', 'id' => $by, 'message' => self::renamedRefusal($id, $this->find($by)['label'] ?? $by)]];
+            }
+            if ($taken === 'edition-exists') {
+                return [409, ['ok' => false, 'reason' => 'edition-exists']];
             }
             error_log('wge: cannot make the edition ' . $id . ': ' . $e->getMessage());
             // The answer says a database server's error by its number alone (Db::errorShown); the log has it whole.
@@ -1226,6 +1241,26 @@ final class Editions
     public static function keyOf(array $row): string
     {
         return $row['created_at'] . '-' . substr(hash('sha256', (string) $row['dir']), 0, 12);
+    }
+
+    /**
+     * Whether a write that names the edition by its id came from a screen opened for another one
+     * (edition-rename.md §3.4, §8.2: the review of #367): $key is what that screen was given with the
+     * edition (the list's row, ping), $row the edition with the id now, read under the server's lock
+     * where the write holds it. Null: none given (the command line, a front, a screen before it): as before.
+     */
+    public static function changed(?string $key, array $row): bool
+    {
+        return $key !== null && self::keyOf($row) !== $key;
+    }
+
+    /** What a write refused for changed() says: nothing was done. */
+    public const CHANGED = 'この画面を開いたあとに、このアドレスに使う名前のエディションが変わりました（名前の変更など）。何も変更していません。エディションの一覧を再読み込みしてから、もう一度お試しください';
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    public static function changedRefusal(): array
+    {
+        return [409, ['ok' => false, 'reason' => 'edition-changed', 'message' => self::CHANGED]];
     }
 
     /**
@@ -1727,4 +1762,9 @@ final class Editions
         }
         @rmdir($dir);
     }
+}
+
+/** An edition's id taken while it was being made (Editions::make): its refusal's reason. */
+final class EditionIdTaken extends \RuntimeException
+{
 }

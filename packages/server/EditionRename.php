@@ -22,23 +22,35 @@ final class EditionRename
          * to change; null where it is not known (the command line without WGE_ORIGIN): then paths.
          */
         private readonly ?string $editorBase = null,
+        /**
+         * Writes a private edition's pages again once its id changed, under the server's lock: they name
+         * its way of viewing (/view/<id>/: their canonical address, og:url), as a change of how it is shown
+         * writes them (the review of #367). Given its row now: how many pages were written, or why not.
+         * Null: none written (the files keep the old way of viewing until written again).
+         *
+         * @var (\Closure(array): (int|string))|null
+         */
+        private readonly ?\Closure $rewrite = null,
     ) {
     }
 
     /**
      * POST /api/editions/{id}/rename and --edition-rename (§3.1): body {label?, id?, redirect?, dryRun?}
-     * or {dropRedirect}. [status, body] as the API answers.
+     * or {dropRedirect}. [status, body] as the API answers. $key: what the screen was given with the
+     * edition it showed (the list's row, X-WGE-Edition-Key; edition-rename.md §3.4, §8.2): another
+     * edition with the id now is refused (409 edition-changed), checked under the lock (its look: as it
+     * reads). Null (the command line): as before.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function rename(string $id, mixed $input): array
+    public function rename(string $id, mixed $input, ?string $key = null): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
-        foreach (array_keys($input) as $key) {
-            if (!in_array($key, self::KEYS, true)) {
-                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $key . ' は使えない項目です（使えるのは label・id・redirect・dryRun・dropRedirect）']];
+        foreach (array_keys($input) as $name) {
+            if (!in_array($name, self::KEYS, true)) {
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $name . ' は使えない項目です（使えるのは label・id・redirect・dryRun・dropRedirect）']];
             }
         }
         foreach (['redirect', 'dryRun'] as $flag) {
@@ -46,15 +58,18 @@ final class EditionRename
                 return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $flag . ' は true か false です']];
             }
         }
-        if ($this->editions->find($id) === null) {
+        if (($first = $this->editions->find($id)) === null) {
             return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+        }
+        if (Editions::changed($key, $first)) {
+            return Editions::changedRefusal();
         }
         // 転送をやめる (§3.3): that old id alone, never with a rename.
         if (array_key_exists('dropRedirect', $input)) {
             if (count($input) !== 1 || !Editions::validId($input['dropRedirect'])) {
                 return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'dropRedirect は、転送をやめる古いアドレスに使う名前だけを送ります']];
             }
-            return $this->locked($id, fn (array $row): array => $this->drop($row, $input['dropRedirect']));
+            return $this->locked($id, $key, fn (array $row): array => $this->drop($row, $input['dropRedirect']));
         }
         if (!array_key_exists('label', $input) && !array_key_exists('id', $input)) {
             return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => '変更する表示名（label）かアドレスに使う名前（id）を送ります']];
@@ -70,21 +85,30 @@ final class EditionRename
         $redirect = $input['redirect'] ?? true;
         // Its look: what would change, and what stands in the way. It changes nothing, so it waits for no lock.
         if (($input['dryRun'] ?? false) === true) {
+            // (Taken off, or renamed, since it was read above: as an edition not there, or another.)
             $row = $this->editions->find($id);
+            if ($row === null) {
+                return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+            }
+            if (Editions::changed($key, $row)) {
+                return Editions::changedRefusal();
+            }
             $to ??= $row['id'];
             return [200, ['ok' => true, 'dryRun' => true, 'changes' => $this->changes($row, $to), 'problems' => $this->problems($row, $to), 'redirect' => $redirect]];
         }
-        return $this->locked($id, fn (array $row): array => $this->renameLocked($row, $label === null ? $row['label'] : trim($label), $to ?? $row['id'], $redirect));
+        return $this->locked($id, $key, fn (array $row): array => $this->renameLocked($row, $label === null ? $row['label'] : trim($label), $to ?? $row['id'], $redirect));
     }
 
     /**
      * Runs $do with the edition's row read again under the server's lock, held alone (editions.md §6):
-     * no switch, change of how one is shown, taking one off, nor save runs meanwhile.
+     * no switch, change of how one is shown, taking one off, nor save runs meanwhile. The row must still
+     * be the one the screen showed ($key, Editions::changed): renamed between the check above and the
+     * lock, another edition with the id is refused here.
      *
      * @param \Closure(array): array{0: int, 1: array<string, mixed>} $do
      * @return array{0: int, 1: array<string, mixed>}
      */
-    private function locked(string $id, \Closure $do): array
+    private function locked(string $id, ?string $key, \Closure $do): array
     {
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
@@ -92,7 +116,10 @@ final class EditionRename
         }
         try {
             $row = $this->editions->find($id);
-            return $row === null ? [404, ['ok' => false, 'reason' => 'edition-unknown']] : $do($row);
+            if ($row === null) {
+                return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+            }
+            return Editions::changed($key, $row) ? Editions::changedRefusal() : $do($row);
         } finally {
             $this->editions->unlock($lock);
         }
@@ -117,7 +144,21 @@ final class EditionRename
             return [500, ['ok' => false, 'reason' => 'storage', 'message' => '名前を変更できませんでした（何も変更していません）: ' . Db::errorShown($e)]];
         }
         $now = $this->editions->find($to);
-        return [200, ['ok' => true, 'changed' => true, 'changes' => $changes, 'redirect' => $to !== $row['id'] && $redirect, 'edition' => $this->editions->describedOne($now), 'editions' => $this->editions->described(), 'renamedFrom' => $this->editions->renamedFrom($to)]];
+        // A private one's pages name its way of viewing: written again with the new id, still under the
+        // lock (as a change of how it is shown writes them). The rename stands whatever becomes of it.
+        $written = [];
+        if ($to !== $row['id'] && Editions::isPrivate($now) && $this->rewrite !== null) {
+            try {
+                $done = ($this->rewrite)($now);
+            } catch (\Throwable $e) {
+                $done = Db::errorShown($e);
+            }
+            $written = is_int($done) ? ['rewrote' => $done] : ['notRewritten' => $done, 'message' => '名前は変更しましたが、非公開のページを書き直せませんでした（ページの中の「関係者に見せる」のアドレスが古いままです）。もう一度公開するか、サーバー管理者に連絡してください: ' . $done];
+            if (!is_int($done)) {
+                error_log('wge: the private edition ' . $to . ' was renamed, its pages not written again: ' . $done);
+            }
+        }
+        return [200, ['ok' => true, 'changed' => true, 'changes' => $changes, 'redirect' => $to !== $row['id'] && $redirect, 'edition' => $this->editions->describedOne($now), 'editions' => $this->editions->described(), 'renamedFrom' => $this->editions->renamedFrom($to)] + $written];
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */

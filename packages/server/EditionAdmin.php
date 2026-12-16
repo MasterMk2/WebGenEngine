@@ -79,13 +79,40 @@ final class EditionAdmin
         };
     }
 
-    /** POST /api/editions/{id}/(settings|theme|types|remove|settings/restore|theme/restore|types/restore). @return array{0: int, 1: array<string, mixed>} */
-    public function post(string $id, string $what, string $body): array
+    /**
+     * What the screen that writes was given with the edition (Editions::keyOf), while post() runs: the row
+     * read again under the server's lock must be that one (edition-rename.md §8.2). Null: none given.
+     */
+    private ?string $expectedKey = null;
+
+    /**
+     * POST /api/editions/{id}/(settings|theme|types|remove|settings/restore|theme/restore|types/restore).
+     * $key: what the screen was given with the edition it showed (a server on its own's X-WGE-Edition-Key,
+     * edition-rename.md §3.4): another edition with the id now refuses the write (409 edition-changed),
+     * checked first and again under the lock. Null (a front, the command line): as before.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function post(string $id, string $what, string $body, ?string $key = null): array
     {
         $row = $this->editions->find($id);
         if ($row === null) {
             return [404, ['ok' => false, 'reason' => 'edition-unknown']];
         }
+        if (Editions::changed($key, $row)) {
+            return Editions::changedRefusal();
+        }
+        $this->expectedKey = $key;
+        try {
+            return $this->postAs($row, $what, $body);
+        } finally {
+            $this->expectedKey = null;
+        }
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    private function postAs(array $row, string $what, string $body): array
+    {
         $input = json_decode($body, true);
         // Decoded again keeping {} as objects, for what is written and said back as it was sent ([]
         // alone is taken as {}, as the other ways take it).
@@ -416,6 +443,10 @@ final class EditionAdmin
             if ($now === null) {
                 return [404, ['ok' => false, 'reason' => 'edition-unknown']];
             }
+            // Renamed meanwhile, another edition with the id now (edition-rename.md §8.2).
+            if (Editions::changed($this->expectedKey, $now)) {
+                return Editions::changedRefusal();
+            }
             if (Editions::pastAtRoot($now)) {
                 return [409, ['ok' => false, 'reason' => 'edition-past']];
             }
@@ -491,6 +522,9 @@ final class EditionAdmin
         }
         try {
             $row = $this->editions->find($row['id']);
+            if ($row !== null && Editions::changed($this->expectedKey, $row)) {
+                return Editions::changedRefusal();
+            }
             if ($row === null || $row['state'] !== 'preparing') {
                 return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '一覧から外せるのは準備中のエディションだけです']];
             }

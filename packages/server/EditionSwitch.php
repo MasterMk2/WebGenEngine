@@ -72,12 +72,17 @@ final class EditionSwitch
 
     /**
      * What a switch to $id would do, changing nothing (editions.md §9): 200 with the report
-     * ("ready" when it can be done as asked), 404 for an edition that is not there.
+     * ("ready" when it can be done as asked), 404 for an edition that is not there. $key: what the
+     * screen was given with the edition it showed (edition-rename.md §3.4): another edition with the id
+     * now is refused (409 edition-changed); null (a front, the command line): as before.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function preview(string $id, mixed $input): array
+    public function preview(string $id, mixed $input, ?string $key = null): array
     {
+        if (($row = $this->editions->find($id)) !== null && Editions::changed($key, $row)) {
+            return Editions::changedRefusal();
+        }
         [$status, $plan] = $this->plan($id, $input);
         return [$status, $plan['report']];
     }
@@ -85,17 +90,21 @@ final class EditionSwitch
     /**
      * The switch (editions.md §9): 200 when done, 409 when it is not ready (with the report) or
      * another switch runs, 404 for an edition that is not there, 500 when it failed (the files were
-     * put back and the ledger left as it was; the backups are named).
+     * put back and the ledger left as it was; the backups are named). $key as preview()'s, checked
+     * under the server's lock.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function run(string $id, mixed $input): array
+    public function run(string $id, mixed $input, ?string $key = null): array
     {
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
             return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
         }
         try {
+            if (($row = $this->editions->find($id)) !== null && Editions::changed($key, $row)) {
+                return Editions::changedRefusal();
+            }
             [$status, $plan] = $this->plan($id, $input);
             if ($status !== 200) {
                 return [$status, $plan['report']];
@@ -2297,11 +2306,13 @@ final class EditionSwitch
      * (false when it already sends there), 409 not-folders (the live one is at the root), top-target
      * (not such an edition), top-changed (the page at the top was changed by hand: never written
      * over) or busy, 404 for an edition that is not there, 500 when it failed (the page as it was).
-     * Where nothing is at the root's index.html (taken away by hand), the page is put again.
+     * Where nothing is at the root's index.html (taken away by hand), the page is put again. $key: what
+     * the screen was given with the edition chosen (edition-rename.md §3.4), checked under the lock;
+     * null (a front, the command line, --rebuild): as before.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function changeTop(mixed $input): array
+    public function changeTop(mixed $input, ?string $key = null): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input)) || !Editions::validId($input['id'] ?? null)) {
             return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'id はエディションの ID です']];
@@ -2320,6 +2331,10 @@ final class EditionSwitch
             $target = $this->editions->find($id);
             if ($target === null) {
                 return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+            }
+            // Chosen on a screen opened for another edition with that id (edition-rename.md §3.4, $key).
+            if (Editions::changed($key, $target)) {
+                return Editions::changedRefusal();
             }
             if ($target['folder'] === null || Editions::isPrivate($target)) {
                 return [409, ['ok' => false, 'reason' => 'top-target', 'message' => '転送先にできるのは、フォルダにある、公開範囲が非公開でないエディションだけです']];

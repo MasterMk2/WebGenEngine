@@ -40,21 +40,43 @@ test('the two refusals of an edition no longer at its address are told apart fro
   for (const res of [null, { ok: false, reason: 'conflict' }, { ok: false, reason: 'not-in-edition' }, { ok: true }]) assert.equal(editionGone(res), false);
 });
 
-// The modules whose writes never go under /e/<id>/: the editions' own ways at the server's root
-// (editions.mjs, edition-page.mjs: `${root}api`), the site's own screens whose ways an edition never has
-// (Standalone::IN_EDITION: inquiries, plugins, a plugin's export, the site's source), and the go-between
-// of the plugins' screens, whose fetch is plugin-host.mjs's (which sends the key).
-const APART = ['editions.mjs', 'edition-page.mjs', 'inquiries.mjs', 'plugins.mjs', 'plugin-export.mjs', 'source.mjs', 'plugin-host-core.mjs'];
+// The modules whose writes never name an edition: the site's own screens, whose ways an edition never
+// has (Standalone::IN_EDITION: inquiries, plugins, a plugin's export, the site's source), and the
+// go-between of the plugins' screens, whose fetch is plugin-host.mjs's (which sends the key). The editions'
+// own screens (editions.mjs, edition-page.mjs) write at the server's root, /api/editions/<id>/…: they send
+// the key the list gave with the edition (keyHeaders; edition-rename.md §8.2, the review of #367).
+const APART = ['inquiries.mjs', 'plugins.mjs', 'plugin-export.mjs', 'source.mjs', 'plugin-host-core.mjs'];
 
-test('every module that writes sends the edition\'s key, or never writes under /e/<id>/', () => {
+test('every write sends the edition\'s key, or never names an edition: each of them, where it is sent', () => {
   const dir = new URL('./', import.meta.url);
   const read = (f) => readFileSync(new URL(f, dir), 'utf8');
-  const writers = readdirSync(dir).filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs')).filter((f) => read(f).includes("'x-wge-request': '1'"));
+  const modules = readdirSync(dir).filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs'));
+  const writers = modules.filter((f) => read(f).includes("'x-wge-request': '1'"));
   assert.ok(writers.length >= 15, `the modules that write: ${writers.join(', ')}`);
-  const missing = writers.filter((f) => !APART.includes(f) && !/editionHeaders\(/.test(read(f)));
-  assert.deepEqual(missing, [], 'writing without the edition\'s key');
   for (const f of APART) assert.ok(writers.includes(f), `${f} is still one that writes (else take it off the list)`);
+  // Each POST, from where its method is said to its body (or the next 600 characters): its headers there
+  // spread one of the two.
+  const missing = [];
+  let sites = 0;
+  for (const f of modules.filter((m) => !APART.includes(m))) {
+    const text = read(f);
+    for (const m of text.matchAll(/method(?::| ===) 'POST'/g)) {
+      sites++;
+      const rest = text.slice(m.index, m.index + 600);
+      const end = rest.search(/\bbody:/);
+      if (!/\.\.\.(?:editionHeaders|keyHeaders)\(/.test(end === -1 ? rest : rest.slice(0, end))) missing.push(`${f}:${text.slice(0, m.index).split('\n').length}`);
+    }
+  }
+  assert.ok(sites >= 15, `the writes read: ${sites}`);
+  assert.deepEqual(missing, [], 'writing without the edition\'s key');
+  assert.deepEqual(writers.filter((f) => !APART.includes(f) && !/\.\.\.(?:editionHeaders|keyHeaders)\(/.test(read(f))), [], 'a module that writes without either');
   assert.match(read('plugin-host.mjs'), /fetchIt = \(url, init = \{\}\) => fetch\(url, init\.method === 'POST' \? \{ \.\.\.init, headers: \{ \.\.\.init\.headers, \.\.\.editionHeaders\(url\) \} \}/, 'the plugins\' screens\' writes through the page carry it');
   // No module of its own: a front that passes the editor's files one by one passes edition-core.mjs already.
   assert.equal(readdirSync(dir).includes('edition-guard.mjs'), false);
+});
+
+test('the key the list gave with an edition, as the header of its writes at the root', async () => {
+  const { keyHeaders } = await import('./edition-core.mjs');
+  assert.deepEqual(keyHeaders(key), { 'x-wge-edition-key': key });
+  for (const k of [null, undefined, '', 'x', `${key}\n`, 3]) assert.deepEqual(keyHeaders(k), {});
 });
