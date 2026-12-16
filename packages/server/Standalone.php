@@ -2014,6 +2014,8 @@ final class Standalone
      * This server's copy for an edition: its Api, database, folder and theme, the rest as here. What is
      * the site's at the root (its forms, settings, plugins, import, source, .htaccess) is not in it, so
      * its ways answer 404 there; nor are the editions' ways, so an edition is never opened from another.
+     * The live one, the one the root's ping names, is named by its ping here as there (2026-12-17): the
+     * root's list, editor and home go to its address (standalone-editions.md §2.4).
      *
      * @param array<string, mixed> $opened
      */
@@ -2024,7 +2026,8 @@ final class Standalone
             'theme' => $opened['theme'] ?? null, 'copySamples' => (bool) ($opened['copySamples'] ?? false),
             'forms' => null, 'formsOff' => null, 'rules' => null, 'siteAdmin' => null, 'plugins' => null, 'siteSource' => null,
             'wpImport' => null, 'themeParts' => null, 'pluginFiles' => null, 'pluginAdopt' => null, 'security' => null,
-            'siteHtaccess' => false, 'secondFactorResetFile' => null, 'edition' => null, 'editions' => null, 'here' => null,
+            'siteHtaccess' => false, 'secondFactorResetFile' => null, 'edition' => null, 'editions' => null,
+            'here' => ($opened['state'] ?? null) === 'live' && ($this->here['id'] ?? null) === $id ? $this->here : null,
         ];
         try {
             $copy = clone $this;

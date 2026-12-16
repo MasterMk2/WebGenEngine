@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editable, editionLine, editionOf, editionPageOf, pinnedHref, rootPageHref } from './edition-core.mjs';
+import { editable, editionLine, editionOf, editionPageOf, pinnedHref, rootPageHref, siteItself, standaloneOf } from './edition-core.mjs';
 
 const prepared = { id: '2027', label: '2027 年のサイト', state: 'preparing' };
 
@@ -73,4 +73,43 @@ test('an edition\'s editor\'s page: where the server\'s root is, and the root\'s
   assert.equal(rootPageHref('account.html#second-factor', '/e/2027/editor/home.html'), '/editor/account.html#second-factor');
   assert.equal(rootPageHref('login.html', '/cms/e/2027/editor/posts.html'), '/cms/editor/login.html');
   assert.equal(rootPageHref('account.html', '/editor/home.html'), 'account.html', 'at the root: beside the page, as before');
+});
+
+const own = { wge: 1, ok: true, site: true, account: { name: 'kan', role: 'admin', can: ['edit', 'publish', 'admin'] } };
+const front = { wge: 1, ok: true, site: true };
+
+test('a server on its own says who is signed in; behind a front no one is said', () => {
+  assert.equal(standaloneOf(own), true);
+  assert.equal(standaloneOf(front), false);
+  assert.equal(standaloneOf({ ...front, account: null }), false);
+  assert.equal(standaloneOf({ ...own, wge: undefined }), false, 'not an answer of the API');
+  assert.equal(standaloneOf(null), false);
+});
+
+test('on a server on its own one being prepared is seen nowhere until it is made live: the line says so, not a preview site (standalone-editions.md §2.2)', () => {
+  const line = '2027 年のサイト（準備中）を編集しています。公開したページは、公開を切り替えるとサイトに表示されます（それまでは各ページの編集画面のプレビューで確認します）。';
+  assert.equal(editionLine(prepared, true), line);
+  assert.equal(editionLine({ ...prepared, visibility: 'public' }, true), line, 'shown to all or not: alike until then');
+  assert.equal(editionLine({ ...prepared, visibility: 'private' }, true), editionLine({ ...prepared, visibility: 'private' }), 'private: seen at 「関係者に見せる」, as behind a front');
+  assert.doesNotMatch(editionLine({ ...prepared, visibility: 'private' }, true), /確認用サイト/);
+  // Behind a front (the front's preview site), and every other state: as before.
+  assert.match(editionLine(prepared), /確認用サイトに表示されます/);
+  assert.match(editionLine(prepared, false), /確認用サイトに表示されます/);
+  const live = { id: '2026', label: '2026 年のサイト', state: 'live' };
+  for (const e of [live, { ...live, visibility: 'noindex' }, { ...live, visibility: 'private' }, { ...prepared, state: 'past' }, { ...prepared, state: 'past', folder: '2027', url: null }]) {
+    assert.equal(editionLine(e, true), editionLine(e), JSON.stringify(e));
+  }
+});
+
+test('the screens are the site itself without an edition named, or on a server on its own in the live one (its ping names it under its own address too)', () => {
+  const live = { id: '2026', label: '2026 年のサイト', state: 'live' };
+  assert.equal(siteItself(null, own), true);
+  assert.equal(siteItself(null, front), true);
+  assert.equal(siteItself(live, own), true);
+  assert.equal(siteItself({ ...live, folder: '2026', url: null }, own), true, 'kept in its own folder: the site\'s screens are its own still');
+  assert.equal(siteItself({ ...live, visibility: 'noindex' }, own), true);
+  assert.equal(siteItself({ ...live, visibility: 'private' }, own), false, 'stopped: its ping named it before too, as before');
+  assert.equal(siteItself(live, front), false, 'behind a front: an edition named, as before');
+  assert.equal(siteItself(prepared, own), false);
+  assert.equal(siteItself({ ...prepared, state: 'past' }, own), false);
 });

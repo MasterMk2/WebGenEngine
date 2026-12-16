@@ -432,6 +432,28 @@ test('a server on its own shows a private one to whoever is signed in', () => {
   assert.match(visibilityChoices({ ...prep }, { standalone: true }).find((c) => c.value === 'private').note, /WebGenEngine にログインした人だけ/);
 });
 
+test('a server on its own has no preview site: one being prepared is said to be seen nowhere until it is made live (standalone-editions.md §2.2)', () => {
+  const on = { standalone: true, top: null };
+  const at = (visibility) => ({ ...prep, visibility });
+  assert.equal(stateLine(at('noindex'), on), '準備中（公開を切り替えるまで、サイトには表示されません）');
+  assert.equal(stateLine(at('public'), on), '準備中（公開を切り替えるまで、サイトには表示されません）');
+  assert.equal(stateLine(at('private'), on), '準備中（非公開。「関係者に見せる」からだけ見られます）');
+  const choices = visibilityChoices(at('noindex'), on);
+  assert.deepEqual(choices.map((c) => [c.value, c.own]), [['public', false], ['noindex', true], ['private', false]]);
+  for (const c of choices) assert.doesNotMatch(c.note, /確認用サイト/, c.value);
+  assert.match(choices[0].note, /公開を切り替えるまで、サイトには表示されません/);
+  assert.match(choices[1].note, /編集画面のプレビュー/);
+  assert.match(choices[2].note, /^「関係者に見せる」から（この WebGenEngine にログインした人だけが/);
+  // The other states, and behind a front (the front's preview site): as before.
+  for (const e of [{ ...live, visibility: 'public' }, { ...live, visibility: 'private' }, { ...past, visibility: 'public' }]) {
+    assert.equal(stateLine(e, on), stateLine(e), JSON.stringify(e));
+    assert.deepEqual(visibilityChoices(e, on).map((c) => c.note), visibilityChoices(e, { ...on, standalone: false }).map((c) => c.note.replace('ポータルにログインした人だけが', 'この WebGenEngine にログインした人だけが（役割を問わず）')), JSON.stringify(e));
+  }
+  assert.equal(stateLine(at('noindex')), '準備中（確認用サイトに表示。検索エンジンには表示されません）');
+  assert.equal(stateLine(at('noindex'), { standalone: false }), '準備中（確認用サイトに表示。検索エンジンには表示されません）');
+  assert.match(visibilityChoices(at('noindex'), { standalone: false })[1].note, /確認用サイトをだれでも見られますが/);
+});
+
 test('a change whose answer did not come, and the refusals in words', () => {
   const after = (v, switching = false) => readList(listedOf([{ ...prep, visibility: v }], { switching }));
   assert.equal(visibilityOutcome(after('private'), '2028', 'private'), 'done');

@@ -95,6 +95,14 @@ $ledger = static function () use ($data): bool {
     $db = new PDO('sqlite:' . $data . '/wge.sqlite');
     return $db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'editions'")->fetchColumn() !== false;
 };
+// The live edition under its own address (/e/<live>/, where the root's list, editor and home go) is
+// named by its ping as the root's ping names it: the line under the editor's toolbar reads it
+// (standalone-editions.md §2.4, 2026-12-17; before, it named none there).
+$namesLive = static function (string $live, string $when) use ($http): void {
+    [, $root] = $http('GET', '/api/ping');
+    [$status, $body] = $http('GET', "/e/{$live}/api/ping");
+    check($status === 200 && ($root['edition']['id'] ?? null) === $live && ($root['edition']['state'] ?? null) === 'live' && ($body['edition'] ?? null) === $root['edition'], "{$when}: ping under /e/{$live}/ names the live one as the root's does: " . json_encode([$root['edition'] ?? null, $body['edition'] ?? null], JSON_UNESCAPED_UNICODE));
+};
 
 [$status] = $http('GET', '/api/editions', null, null);
 check($status === 401, 'before signing in, the editions are not listed: ' . $status);
@@ -139,14 +147,24 @@ if (TestDb::onMysql()) {
     check($status === 200 && array_column($body['editions'] ?? [], 'state', 'id') === ['2026' => 'live', '2027' => 'preparing'], 'both listed: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/api/ping');
     check($status === 200 && ($body['edition'] ?? null) === ['id' => '2026', 'label' => '2026年', 'state' => 'live'], 'ping at the root says the live one: ' . json_encode($body['edition'] ?? null, JSON_UNESCAPED_UNICODE));
+    $namesLive('2026', 'made');
+    // The site's own ways stay closed under the live one's address too (Standalone::IN_EDITION): its
+    // screens ask the root's (nav-core.mjs siteWaysOf), whose pages are the live one's own. Who has a
+    // page open: beaten at the root, listed at the root.
+    foreach (['/e/2026/api/cron', '/e/2026/api/security/summary', '/e/2026/api/presence', '/e/2026/api/inquiries/count'] as $path) {
+        [$status, $body] = $http('GET', $path);
+        check($status === 404 && ($body['reason'] ?? null) === 'not-in-edition', "GET {$path}: the root's way, not the live one's: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
+    [$status] = $http('POST', '/api/pages/top/presence', ['tab' => str_repeat('a', 22)]);
+    [$status2, $body2] = $http('GET', '/api/presence', null, 'kaki');
+    check($status === 200 && $status2 === 200 && ($body2['pages']['top'] ?? null) === ['chief'], 'the live one\'s page beaten at the root is listed there: ' . $status . ' ' . $status2 . ' ' . json_encode($body2, JSON_UNESCAPED_UNICODE));
 
     // ------------------------------------------------ /e/<id>/: the edition's own pages
     [$status, $body] = $http('GET', '/e/2027/api/ping');
     check($status === 200 && ($body['edition']['state'] ?? null) === 'preparing' && ($body['edition']['id'] ?? null) === '2027', 'ping under /e/2027/ says that edition: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     check($publish('/e/2027', 'news', '2027年のお知らせ', 'news') === 200, 'a page of 2027 published under /e/2027/');
     check(is_file($data . '/editions/2027/site/news/index.html') && !is_file($siteDir . '/news/index.html'), 'written in its own folder, never at the root');
-    check(str_contains((string) @file_get_contents($data . '/editions/2027/site/news/index.html'), 'noindex'), 'one being prepared says noindex');
-    check(!str_contains((string) file_get_contents($siteDir . '/index.html'), 'noindex'), 'the root\'s pages as before');
+    check(str_contains((string) @file_get_contents($data . '/editions/2027/site/news/index.html'), 'noindex'), 'one being prepared says noindex');    check(!str_contains((string) file_get_contents($siteDir . '/index.html'), 'noindex'), 'the root\'s pages as before');
     [, $rootPages] = $http('GET', '/api/pages');
     [, $edPages] = $http('GET', '/e/2027/api/pages');
     check(!str_contains(json_encode($rootPages), '"news"') && str_contains(json_encode($edPages), '"news"') && !str_contains(json_encode($edPages), '"top"'), 'each lists its own pages');
@@ -285,6 +303,7 @@ if (TestDb::onMysql()) {
     check(str_contains(json_encode($rootPages), '"news"') && !str_contains(json_encode($rootPages), '"top"'), 'the root lists 2027\'s pages');
     [$status, $body] = $http('GET', '/e/2026/api/ping');
     check($status === 200 && ($body['edition']['state'] ?? null) === 'past', '/e/2026/ is the past one: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    $namesLive('2027', 'switched');
     [$status] = $http('POST', '/e/2026/api/pages/top/publish', ['revision' => 1]);
     check($status === 409, 'and is not written: ' . $status);
 
@@ -332,6 +351,7 @@ if (TestDb::onMysql()) {
     check($status === 200 && ($body['ok'] ?? null) === true, 'undone: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/api/ping');
     check(($body['edition']['id'] ?? null) === '2026', 'ping says 2026 again: ' . json_encode($body['edition'] ?? null));
+    $namesLive('2026', 'undone');
     check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'トップ') && !is_file($siteDir . '/2026/index.html'), '2026 at the root again');
     [$status] = $http('GET', '/api/users');
     check($status === 200, 'the people as before');
@@ -374,6 +394,7 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'noindex']);
     check($status === 200 && ($body['ok'] ?? null) === true, 'the one at the root shown with noindex: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'noindex'), 'its pages at the root say so');
+    $namesLive('2026', 'shown with noindex');
     check($publish('', 'n1', 'お知らせ', 'notice/index.html') === 200 && str_contains((string) @file_get_contents($siteDir . '/notice/index.html'), 'noindex'), 'and one published at the root now says so too');
     check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'the root keeps its 404 page: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
     [$status] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'public']);
@@ -415,6 +436,7 @@ if (TestDb::onMysql()) {
     check($status === 200 && str_contains((string) $body, 'トップ'), 'seen at /view/2026/');
     [$status, $body] = $http('GET', '/api/ping');
     check(($body['siteUrl'] ?? null) === $origin . '/view/2026/', 'the editor\'s "see the site" goes there: ' . json_encode($body['siteUrl'] ?? null));
+    $namesLive('2026', 'made private');
     check($publish('', 'p1', '非公開の間のお知らせ', 'quiet/index.html') === 200 && is_file($data . '/private-site/quiet/index.html') && !is_file($siteDir . '/quiet/index.html'), 'a page published at the root meanwhile is written in the private folder');
     [$status] = $http('GET', '/api/users');
     check($status === 200, 'the people as before');
@@ -453,6 +475,7 @@ if (TestDb::onMysql()) {
     check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2026/404.html') && is_file($siteDir . '/2026/404.html'), 'the web server shows its 404 page, now in its folder: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
     [$status, $body] = $http('GET', '/api/ping');
     check(($body['siteUrl'] ?? null) === 'https://fest.example/2026/' && ($body['edition']['id'] ?? null) === '2026', 'the site\'s screens are 2026\'s, seen in its folder: ' . json_encode([$body['siteUrl'] ?? null, $body['edition'] ?? null], JSON_UNESCAPED_UNICODE));
+    $namesLive('2026', 'in its folder');
     [$status, $body] = $http('GET', '/api/editions/2026/settings');
     check($status === 200 && ($body['atRoot'] ?? null) === true, 'its settings still those of the site\'s own screens');
 
@@ -488,6 +511,7 @@ if (TestDb::onMysql()) {
     check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2027/404.html'), 'the 404 page is 2027\'s: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
     [$status, $body] = $http('GET', '/api/ping');
     check(($body['siteUrl'] ?? null) === 'https://fest.example/2027/' && ($body['edition']['id'] ?? null) === '2027', 'the site\'s screens are 2027\'s: ' . json_encode([$body['siteUrl'] ?? null, $body['edition'] ?? null], JSON_UNESCAPED_UNICODE));
+    $namesLive('2027', 'switched to its folder');
     check($publish('/e/2026', 'f2', '結果報告', 'report/index.html') === 200 && is_file($siteDir . '/2026/report/index.html'), 'the past one in its folder is still written');
     [$status, $location] = $sendForm('entry');
     check($status === 303 && str_contains($location, 'fest.example/2027/') && str_contains($location, 'sent'), 'the forms are 2027\'s now, answered in its folder: ' . $status . ' ' . $location);
@@ -510,6 +534,7 @@ if (TestDb::onMysql()) {
     // The live one in its folder made private: the site's top says it is stopped, and it is seen at /view/2026/.
     [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'private', 'confirm' => '2026年']);
     check($status === 200 && !isset($body['rootNotWritten']), 'made private: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    $namesLive('2026', 'made private in its folder');
     $top = (string) @file_get_contents($siteDir . '/index.html');
     check($top !== '' && !str_contains($top, 'url=2026/') && !is_file($siteDir . '/2026/index.html'), 'the top no longer sends, and its folder is no longer served: ' . $top);
     check(!str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'no 404 page meanwhile');

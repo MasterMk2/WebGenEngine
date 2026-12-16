@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cacheKey, currentOf, inquiriesLabel, listLabel, navItems, NAV_ITEMS, placeOf, questionsFor, roleOf, rootScreensOf } from './nav-core.mjs';
+import { cacheKey, currentOf, inquiriesLabel, listLabel, navItems, NAV_ITEMS, placeOf, questionsFor, roleOf, rootScreensOf, siteWaysOf } from './nav-core.mjs';
 import { NAV_ICONS } from './nav-icons.mjs';
 
 const writer = { name: 'kaku', role: 'writer', can: ['edit'] };
@@ -114,6 +114,30 @@ test('an edition\'s editor (/e/<id>/editor/) on a server on its own: the site\'s
   }
   // A writer in an edition: the same as before (no screen of the site's is theirs).
   assert.deepEqual(navItems(site(writer, { edition: preparing.edition }), everyAnswer, [], at).map((i) => i.id), ['home', 'list', 'media']);
+});
+
+test('what the screens read of the site\'s own (cron, security, messages, who has a page open): beside the page, the root\'s from the live one, none from a preparing or a past one (standalone-editions.md §2.4)', () => {
+  const at = { root: '/cms/', id: '2026' };
+  const live = site(admin, { edition: { id: '2026', label: '2026', state: 'live' } });
+  const preparing = site(admin, { edition: { id: '2027', label: '2027', state: 'preparing' } });
+  const past = site(admin, { edition: { id: '2025', label: '2025', state: 'past' } });
+  // At the root, and behind a front (no account): beside the page, as before.
+  for (const [ping, where] of [[live, null], [site(admin), null], [{ wge: 1, ok: true, site: true, edition: preparing.edition }, at], [null, at], [null, null]]) {
+    const ways = siteWaysOf(ping, where);
+    assert.equal(ways.api, '../api', JSON.stringify([ping?.edition ?? null, where]));
+    assert.equal(ways.page('operations.html'), 'operations.html');
+  }
+  // Under the live one's address: the root's ways and screens (its ping names it; a server before named none).
+  for (const ping of [live, site(admin), site(writer, { edition: live.edition })]) {
+    const ways = siteWaysOf(ping, at);
+    assert.equal(ways.api, '/cms/api');
+    assert.equal(ways.page('security.html'), '/cms/editor/security.html');
+    assert.equal(ways.page('inquiries.html'), '/cms/editor/inquiries.html');
+  }
+  // A preparing or a past one's editor: none (its pages are not the root's, nor is the rest about it).
+  assert.equal(siteWaysOf(preparing, at), null);
+  assert.equal(siteWaysOf(past, at), null);
+  assert.equal(siteWaysOf(site(admin, { edition: { ...past.edition, folder: '2025' } }), at), null, 'a past one in its own folder, which may be edited: none either');
 });
 
 test('the icons: each a list of path data, drawn with the item\'s color', () => {

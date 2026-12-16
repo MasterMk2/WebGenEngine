@@ -66,8 +66,11 @@ export function readEditions(data) {
 /** Where an edition kept in its own folder is seen: its address, else the folder in the site. */
 const folderPlace = (e) => (e.url ?? `サイトの ${e.folder}/`);
 
-/** A line under an edition's name: its state in words, and where a past one is kept. */
-export function stateLine(edition) {
+/**
+ * A line under an edition's name: its state in words, and where a past one is kept. `list` (readList):
+ * on a server on its own one being prepared has no preview site (standalone-editions.md §2.2).
+ */
+export function stateLine(edition, list = null) {
   const v = edition.visibility ?? OWN_VISIBILITY[edition.state];
   // In its own folder (§14.12): where it is seen, and a past one there may be edited.
   if (edition.folder && edition.state !== 'preparing') {
@@ -82,6 +85,7 @@ export function stateLine(edition) {
   }
   if (edition.state === 'preparing') {
     if (v === 'private') return `${STATE_WORDS.preparing}（非公開。「関係者に見せる」からだけ見られます）`;
+    if (list?.standalone === true) return `${STATE_WORDS.preparing}（公開を切り替えるまで、サイトには表示されません）`;
     if (v === 'public') return `${STATE_WORDS.preparing}（確認用サイトに表示。検索エンジンにも表示されます）`;
     return `${STATE_WORDS.preparing}（確認用サイトに表示。検索エンジンには表示されません）`;
   }
@@ -1074,12 +1078,21 @@ export function needsConfirm(e, to, list = null) {
 /** Who sees a private edition: the portal's members, or on a server on its own whoever is signed in (standalone-editions.md §3). */
 const whoSees = (list) => (list?.standalone === true ? 'この WebGenEngine にログインした人だけが（役割を問わず）' : 'ポータルにログインした人だけが');
 
-/** The three ways, as the panel offers them for the edition's state: each with what it means there, its state's own said. */
+/**
+ * The three ways, as the panel offers them for the edition's state: each with what it means there, its
+ * state's own said. On a server on its own one being prepared is seen nowhere until it is made live
+ * (no preview site, standalone-editions.md §2.2): public and noindex are alike for it until then.
+ */
 export function visibilityChoices(e, list = null) {
   const where = placeWords(e);
   // In its own folder (§14.14): private is the folder not served; the top stops only if it sends there.
   const folderPrivate = `${where}での公開をやめ、「関係者に見せる」から（${whoSees(list)}）見られるようにします。${isTopOf(e, list) ? 'サイトのトップは「ただいま公開を停止しています」のページに替わります。' : ''}`;
-  const notes = {
+  const unseen = list?.standalone === true && e.state === 'preparing';
+  const notes = unseen ? {
+    public: '公開を切り替えるまで、サイトには表示されません。準備中の今は「検索エンジンに表示しない」と同じです。',
+    noindex: '公開を切り替えるまで、サイトには表示されません。準備中のサイトは、各ページの編集画面のプレビューで確認します。',
+    private: `「関係者に見せる」から（${whoSees(list)}）見られるようにします。`,
+  } : {
     public: e.state === 'live' ? 'だれでも見られ、検索エンジンにも表示されます。'
       : e.state === 'preparing' ? '確認用サイトをだれでも見られ、検索エンジンにも表示されます。'
         : `${where}で、だれでも見られます。検索エンジンにも表示されます。`,
