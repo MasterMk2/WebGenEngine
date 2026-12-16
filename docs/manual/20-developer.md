@@ -279,10 +279,15 @@ node tools/build-wp-exporter.mjs
 python -B -P tools/build-manual-pdf.py
 ```
 
-このマニュアル（`docs/manual`）を 1 つの PDF にして、`dist/manual/WebGenEngine-manual-<版>.pdf` に書きます。版は README の「対象の版」です。出力先は引数で変えられます。
+このマニュアル（`docs/manual`）を、読む人ごとに 2 冊の PDF にして `dist/manual/` に書きます。版は README の「対象の版」です。出力先のフォルダは引数で変えられます。
 
-- 表紙・目次（README）・各章の順で、章ごとに新しいページから始めます。見出しはしおりになり、ページ番号が付きます。
-- 章どうしと章の中のリンクは、PDF の中で飛べるようにします。`docs/design` などマニュアルの外のファイルへのリンクは、GitHub のページへのリンクにします。画像は PDF の中に埋め込みます。
+| ファイル | 中身 |
+|---|---|
+| `WebGenEngine-manual-operators-<版>.pdf` | 運営者向け：README と 01〜14 章 |
+| `WebGenEngine-manual-developers-<版>.pdf` | 開発者向け：README と 20〜23 章 |
+
+- どちらも表紙・README（目次と用語）・各章の順です。ページ数を抑えるため文字を小さめに組み、章は前の章に続けて始めます。見出しはしおりになり、ページ番号が付きます。
+- 同じ冊の中のリンクは、PDF の中で飛べるようにします。もう 1 冊の章や、`docs/design` などマニュアルの外のファイルへのリンクは、GitHub のページへのリンクにします。画像は PDF の中に埋め込みます。
 - 無いファイル・見出し・画像へのリンクがあると、PDF を作らずに止まります。
 - `pip install markdown-it-py playwright` と `python -m playwright install chromium` で準備します。別の Chromium を使うときは、移行用プラグインの試験と同じく `WGE_TEST_CHROMIUM` にその実行ファイルを指定します。
 - 文字は Windows のフォント（游ゴシック・Consolas）で組みます。ほかの OS では、ブラウザの既定のフォントになります。
