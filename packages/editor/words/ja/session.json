@@ -18,5 +18,10 @@
   "session.sign-in-failed": "ログインできませんでした。もう一度試してください。",
   "session.enroll-needed": "続けるには、2 段階認証の設定が必要です。{link}。設定が終わったら、もう一度ログインしてください。",
   "session.enroll-needed.link": "アカウント画面を新しいタブで開く",
-  "session.account-tab": "アカウントの画面を新しいタブで開く"
+  "session.account-tab": "アカウントの画面を新しいタブで開く",
+  "session.edition-renamed": "このエディションは名前（アドレスに使う名前）が変わりました。このページからは保存できません。新しいアドレスで開き直してください。",
+  "session.edition-renamed.open": "新しいアドレスで開く",
+  "session.edition-changed": "開いているエディションが変わりました（このアドレスは、名前の変更で別のエディションのものになっています）。このページからは保存できません。開き直してください。",
+  "session.edition-changed.editions": "エディションの一覧を開く",
+  "session.edition-changed.home": "ホームを開く"
 }

@@ -235,7 +235,8 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('GET', '/api/editions');
     check($status === 200 && array_column($body['editions'] ?? [], 'state', 'id') === ['2026' => 'live', '2027' => 'preparing'], 'both listed: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/api/ping');
-    check($status === 200 && ($body['edition'] ?? null) === ['id' => '2026', 'label' => '2026年', 'state' => 'live'], 'ping at the root says the live one: ' . json_encode($body['edition'] ?? null, JSON_UNESCAPED_UNICODE));
+    // With what tells it from any other edition (edition-rename.md §3.4: its time made and its data folder's mark).
+    check($status === 200 && array_diff_key($body['edition'] ?? [], ['key' => true]) === ['id' => '2026', 'label' => '2026年', 'state' => 'live'] && preg_match('/^[0-9]+-[0-9a-f]{12}$/D', (string) ($body['edition']['key'] ?? '')) === 1, 'ping at the root says the live one: ' . json_encode($body['edition'] ?? null, JSON_UNESCAPED_UNICODE));
     $namesLive('2026', 'made');
     // The site's own ways stay closed under the live one's address too (Standalone::IN_EDITION): its
     // screens ask the root's (nav-core.mjs siteWaysOf), whose pages are the live one's own. Who has a
@@ -802,7 +803,7 @@ if (TestDb::onMysql()) {
     $listed = array_map(static fn (array $e): array => [$e['id'], $e['label'], $e['state']], $body['editions'] ?? []);
     check($status === 200 && $listed === [['2027', '2027 年度', 'live'], ['next', '次の年', 'preparing']] && !array_key_exists('current', $body), 'the ledger: the site at the root live under the name it was said to take, the next one being prepared, and no longer said apart: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/api/ping', null, 'b');
-    check($status === 200 && ($body['edition'] ?? null) === ['id' => '2027', 'label' => '2027 年度', 'state' => 'live'] && ($body['siteUrl'] ?? null) === 'https://fest.example/', 'ping at the root says it, its address as it was: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check($status === 200 && array_diff_key($body['edition'] ?? [], ['key' => true]) === ['id' => '2027', 'label' => '2027 年度', 'state' => 'live'] && is_string($body['edition']['key'] ?? null) && ($body['siteUrl'] ?? null) === 'https://fest.example/', 'ping at the root says it, its address as it was: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     check(is_file($dataB . '/editions/next/wge.sqlite') && !is_dir($dataB . '/editions/2027'), 'the site at the root\'s data where it was (nothing moved), the next one\'s its own');
     proc_terminate($serverB);
     proc_close($serverB);

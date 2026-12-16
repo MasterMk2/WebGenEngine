@@ -2,7 +2,7 @@
 // docs/design/standalone.md §5). Behind a front, or with router.php, /api/ping says nothing of
 // this and none of it shows: the pages work as before.
 
-import { rootPageHref } from './edition-core.mjs';
+import { editionHeaders, rememberEdition, renamedHref, rootPageHref } from './edition-core.mjs';
 import { addedWords, markSeen, unseenPasskeys } from './passkey.mjs';
 import { keepLang, langOf, words, wordsLang, wordsParts } from './words.mjs';
 
@@ -20,12 +20,18 @@ let account = null;
  * The save API's answer, or a refusal in the same form (network, or a page that is not the API's:
  * "blocked", with its status, so that a 5xx — a request stopped at its time limit — is told from a
  * WAF's refusal; the review of #319). `api`: where the API is, beside the page unless said (the site's
- * own ways from the live edition's editor are the root's, nav-core.mjs siteWaysOf).
+ * own ways from the live edition's editor are the root's, nav-core.mjs siteWaysOf). A write to the
+ * page's own edition carries what tells that edition apart, and the page's first ping is where it is
+ * read from (edition-core.mjs editionHeaders, edition-rename.md §3.4); a refusal because the edition
+ * is not at this address any more is said above the page (editionGone).
  */
 export async function call(path, body, api = '../api') {
+  const url = `${api}${path}`;
   try {
-    const res = await fetch(`${api}${path}`, body === undefined ? { cache: 'no-store', headers: lang } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(url, body === undefined ? { cache: 'no-store', headers: lang } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...editionHeaders(url) }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
+    if (path === '/ping' && api === '../api') rememberEdition(data);
+    editionGone(data);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked', status: res.status };
   } catch {
     return { ok: false, reason: 'network' };
@@ -48,6 +54,8 @@ export async function pingOf(fetchIt = fetch) {
     return null;
   }
   const data = await res.json().catch(() => undefined);
+  // What tells the edition this page is for apart, kept from now on (edition-core.mjs editionHeaders).
+  rememberEdition(data);
   if (data !== undefined && (res.status < 500 || data?.wge === 1)) return data;
   if (res.status >= 500) return { wge: 1, ok: false, reason: 'server', message: words('session.server-error', { status: res.status }) };
   return null;
@@ -191,6 +199,34 @@ export const currentAccount = () => account;
 /** Whether a refusal is a session that is over, here where people sign in. */
 export function signedOut(res) {
   return account !== null && res?.reason === 'unauthenticated';
+}
+
+let goneBanner = null;
+
+/**
+ * Whether the server refused because the edition this page was opened for is not at its address any
+ * more (edition-rename.md §3.3, §3.4): edition-renamed (renamed, its old id sent on; the new id said),
+ * edition-changed (another edition has the id now). Said once, above the page, with a link: the page at
+ * the new id, or the editions' list (the home for those who do not manage the site). The caller stops:
+ * sent again it would be refused again.
+ */
+export function editionGone(res) {
+  const reason = res?.reason;
+  if (reason !== 'edition-renamed' && reason !== 'edition-changed') return false;
+  if (goneBanner !== null || typeof document === 'undefined') return true;
+  const admin = (account?.can ?? []).includes('admin');
+  const href = reason === 'edition-renamed' ? renamedHref(globalThis.location?.href, res.id) : rootPageHref(admin ? 'editions.html' : 'home.html', globalThis.location?.pathname);
+  goneBanner = document.createElement('p');
+  goneBanner.className = 'signin-banner edition-gone';
+  goneBanner.setAttribute('role', 'alert');
+  goneBanner.append(words(reason === 'edition-renamed' ? 'session.edition-renamed' : 'session.edition-changed'));
+  if (href !== null) {
+    const link = Object.assign(document.createElement('a'), { className: 'link', href });
+    link.textContent = words(reason === 'edition-renamed' ? 'session.edition-renamed.open' : admin ? 'session.edition-changed.editions' : 'session.edition-changed.home');
+    goneBanner.append(' ', link);
+  }
+  (document.querySelector('.toolbar') ?? document.body).append(goneBanner);
+  return true;
 }
 
 let banner = null;

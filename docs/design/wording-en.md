@@ -88,6 +88,7 @@
 | 確認用サイト | Preview site | |
 | 公開範囲 | Visibility | 値は Public / Hidden from search engines / Private |
 | 表示名 | Display name | |
+| 名前を変更（エディション）／転送を削除 | Rename / Remove redirect | 2026-12-17（edition-rename.md）。エディションの画面は日本語だけ（前から）なので、英語の文はまだ無い。断りの文（`auth.edition-renamed`・`auth.edition-changed`）とツールバーの下の行（`session.edition-*`）は英語もある |
 | データ（件） | Entry | 「データ 3 件」→「3 entries」 |
 | ゴミ箱 | Trash | |
 | 復元 | Restore | |

@@ -65,7 +65,8 @@ final class Backups
      * editions and of its switches (editions.md §3, §9: a restore puts back one edition, never which ones there are),
      * and the pages switches put at the root (§9.2: they follow the files there, as site_files does), and
      * how each edition is shown, the pages put while the live one is private and those kept apart for a
-     * private past one (§5.1, §5.2: the same), and the tickets taken to view one (as the nonces), and
+     * private past one (§5.1, §5.2: the same), and the old ids sent on to an edition renamed (edition-rename.md
+     * §3.3: as the ledger), and the tickets taken to view one (as the nonces), and
      * who is told by e-mail of the forms' messages and which were told of (mail.md §4.5), and the
      * names the uploaded files came with (media.md §2.4: it follows media/, to which a restore only
      * adds), and the record of each import from WordPress and its report (wp-import.md §6.3: what
@@ -89,7 +90,7 @@ final class Backups
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'edition_folders', 'top_page', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices', 'page_presence', 'plugin_styles', 'external_accounts', 'external_flows', 'external_begins', 'raw_html', 'account_prefs', 'preview_links'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'edition_folders', 'edition_renames', 'top_page', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices', 'page_presence', 'plugin_styles', 'external_accounts', 'external_flows', 'external_begins', 'raw_html', 'account_prefs', 'preview_links'];
     /**
      * Tables a backup holds that a zip taken out never does (operations.md §3.3; the review of #229):
      * the people and how they sign in (the passwords' hashes, the second step's secrets, the recovery

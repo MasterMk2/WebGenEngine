@@ -17,13 +17,17 @@
 // cookies given before); a private one's row links 委員に見せる to the front's way in, in a new tab
 // (the way of viewing may not be framed), or says why there is none.
 //
+// Renamed (edition-rename.md §3.5, a server on its own): 名前を変更 under each row, its name tag and the
+// address name of its editor, the addresses that change said before (its look), whether the old one is
+// sent on, and the old ones still sent on, each of which may stop.
+//
 // Editions in folders (§14.12): the live one at the site's top may be moved to its own folder
 // (フォルダに移す: its look first, the live one's name tag typed); then a line above the list says
 // where the site's top sends (転送先を変更 chooses it), the switch asks only the new one's folder and
 // the prepared posts, a past one there may be edited, and the last switch is said by what it was.
 
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
-import { STATE_WORDS } from './edition-core.mjs';
+import { STATE_WORDS, keyHeaders } from './edition-core.mjs';
 import {
   LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, manageRefusal, otherNameKey, pendingWords,
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
@@ -33,6 +37,7 @@ import {
   editable, folderProblem, foldersBody, foldersDone, foldersOutcome, foldersTaken, folderSwitchBody, lastSwitchWords, needsConfirm, readFoldersLook, relayRefusal,
   topLine, topOutcome, topTargets, undoLines,
   firstProblems, firstSummary, rowsOf, shownCurrent, PROVISIONAL_NOTE,
+  NEW_ID_NOTE, changeLines, redirectNote, renameBody, renameChanges, renameDone, renameOutcome, renameProblems, renameRefusal, renameSiteNote,
 } from './editions-core.mjs';
 import { wordsLang } from './words.mjs';
 
@@ -46,12 +51,17 @@ const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...l
 
 // The server's answer, or a refusal in the same form: "no-answer" when none came (answerOf). A server
 // on its own asks who one is again before a switch and its undo (standalone.md §10.6): asked, and the
-// change sent once more.
-async function call(path, body, again = false) {
+// change sent once more. A write of one edition carries the key the list gave with it ($key: the row the
+// panel was opened for, or the one a new one copies from): another edition with that id now refuses it
+// (edition-rename.md §8.2). A write of an edition's way given none takes its row's in the list as it is
+// now (every caller gives one: edition-key.test.mjs).
+const EDITION_WAY = /^\/editions\/([a-z0-9][a-z0-9-]{0,31})\//;
+async function call(path, body, { key = null, again = false } = {}) {
   let code = 0;
   let data = null;
+  const sent = key ?? (body === undefined ? null : editions.find((e) => e.id === EDITION_WAY.exec(path)?.[1])?.key ?? null);
   try {
-    const res = await fetch(`${root}api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`${root}api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...keyHeaders(sent) }, body: JSON.stringify(body) });
     code = res.status;
     data = await res.json().catch(() => null);
   } catch {
@@ -60,7 +70,7 @@ async function call(path, body, again = false) {
   const answer = answerOf(code, data);
   if (body !== undefined && !again && answer.reason === 'reauth') {
     const { confirmWho } = await import('./reauth.mjs');
-    if (await confirmWho(answer)) return call(path, body, true);
+    if (await confirmWho(answer)) return call(path, body, { key, again: true });
   }
   return answer;
 }
@@ -139,6 +149,8 @@ function renderList() {
       e.createdAt === null ? '' : `作成日 ${day(e.createdAt)}`,
       e.switchedAt === null ? '' : `切り替え日 ${day(e.switchedAt)}`,
       e.id === here ? '今開いているエディション' : '',
+      // Its old ids still sent on to it (edition-rename.md §3.3).
+      e.renamedFrom?.length ? `古いアドレス（${e.renamedFrom.join('、')}）から転送` : '',
     ].filter(Boolean).join('・');
     li.append(text('p', 'edition-id', about));
     const actions = document.createElement('p');
@@ -205,13 +217,15 @@ function renderList() {
   from.replaceChildren(...editions.map((e) => {
     const option = text('option', '', `${e.label}（${STATE_WORDS[e.state]}）`);
     option.value = e.id;
+    // The key of the one shown, sent with the new one made from it (edition-rename.md §8.2).
+    if (e.key) option.dataset.key = e.key;
     return option;
   }));
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
 }
 
-const KINDS = { settings: '設定', visibility: '公開範囲', switch: '公開を切り替え', remove: '一覧から外す', folders: 'フォルダに移す' };
-const KIND_WORDS = { settings: '設定', visibility: '公開範囲', switch: '公開の切り替え', folders: 'フォルダへの移動' };
+const KINDS = { settings: '設定', rename: '名前を変更', visibility: '公開範囲', switch: '公開を切り替え', remove: '一覧から外す', folders: 'フォルダに移す' };
+const KIND_WORDS = { settings: '設定', rename: '名前の変更', visibility: '公開範囲', switch: '公開の切り替え', folders: 'フォルダへの移動' };
 
 // The buttons of a row: its settings (every one), and for one being prepared, the switch and taking it
 // off (apart, at the end: it takes the edition away). The live one at the site's top, shown, may be
@@ -220,6 +234,9 @@ function tools(e) {
   const p = h('p', { class: 'edition-tools' });
   const kinds = e.state === 'preparing' && liveOne() !== null ? ['settings', 'visibility', 'switch', 'remove']
     : e.state === 'live' && !e.folder && e.visibility !== 'private' ? ['settings', 'visibility', 'folders'] : ['settings', 'visibility'];
+  // Any of them may be renamed on a server on its own (edition-rename.md §3.5); behind a front, never
+  // (the front keeps the editions' ids).
+  if (standalone) kinds.splice(1, 0, 'rename');
   for (const kind of kinds) {
     const isOpen = open !== null && open.kind === kind && open.id === e.id;
     p.append(h('button', {
@@ -247,7 +264,7 @@ function toggle(kind, e) {
   was?.el.remove();
   if (!same) {
     clearNotice();
-    const make = { settings: settingsPanel, visibility: visibilityPanel, switch: switchPanel, remove: removePanel, undo: undoPanel, folders: foldersPanel, top: topPanel }[kind];
+    const make = { settings: settingsPanel, rename: renamePanel, visibility: visibilityPanel, switch: switchPanel, remove: removePanel, undo: undoPanel, folders: foldersPanel, top: topPanel }[kind];
     open = { kind, id: e?.id ?? null, ...make(e) };
   }
   renderList();
@@ -328,6 +345,11 @@ function apply(list) {
   standalone = list.standalone;
   unavailable = list.unavailable;
   current = firstTime() ? list.current : null;
+  // There the next one's address name may be changed after (edition-rename.md §3.5): its note says so.
+  if (standalone && $('new-id-note').dataset.hint !== NEW_ID_NOTE) {
+    $('new-id-note').dataset.hint = NEW_ID_NOTE;
+    if (!$('new-id-note').classList.contains('problem')) $('new-id-note').textContent = NEW_ID_NOTE;
+  }
   $('first-field').hidden = !firstTime();
   if (firstTime()) fillFirst();
   view = { viewLink: list.viewLink ?? null, viewOff: list.viewOff ?? null, top: list.top ?? null, standalone: list.standalone };
@@ -557,7 +579,7 @@ function settingsPanel(e) {
       save.disabled = true;
       save.textContent = '保存しています…';
       status(done, live === null ? '保存しています…' : '保存して、公開中のページに反映しています…');
-      const res = await call(`/editions/${e.id}/settings`, settingsBody(sent, loaded.hash));
+      const res = await call(`/editions/${e.id}/settings`, settingsBody(sent, loaded.hash), { key: e.key });
       save.disabled = false;
       save.textContent = '保存';
       if (res.ok === true) {
@@ -631,7 +653,7 @@ function removePanel(e) {
     go.disabled = true;
     go.textContent = '外しています…';
     status(done, '一覧から外しています…');
-    const res = await call(`/editions/${e.id}/remove`, { confirm: e.id });
+    const res = await call(`/editions/${e.id}/remove`, { confirm: e.id }, { key: e.key });
     go.textContent = '一覧から外す';
     if (res.ok === true) {
       open = null;
@@ -657,6 +679,153 @@ function removePanel(e) {
   }));
   el.append(f);
   return { el, dirty: () => false };
+}
+
+// ------------------------------------------------------------ 名前を変更 (edition-rename.md §3.5)
+
+function renamePanel(e) {
+  const el = panel(`「${e.label}」の名前を変更`);
+  const label = field('表示名', h('input', { maxlength: '60', autocomplete: 'off', value: e.label }), '管理画面に表示される名前です。');
+  const id = field('アドレスに使う名前', h('input', { maxlength: '32', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', inputmode: 'url', value: e.id }), '英小文字・数字・ハイフンで入力します。編集画面のアドレスに使われます。');
+  const site = text('p', 'posts-hint', renameSiteNote(e));
+  // What changes, as its look says it (the server's: before → after).
+  const changes = h('div', { class: 'edition-plan', 'aria-live': 'polite' });
+  const keepId = newId('r');
+  const keep = h('input', { type: 'checkbox', id: keepId, checked: true });
+  const keepNote = text('p', 'posts-hint', redirectNote(true));
+  const keepBox = h('div', { class: 'form-field form-choices' }, h('label', { for: keepId }, keep, ' 古いアドレスを新しいアドレスへ転送する'), keepNote);
+  const go = h('button', { type: 'submit', class: 'primary', text: '名前を変更', disabled: true });
+  const why = text('p', 'posts-hint', '');
+  const done = line();
+  const f = h('form', { class: 'edition-form', novalidate: '' }, label.el, id.el, site, changes, keepBox,
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('rename', e) }), done), why);
+  const typed = () => ({ label: label.input.value, id: id.input.value.trim(), redirect: keep.checked });
+
+  let asked = 0;
+  let timer = null;
+  // What is typed checked as the server checks it; the addresses that change asked of the server a
+  // moment after (the last one asked wins). The button says why it waits.
+  function gate() {
+    const t = typed();
+    const problems = renameProblems(t, e, editions);
+    fieldNote(label.input, label.note, problems.label);
+    fieldNote(id.input, id.note, problems.id);
+    const moving = problems.id === null && t.id !== e.id;
+    keepBox.hidden = !moving;
+    keepNote.textContent = redirectNote(keep.checked);
+    const wrong = problems.label !== null || problems.id !== null;
+    go.disabled = wrong || !renameChanges(e, t) || switching;
+    why.textContent = switching ? '公開の切り替えなどの処理中です。終わるまでお待ちください。' : !wrong && !renameChanges(e, t) ? '表示名かアドレスに使う名前を変更すると押せます。' : '';
+    clearTimeout(timer);
+    asked++;
+    if (!moving) {
+      changes.replaceChildren();
+      return;
+    }
+    const n = asked;
+    timer = setTimeout(async () => {
+      const res = await call(`/editions/${e.id}/rename`, renameBody(e, t, true), { key: e.key });
+      if (n !== asked) return;
+      const problem = Array.isArray(res.problems) ? res.problems.find((x) => typeof x?.message === 'string') : null;
+      if (res.ok !== true || problem) {
+        changes.replaceChildren(text('p', 'plan-line problem', problem ? `${problem.message}。` : `変わるアドレスを確認できませんでした。${renameRefusal(res).text}`));
+        return;
+      }
+      const lines = changeLines(res.changes);
+      changes.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', '変更すると、次のアドレスが変わります。'), h('ul', {}, lines.map((x) => text('li', '', x)))]));
+    }, 200);
+  }
+  label.input.addEventListener('input', () => {
+    status(done, '');
+    gate();
+  });
+  id.input.addEventListener('input', () => {
+    status(done, '');
+    gate();
+  });
+  keep.addEventListener('change', gate);
+  gate();
+
+  f.addEventListener('submit', sends(async (event) => {
+    event.preventDefault();
+    const t = typed();
+    const problems = renameProblems(t, e, editions);
+    if (problems.label !== null || problems.id !== null || !renameChanges(e, t)) return;
+    go.disabled = true;
+    go.textContent = '変更しています…';
+    status(done, '名前を変更しています…');
+    const res = await call(`/editions/${e.id}/rename`, renameBody(e, t), { key: e.key });
+    go.textContent = '名前を変更';
+    const finished = async () => {
+      // The page opened at its old address goes on at the new one (reloaded, it is there).
+      if (here === e.id && t.id !== e.id) {
+        here = t.id;
+        history.replaceState(null, '', `${root}e/${here}/editor/editions.html`);
+      }
+      open = null;
+      await refresh();
+      // A private one's pages not written again with its new view (the server said why): said too.
+      const unwritten = typeof res.notRewritten === 'string' && typeof res.message === 'string' ? `${res.message}。` : null;
+      notify(unwritten === null ? renameDone(e, t) : `${renameDone(e, t)}${unwritten}`, unwritten === null ? 'ok' : 'warn');
+    };
+    if (res.ok === true) {
+      await finished();
+      return;
+    }
+    if (res.reason === 'no-answer') {
+      status(done, 'サーバーから応答がありませんでした。変更できたかどうかを一覧で確認しています…');
+      const outcome = await settle(async (list) => renameOutcome(list, t), () => status(done, '公開の切り替えなどの処理中です。終わるのを待っています…'));
+      if (outcome === 'done') {
+        await finished();
+        return;
+      }
+      gate();
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、名前は変更されていませんでした。もう一度押してください。' : 'サーバーから応答がなく、変更できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      return;
+    }
+    gate();
+    const refused = renameRefusal(res);
+    if (refused.field !== null) {
+      const at = refused.field === 'label' ? label : id;
+      fieldNote(at.input, at.note, refused.text);
+      at.input.focus();
+      status(done, '');
+    } else {
+      status(done, refused.text, 'error');
+    }
+  }));
+  el.append(f);
+
+  // The old ids still sent on to it (§3.3): each may stop, its address then leading nowhere and its
+  // name free for another edition.
+  if ((e.renamedFrom ?? []).length > 0) {
+    const said = line();
+    const rows = e.renamedFrom.map((old) => h('li', {},
+      text('span', '', `${root}e/${old}/editor/ `),
+      h('button', {
+        type: 'button', 'data-kind': 'drop', text: '転送を削除', 'aria-label': `「${old}」からの転送を削除`, disabled: sending || switching,
+        onclick: sends(async () => {
+          if (!window.confirm(`「${old}」からの転送を削除しますか？古いアドレスはリンク切れになり、「${old}」はほかのエディションに使えるようになります。`)) return;
+          status(said, '転送を削除しています…');
+          const res = await call(`/editions/${e.id}/rename`, { dropRedirect: old }, { key: e.key });
+          if (res.ok === true) {
+            open = null;
+            await refresh();
+            notify(`「${old}」からの転送を削除しました。古いアドレスはリンク切れになります。`);
+            return;
+          }
+          status(said, res.reason === 'no-answer'
+            ? 'サーバーから応答がありませんでした。一覧を再読み込みして、転送が残っているか確認してください。'
+            : renameRefusal(res).text, 'error');
+        }),
+      })));
+    el.append(h('section', { class: 'edition-private-tools' },
+      text('h4', '', '古いアドレスからの転送'),
+      text('p', 'posts-hint', '次の古いアドレスを開くと、このエディションの同じページに移動します。転送を削除すると、古いアドレスはリンク切れになります。'),
+      h('ul', { class: 'edition-renamed-from' }, rows),
+      said));
+  }
+  return { el, dirty: () => renameChanges(e, typed()), first: label.input };
 }
 
 // ------------------------------------------------------------ 見せ方 (editions.md §5.1, §5.2, §8.6)
@@ -715,7 +884,7 @@ function visibilityPanel(e) {
     const was = go.textContent;
     go.textContent = '変更しています…';
     status(done, 'ページを更新しています。ページが多いと時間がかかることがあります…');
-    const res = await call(`/editions/${e.id}/visibility`, visibilityBody(to, stopping(to) ? typed.input.value.trim() : ''));
+    const res = await call(`/editions/${e.id}/visibility`, visibilityBody(to, stopping(to) ? typed.input.value.trim() : ''), { key: e.key });
     go.textContent = was;
     if (res.ok === true) {
       const said = visibilityDone(res, e, to, view);
@@ -747,7 +916,7 @@ function visibilityPanel(e) {
     const said = line();
     const ask = (body, okWords) => sends(async () => {
       status(said, '送信しています…');
-      const res = await call(`/editions/${e.id}/visibility`, { visibility: 'private', ...body });
+      const res = await call(`/editions/${e.id}/visibility`, { visibility: 'private', ...body }, { key: e.key });
       if (res.ok === true) {
         const out = okWords(res);
         open = null;
@@ -949,7 +1118,7 @@ function switchPanel(e) {
       const sent = body();
       look.classList.add('loading');
       status(lookLine, '事前チェックしています…');
-      const res = await call(`/editions/${e.id}/switch/preview`, sent);
+      const res = await call(`/editions/${e.id}/switch/preview`, sent, { key: e.key });
       if (n !== asked) return;
       look.classList.remove('loading');
       const p = readPreview(res);
@@ -1055,7 +1224,7 @@ function switchPanel(e) {
     const said = (a) => (between
       ? `公開を切り替えました。「${e.label}」がフォルダ ${sent.folder}/ で公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${live.folder}/ に残っています。`
       : `公開を切り替えました。「${e.label}」が公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${a?.path ?? sent.archivePath}/${a?.url ? `（${a.url}）` : ''} に残りました。`);
-    const res = await call(`/editions/${e.id}/switch`, sent);
+    const res = await call(`/editions/${e.id}/switch`, sent, { key: e.key });
     const finish = () => {
       running = false;
       go.textContent = '公開を切り替え';
@@ -1383,6 +1552,8 @@ function topPanel() {
   const name = newId('t');
   const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '転送先' }));
   const targets = topTargets(editions);
+  // The key of each as the panel shows it (edition-rename.md §8.2).
+  const keyOf = (id) => targets.find((t) => t.id === id)?.key ?? null;
   for (const t of targets) {
     choices.append(h('label', {},
       h('input', { type: 'radio', name, value: t.id, checked: t.id === top?.id }),
@@ -1417,7 +1588,7 @@ function topPanel() {
     go.disabled = true;
     go.textContent = '変更しています…';
     status(done, '変更しています…');
-    const res = await call('/editions/top', { id });
+    const res = await call('/editions/top', { id }, { key: keyOf(id) });
     go.textContent = '転送先を変更';
     if (res.ok === true) {
       open = null;
@@ -1459,6 +1630,10 @@ const whatChosen = () => Object.fromEntries(WHAT.map((key) => [key, $(`copy-${ke
 // The types whose things are copied: kept while the same edition is the one copied from.
 let entriesChosen = new Set();
 let typesOf = null;
+
+// The key of the edition a new one copies from (copy.from, filesFrom), as the list it was chosen from said
+// it; none for one made from nothing, or the first time (the site at the root has none yet).
+const fromKey = (c) => (c.way === 'blank' || c.first !== null ? null : $('from').selectedOptions[0]?.dataset.key ?? null);
 
 function chosen() {
   const first = firstTime() ? { label: $('first-label').value, id: $('first-id').value.trim() } : null;
@@ -1571,7 +1746,7 @@ function refreshPlan() {
   planTimer = setTimeout(async () => {
     const asked = ++planAsked;
     box.classList.add('loading');
-    const res = await call('/editions', createBody(c, true));
+    const res = await call('/editions', createBody(c, true), { key: fromKey(c) });
     if (asked !== planAsked) return;
     box.classList.remove('loading');
     const plan = res.ok === true ? readPlan(res.plan) : null;
@@ -1631,7 +1806,7 @@ form.addEventListener('submit', async (event) => {
   button.disabled = true;
   button.textContent = '作成しています…';
   status(done, c.way === 'copy' ? '作成しています。ページや画像が多いと、時間がかかることがあります。' : '作成しています…');
-  const res = await call('/editions', createBody(c));
+  const res = await call('/editions', createBody(c), { key: fromKey(c) });
   const made = () => {
     const openIt = text('a', '', '編集画面を開く');
     openIt.href = `${root}e/${c.id}/editor/posts.html`;

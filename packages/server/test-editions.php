@@ -318,6 +318,21 @@ check($status === 200 && $body['edition']['id'] === '2028' && count($body['editi
 check(is_file($tmp . '/data/editions/2028/theme.json') && !is_file($tmp . '/data/editions/2028/types.json'), "the operator's files are copied from the edition named, those it has");
 $lines = array_filter(explode("\n", (string) file_get_contents($tmp . '/data/audit.jsonl')));
 check(str_contains((string) end($lines), '"path":"/api/editions"'), 'making one is kept in who changed what');
+// Renaming one is a server on its own's (edition-rename.md §2): behind a front it is answered as any
+// way the front does not have, and nothing changes (the front keeps the editions' ids).
+[$s1, , $b1] = $post('/api/editions/2028/rename', ['label' => 'x', 'id' => '2031']);
+[$s2, , $b2] = $post('/api/editions/2028/no-such-way', ['label' => 'x', 'id' => '2031']);
+[, , $listAfter] = $get('/api/editions');
+check($s1 === $s2 && $b1 === $b2 && in_array($s1, [403, 404], true) && (array_column($listAfter['editions'] ?? [], 'label', 'id')['2028'] ?? null) === '2028 年のサイト' && array_filter($listAfter['editions'] ?? [], static fn (array $e): bool => array_key_exists('renamedFrom', $e)) === [], 'POST /api/editions/<id>/rename behind a front: as a way it does not have, nothing renamed: ' . json_encode([$s1, $b1, $s2, $b2], JSON_UNESCAPED_UNICODE));
+$renames = (new PDO('sqlite:' . $tmp . '/data/wge.sqlite'))->query("SELECT 1 FROM sqlite_master WHERE name = 'edition_renames'")->fetchColumn();
+check($renames === false, 'and no table of old ids made');
+// The key a server on its own checks an edition's writes against (X-WGE-Edition-Key, edition-rename.md
+// §8.2) is not a front's: one sent through it changes nothing of the answer, and the list says no key.
+[, , $got] = $get('/api/editions/2028/settings');
+[$s1, , $b1] = $request('POST', '/api/editions/2028/settings', ['settings' => $got['settings'] ?? [], 'expectedHash' => $got['hash'] ?? null], null, ['x-wge-edition-key' => '1-aaaaaaaaaaaa']);
+check($s1 === 200 && ($b1['ok'] ?? null) === true && array_filter($listAfter['editions'] ?? [], static fn (array $e): bool => array_key_exists('key', $e)) === [], 'behind a front an edition\'s key is not asked for: a write with another\'s is as before: ' . json_encode([$s1, $b1], JSON_UNESCAPED_UNICODE));
+[$s1, , $b1] = $request('POST', '/api/editions', ['copy' => ['from' => '2027'], 'dryRun' => true], null, ['x-wge-edition-key' => '1-aaaaaaaaaaaa']);
+check($s1 === 200 && ($b1['dryRun'] ?? null) === true, 'nor for the edition a new one copies from: as before: ' . json_encode([$s1, $b1], JSON_UNESCAPED_UNICODE));
 
 // ------------------------------------------------- one that cannot be served stops no other
 

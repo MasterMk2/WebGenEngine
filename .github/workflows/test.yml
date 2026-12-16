@@ -62,6 +62,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone.php
       - name: Standalone editions tests (stage 1 — the ledger, /e/<id>/, cron and --rebuild over every edition)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone-editions.php
+      - name: Edition rename tests (an edition's name tag and id, its old addresses sent on, a tab left open refused)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-rename.php
       - name: Words tests (the admin screens' words in a language; a request's language, never a path)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-words.php
       - name: Plugin developer tools tests (tools/check-plugin.php; the JSON Schemas held to the server's checks)

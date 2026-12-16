@@ -100,6 +100,13 @@ final class Editions
          * and "/" are added; whoever is signed in sees it there. Null: WGE_VIEW_ORIGIN's, as before.
          */
         private readonly ?string $viewBase = null,
+        /**
+         * Whether each edition is said with its key (keyOf) where it is described (describedOne, the
+         * answer of making one): a server on its own's, whose screens send it back with their writes
+         * (edition-rename.md §8.2). Said from the row the rest is said from, never read apart (the
+         * second review of #367). False: as before (a front's).
+         */
+        private readonly bool $keysSaid = false,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -645,10 +652,15 @@ final class Editions
     public function describedOne(array $row): array
     {
         $private = self::isPrivate($row);
+        $renamedFrom = $this->renamedFrom($row['id']);
         return self::said($row) + ['url' => $private ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at'], 'switchedAt' => $row['switched_at']] + ($row['state'] === 'past' ? ['archivePath' => $row['archive_path']] : [])
             + ['visibility' => self::visibilityOf($row)] + ($private ? ['viewUrl' => $this->viewUrlOf($row)] : [])
             // Its folder, only where it is kept in one (§14.14): the list is as before without.
-            + (($row['folder'] ?? null) !== null ? ['folder' => $row['folder']] : []);
+            + (($row['folder'] ?? null) !== null ? ['folder' => $row['folder']] : [])
+            // Its old ids still sent on to it (edition-rename.md §3.3), only where there are any: a
+            // server that never renamed one (a front's, always) lists them as before.
+            + ($renamedFrom !== [] ? ['renamedFrom' => $renamedFrom] : [])
+            + ($this->keysSaid ? ['key' => self::keyOf($row)] : []);
     }
 
     /**
@@ -691,6 +703,11 @@ final class Editions
                 return false;
             }
             $this->setVisibility($id, null);
+            // Its old ids no longer send on (edition-rename.md §3.3): an edition made later with its id
+            // is never reached by them.
+            if ($this->renamesExist()) {
+                $this->db->prepare('DELETE FROM ' . self::RENAMES . ' WHERE new_id = ?')->execute([$id]);
+            }
             $this->db->commit();
             return true;
         } catch (\Throwable $e) {
@@ -883,12 +900,15 @@ final class Editions
      * is made as a copy of the edition $copy.from names: its settings start from that one's, and its
      * pages, parts, things, design and pictures are copied as $copy says (EditionCopy); with $dryRun,
      * nothing is made, and the answer says what would be copied. Returns [status, body] as the API
-     * answers.
+     * answers. $fromKey: what the screen was given with the edition it copies from ($copy.from or
+     * $filesFrom; keyOf, edition-rename.md §8.2): another edition with that id now is refused (409
+     * edition-changed), checked where its row is read again under the server's lock. Null (a front, the
+     * command line): as before.
      *
      * @param \Closure(string): string $env the environment, by name
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function create(mixed $input, \Closure $env, ?EditionCopy $copier = null): array
+    public function create(mixed $input, \Closure $env, ?EditionCopy $copier = null, ?string $fromKey = null): array
     {
         // One at a time (the command line's and the front's): two made with one id never both pass
         // the checks, and one that fails never takes away the folder another made.
@@ -897,7 +917,7 @@ final class Editions
             return [500, ['ok' => false, 'reason' => 'storage']];
         }
         try {
-            return $this->createLocked($input, $env, $copier);
+            return $this->createLocked($input, $env, $copier, $fromKey);
         } finally {
             flock($handle, LOCK_UN);
             fclose($handle);
@@ -905,7 +925,7 @@ final class Editions
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */
-    private function createLocked(mixed $input, \Closure $env, ?EditionCopy $copier): array
+    private function createLocked(mixed $input, \Closure $env, ?EditionCopy $copier, ?string $fromKey): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -951,9 +971,18 @@ final class Editions
             }
         } elseif (!$dryRun && $this->find($id) !== null) {
             return [409, ['ok' => false, 'reason' => 'edition-exists']];
+        } elseif (!$dryRun && ($by = $this->renamedTo($id)) !== null) {
+            // An old id still sent on to the edition renamed (edition-rename.md §3.3): free once that ends.
+            return [409, ['ok' => false, 'reason' => 'edition-id-renamed', 'id' => $by, 'message' => self::renamedRefusal($id, $this->find($by)['label'] ?? $by)]];
         }
         $dir = $this->dataDir . '/editions/' . $id;
         if (!$dryRun && is_dir($dir) && (scandir($dir) ?: []) !== ['.', '..']) {
+            // The data folder of an edition renamed since (its folder never moves, edition-rename.md §3.2).
+            foreach ($this->all() as $row) {
+                if ($row['dir'] === 'editions/' . $id) {
+                    return [409, ['ok' => false, 'reason' => 'edition-folder', 'by' => ['id' => $row['id'], 'label' => $row['label']], 'message' => 'editions/' . $id . '/ は、名前を変更したエディション「' . $row['label'] . '」（アドレスに使う名前: ' . $row['id'] . '）のデータが使っています。別のアドレスに使う名前にしてください']];
+                }
+            }
             return [409, ['ok' => false, 'reason' => 'edition-folder', 'message' => 'editions/' . $id . '/ に以前のファイルが残っています。サーバー管理者が残ったファイルを削除してから作成してください']];
         }
         $live = $this->live() ?? ['id' => $first['id'] ?? '', 'label' => $first['label'] ?? '', 'state' => 'live', 'dir' => '.', 'archive_path' => null, 'created_at' => 0, 'switched_at' => null];
@@ -1006,7 +1035,25 @@ final class Editions
             }
         }
         if ($spec === null) {
-            return $this->make($id, $label, $first, $settings, $from, null, null);
+            if ($from === null || $fromKey === null || !$this->exist()) {
+                return $this->make($id, $label, $first, $settings, $from, null, null);
+            }
+            // Its files taken from the edition the screen named by its key (edition-rename.md §8.2): its
+            // row read again under the server's lock, shared, held while they are copied, so that no
+            // rename gives its id to another meanwhile (one holds the lock alone).
+            $lock = $this->lockShared();
+            if ($lock === null) {
+                return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::BUSY]];
+            }
+            try {
+                $from = $this->find($from['id']);
+                if ($from === null) {
+                    return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+                }
+                return self::changed($fromKey, $from) ? self::changedRefusal() : $this->make($id, $label, $first, $settings, $from, null, null);
+            } finally {
+                $this->unlock($lock);
+            }
         }
         // A copy: under the server's lock, shared, so that no switch nor taking one off moves the
         // edition copied meanwhile (editions.md §6); its row read again under it. A look takes none.
@@ -1023,6 +1070,11 @@ final class Editions
                         return [404, ['ok' => false, 'reason' => 'edition-unknown', 'key' => 'copy.from']];
                     }
                 }
+            }
+            // The one the screen chose, by its key (edition-rename.md §8.2): read again under the lock
+            // above (a look, as it reads).
+            if ($this->exist() && self::changed($fromKey, $source)) {
+                return self::changedRefusal();
             }
             [$refused, $plan] = $copier->plan($source, $checked, $spec);
             if ($refused !== null) {
@@ -1103,6 +1155,12 @@ final class Editions
             }
             $this->db->prepare("INSERT INTO editions (id, label, state, dir, archive_path, created_at, switched_at) VALUES (?, ?, 'preparing', ?, NULL, ?, NULL)")
                 ->execute([$id, $label, 'editions/' . $id, $now]);
+            // Its id checked again, now that this holds the database's write lock: a rename (under the
+            // server's lock, which a creation does not hold) may have made it an old id sent on since it was
+            // first checked (edition-rename.md §8.2, the review of #367). Made then, the table's rule breaks.
+            if ($this->renamedTo($id) !== null) {
+                throw new EditionIdTaken('edition-id-renamed');
+            }
             if ($private) {
                 $this->setVisibility($id, 'private');
             }
@@ -1121,6 +1179,15 @@ final class Editions
             if ($made) {
                 self::removeTree($dir);
             }
+            // Taken meanwhile by a rename: an old id sent on, or another edition's id now (its row there).
+            $taken = $e instanceof EditionIdTaken ? $e->getMessage() : ($e instanceof \PDOException && str_starts_with((string) $e->getCode(), '23') && $this->find($id) !== null ? 'edition-exists' : null);
+            if ($taken === 'edition-id-renamed') {
+                $by = (string) $this->renamedTo($id);
+                return [409, ['ok' => false, 'reason' => 'edition-id-renamed', 'id' => $by, 'message' => self::renamedRefusal($id, $this->find($by)['label'] ?? $by)]];
+            }
+            if ($taken === 'edition-exists') {
+                return [409, ['ok' => false, 'reason' => 'edition-exists']];
+            }
             error_log('wge: cannot make the edition ' . $id . ': ' . $e->getMessage());
             // The answer says a database server's error by its number alone (Db::errorShown); the log has it whole.
             return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => '作成できませんでした。何も変更していません: ' . Db::errorShown($e)] : [])];
@@ -1129,7 +1196,7 @@ final class Editions
         if (!is_dir($site)) {
             mkdir($site, 0775, true);
         }
-        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => self::isPrivate($row) ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($private ? ['visibility' => 'private', 'viewUrl' => $this->viewUrlOf($row)] : []), 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
+        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => self::isPrivate($row) ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($private ? ['visibility' => 'private', 'viewUrl' => $this->viewUrlOf($row)] : []) + ($this->keysSaid ? ['key' => self::keyOf($row)] : []), 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
     }
 
     private function makeTable(): void
@@ -1145,6 +1212,181 @@ final class Editions
         )");
         // One live edition at most, kept by the database (editions.md §3).
         $this->db->exec("CREATE UNIQUE INDEX IF NOT EXISTS editions_one_live ON editions (state) WHERE state = 'live'");
+    }
+
+    // ------------------------------------------------------------ renaming (edition-rename.md §3)
+
+    /**
+     * The old ids still sent on to the editions renamed (edition-rename.md §3.3): a server's table,
+     * made by the first rename that keeps its old id sending on, so a server that never renames one
+     * keeps its database as it was. Old id => the edition's id now.
+     */
+    public const RENAMES = 'edition_renames';
+
+    /** Whether the table of the old ids sent on is there. */
+    public function renamesExist(): bool
+    {
+        return $this->tableThere(self::RENAMES);
+    }
+
+    /**
+     * The old ids sent on, each to its edition's id now. (An id of digits alone is a key PHP keeps as a
+     * number: read the keys back as strings.)
+     *
+     * @return array<string, string>
+     */
+    public function renames(): array
+    {
+        if (!$this->renamesExist()) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->query('SELECT old_id, new_id FROM ' . self::RENAMES . ' ORDER BY old_id')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['old_id']] = (string) $r['new_id'];
+        }
+        return $out;
+    }
+
+    /** The id now of the edition the old id $old is sent on to, or null where it is sent on to none. */
+    public function renamedTo(string $old): ?string
+    {
+        if (!$this->renamesExist()) {
+            return null;
+        }
+        $q = $this->db->prepare('SELECT new_id FROM ' . self::RENAMES . ' WHERE old_id = ?');
+        $q->execute([$old]);
+        $to = $q->fetchColumn();
+        return is_string($to) && self::validId($to) ? $to : null;
+    }
+
+    /** @return list<string> the old ids sent on to the edition $id, by name */
+    public function renamedFrom(string $id): array
+    {
+        return array_map('strval', array_keys(array_filter($this->renames(), static fn (string $to): bool => $to === $id)));
+    }
+
+    /**
+     * What tells an edition from any other, now and before (edition-rename.md §3.4): the time its row
+     * was made with the folder of its data, neither of which a rename changes. The time alone is not
+     * enough: the site at the root and the edition made with the ledger have the same one. The folder
+     * is said by a part of its hash, never by its name. An editor's page keeps it from when it was
+     * opened and sends it with each write under /e/<id>/: another edition with that id now refuses it.
+     */
+    public static function keyOf(array $row): string
+    {
+        return $row['created_at'] . '-' . substr(hash('sha256', (string) $row['dir']), 0, 12);
+    }
+
+    /**
+     * Whether a write that names the edition by its id came from a screen opened for another one
+     * (edition-rename.md §3.4, §8.2: the review of #367): $key is what that screen was given with the
+     * edition (the list's row, ping), $row the edition with the id now, read under the server's lock
+     * where the write holds it. Null: none given (the command line, a front, a screen before it): as before.
+     */
+    public static function changed(?string $key, array $row): bool
+    {
+        return $key !== null && self::keyOf($row) !== $key;
+    }
+
+    /** What a write refused for changed() says: nothing was done. */
+    public const CHANGED = 'この画面を開いたあとに、このアドレスに使う名前のエディションが変わりました（名前の変更など）。何も変更していません。エディションの一覧を再読み込みしてから、もう一度お試しください';
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    public static function changedRefusal(): array
+    {
+        return [409, ['ok' => false, 'reason' => 'edition-changed', 'message' => self::CHANGED]];
+    }
+
+    /**
+     * The ledger after the edition $from is renamed $to with the name tag $label (edition-rename.md
+     * §3.2), in one transaction: its row, and its id in the tables that name it (how it is shown, its
+     * folder, the page at the site's top, the record of switches: so the last switch is still taken
+     * back). Its data folder stays where it is. The old ids sent on to it go on to $to (never through
+     * $from: a → b → c sends a to c); one that is $to again is no longer sent on (c → a). With
+     * $redirect, $from is sent on to $to from now on. The record of each switch and the audit keep what
+     * they said then.
+     */
+    public function recordRename(string $from, string $to, string $label, bool $redirect): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('UPDATE editions SET id = ?, label = ? WHERE id = ?');
+            $q->execute([$to, $label, $from]);
+            if ($q->rowCount() !== 1) {
+                throw new \RuntimeException('no edition ' . $from . ' to rename');
+            }
+            if ($to !== $from) {
+                foreach ([[self::VISIBILITY_TABLE, 'id'], [self::FOLDERS, 'id'], ['top_page', 'id'], [self::SWITCHES, 'from_id'], [self::SWITCHES, 'to_id']] as [$table, $column]) {
+                    if ($this->tableThere($table)) {
+                        $this->db->prepare("UPDATE {$table} SET {$column} = ? WHERE {$column} = ?")->execute([$to, $from]);
+                    }
+                }
+                if ($this->renamesExist()) {
+                    $this->db->prepare('DELETE FROM ' . self::RENAMES . ' WHERE old_id = ?')->execute([$to]);
+                    $this->db->prepare('UPDATE ' . self::RENAMES . ' SET new_id = ? WHERE new_id = ?')->execute([$to, $from]);
+                }
+                if ($redirect) {
+                    $this->db->exec('CREATE TABLE IF NOT EXISTS edition_renames (
+                        old_id TEXT PRIMARY KEY,
+                        new_id TEXT NOT NULL,
+                        at INTEGER NOT NULL
+                    )');
+                    $this->db->prepare('DELETE FROM ' . self::RENAMES . ' WHERE old_id = ?')->execute([$from]);
+                    $this->db->prepare('INSERT INTO ' . self::RENAMES . ' (old_id, new_id, at) VALUES (?, ?, ?)')->execute([$from, $to, $now]);
+                }
+            }
+            $this->checkRenames($to, $to === $from ? null : $from);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Stops sending the old id $old on to the edition $id (edition-rename.md §3.3, 転送をやめる): it
+     * may then be any edition's id. False when $old is not sent on to $id.
+     */
+    public function dropRename(string $old, string $id): bool
+    {
+        if (!$this->renamesExist()) {
+            return false;
+        }
+        $q = $this->db->prepare('DELETE FROM ' . self::RENAMES . ' WHERE old_id = ? AND new_id = ?');
+        $q->execute([$old, $id]);
+        return $q->rowCount() === 1;
+    }
+
+    /** What the refusal of an id sent on to another edition says. */
+    public static function renamedRefusal(string $id, string $label): string
+    {
+        return '「' . $id . '」は、エディション「' . $label . '」の古いアドレスとして、新しいアドレスへの転送に使っています。この名前を使うには、「' . $label . '」の「名前を変更」で、この古いアドレスからの転送をやめてください';
+    }
+
+    /**
+     * The ledger as a rename leaves it, or a throw (in the caller's transaction): $to is there, $from
+     * (when it changed) no longer; every old id sent on goes to an edition there, and none is an
+     * edition's id.
+     */
+    private function checkRenames(string $to, ?string $from): void
+    {
+        $ids = array_map('strval', $this->db->query('SELECT id FROM editions')->fetchAll(PDO::FETCH_COLUMN));
+        if (!in_array($to, $ids, true) || ($from !== null && in_array($from, $ids, true))) {
+            throw new \RuntimeException('the ledger did not change as asked');
+        }
+        foreach ($this->renames() as $old => $new) {
+            $old = (string) $old;
+            if (!in_array($new, $ids, true) || in_array($old, $ids, true) || $old === $new) {
+                throw new \RuntimeException('an old id sent on (' . $old . ' to ' . $new . ') is not as it must be');
+            }
+        }
+    }
+
+    /** Whether the server's table $table is in the first database. */
+    private function tableThere(string $table): bool
+    {
+        return $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = " . $this->db->quote($table))->fetchColumn() !== false;
     }
 
     // ------------------------------------------------------------ switching (editions.md §9)
@@ -1554,4 +1796,9 @@ final class Editions
         }
         @rmdir($dir);
     }
+}
+
+/** An edition's id taken while it was being made (Editions::make): its refusal's reason. */
+final class EditionIdTaken extends \RuntimeException
+{
 }

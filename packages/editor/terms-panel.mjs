@@ -4,6 +4,8 @@
 // does not pass this file or that way leaves the editor as it was.
 
 import { MAX_ON_POST, splitTagNames, tagNamed, tagNamesProblem, tagSuggestions, termProblem } from './terms-core.mjs';
+import { editionHeaders } from './edition-core.mjs';
+import { editionGone } from './session.mjs';
 import { words, wordsLang } from './words.mjs';
 
 const langHeader = { 'x-wge-lang': wordsLang() };
@@ -12,8 +14,10 @@ const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...l
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {
   try {
-    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...editionHeaders(`../api${path}`) }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
+    // The edition is not at this address any more (session.mjs editionGone): said above the page.
+    editionGone(data);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
   } catch {
     return { ok: false, reason: 'network' };

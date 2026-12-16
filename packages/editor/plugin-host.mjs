@@ -4,6 +4,7 @@
 // listens to the window's "message" (§2.1 の 3; no-window-message.test.mjs reads every module for it):
 // only to the port it made.
 
+import { editionHeaders } from './edition-core.mjs';
 import { FRAME_ATTRS, HEIGHT, READY_MS, WORDS, frameLoads, hostSession, screenTitle } from './plugin-host-core.mjs';
 
 // The frame's height before the plugin asks for one (§2.3: 120–4000 px).
@@ -17,7 +18,7 @@ const FIRST_HEIGHT = 600;
  * saying so. `doc`, `secure`, `timers`, `fetchIt` and `now` are the page's (the tests give their own:
  * plugin-host-screen.test.mjs).
  */
-export function hostScreen(box, { screen, ping, notify, closed, fetchIt = (...a) => fetch(...a), now = () => Date.now(), timers = globalThis, doc = globalThis.document, secure = globalThis.isSecureContext }) {
+export function hostScreen(box, { screen, ping, notify, closed, fetchIt = (url, init = {}) => fetch(url, init.method === 'POST' ? { ...init, headers: { ...init.headers, ...editionHeaders(url) } } : init), now = () => Date.now(), timers = globalThis, doc = globalThis.document, secure = globalThis.isSecureContext }) {
   if (secure !== true) {
     closed(WORDS.insecure);
     return null;

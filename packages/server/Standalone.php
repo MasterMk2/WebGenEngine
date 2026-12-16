@@ -139,6 +139,8 @@ final class Standalone
         ['POST', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/restore)?$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/remove$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/visibility$#D', 'admin'],
+        // An edition renamed: its name tag and the address name of its editor (edition-rename.md §3.1).
+        ['POST', '#^/api/editions/' . self::EDITION . '/rename$#D', 'admin'],
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
@@ -292,6 +294,10 @@ final class Standalone
         'unauthenticated' => 'auth.unauthenticated',
         // One of the root's ways asked from an edition's editor (inEdition()).
         'not-in-edition' => 'auth.not-in-edition',
+        // A write under /e/<id>/ of an editor's page opened before the edition was renamed, or before
+        // another edition took that id (edition-rename.md §3.3, §3.4).
+        'edition-renamed' => 'auth.edition-renamed',
+        'edition-changed' => 'auth.edition-changed',
         'edit' => 'auth.edit',
         'publish' => 'auth.publish',
         'admin' => 'auth.admin',
@@ -385,6 +391,11 @@ final class Standalone
     private ?array $cloneWith = null;
     /** Before the paths of the record of changes: "/e/<id>" in an edition's copy, so the record says which. */
     private string $auditPrefix = '';
+    /**
+     * In an edition's copy, what tells that edition from any other (Editions::keyOf, edition-rename.md
+     * §3.4): its ping says it; the root's, the one of here (the live one's). Null: none said.
+     */
+    private ?string $editionKey = null;
     /**
      * What publishing does beyond the pages, kept apart from the ways that share a part with it
      * (standalone-editions.md §2.4, 2026-12-17): the site's .htaccess block (siteBlock: its folder, how
@@ -499,8 +510,9 @@ final class Standalone
         private readonly ?Limits $limits = null,
         /**
          * The editions (standalone-editions.md §2): the one /e/<id>/ names, opened when asked, as
-         * ['api', 'db', 'siteDir', 'theme', 'copySamples', 'state', 'folder', 'private', and the live
-         * one's 'forms'] (forEdition); a string says why it cannot be
+         * ['api', 'db', 'siteDir', 'theme', 'copySamples', 'state', 'folder', 'private', 'key' (what tells
+         * it from any other, edition-rename.md §3.4), and the live one's 'forms'] (forEdition); a string
+         * says why it cannot be
          * opened; null: no such edition. Null here: no /e/ at all (a server without editions, as before).
          *
          * @var (\Closure(string): (array<string, mixed>|string|null))|null
@@ -513,7 +525,7 @@ final class Standalone
          * @var (\Closure(string, string, string, array<string, string>): (array{0: int, 1: array<string, mixed>}|null))|null
          */
         private readonly ?\Closure $editions = null,
-        /** The edition this one answers for, said by ping (id, label, state); null: none said, as before. */
+        /** The edition this one answers for, said by ping (id, label, state, key: edition-rename.md §3.4); null: none said, as before. */
         private readonly ?array $here = null,
         /**
          * The database of the people and their sessions, where it is not $db: after a switch of editions
@@ -537,6 +549,13 @@ final class Standalone
          * edition's 301 lines go to the block of its own folder's .htaccess. Null: as before.
          */
         private readonly ?string $siteAwayDir = null,
+        /**
+         * The old ids of the editions renamed (edition-rename.md §3.3): given one that no edition has,
+         * the id now of the edition it is sent on to, or null (none: 404 as before). Null: none at all.
+         *
+         * @var (\Closure(string): ?string)|null
+         */
+        private readonly ?\Closure $renamed = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -869,7 +888,7 @@ final class Standalone
             $this->actor = $account['name'];
         }
         // Another provider's account passed that provider's second step instead (external-login.md §6.1).
-        $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']) && !$this->accounts->isExternal($account['name']);
+        $this->enroll = $account !== null && $this->mustEnroll($account);
         if ($need !== 'open' && $account === null) {
             $reply = $this->refused($target, 401, 'unauthenticated');
         } elseif ($this->enroll && $need !== 'open' && $need !== 'signed-in') {
@@ -968,6 +987,14 @@ final class Standalone
             // editor's line and its menu of editions read it, editions.md §6). Its Api is as before.
             if ($status === 200 && $this->here !== null && !isset($reply['edition'])) {
                 $reply['edition'] = $this->here;
+            }
+            // And what tells it from any other, which the editor sends back with its writes under /e/<id>/
+            // (edition-rename.md §3.4): an edition's copy's own, else here's for the one here names.
+            if ($status === 200 && is_array($reply['edition'] ?? null)) {
+                $key = $this->editionKey ?? (($reply['edition']['id'] ?? null) === ($this->here['id'] ?? null) ? ($this->here['key'] ?? null) : null);
+                if (is_string($key)) {
+                    $reply['edition']['key'] = $key;
+                }
             }
             // While cron is not running, opening the editor tells the admins by e-mail what turned bad or
             // good again (security-status.md §13): sent once the answer is out, the answer unchanged.
@@ -1950,6 +1977,32 @@ final class Standalone
     /** A private edition's pages: nothing of the editor's runs there (standalone-editions.md §3). */
     public const VIEW_POLICY = "default-src 'self' https: data:; style-src 'self' https: 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+    /** Whether one signed in must set up the second step before anything else (§10.3; another provider's account passed its own, external-login.md §6.1). */
+    private function mustEnroll(array $account): bool
+    {
+        return $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']) && !$this->accounts->isExternal($account['name']);
+    }
+
+    /**
+     * What $account is refused at the way $inner (an edition's: the table's row) as respond() refuses it,
+     * before anything of an edition is opened: the second step to set up first (403 enroll; an editor's
+     * page, which respond() gives, then reads its ping, which refuses it), or a role short of the row's
+     * need (403); null where it would go on. The row's need at the least: one for a published page (its
+     * fourth value) is respond()'s to say, at the edition.
+     *
+     * @return array{0: int, 1: array<string, string>, 2: string}|null
+     */
+    private function refusalAt(string $method, string $inner, array $account): ?array
+    {
+        // (Its ping, a way open to all, refuses it too, saying who: §10.3, as answer()'s.)
+        if ($this->mustEnroll($account)) {
+            return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true] + ($inner === '/api/ping' ? ['account' => $account + $this->chosenLang($account['name'])] : []) + $this->messageFor('enroll'));
+        }
+        $need = self::routeOf($method, $inner)[2] ?? 'admin';
+        return $need === 'open' || $need === 'signed-in' || in_array($need, $account['can'], true) ? null
+            : self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need] + $this->messageFor($need));
+    }
+
     /**
      * A private edition's page, /view/<id>/… (standalone-editions.md §3): only to someone signed in
      * (any role; signed out, or their account stopped, from then on not); the sign-in page otherwise.
@@ -1963,7 +2016,10 @@ final class Standalone
             return [405, ['Allow' => 'GET, HEAD', 'Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, ''];
         }
         $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
-        if ($token === null || $this->accounts->session($token, false) === null) {
+        $account = $token === null ? null : $this->accounts->session($token, false);
+        // One who must set up the second step first (§10.3) may do nothing else: as one not signed in,
+        // whose sign-in page sends them on to set it up. Nor told an old id's new one (the review of #367).
+        if ($account === null || $this->mustEnroll($account)) {
             return [302, ['Location' => $this->base . '/editor/login.html', 'Cache-Control' => 'no-store'] + self::HEADERS, ''];
         }
         $base = $this->base . '/view/' . $id . '/';
@@ -1971,6 +2027,11 @@ final class Standalone
             return [301, ['Location' => $base, 'Cache-Control' => 'no-store'] + self::HEADERS, ''];
         }
         $reply = ($this->view)($id, substr($rest, 1), $base, $method);
+        // An old id sent on to the edition renamed (edition-rename.md §3.3): the same page at its id now
+        // (302, as under /e/<id>/). Whether it is private there is that way's to say.
+        if ($reply === null && $this->renamed !== null && ($to = ($this->renamed)($id)) !== null && preg_match('#^' . self::EDITION . '$#D', $to) === 1) {
+            return [302, ['Location' => $this->base . '/view/' . $to . $rest] + self::HEADERS, ''];
+        }
         return $reply ?? self::NOT_FOUND;
     }
 
@@ -2023,11 +2084,39 @@ final class Standalone
         }
         $opened = ($this->edition)($id);
         if ($opened === null) {
+            // An old id sent on to the edition renamed (edition-rename.md §3.3), asked by one signed in:
+            // its editor's pages (and their files, the source's and its images, all read only) are sent to
+            // the same at its id now (302, never 301, which a browser would keep: the old id may be another's
+            // later); a request of its API is refused, never sent on, so that a tab left open never saves
+            // where it did not ask to.
+            // Told only to one the way at the new id would let in: one who must set up the second step
+            // first, or whose role the way needs more of, is refused as there, never told the new id (the
+            // review of #367); an editor's page for the first, as for one not signed in.
+            $to = $this->renamed === null ? null : ($this->renamed)($id);
+            if ($to !== null && preg_match('#^' . self::EDITION . '$#D', $to) === 1) {
+                $api = str_starts_with($inner, '/api/');
+                $refused = $this->refusalAt($method, $inner, $account);
+                if ($refused !== null) {
+                    return $api ? $refused : [302, ['Location' => $this->base . '/editor/login.html'] + self::HEADERS, ''];
+                }
+                if ($method === 'GET' && !$api) {
+                    return [302, ['Location' => $this->base . '/e/' . $to . $inner] + self::HEADERS, ''];
+                }
+                return self::json(409, ['ok' => false, 'reason' => 'edition-renamed', 'id' => $to] + $this->messageFor('edition-renamed'));
+            }
             return self::json(404, ['ok' => false, 'reason' => 'edition-unknown']);
         }
         if (is_string($opened)) {
             // Why is the operator's to read on the server (a missing database, its site.json): not said here.
             return self::json(503, ['ok' => false, 'reason' => 'edition-unavailable']);
+        }
+        // What tells the edition the editor's page was opened for from any other (edition-rename.md
+        // §3.4), sent with its writes: another edition has the id now (renamed, another made with it),
+        // and nothing is done. Never sent (the command line, a screen before it), as before. It only
+        // refuses: a request without it is let in as it always was.
+        $claimed = $headers['x-wge-edition-key'] ?? null;
+        if ($claimed !== null && $claimed !== ($opened['key'] ?? null)) {
+            return self::json(409, ['ok' => false, 'reason' => 'edition-changed'] + $this->messageFor('edition-changed'));
         }
         // A past edition is seen, never changed (editions.md §9); but one kept in its own folder, whose
         // addresses never move, is written as a live one (§14.3).
@@ -2052,7 +2141,10 @@ final class Standalone
      */
     private function forEdition(string $id, array $opened): self
     {
-        $live = ($opened['state'] ?? null) === 'live' && ($this->here['id'] ?? null) === $id;
+        // The live one by what tells it apart, which a rename never changes (edition-rename.md §3.4): renamed
+        // between the start of this request and now, it is still the one here names (the review of #367).
+        $hereKey = $this->here['key'] ?? null;
+        $live = ($opened['state'] ?? null) === 'live' && (is_string($hereKey) && is_string($opened['key'] ?? null) ? $hereKey === $opened['key'] : ($this->here['id'] ?? null) === $id);
         // And opened as the root's own (the entry hands on the Api it gave the root): not one opened anew
         // because a switch or a change of the way ended between the entry's reads and its lock, whose
         // pages are elsewhere than the root's block (siteAwayDir, blockDir) says (the review of #366).
@@ -2063,7 +2155,8 @@ final class Standalone
             'forms' => null, 'formsOff' => null, 'rules' => null, 'siteAdmin' => null, 'plugins' => null, 'siteSource' => null,
             'wpImport' => null, 'themeParts' => null, 'pluginFiles' => null, 'pluginAdopt' => null, 'security' => null,
             'siteHtaccess' => false, 'secondFactorResetFile' => null, 'edition' => null, 'editions' => null,
-            'here' => $live ? $this->here : null,
+            // (Named by its id now, and its name tag, where the request opened it with them.)
+            'here' => $live ? ['id' => $id] + (is_string($opened['label'] ?? null) ? ['label' => $opened['label']] : []) + $this->here : null,
             'blockMode' => $theSite ? $this->blockMode : false,
             'blockSecurity' => $theSite ? $this->blockSecurity : null,
             'formPages' => $theSite && ($opened['forms'] ?? null) instanceof Forms ? $opened['forms'] : null,
@@ -2074,6 +2167,7 @@ final class Standalone
             $this->cloneWith = null;
         }
         $copy->auditPrefix = '/e/' . $id;
+        $copy->editionKey = is_string($opened['key'] ?? null) ? $opened['key'] : null;
         return $copy;
     }
 

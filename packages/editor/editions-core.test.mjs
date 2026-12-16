@@ -971,3 +971,84 @@ test('the row of the site at the root says the name it will be made with: its fi
   assert.equal(shownCurrent(current, null), current);
   assert.equal(shownCurrent(null, { label: 'x', id: 'x' }), null, 'none: none');
 });
+
+// ------------------------------------------------------------ renaming one (edition-rename.md §3.5)
+
+test('the list says the old ids still sent on to an edition, only where there are any', () => {
+  const [one, two] = readEditions({ wge: 1, ok: true, editions: [
+    { id: '2025', label: '2025', state: 'live', renamedFrom: ['2026', 'Bad!', 3] },
+    { id: '2027', label: '2027', state: 'preparing', renamedFrom: [] },
+  ] });
+  assert.deepEqual(one.renamedFrom, ['2026'], 'those in the form of an id');
+  assert.equal('renamedFrom' in two, false, 'none: not said, as before');
+});
+
+test('what is typed to rename one is checked as the server checks it', async () => {
+  const { renameProblems, renameChanges } = await import('./editions-core.mjs');
+  const e = { id: '2026', label: '2026 年度', state: 'live' };
+  const editions = [e, { id: '2027', label: '2027 年度', state: 'preparing', renamedFrom: ['2024'] }, { id: '2023', label: '2023', state: 'past', renamedFrom: [] }];
+  assert.deepEqual(renameProblems({ label: '2026 年度', id: '2026' }, e, editions), { label: null, id: null });
+  assert.deepEqual(renameProblems({ label: 'x', id: '2025' }, { ...e, renamedFrom: ['2025'] }, editions), { label: null, id: null }, 'its own old id: taken back');
+  assert.match(renameProblems({ label: 'x', id: '2027' }, e, editions).id, /「2027 年度」が使っています/);
+  assert.match(renameProblems({ label: 'x', id: '2024' }, e, editions).id, /「2027 年度」の古いアドレスから転送/);
+  assert.match(renameProblems({ label: 'x', id: 'Bad Id' }, e, editions).id, /英小文字/);
+  assert.match(renameProblems({ label: ' ', id: '2026' }, e, editions).label, /表示名を入力/);
+  assert.equal(renameChanges(e, { label: ' 2026 年度 ', id: '2026' }), false, 'its spaces at either end are no change');
+  assert.equal(renameChanges(e, { label: '2026 年度', id: '2025' }), true);
+  assert.equal(renameChanges(e, { label: '2026', id: '2026' }), true);
+});
+
+test('what is sent: only what changes, the choice of sending the old address on with a new id', async () => {
+  const { renameBody } = await import('./editions-core.mjs');
+  const e = { id: '2026', label: '2026 年度', state: 'live' };
+  assert.deepEqual(renameBody(e, { label: ' 2026 年 ', id: '2026', redirect: false }), { label: '2026 年' });
+  assert.deepEqual(renameBody(e, { label: '2026 年度', id: '2025', redirect: true }), { id: '2025', redirect: true });
+  assert.deepEqual(renameBody(e, { label: '2025 年度', id: '2025', redirect: false }, true), { label: '2025 年度', id: '2025', redirect: false, dryRun: true });
+});
+
+test('its look\'s addresses as before → after, and the lines under the fields', async () => {
+  const { changeLines, redirectNote, renameSiteNote } = await import('./editions-core.mjs');
+  assert.deepEqual(changeLines([
+    { kind: 'editor', from: 'https://cms.example/e/2026/editor/', to: 'https://cms.example/e/2025/editor/' },
+    { kind: 'view', from: 'https://cms.example/view/2026/', to: 'https://cms.example/view/2025/' },
+    { kind: 'other', from: 'a', to: 'b' }, null,
+  ]), ['編集画面: https://cms.example/e/2026/editor/ → https://cms.example/e/2025/editor/', '関係者に見せるページ: https://cms.example/view/2026/ → https://cms.example/view/2025/']);
+  assert.deepEqual(changeLines(undefined), []);
+  assert.equal(renameSiteNote({ id: '2026', state: 'live', url: 'https://fest.example/' }), 'サイトのアドレス（https://fest.example/）は変わりません。次に公開を切り替えるとき、今のサイトを残すフォルダ名の初期値になります。');
+  assert.equal(renameSiteNote({ id: '2026', state: 'live', url: null, folder: '2026' }), 'サイトのアドレス（サイトの 2026/）は変わりません。');
+  assert.equal(renameSiteNote({ id: '2025', state: 'past', url: null, archivePath: 'archive/2025' }), 'サイトのアドレス（サイトの archive/2025/）は変わりません。');
+  assert.equal(renameSiteNote({ id: '2027', state: 'preparing', url: null }), '公開中のサイトのアドレスは変わりません。');
+  assert.match(redirectNote(true), /新しいアドレスに移動します/);
+  assert.match(redirectNote(false), /リンク切れになります/);
+  assert.match(redirectNote(false), /関係者に見せる/);
+});
+
+test('a rename refused, what happened when no answer came, and what it says once done', async () => {
+  const { renameDone, renameOutcome, renameRefusal } = await import('./editions-core.mjs');
+  assert.deepEqual(renameRefusal({ ok: false, reason: 'edition-id-renamed', message: '「2024」は、エディション「2027」の古いアドレスとして…' }), { field: 'id', text: '「2024」は、エディション「2027」の古いアドレスとして…。' });
+  assert.equal(renameRefusal({ ok: false, reason: 'edition-exists' }).field, 'id');
+  assert.equal(renameRefusal({ ok: false, reason: 'edition-label' }).field, 'label');
+  assert.match(renameRefusal({ ok: false, reason: 'busy' }).text, /処理中/);
+  assert.match(renameRefusal({ ok: false, reason: 'redirect-unknown' }).text, /すでにありません/);
+  const e = { id: '2026', label: '2026 年度', state: 'live' };
+  const list = (editions, switching = false) => ({ editions, switching });
+  assert.equal(renameOutcome(list([{ ...e, id: '2025' }]), { label: '2026 年度', id: '2025' }), 'done');
+  assert.equal(renameOutcome(list([e]), { label: '2026 年度', id: '2025' }), 'not-done');
+  assert.equal(renameOutcome(list([e], true), { label: '2026 年度', id: '2025' }), 'running');
+  assert.equal(renameOutcome(null, { label: 'x', id: '2025' }), null);
+  assert.equal(renameDone(e, { label: '2026 年度', id: '2025', redirect: true }), '「2026 年度」のアドレスに使う名前を「2026」から「2025」に変更しました。古いアドレスは新しいアドレスに転送します。');
+  assert.equal(renameDone(e, { label: '2025 年度', id: '2026' }), '「2026 年度」の表示名を「2025 年度」に変更しました。');
+  assert.equal(renameDone(e, { label: '2025 年度', id: '2025', redirect: false }), '「2026 年度」の表示名を「2025 年度」に、アドレスに使う名前を「2026」から「2025」に変更しました。古いアドレスは転送しません。');
+});
+
+test('the next one\'s address name may be changed after on a server on its own: its note, and the refusals of making one', async () => {
+  const { NEW_ID_NOTE, PROVISIONAL_NOTE } = await import('./editions-core.mjs');
+  assert.match(NEW_ID_NOTE, /あとから「名前を変更」で変えられます/);
+  assert.doesNotMatch(NEW_ID_NOTE, /変更できません/);
+  assert.match(PROVISIONAL_NOTE, /作成したあとはこの行の「名前を変更」/);
+  assert.match(refusal({ ok: false, reason: 'edition-folder', by: { id: '2026', label: '2027 年度' } }).text, /名前を変更したエディション「2027 年度」/);
+  assert.match(refusal({ ok: false, reason: 'edition-folder' }).text, /以前この名前で作成したファイル/);
+  assert.deepEqual(refusal({ ok: false, reason: 'edition-id-renamed', message: '「2025」は使っています' }), { field: 'id', text: '「2025」は使っています。' });
+  assert.equal(refusal({ ok: false, reason: 'edition-changed', message: 'x' }).field, 'from', 'the one chosen to copy from, renamed meanwhile: said at its field');
+  assert.match(refusal({ ok: false, reason: 'edition-changed' }).text, /何も作成していません/);
+});

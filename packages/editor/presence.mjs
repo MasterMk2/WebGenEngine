@@ -4,6 +4,7 @@
 // editor alone in a browser), nothing is shown and nothing more is sent.
 
 import { newTab, presenceMark, presenceStep, presenceWords } from './presence-core.mjs';
+import { editionHeaders } from './edition-core.mjs';
 import { wordsLang } from './words.mjs';
 
 const BEAT_MS = 30_000;
@@ -42,7 +43,7 @@ export function startPresence(pageId, bar, api = '../api') {
     let status = 0;
     let res = null;
     try {
-      const r = await fetch(url, { method: 'POST', cache: 'no-store', headers: HEADERS, body: JSON.stringify({ tab }) });
+      const r = await fetch(url, { method: 'POST', cache: 'no-store', headers: { ...HEADERS, ...editionHeaders(url) }, body: JSON.stringify({ tab }) });
       status = r.status;
       res = await r.json().catch(() => null);
     } catch {
@@ -71,7 +72,7 @@ export function startPresence(pageId, bar, api = '../api') {
   window.addEventListener('pagehide', () => {
     if (stopped) return;
     stop();
-    fetch(url, { method: 'POST', cache: 'no-store', keepalive: true, headers: HEADERS, body: JSON.stringify({ tab, leave: true }) }).catch(() => {});
+    fetch(url, { method: 'POST', cache: 'no-store', keepalive: true, headers: { ...HEADERS, ...editionHeaders(url) }, body: JSON.stringify({ tab, leave: true }) }).catch(() => {});
   });
   // Back from the browser's cache of pages: open again.
   window.addEventListener('pageshow', (event) => {

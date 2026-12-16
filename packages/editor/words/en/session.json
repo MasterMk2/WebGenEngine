@@ -18,5 +18,10 @@
   "session.sign-in-failed": "Could not sign in. Try again.",
   "session.enroll-needed": "To continue, set up two-step verification: {link}. When it is set up, sign in again.",
   "session.enroll-needed.link": "open the Account screen in a new tab",
-  "session.account-tab": "Open the Account screen in a new tab"
+  "session.account-tab": "Open the Account screen in a new tab",
+  "session.edition-renamed": "This edition was renamed (its address name changed). Nothing can be saved from this page. Open it again at its new address.",
+  "session.edition-renamed.open": "Open at the new address",
+  "session.edition-changed": "The edition open here has changed (after a rename, this address belongs to another edition). Nothing can be saved from this page. Open it again.",
+  "session.edition-changed.editions": "Open the list of editions",
+  "session.edition-changed.home": "Open the home"
 }
