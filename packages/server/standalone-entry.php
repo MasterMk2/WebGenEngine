@@ -770,6 +770,16 @@ $rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && S
 $editions = $database === null ? new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase, editionUrl: $editionUrl, otherHosts: $otherHosts) : null;
 
 $editionsKept = $editions?->exist() ?? false;
+// The site at the root while no ledger is kept (standalone-editions.md §0.8): the live first edition it
+// becomes when the second is made, at the root as it is, named by default the year now in the site's
+// time zone ("2026"), its name tag in the request's language ("2026 年度", in English "2026"). The list
+// says it apart (current), the ledger written as before only when the second is made. The time for the
+// tests only (WGE_TEST_NOW, milliseconds), never on a rental server.
+$testNow = $home === null ? (string) getenv('WGE_TEST_NOW') : '';
+$currentSite = static function (array $headers) use ($timeZone, $siteUrl, $testNow): array {
+    $year = Editions::yearIn($timeZone, ctype_digit($testNow) ? (int) $testNow : (int) floor(microtime(true) * 1000));
+    return ['id' => $year, 'label' => \WebGenEngine\Server\Words::forRequest($headers)->t('editions.first-label', ['year' => $year]), 'state' => 'live', 'atRoot' => true, 'url' => $siteUrl, 'provisional' => true];
+};
 // The switch, and the pages it puts where pages left the root (standalone-editions.md §2.5, editions.md
 // §9): read only where the server keeps editions, so a site without them carries none of it.
 if ($editionsKept) {
@@ -1478,11 +1488,13 @@ $standalone = new Standalone(
         // publishing does the root's after-work at its address too (Standalone::forEdition).
         return is_string($edition) ? $edition : $edition + ['state' => $row['state'], 'folder' => $editions->folderOf($row), 'private' => Editions::isPrivate($row)];
     },
-    // GET /api/editions lists them (none before the first is made); POST makes one, the first time with
-    // the site at the root named too (first: {id, label}). On MySQL or MariaDB there are none (§1.3).
+    // GET /api/editions lists them (none before the first is made: the site at the root said apart, as
+    // current, standalone-editions.md §0.8); POST makes one, the first time with the site at the root
+    // named too (first: {id, label}; not given, the name current says). On MySQL or MariaDB there are
+    // none (§1.3).
     // The switch, its look first, and taking the last one back (§2.3, §2.5): Standalone asks who one is
     // again first, and turns them away where PHP's time is short.
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility, $folderBlocks, $api): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility, $folderBlocks, $api, $currentSite): ?array {
         if ($editions === null) {
             if ($path !== '/api/editions') {
                 return null;
@@ -1598,7 +1610,14 @@ $standalone = new Standalone(
             if (function_exists('set_time_limit')) {
                 @set_time_limit(0);
             }
-            return $editions->create(json_decode($body, true), $editionEnv, $editionCopy);
+            $input = json_decode($body, true);
+            // The first time, the site at the root not named: the name the list says (current, §0.8).
+            // One named in a form not an edition's is refused as before (first-needed).
+            if (is_array($input) && ($input === [] || !array_is_list($input)) && !isset($input['first']) && !$editions->exist()) {
+                $current = $currentSite($headers);
+                $input['first'] = ['id' => $current['id'], 'label' => $current['label']];
+            }
+            return $editions->create($input, $editionEnv, $editionCopy);
         }
         // The list as the front's (whether a switch runs, the last one, for its undo), said to be a
         // server on its own's: the screen offers what this one has (standalone-editions.md §2.3).
@@ -1606,7 +1625,10 @@ $standalone = new Standalone(
             [$status, $listed] = $editionAdmin->list();
             return [$status, $listed + ['standalone' => true]];
         }
-        return [200, ['ok' => true, 'editions' => $editions->exist() ? $editions->described() : [], 'standalone' => true]];
+        // Without the ledger the editions are none, as before; the site at the root is said apart, as
+        // the live first edition it becomes, under the name it takes by default (§0.8). Nothing written.
+        $kept = $editions->exist();
+        return [200, ['ok' => true, 'editions' => $kept ? $editions->described() : [], 'standalone' => true] + ($kept ? [] : ['current' => $currentSite($headers)])];
     },
     // The live edition, said by ping at the root, once the server keeps editions.
     here: $editionsKept && ($liveRow = $editions->live()) !== null ? Editions::said($liveRow) : null,

@@ -1,7 +1,8 @@
 <?php
 // Tests for the editions of a server on its own, stage 1 (docs/design/standalone-editions.md): without
-// the ledger nothing changes; admins list and make editions; /e/<id>/ is an edition's own pages, for
-// those signed in; cron and --rebuild take every edition. Through the real entry over HTTP.
+// the ledger nothing changes (the list says the site at the root apart, named by default, §0.8); admins
+// list and make editions; /e/<id>/ is an edition's own pages, for those signed in; cron and --rebuild
+// take every edition. Through the real entry over HTTP.
 // Usage: php packages/server/test-standalone-editions.php (WGE_TEST_MYSQL: on MySQL there are none, 409)
 
 declare(strict_types=1);
@@ -9,6 +10,7 @@ declare(strict_types=1);
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/Editions.php';
 require __DIR__ . '/test-db-open.php';
 
 $failures = [];
@@ -63,10 +65,11 @@ check($code === 0, 'an admin made from the command line');
 $server = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port}", TestDb::entryRouter($data, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
 TestDb::waitForServer($server, $port);
 
-// A request as the editor sends it, with the cookie of whoever is named (null: none): [status, body, headers].
+// A request as the editor sends it, with the cookie of whoever is named (null: none), and $more headers
+// ("Name: value"): [status, body, headers].
 $cookies = [];
-$http = static function (string $method, string $path, ?array $input = null, ?string $who = 'chief') use (&$origin, &$cookies): array {
-    $headers = ["Origin: {$origin}", 'Content-Type: application/json', 'X-WGE-Request: 1'];
+$http = static function (string $method, string $path, ?array $input = null, ?string $who = 'chief', array $more = []) use (&$origin, &$cookies): array {
+    $headers = ["Origin: {$origin}", 'Content-Type: application/json', 'X-WGE-Request: 1', ...$more];
     if ($who !== null && isset($cookies[$who])) {
         $headers[] = 'Cookie: ' . $cookies[$who];
     }
@@ -132,6 +135,28 @@ $liveAfterWork = static function (string $live, string $folder, string $when) us
     [$status, $body] = $http('POST', "{$at}/api/pages/twice/publish", ['revision' => 0]);
     check($status === 422 && ($body['problem'] ?? null) === 'form-name-twice' && !is_file($siteDir . '/' . $in . 'twice/index.html'), "{$when}: two forms of one name are not published there, as at the root: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE));
 };
+// The tables (and their indexes) of a data folder's database, and the files under a folder with their
+// bytes' hashes: what nothing may change while the server keeps no ledger (editions.md §2).
+$tablesOf = static fn (string $dir): array => (new PDO('sqlite:' . $dir . '/wge.sqlite'))->query('SELECT type, name, sql FROM sqlite_master ORDER BY type, name')->fetchAll(PDO::FETCH_NUM);
+$filesOf = static function (string $dir) use (&$filesOf): array {
+    $out = [];
+    foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $name) {
+        if ($name === '.' || $name === '..') {
+            continue;
+        }
+        if (!is_dir("{$dir}/{$name}")) {
+            $out[$name] = hash_file('sha256', "{$dir}/{$name}");
+            continue;
+        }
+        foreach ($filesOf("{$dir}/{$name}") as $path => $hash) {
+            $out["{$name}/{$path}"] = $hash;
+        }
+    }
+    return $out;
+};
+// The year now in a time zone, as the test sees it (not the server's code): before and after a request,
+// either may be the one said (a request across the new year).
+$yearNow = static fn (string $zone): string => (new DateTimeImmutable('now', new DateTimeZone($zone)))->format('Y');
 
 [$status] = $http('GET', '/api/editions', null, null);
 check($status === 401, 'before signing in, the editions are not listed: ' . $status);
@@ -147,16 +172,41 @@ if (TestDb::onMysql()) {
     // On MySQL or MariaDB the server keeps no editions (standalone-editions.md §1.3).
     [$status, $body] = $http('GET', '/api/editions');
     check($status === 200 && ($body['editions'] ?? null) === [] && is_string($body['unavailable'] ?? null), 'on MySQL: none listed, and the screen told why');
+    check(!array_key_exists('current', $body), 'nor the site at the root said as the first edition it would become (none may be made): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027', 'first' => ['id' => '2026', 'label' => '2026']]);
     check($status === 409 && ($body['reason'] ?? null) === 'edition-sqlite-only', 'on MySQL: none made, 409 edition-sqlite-only: ' . json_encode($body));
+    [$status, $body] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027']);
+    check($status === 409 && ($body['reason'] ?? null) === 'edition-sqlite-only', 'nor without the site at the root named: ' . json_encode($body));
 } else {
     // ------------------------------------------------ without the ledger: as before
     check($publish('', 'top', 'トップ', '') === 200, 'the site at the root: a page published');
-    [$status, $body] = $http('GET', '/api/ping');
-    check($status === 200 && !isset($body['edition']), 'without editions ping says none');
+    [$status, $pinged] = $http('GET', '/api/ping');
+    check($status === 200 && !isset($pinged['edition']), 'without editions ping says none');
+    // (The database's own files aside: a session's last use is written now and then. Its tables are compared.)
+    $dataFiles = static fn (): array => array_diff_key($filesOf($data), array_flip(['audit.jsonl', 'wge.sqlite', 'wge.sqlite-wal', 'wge.sqlite-shm', 'wge.sqlite-journal']));
+    $tablesBefore = $tablesOf($data);
+    $dataBefore = $dataFiles();
+    $siteBefore = $filesOf($siteDir);
+    $before = $yearNow('Asia/Tokyo');
     [$status, $body] = $http('GET', '/api/editions');
+    $after = $yearNow('Asia/Tokyo');
     check($status === 200 && ($body['ok'] ?? null) === true && ($body['editions'] ?? null) === [] && !$ledger(), 'none listed, and the list makes no ledger: ' . json_encode($body));
     check(($body['standalone'] ?? null) === true && !isset($body['unavailable']), 'the list says a server on its own, where one may be made');
+    // The site at the root said apart, as the live first edition it becomes (standalone-editions.md §0.8):
+    // named by default the year in the site's time zone (none set: Asia/Tokyo), in the request's language.
+    $current = $body['current'] ?? null;
+    $year = is_array($current) && in_array($current['id'] ?? null, [$before, $after], true) ? $current['id'] : $after;
+    check($current === ['id' => $year, 'label' => "{$year} 年度", 'state' => 'live', 'atRoot' => true, 'url' => 'https://fest.example/', 'provisional' => true], 'the site at the root said as the first edition it becomes, named by default: ' . json_encode($current, JSON_UNESCAPED_UNICODE));
+    [, $body] = $http('GET', '/api/editions', null, 'chief', ['X-WGE-Lang: en']);
+    check(($body['current']['label'] ?? null) === ($body['current']['id'] ?? false) && ($body['current']['id'] ?? null) === $year, 'its name tag in English: the year alone: ' . json_encode($body['current'] ?? null, JSON_UNESCAPED_UNICODE));
+    [, $body] = $http('GET', '/api/editions', null, 'chief', ['Accept-Language: en-US,en;q=0.9']);
+    check(($body['current']['label'] ?? null) === $year, 'the browser\'s language, where the editor says none: ' . json_encode($body['current'] ?? null, JSON_UNESCAPED_UNICODE));
+    [, $body] = $http('GET', '/api/editions', null, 'chief', ['X-WGE-Lang: ja', 'Accept-Language: en']);
+    check(($body['current']['label'] ?? null) === "{$year} 年度", 'the editor\'s language first: ' . json_encode($body['current'] ?? null, JSON_UNESCAPED_UNICODE));
+    check($tablesOf($data) === $tablesBefore && !$ledger(), 'no table made by listing them');
+    check($dataFiles() === $dataBefore && $filesOf($siteDir) === $siteBefore, 'nor any file written, in the data folder or the site\'s: ' . json_encode(array_keys(array_diff_assoc($dataFiles(), $dataBefore))));
+    [$status, $body] = $http('GET', '/api/ping');
+    check($status === 200 && $body === $pinged, 'ping as before: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status] = $http('GET', '/e/2027/api/ping');
     check($status === 403, 'without editions /e/ is no way, as before: ' . $status);
     [$status, $body] = $http('GET', '/api/editions', null, 'kaki');
@@ -165,8 +215,18 @@ if (TestDb::onMysql()) {
     check($status === 403 && !$ledger(), 'nor make one');
 
     // ------------------------------------------------ the first one made
-    [$status, $body] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027年']);
-    check($status === 422 && ($body['reason'] ?? null) === 'first-needed' && !$ledger(), 'the first time, the site at the root is named too: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    // The site at the root named in a form not an edition's: refused, as before.
+    foreach ([['id' => 'Bad Id', 'label' => '2026年'], ['id' => '2026', 'label' => ''], 'x'] as $first) {
+        [$status, $body] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027年', 'first' => $first]);
+        check($status === 422 && ($body['reason'] ?? null) === 'first-needed' && !$ledger(), 'the site at the root named wrongly: refused: ' . json_encode([$first, $body], JSON_UNESCAPED_UNICODE));
+    }
+    // Not named: the name it takes by default (§0.8); the next one may not have it too.
+    [$status, $body] = $http('POST', '/api/editions', ['id' => $year, 'label' => 'x']);
+    check($status === 409 && ($body['reason'] ?? null) === 'edition-exists' && !$ledger() && !is_dir($data . '/editions'), 'the next one named as the site at the root by default: 409, nothing made: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('POST', '/api/editions', ['copy' => ['from' => $year], 'dryRun' => true]);
+    check($status === 200 && ($body['dryRun'] ?? null) === true && is_array($body['plan'] ?? null) && !$ledger() && !is_dir($data . '/editions'), 'a copy of it looked at under that name, nothing made: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check($tablesOf($data) === $tablesBefore, 'still no table made');
+    // Named (as the screen sends the name its fields hold): that name.
     [$status, $body] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027年', 'first' => ['id' => '2026', 'label' => '2026年']]);
     check($status === 200 && ($body['edition']['state'] ?? null) === 'preparing' && $ledger(), 'made, being prepared: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     check(is_file($data . '/editions/2027/wge.sqlite') && is_file($data . '/editions/2027/site.json'), 'with its own database and settings');
@@ -713,6 +773,39 @@ if (TestDb::onMysql()) {
     check(!str_contains($own, '# BEGIN WebGenEngine') && str_contains($own, "# the operator's own") && !file_exists($siteDir . '/2026/.htaccess') && str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'RedirectMatch 301 ^/2027/news/?$ /2027/topics/'), 'the block taken out of the folders, the operator\'s line kept, the 301 lines at the site\'s top again: ' . $own);
     $page2027 = (string) @file_get_contents($siteDir . '/2027/topics/index.html');
     check(str_contains($page2027, 'https://fest.example/2027/topics/') && !str_contains($page2027, '2027.fest.example'), '2027\'s pages in its folder of the site again: ' . $page2027);
+
+    // ------------------------------------------------ the first made without naming the site at the root (standalone-editions.md §0.8)
+    // Another server, without the ledger, at a time fixed for the test (WGE_TEST_NOW): 2026-12-31 20:00
+    // UTC, already 2027 in the site's time zone (none set: Asia/Tokyo), so the year is the site's, not UTC's.
+    check(\WebGenEngine\Server\Editions::yearIn('Asia/Tokyo', 1_798_747_200_000) === '2027' && \WebGenEngine\Server\Editions::yearIn('UTC', 1_798_747_200_000) === '2026'
+        && \WebGenEngine\Server\Editions::yearIn('America/Los_Angeles', 1_798_747_200_000) === '2026' && \WebGenEngine\Server\Editions::yearIn('Nowhere/Never', 1_798_747_200_000) === '2026', 'the year in a time zone (one PHP does not know: UTC\'s)');
+    $rootB = $root . '/b';
+    $dataB = $rootB . '/data';
+    $siteB = $rootB . '/site';
+    mkdir($dataB, 0775, true);
+    mkdir($siteB, 0775, true);
+    $portB = TestDb::freePort();
+    $origin = "http://127.0.0.1:{$portB}";
+    $envB = ['WGE_DATA' => $dataB, 'WGE_SITE_DIR' => $siteB, 'WGE_ORIGIN' => $origin, 'WGE_TEST_NOW' => '1798747200000'] + $env;
+    [$code] = $run(['--add-admin', 'chief'], "chief-password-1\n", $envB);
+    check($code === 0, 'another server: an admin made');
+    $serverB = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$portB}", TestDb::entryRouter($dataB, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $envB);
+    TestDb::waitForServer($serverB, $portB);
+    $http('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1'], 'b');
+    check($http('GET', '/api/users', null, 'b')[0] === 200, 'signed in there');
+    [$status, $body] = $http('GET', '/api/editions', null, 'b');
+    check($status === 200 && ($body['editions'] ?? null) === [] && ($body['current'] ?? null) === ['id' => '2027', 'label' => '2027 年度', 'state' => 'live', 'atRoot' => true, 'url' => 'https://fest.example/', 'provisional' => true], 'the site at the root named by the site\'s year: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    $tablesB = $tablesOf($dataB);
+    [$status, $body] = $http('POST', '/api/editions', ['id' => 'next', 'label' => '次の年', 'copy' => ['from' => '2027']], 'b');
+    check($status === 200 && ($body['edition']['id'] ?? null) === 'next' && ($body['edition']['state'] ?? null) === 'preparing' && $tablesOf($dataB) !== $tablesB, 'the next one made without naming the site at the root, as a copy of it: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('GET', '/api/editions', null, 'b');
+    $listed = array_map(static fn (array $e): array => [$e['id'], $e['label'], $e['state']], $body['editions'] ?? []);
+    check($status === 200 && $listed === [['2027', '2027 年度', 'live'], ['next', '次の年', 'preparing']] && !array_key_exists('current', $body), 'the ledger: the site at the root live under the name it was said to take, the next one being prepared, and no longer said apart: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('GET', '/api/ping', null, 'b');
+    check($status === 200 && ($body['edition'] ?? null) === ['id' => '2027', 'label' => '2027 年度', 'state' => 'live'] && ($body['siteUrl'] ?? null) === 'https://fest.example/', 'ping at the root says it, its address as it was: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(is_file($dataB . '/editions/next/wge.sqlite') && !is_dir($dataB . '/editions/2027'), 'the site at the root\'s data where it was (nothing moved), the next one\'s its own');
+    proc_terminate($serverB);
+    proc_close($serverB);
 }
 
 proc_terminate($server);

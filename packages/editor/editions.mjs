@@ -32,13 +32,17 @@ import {
   pastedFrom, SEARCH_KEYS, searchValue,
   editable, folderProblem, foldersBody, foldersDone, foldersOutcome, foldersTaken, folderSwitchBody, lastSwitchWords, needsConfirm, readFoldersLook, relayRefusal,
   topLine, topOutcome, topTargets, undoLines,
+  firstProblems, firstSummary, rowsOf, shownCurrent, PROVISIONAL_NOTE,
 } from './editions-core.mjs';
+import { wordsLang } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
 const root = serverRoot(location.pathname) ?? '../';
 // The edition this page was opened in (/e/<id>/editor/): another one when it is taken off.
 let here = editionIn(location.pathname);
-const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+// The person's language: the name the site at the root takes by default is said in it (standalone-editions.md §0.8).
+const langHeader = { 'x-wge-lang': wordsLang() };
+const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader };
 
 // The server's answer, or a refusal in the same form: "no-answer" when none came (answerOf). A server
 // on its own asks who one is again before a switch and its undo (standalone.md §10.6): asked, and the
@@ -47,7 +51,7 @@ async function call(path, body, again = false) {
   let code = 0;
   let data = null;
   try {
-    const res = await fetch(`${root}api${path}`, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`${root}api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
     code = res.status;
     data = await res.json().catch(() => null);
   } catch {
@@ -75,6 +79,9 @@ let lastSwitch = null;
 let standalone = false;
 let unavailable = null;
 const firstTime = () => standalone && unavailable === null && editions.length === 0;
+// The site at the root before the ledger is made (standalone-editions.md §0.8): a row of its own, never
+// one of the editions (what reads those reads the ledger's), named by default until the next one is made.
+let current = null;
 // (Kept in its own folder, the live one is still the site the screens edit: standalone-editions.md §0.5.)
 const atRootHere = (e) => standalone && e.state === 'live';
 // The front's way in to view a private one, or why there is none (§8.6), and the page at the site's
@@ -115,7 +122,10 @@ let open = null;
 function renderList() {
   const list = $('edition-list');
   list.replaceChildren();
-  for (const e of editions) {
+  // Before the ledger, the site at the root: the live one at the site's top, as one is there after,
+  // under the name it will be made with (its fields', once filled).
+  const named = current !== null && firstFilled ? shownCurrent(current, { label: $('first-label').value, id: $('first-id').value.trim() }) : current;
+  for (const e of rowsOf(editions, named)) {
     const li = document.createElement('li');
     li.className = `edition edition-${e.state}`;
     li.dataset.edition = e.id;
@@ -146,6 +156,12 @@ function renderList() {
         link.href = atRootHere(e) ? `${root}editor/${page}.html` : page === 'design' ? `${root}e/${e.id}/editor/design.html` : editionPageHref(page, e.id);
         actions.append(link);
       }
+      // Before the ledger there are no edition's settings to read (its ways answer 404): the site's own screen.
+      if (e.provisional) {
+        const settings = text('a', '', 'サイト設定');
+        settings.href = `${root}editor/settings.html`;
+        actions.append(settings);
+      }
     }
     const shown = viewLinkOf(view, e);
     if (shown?.href) {
@@ -162,6 +178,13 @@ function renderList() {
     }
     li.append(actions);
     if (shown?.reason) li.append(text('p', 'edition-note', shown.reason));
+    // The site at the root before the ledger: named when the next one is made, and no change of its own
+    // here meanwhile (how it is shown, its folder: the ways of an edition, none before the ledger).
+    if (e.provisional) {
+      li.append(text('p', 'edition-note', PROVISIONAL_NOTE));
+      list.append(li);
+      continue;
+    }
     // What is left where a private one was served (said to those who manage the site).
     if (manage) for (const l of leftWords(e)) li.append(text('p', `edition-note ${l.kind}`, l.text));
     if (manage) li.append(tools(e));
@@ -304,7 +327,9 @@ function apply(list) {
   lastSwitch = list.lastSwitch;
   standalone = list.standalone;
   unavailable = list.unavailable;
+  current = firstTime() ? list.current : null;
   $('first-field').hidden = !firstTime();
+  if (firstTime()) fillFirst();
   view = { viewLink: list.viewLink ?? null, viewOff: list.viewOff ?? null, top: list.top ?? null, standalone: list.standalone };
   // The edition this page was opened in was taken off: the page is the live one's from now on, so going
   // back (and reloading) leads somewhere that is there.
@@ -1441,7 +1466,54 @@ function chosen() {
 }
 
 // The site as it is, named the first time: what is wrong with its fields (null: nothing).
-const firstProblems = (c) => (c.first === null ? { label: null, id: null } : checkNew(c.first.label, c.first.id, c.id === '' ? [] : [c.id]));
+const namedFirst = (c) => (c.first === null ? { label: null, id: null } : firstProblems(c.first, c.id));
+
+// Its fields, filled once with the name the server says it takes by default (standalone-editions.md
+// §0.8) and folded under 「今のサイトの名前を変更」: 「作成」 as they are makes it so. The list read again
+// (a switch running, 再読み込み) never writes over what was typed. Without that name (a server before
+// it), the fields open and empty, as before.
+let firstFilled = false;
+function fillFirst() {
+  if (!firstFilled) {
+    firstFilled = true;
+    if (current !== null) {
+      $('first-label').value = current.label;
+      $('first-id').value = current.id;
+    }
+    $('first-open').hidden = current === null;
+    $('first-inputs').hidden = current !== null;
+  }
+  showFirst();
+}
+
+// The line above them: under what name the site at the root becomes the live edition.
+function showFirst() {
+  const folded = $('first-inputs').hidden;
+  $('first-open').setAttribute('aria-expanded', String(!folded));
+  $('first-summary').textContent = firstSummary(folded ? { label: $('first-label').value, id: $('first-id').value.trim() } : null);
+}
+
+function openFirst(open = true) {
+  $('first-inputs').hidden = !open;
+  showFirst();
+}
+
+// The next one's address name the same as the site at the root's (early in a year, by default): the
+// fields opened, and said there. Said no longer once they differ.
+let clashSaid = false;
+function sayClash() {
+  const c = chosen();
+  if (c.first === null) return;
+  const clash = c.id !== '' && c.first.id === c.id;
+  if (clash) {
+    openFirst();
+    fieldNote($('first-id'), $('first-id-note'), firstProblems(c.first, c.id).id);
+    clashSaid = true;
+  } else if (clashSaid) {
+    fieldNote($('first-id'), $('first-id-note'), null);
+    clashSaid = false;
+  }
+}
 
 function showWay() {
   const w = way();
@@ -1489,7 +1561,8 @@ function refreshPlan() {
   if (way() !== 'copy') return;
   const box = $('plan');
   const c = chosen();
-  const named = firstProblems(c);
+  // (The same name as the next one's is no matter for what a copy takes.)
+  const named = c.first === null ? { label: null, id: null } : firstProblems(c.first, '');
   if (c.first !== null && (named.label !== null || named.id !== null)) {
     box.replaceChildren(text('p', 'plan-line', '今のサイトの表示名とアドレスに使う名前を入力すると、コピーする内容が表示されます。'));
     return;
@@ -1521,22 +1594,35 @@ form.addEventListener('change', (event) => {
 for (const [input, note] of [['new-label', 'new-label-note'], ['new-id', 'new-id-note'], ['first-label', 'first-label-note'], ['first-id', 'first-id-note']]) {
   $(input).addEventListener('input', () => fieldNote($(input), $(note), null));
 }
-for (const input of ['first-label', 'first-id']) $(input).addEventListener('input', () => refreshPlan());
+for (const input of ['first-label', 'first-id']) {
+  $(input).addEventListener('input', () => {
+    showFirst();
+    // The row above says the name it will be made with.
+    if (current !== null) renderList();
+    refreshPlan();
+  });
+}
+for (const input of ['new-id', 'first-id']) $(input).addEventListener('input', () => sayClash());
+$('first-open').addEventListener('click', () => openFirst($('first-inputs').hidden));
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const done = $('create-status');
   const c = chosen();
-  const problems = checkNew(c.label, c.id, editions.map((e) => e.id).concat(c.first === null || c.first.id === '' ? [] : [c.first.id]));
-  const named = firstProblems(c);
+  // The same address name as the site at the root's is said at its field (namedFirst), not twice.
+  const problems = checkNew(c.label, c.id, editions.map((e) => e.id));
+  const named = namedFirst(c);
   fieldNote($('new-label'), $('new-label-note'), problems.label);
   fieldNote($('new-id'), $('new-id-note'), problems.id);
   if (c.first !== null) {
     fieldNote($('first-label'), $('first-label-note'), named.label);
     fieldNote($('first-id'), $('first-id-note'), named.id);
+    clashSaid = named.id !== null;
   }
   const wrong = [['first-label', named.label], ['first-id', named.id], ['new-label', problems.label], ['new-id', problems.id]].find(([, p]) => p !== null);
   if (wrong !== undefined) {
+    // A field folded away is opened first, so that what is wrong is seen and the focus reaches it.
+    if (wrong[0].startsWith('first-')) openFirst();
     $(wrong[0]).focus();
     status(done, '');
     return;
@@ -1578,7 +1664,14 @@ form.addEventListener('submit', async (event) => {
   button.disabled = false;
   button.textContent = '作成';
   const why = refusal(res);
-  if (why.field === 'label' || why.field === 'id') {
+  // The next one named as the site at the root (the server's check of the same): said at its field.
+  if (res.reason === 'edition-exists' && c.first !== null && c.first.id === c.id) {
+    openFirst();
+    fieldNote($('first-id'), $('first-id-note'), firstProblems(c.first, c.id).id);
+    clashSaid = true;
+    $('first-id').focus();
+    status(done, '');
+  } else if (why.field === 'label' || why.field === 'id') {
     fieldNote($(`new-${why.field}`), $(`new-${why.field}-note`), why.text);
     $(`new-${why.field}`).focus();
     status(done, '');
@@ -1618,7 +1711,9 @@ async function load() {
     status($('status'), list.unavailable);
     return;
   }
-  if (firstTime()) status($('status'), 'エディションはまだありません。下で今のサイトと次のエディションに名前を付けて作成します。今のサイトは公開中のエディションになり、URL は変わりません。');
+  // Before the ledger the site at the root is the list's one row (named by default); a server before
+  // that said none, and the fields of its name are open and empty (fillFirst).
+  if (firstTime() && current === null) status($('status'), 'エディションはまだありません。下で今のサイトと次のエディションに名前を付けて作成します。今のサイトは公開中のエディションになり、URL は変わりません。');
   if (!manage) {
     status($('status'), 'エディションの作成・設定・公開の切り替えは、サイトの管理者だけが行えます。');
     return;

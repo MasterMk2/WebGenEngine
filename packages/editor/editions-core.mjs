@@ -219,8 +219,63 @@ export function readList(data) {
   const viewOff = ['origin-missing', 'link-missing', 'same-host'].includes(data.viewOff) ? data.viewOff : null;
   // A server on its own (standalone-editions.md §2.3): its first may be made here, and why there are none, if none may be.
   return { editions, switching: data.switching === true, lastSwitch, viewLink, viewOff, top: readTop(data.top), standalone: data.standalone === true,
-    unavailable: typeof data.unavailable === 'string' && data.unavailable !== '' ? data.unavailable : null };
+    unavailable: typeof data.unavailable === 'string' && data.unavailable !== '' ? data.unavailable : null,
+    // The site at the root before the ledger is made (§0.8), said apart from the editions (none yet).
+    current: editions.length === 0 ? readCurrent(data.current) : null };
 }
+
+// ------------------------------------------------------------ the site at the root, before the ledger (standalone-editions.md §0.8)
+
+/**
+ * The site at the root as a server on its own says it while it keeps no ledger: the live first edition
+ * it becomes when the next one is made (at the root, its address as it is), under the name it takes by
+ * default (the year in the site's time zone). A row of the list, said to be provisional; null when the
+ * answer says none (a front, MySQL, a server before it).
+ */
+export function readCurrent(c) {
+  if (c === null || typeof c !== 'object' || typeof c.id !== 'string' || !ID.test(c.id) || typeof c.label !== 'string' || checkNew(c.label, c.id).label !== null) return null;
+  return {
+    id: c.id, label: c.label, state: 'live', url: typeof c.url === 'string' && /^https?:\/\//.test(c.url) ? c.url : null,
+    createdAt: null, switchedAt: null, archivePath: null, visibility: 'public', leftPublic: 0, foreign: 0, provisional: true,
+  };
+}
+
+/** The rows of the list: the editions, or before there are any, the site at the root (null: none). */
+export const rowsOf = (editions, current) => (editions.length === 0 && current !== null ? [current] : editions);
+
+/**
+ * The site at the root's row under the name its fields hold ($first), the one it is made with, while
+ * that name is right; else under the one the server said (null: none).
+ */
+export function shownCurrent(current, first) {
+  if (current === null || first === null) return current;
+  const named = firstProblems(first, '');
+  return named.label === null && named.id === null ? { ...current, id: first.id, label: first.label.trim() } : current;
+}
+
+/**
+ * What is wrong with the name of the site at the root the first time (null: nothing), field by field: as
+ * checkNew, and its address name the next one's too. That happens early in a year (the year's default is
+ * the one being made): said at the site at the root's field, which may be renamed (or the next one).
+ */
+export function firstProblems(first, newId) {
+  const out = checkNew(first.label, first.id);
+  if (out.id === null && newId !== '' && first.id === newId) out.id = 'アドレスに使う名前が、次のエディションと同じです。今のサイトか次のエディションのどちらかを、別の名前にしてください。';
+  return out;
+}
+
+/**
+ * The line above the site at the root's fields: under what name it becomes the live edition, while they
+ * are folded ($first: what they hold); null (open, or a name not yet right): that alone.
+ */
+export function firstSummary(first) {
+  const named = first === null ? null : firstProblems(first, '');
+  if (named === null || named.label !== null || named.id !== null) return '今のサイトは公開中のエディションになります。URL は変わりません。';
+  return `今のサイトは「${first.label.trim()}」（アドレスに使う名前: ${first.id}）として、公開中のエディションになります。URL は変わりません。`;
+}
+
+/** What the row of the site at the root says under it, before the ledger. */
+export const PROVISIONAL_NOTE = '次のエディションを作成すると、今のサイトはこの名前で公開中のエディションになります（URL は変わりません）。名前は、作成する前に下の「今のサイトの名前を変更」で変更できます。';
 
 /**
  * The page at the site's top (editions.md §14.6) as the list says it: where it sends (id, and that
