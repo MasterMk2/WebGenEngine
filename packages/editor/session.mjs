@@ -19,11 +19,12 @@ let account = null;
 /**
  * The save API's answer, or a refusal in the same form (network, or a page that is not the API's:
  * "blocked", with its status, so that a 5xx — a request stopped at its time limit — is told from a
- * WAF's refusal; the review of #319).
+ * WAF's refusal; the review of #319). `api`: where the API is, beside the page unless said (the site's
+ * own ways from the live edition's editor are the root's, nav-core.mjs siteWaysOf).
  */
-export async function call(path, body) {
+export async function call(path, body, api = '../api') {
   try {
-    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: lang } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`${api}${path}`, body === undefined ? { cache: 'no-store', headers: lang } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked', status: res.status };
   } catch {
@@ -140,8 +141,9 @@ export function nextPage(hash) {
 /**
  * The account from ping, shown at the end of the toolbar with 「ログアウト」. What it may not do is
  * hidden (editor.css: .needs-publish); the server refuses it anyway. `beforeSignOut` saves first.
+ * `ping`, the screen's: which edition the page is in, for where the security mark reads (security-ui.mjs).
  */
-export function showAccount(a, { beforeSignOut } = {}) {
+export function showAccount(a, { beforeSignOut, ping = null } = {}) {
   if (!a || typeof a.name !== 'string' || !Array.isArray(a.can)) return;
   // In the language they chose (read again in it, once, when this page is not).
   if (followLang(a.lang)) return;
@@ -178,7 +180,7 @@ export function showAccount(a, { beforeSignOut } = {}) {
   box.append(who, out);
   document.querySelector('.toolbar')?.append(box);
   // The way to the security status, with a mark while something needs doing (security-status.md §2).
-  if (a.can.includes('admin')) import('./security-ui.mjs').then((m) => m.securityMark()).catch(() => {});
+  if (a.can.includes('admin')) import('./security-ui.mjs').then((m) => m.securityMark(ping)).catch(() => {});
   // Back from confirming who one is at another provider (#reauth=…, external-login.md §7): said here.
   if ((globalThis.location?.hash ?? '').startsWith('#reauth=')) import('./external.mjs').then((m) => m.showReauthResult()).catch(() => {});
 }

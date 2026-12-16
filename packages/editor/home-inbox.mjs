@@ -4,7 +4,8 @@
 
 import { INBOX_ROWS, inboxKindWord, inboxOf } from './home-inbox-core.mjs';
 import { call } from './session.mjs';
-import { roleOf } from './nav-core.mjs';
+import { editionPageOf } from './edition-core.mjs';
+import { roleOf, siteWaysOf } from './nav-core.mjs';
 import { words } from './words.mjs';
 
 const RANK = { edit: 0, publish: 1, admin: 2 };
@@ -35,12 +36,15 @@ async function start() {
   if (ping?.wge !== 1 || ping.ok === false) return;
   const role = roleOf(ping.account);
   const publishes = RANK[role] >= RANK.publish;
-  const ask = (path) => call(path).then((res) => (res?.ok === true ? res : null), () => null);
+  const ask = (path, api) => call(path, undefined, api).then((res) => (res?.ok === true ? res : null), () => null);
+  // The messages are the site's: the root's from the live edition's home (its screen too), none in a
+  // preparing or a past one's (nav-core.mjs siteWaysOf, standalone-editions.md §2.4).
+  const site = siteWaysOf(ping, editionPageOf(location.pathname));
   const [listed, reviews, schedules, inquiries] = await Promise.all([
     ask('/pages'),
     ask('/reviews'),
     publishes ? ask('/schedules') : null,
-    publishes ? ask('/inquiries/count') : null,
+    publishes && site !== null ? ask('/inquiries/count', site.api) : null,
   ]);
   if (listed === null && reviews === null) return;
   const box = Object.assign(document.createElement('section'), { className: 'home-inbox', id: 'home-inbox', hidden: true });
@@ -50,7 +54,8 @@ async function start() {
   const more = Object.assign(document.createElement('p'), { className: 'posts-hint', id: 'inbox-more', hidden: true });
   box.append(title, list, more);
   status.after(box);
-  draw(box, list, more, inboxOf({ role, listed, reviews, schedules, inquiries }));
+  const inbox = inboxOf({ role, listed, reviews, schedules, inquiries });
+  draw(box, list, more, { ...inbox, shown: inbox.shown.map((row) => (row.kind === 'inquiry' && site !== null ? { ...row, href: site.page(row.href) } : row)) });
 }
 
 start();

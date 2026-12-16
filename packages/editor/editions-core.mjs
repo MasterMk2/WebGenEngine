@@ -66,8 +66,11 @@ export function readEditions(data) {
 /** Where an edition kept in its own folder is seen: its address, else the folder in the site. */
 const folderPlace = (e) => (e.url ?? `サイトの ${e.folder}/`);
 
-/** A line under an edition's name: its state in words, and where a past one is kept. */
-export function stateLine(edition) {
+/**
+ * A line under an edition's name: its state in words, and where a past one is kept. `list` (readList):
+ * on a server on its own one being prepared has no preview site (standalone-editions.md §2.2).
+ */
+export function stateLine(edition, list = null) {
   const v = edition.visibility ?? OWN_VISIBILITY[edition.state];
   // In its own folder (§14.12): where it is seen, and a past one there may be edited.
   if (edition.folder && edition.state !== 'preparing') {
@@ -82,6 +85,7 @@ export function stateLine(edition) {
   }
   if (edition.state === 'preparing') {
     if (v === 'private') return `${STATE_WORDS.preparing}（非公開。「関係者に見せる」からだけ見られます）`;
+    if (list?.standalone === true) return `${STATE_WORDS.preparing}（公開を切り替えるまで、サイトには表示されません）`;
     if (v === 'public') return `${STATE_WORDS.preparing}（確認用サイトに表示。検索エンジンにも表示されます）`;
     return `${STATE_WORDS.preparing}（確認用サイトに表示。検索エンジンには表示されません）`;
   }
@@ -992,7 +996,7 @@ export function undoLines(u, kind, from, to, topToNew = true) {
 export function problemWords(p, kind = null) {
   const path = p.path ? `「${p.path}」` : '';
   const id = p.id ? `「${p.id}」` : '';
-  if (kind === 'folder-switch' && p.reason === 'path-occupied') return `準備中に戻す場所（確認用サイト）に、WebGenEngine 以外で置かれたファイル${path}があります。サーバー管理者にファイルの削除か移動を依頼してください。`;
+  if (kind === 'folder-switch' && p.reason === 'path-occupied') return `準備中に戻す場所に、WebGenEngine 以外で置かれたファイル${path}があります。サーバー管理者にファイルの削除か移動を依頼してください。`;
   if (kind === 'folder-switch' && p.reason === 'path-reserved') return `新しく公開するページ${path}の場所が、ほかのエディションのフォルダと重なります。そのページのアドレスを変更してください。`;
   // The move to folders (§14.4): what is chosen goes to its own folder, not a past one's.
   if (kind === 'folders' && p.reason === 'copy-path') return `${path}はフォルダへコピーできません。${p.message ?? ''}`;
@@ -1109,8 +1113,13 @@ export function visibilityBadge(e) {
   return e.visibility === 'noindex' ? '検索エンジン非表示' : '公開';
 }
 
-/** Where an edition is served when it is not private, in words. */
-export function placeWords(e) {
+/**
+ * Where an edition is served when it is not private, in words. `list` (readList): on a server on its
+ * own one being prepared is served nowhere, but kept until it is made live (no preview site,
+ * standalone-editions.md §2.2), in a folder once or not.
+ */
+export function placeWords(e, list = null) {
+  if (list?.standalone === true && e.state === 'preparing') return '準備中の保管場所';
   // In its own folder, whatever its state (§14.3).
   if (e.folder) return `フォルダ（${e.folder}/）`;
   if (e.state === 'live') return 'サイトのトップ';
@@ -1129,12 +1138,21 @@ export function needsConfirm(e, to, list = null) {
 /** Who sees a private edition: the portal's members, or on a server on its own whoever is signed in (standalone-editions.md §3). */
 const whoSees = (list) => (list?.standalone === true ? 'この WebGenEngine にログインした人だけが（役割を問わず）' : 'ポータルにログインした人だけが');
 
-/** The three ways, as the panel offers them for the edition's state: each with what it means there, its state's own said. */
+/**
+ * The three ways, as the panel offers them for the edition's state: each with what it means there, its
+ * state's own said. On a server on its own one being prepared is seen nowhere until it is made live
+ * (no preview site, standalone-editions.md §2.2): public and noindex are alike for it until then.
+ */
 export function visibilityChoices(e, list = null) {
-  const where = placeWords(e);
+  const where = placeWords(e, list);
   // In its own folder (§14.14): private is the folder not served; the top stops only if it sends there.
   const folderPrivate = `${where}での公開をやめ、「関係者に見せる」から（${whoSees(list)}）見られるようにします。${isTopOf(e, list) ? 'サイトのトップは「ただいま公開を停止しています」のページに替わります。' : ''}`;
-  const notes = {
+  const unseen = list?.standalone === true && e.state === 'preparing';
+  const notes = unseen ? {
+    public: '公開を切り替えるまで、サイトには表示されません。準備中の今は「検索エンジンに表示しない」と同じです。',
+    noindex: '公開を切り替えるまで、サイトには表示されません。準備中のサイトは、各ページの編集画面のプレビューで確認します。',
+    private: `「関係者に見せる」から（${whoSees(list)}）見られるようにします。`,
+  } : {
     public: e.state === 'live' ? 'だれでも見られ、検索エンジンにも表示されます。'
       : e.state === 'preparing' ? '確認用サイトをだれでも見られ、検索エンジンにも表示されます。'
         : `${where}で、だれでも見られます。検索エンジンにも表示されます。`,
@@ -1183,20 +1201,29 @@ export function noPreviewWords(list) {
     : '確認用サイトのアドレスは、サーバー管理者が設定すると表示されます';
 }
 
-/** What changing the way an edition is shown to $to does, in lines, said before it is sent ([] when it is the same). */
+/**
+ * What changing the way an edition is shown to $to does, in lines, said before it is sent ([] when it
+ * is the same). On a server on its own one being prepared is seen nowhere until it is made live
+ * (placeWords): said so, never of a preview site (2026-12-17).
+ */
 export function visibilityEffects(e, to, list = null) {
   const from = e.visibility;
   if (to === from) return [];
   const lines = [];
-  const where = placeWords(e);
+  const where = placeWords(e, list);
+  const unseen = list?.standalone === true && e.state === 'preparing';
   if (from !== 'private' && to !== 'private') {
+    const stays = unseen ? '公開を切り替えるまでサイトに表示されないのは、今までと同じです。' : `表示される場所（${where}）は変わりません。`;
     lines.push(to === 'noindex'
-      ? `このエディションの公開済みページをすべて更新し、検索エンジンに表示しない設定にします。サイトマップと RSS は削除します。表示される場所（${where}）は変わりません。`
-      : `このエディションの公開済みページをすべて更新し、検索エンジンに表示される設定に戻します。サイトマップと RSS を作成します。表示される場所（${where}）は変わりません。`);
+      ? `このエディションの公開済みページをすべて更新し、検索エンジンに表示しない設定にします。サイトマップと RSS は削除します。${stays}`
+      : `このエディションの公開済みページをすべて更新し、検索エンジンに表示される設定に戻します。サイトマップと RSS を作成します。${stays}`);
     return lines;
   }
   if (to === 'private') {
-    if (e.folder) {
+    if (unseen) {
+      lines.push(`${where}のページ・画像を、非公開の保管場所へ移します（WebGenEngine 以外で置かれたファイルは残ります）。`);
+      lines.push('これから公開するページも、非公開の保管場所に置かれます。');
+    } else if (e.folder) {
       // In its own folder (§14.14): the folder is not served; the top stops only if it sends there.
       lines.push(`${where}から、WebGenEngine が作成したページ・ブログ・画像を非公開の保管場所へ移します。${e.folder}/ の中のアドレスは表示されなくなります（WebGenEngine 以外で置かれたファイルは残ります）。`);
       lines.push(isTopOf(e, list)
@@ -1222,7 +1249,9 @@ export function visibilityEffects(e, to, list = null) {
   }
   // From private, back where it is served.
   const marked = to === 'noindex' ? '（検索エンジンに表示しない設定で）' : '';
-  if (e.folder) {
+  if (unseen) {
+    lines.push(`非公開の保管場所から${where}へ戻します${marked}。公開を切り替えるまで、サイトには表示されません。`);
+  } else if (e.folder) {
     lines.push(`非公開の保管場所から${where}へ戻し${marked}、削除していた案内ページを置き直します。`);
     if (isTopOf(e, list)) lines.push('サイトのトップは、停止中のページから転送に戻ります。');
   } else if (e.state === 'live') lines.push(`停止中のページを削除し、実際のページ・記事・ブログ・画像などをサイトのトップに戻します${marked}。`);
@@ -1246,12 +1275,12 @@ export function visibilityOutcome(after, id, to) {
 }
 
 /** The server's refusal of a change of the way, in the screen's words. */
-export function visibilityRefusal(res, e) {
+export function visibilityRefusal(res, e, list = null) {
   if (res?.reason === 'confirm-needed' && e.state !== 'live') return `確認のために入力した表示名が違います。エディションの表示名「${e.label}」をそのまま入力してください（何も変更していません）。`;
   switch (res?.reason) {
     case 'path-occupied': {
       const paths = strings(res.paths).length > 0 ? strings(res.paths) : strings([res.path]);
-      return `戻す先（${placeWords(e)}）に、WebGenEngine 以外で置かれたファイルがあります: ${paths.join('、')}。サーバー管理者にファイルの削除か移動を依頼してから、もう一度押してください（何も変更していません）。`;
+      return `戻す先（${placeWords(e, list)}）に、WebGenEngine 以外で置かれたファイルがあります: ${paths.join('、')}。サーバー管理者にファイルの削除か移動を依頼してから、もう一度押してください（何も変更していません）。`;
     }
     case 'confirm-needed': return `確認のために入力した表示名が違います。公開中のエディションの表示名「${e.label}」をそのまま入力してください（何も変更していません）。`;
     case 'private-place': return '非公開の保管場所が公開されるフォルダの中にあるため、非公開にできません（何も変更していません）。サーバー管理者に連絡してください。';
@@ -1281,14 +1310,14 @@ export function visibilityDone(res, e, to, list = null) {
     n('stubsHidden') > 0 && `このエディションへの案内ページ ${n('stubsHidden')} 件を、サイトのトップから削除しました。`,
     n('stubsShown') > 0 && `案内ページ ${n('stubsShown')} 件を、サイトのトップに置き直しました。`,
     n('stubsDropped') > 0 && `案内ページ ${n('stubsDropped')} 件は、その場所に現在のサイトのページがあるため、置き直しませんでした。`,
-    strings(res?.leftBehind).length > 0 && `以前の場所（${placeWords(e)}）に、WebGenEngine 以外で置かれたファイルが残っています: ${strings(res.leftBehind).join('、')}（WebGenEngine は変更しません）。`,
+    strings(res?.leftBehind).length > 0 && `以前の場所（${placeWords(e, list)}）に、WebGenEngine 以外で置かれたファイルが残っています: ${strings(res.leftBehind).join('、')}（WebGenEngine は変更しません）。`,
   ].filter(Boolean);
   return { words, details };
 }
 
 /** What is where a private edition was served (the list's leftPublic and foreign), in lines for its row. */
-export function leftWords(e) {
-  const where = placeWords(e);
+export function leftWords(e, list = null) {
+  const where = placeWords(e, list);
   return [
     e.leftPublic > 0 && { kind: 'left', text: `${where}に、WebGenEngine が作成したファイルが ${e.leftPublic} 個残っています。「公開範囲」の「残ったファイルを削除」で削除できます。` },
     e.foreign > 0 && { kind: 'foreign', text: `${where}に、WebGenEngine 以外で置かれたファイル（または変更されたファイル）が ${e.foreign} 個あります。WebGenEngine は変更しないため、不要ならサーバー管理者に削除を依頼してください。` },
@@ -1296,10 +1325,10 @@ export function leftWords(e) {
 }
 
 /** What "片付ける" (sweep) did, in lines. */
-export function sweepDone(res, e) {
+export function sweepDone(res, e, list = null) {
   const swept = Number.isInteger(res?.swept) ? res.swept : 0;
   const foreign = res?.foreign !== null && typeof res?.foreign === 'object' ? res.foreign : null;
-  const words = swept > 0 ? `${placeWords(e)}から、WebGenEngine が作成したファイルを ${swept} 個削除しました。` : `${placeWords(e)}に、WebGenEngine が作成したファイルは残っていませんでした。`;
+  const words = swept > 0 ? `${placeWords(e, list)}から、WebGenEngine が作成したファイルを ${swept} 個削除しました。` : `${placeWords(e, list)}に、WebGenEngine が作成したファイルは残っていませんでした。`;
   const details = [];
   if (foreign !== null && count(foreign.count) > 0) {
     const sample = strings(foreign.sample);

@@ -127,11 +127,27 @@ const EDITION_OWN = ['home', 'list', 'media', 'design'];
  * to it when the edition is the live one (the root is the live site), and not shown in a preparing or
  * a past one, which they are not about (standalone-editions.md §2.3, 2026-12-16). The editions' list
  * is the root's in either. Under the live one's address (where the root's list and editor go, edition-
- * core.mjs pinnedHref) ping names no edition: that is the live one too.
+ * core.mjs pinnedHref) ping names the live one as the root's does (2026-12-17); a server before that
+ * named none there, which is the live one too.
  */
 export function rootScreensOf(ping, at) {
   if (!ping?.account || !at || typeof at.root !== 'string') return null;
   return { root: at.root, live: (editionOf(ping)?.state ?? 'live') === 'live' };
+}
+
+/**
+ * Where a screen reads what is the site's, not an edition's (cron's state, the security summary, the
+ * messages' count, who has a page open), and the site's screens it links to, for the page at `at`
+ * (as rootScreensOf): {api, page(name)}, `api` without its last "/" (session.mjs call's base). Beside
+ * the page as before at the root and behind a front; the root's under the live one's address (its
+ * pages are the root's, so who has which page open is the root's too); null in a preparing or a past
+ * one's editor, where none of it is shown (standalone-editions.md §2.4, 2026-12-17).
+ */
+export function siteWaysOf(ping, at) {
+  const rooted = rootScreensOf(ping, at);
+  if (rooted === null) return { api: '../api', page: (name) => name };
+  if (!rooted.live) return null;
+  return { api: `${rooted.root}api`, page: (name) => `${rooted.root}editor/${name}` };
 }
 
 /**

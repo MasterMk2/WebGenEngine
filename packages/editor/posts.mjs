@@ -7,7 +7,8 @@ import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NA
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, scheduleInEntries, showOperations } from './operations-ui.mjs';
-import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
+import { editionLine, editionOf, editionPageOf, pinnedHref, siteItself, standaloneOf } from './edition-core.mjs';
+import { siteWaysOf } from './nav-core.mjs';
 import { applyWords, words, wordsLang } from './words.mjs';
 
 // The page's own words in the person's language (docs/design/admin-english.md §8).
@@ -793,7 +794,7 @@ if (ping.ok === false) {
     await new Promise(() => {});
   }
   if (edition !== null) {
-    $('edition-bar').textContent = editionLine(edition);
+    $('edition-bar').textContent = editionLine(edition, standaloneOf(ping));
     $('edition-bar').hidden = false;
   }
   showAccount(ping.account);
@@ -811,8 +812,9 @@ if (ping.ok === false) {
     document.title = [ping.blogTitle, words('posts.list.blog')].join(' – ');
   }
   // The page for addresses not found (site.md §11): a site with its address, not an edition's, whose
-  // folders a switch moves.
-  notFoundOn = siteMode && siteUrl !== null && edition === null;
+  // folders a switch moves; on a server on its own the live one's is the root's (standalone-editions.md
+  // §0.2), its ping naming it under its own address too (edition-core.mjs siteItself).
+  notFoundOn = siteMode && siteUrl !== null && siteItself(edition, ping);
   $('not-found').hidden = !notFoundOn;
   // A blog has a header and footer too (blog.md §8): in its contents page and every post.
   if (ping.parts === true && !siteMode) {
@@ -828,8 +830,9 @@ if (ping.ok === false) {
   // the forms' messages) are the navigation's (admin-nav.mjs), asked only by one who may be an admin
   // (posts-core.mjs mayBeAdmin): a writer's or an editor's list asks for none of them (standalone.md §5).
   const admin = mayBeAdmin(ping.account);
-  // The backups and cron (operations.md): a line while cron is not running, for admins.
-  if (admin) showOperations();
+  // The backups and cron (operations.md): a line while cron is not running, for admins (the site's:
+  // read at the root from the live edition's list, not in a preparing or a past one's).
+  if (admin) showOperations(ping);
   // The drafts not yet on the site, published together (editor-ux.md §3.17): a module of its own, loaded once pressed.
   if (siteMode) {
     const together = $('publish-together');
@@ -877,8 +880,10 @@ if (ping.ok === false) {
   }
   // The requests waiting, a thing's named with its type and opened in its form.
   reviews = madeOr(() => reviewUi?.reviewList({ call, refresh, status, types: entries ? ping.types : [] }));
-  // Who has a page open (editor-ux.md §6.1): a module of its own, loaded as the requests' are.
-  presence = await import('./presence.mjs').then((m) => m.listPresence()).catch(() => null);
+  // Who has a page open (editor-ux.md §6.1): a module of its own, loaded as the requests' are. The
+  // site's: the root's from the live edition's list, none in a preparing or a past one's (nav-core.mjs siteWaysOf).
+  const presenceWays = siteWaysOf(ping, editionPageOf(location.pathname));
+  presence = presenceWays === null ? null : await import('./presence.mjs').then((m) => m.listPresence(presenceWays.api)).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.
   if (siteMode) starter = await import('./starter.mjs').then((m) => m.starterPanel({ call, refresh, ping, taken: () => taken })).catch(() => null);
   // A blog's categories (taxonomy.md §6.2): a module of its own, loaded as the requests' are.

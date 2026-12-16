@@ -13,7 +13,8 @@ import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrc
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, pingOf, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
-import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
+import { editionLine, editionOf, editionPageOf, pinnedHref, standaloneOf } from './edition-core.mjs';
+import { siteWaysOf } from './nav-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
 import { choicesFromText, fieldAttrShown, fieldAttrWords, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, thanksChoices, withOwnNames } from './forms-core.mjs';
@@ -5460,10 +5461,10 @@ if (pinned !== null) {
   await new Promise(() => {});
 }
 if (edition !== null) {
-  $('edition-bar').textContent = editionLine(edition);
+  $('edition-bar').textContent = editionLine(edition, standaloneOf(ping));
   $('edition-bar').hidden = false;
 }
-showAccount(ping?.account, { beforeSignOut: () => { finishEditing(); return saveNow(); } });
+showAccount(ping?.account, { beforeSignOut: () => { finishEditing(); return saveNow(); }, ping });
 // With a blog, "top" is the contents page the server makes: the list of posts opens instead.
 if (ping?.wge === 1 && ping.blog === true && ping.site !== true && pageId === 'top') {
   location.replace('posts.html');
@@ -5552,8 +5553,10 @@ if (ping?.wge === 1) {
 if (serverMode) {
   $('posts-link').hidden = false;
   // Who else has this page open (editor-ux.md §6.1): a module of its own, so that a front without its
-  // way, or a page not answered, says nothing. Told only: saving keeps its 409.
-  import('./presence.mjs').then((m) => m.startPresence(pageId, $('presence-bar'))).catch(() => {});
+  // way, or a page not answered, says nothing. Told only: saving keeps its 409. The site's: the root's
+  // from the live edition's editor, none from a preparing or a past one's (nav-core.mjs siteWaysOf).
+  const presenceWays = siteWaysOf(ping, editionPageOf(location.pathname));
+  if (presenceWays !== null) import('./presence.mjs').then((m) => m.startPresence(pageId, $('presence-bar'), presenceWays.api)).catch(() => {});
   // A link that shows this page's saved draft to someone not signed in (editor-ux.md §3.15): where the
   // server gives them, for a site's page or post, to those who publish (the button's needs-publish).
   if (previewable(pageId, ping)) {

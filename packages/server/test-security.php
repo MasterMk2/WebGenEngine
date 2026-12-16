@@ -1912,7 +1912,14 @@ $r3b = new Integrity($h3, $p3, $d3, $siteR3b, $now, db: PageStore::openDatabase(
 $r3b->check('screen');
 check(($siteItemL(new Security($accounts, $cron, $backups, $r3b, ['siteDir' => $siteR3b, 'siteHtaccess' => 'auto'] + $setup, $now))['state'] ?? null) === 'skipped', 'R3 a site that never had the block (scripts of its own from the first): skipped, a notice, as before');
 $entrySource = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
-check(str_contains((string) file_get_contents(__DIR__ . '/Standalone.php'), 'hadBlock: $this->security?->siteHadBlock()') && str_contains($entrySource, 'hadBlock: $security->siteHadBlock()') && str_contains($entrySource, 'hadBlock: $security?->siteHadBlock()') && substr_count($entrySource, '$api->redirectLines(), $security)') >= 2, 'R3 every publish (the screen\'s, cron\'s, --rebuild, an import) hands whether the site had the block to the writing of it');
+// (Standalone's siteBlock reads the status through blockSecurity: the root's, the live edition's copy's too, 2026-12-17.)
+check(str_contains((string) file_get_contents(__DIR__ . '/Standalone.php'), 'hadBlock: $this->blockSecurity?->siteHadBlock()') && str_contains($entrySource, 'hadBlock: $security->siteHadBlock()') && str_contains($entrySource, 'hadBlock: $security?->siteHadBlock()') && substr_count($entrySource, '$api->redirectLines(), $security)') >= 2, 'R3 every publish (the screen\'s, cron\'s, --rebuild, an import) hands whether the site had the block to the writing of it');
+// (The review of #366: blockSecurity is the root's Security, given on to the live edition's copy alone,
+// and that copy writes the block only with the root's own Api, so that one opened anew while a switch
+// or a change of the way ended meanwhile never writes the site's block with the old place.)
+$standaloneR3 = (string) file_get_contents(__DIR__ . '/Standalone.php');
+check(str_contains($standaloneR3, '$this->blockSecurity = $security;') && str_contains($standaloneR3, "'blockSecurity' => \$theSite ? \$this->blockSecurity : null"), 'R3 the status a publish hands on is the root\'s Security, at the root and in the live edition\'s copy alone');
+check(str_contains($standaloneR3, "(\$opened['api'] ?? null) === \$this->api"), 'R3 the live edition\'s copy writes the site\'s block only with the Api the root was given');
 
 // R4 (medium): .htaccess, .user.ini and php.ini in the folders below the site's: kept by their path
 // and bytes at the first check, any change told of (with their lines), and accepted as they are.
@@ -2051,7 +2058,7 @@ $try('S2 nothing written', static fn (): mixed => $sec2->siteBlockWritten(['stat
 check($sec2->siteHadBlock() === false, 'S2 a block not written (skipped, failed, off) keeps nothing');
 $standalone = (string) file_get_contents(__DIR__ . '/Standalone.php');
 $entry = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
-check(str_contains($standalone, '$this->security?->siteBlockWritten(') && substr_count($entry, 'siteBlockWritten(') >= 2, 'S2 the screen\'s publishes and the command line\'s (cron, --rebuild, an import) keep it');
+check(str_contains($standalone, '$this->blockSecurity?->siteBlockWritten(') && substr_count($entry, 'siteBlockWritten(') >= 2, 'S2 the screen\'s publishes and the command line\'s (cron, --rebuild, an import) keep it');
 
 // S3 (medium): the .htaccess in the folders above the editor's public folder and the site's folder
 // (Apache reads them for every folder below, AllowOverride permitting): kept at the first check and

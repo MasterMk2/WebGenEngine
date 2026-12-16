@@ -19,6 +19,9 @@ export const root = serverRoot(location.pathname) ?? '../';
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 // Whether this is the site on its own: an edition's ways are then the site's own.
 let single = false;
+// Whether the editions are a server on its own's (the list's "standalone"): one being prepared has no
+// preview site there (standalone-editions.md §2.2).
+let standalone = false;
 const EDITION_WAY = /^\/editions\/[a-z0-9][a-z0-9-]{0,31}(?=\/)/;
 
 async function ask(url, body) {
@@ -111,6 +114,7 @@ export async function thisEdition(line, what) {
     status(line, res.reason === 'not-found' ? 'エディションがありません。' : manageRefusal(res, 'エディションの一覧を読み込めませんでした。'), 'error');
     return null;
   }
+  standalone = list.standalone === true;
   const id = editionAbout(location.hash, location.pathname) ?? list.editions.find((x) => x.state === 'live')?.id;
   const e = list.editions.find((x) => x.id === id) ?? null;
   if (e === null) {
@@ -128,6 +132,8 @@ export function editionNote(e, what) {
   // A past one in its own folder is edited as the live one (editions.md §14.3).
   if (e.state === 'past') return text('p', 'edition-note', `${STATE_WORDS.past}のエディションですが、フォルダ ${e.folder}/ にあるため編集できます。保存すると、このエディションの公開済みページに反映されます。`);
   if (e.state === 'live') return text('p', 'edition-note', '公開中のエディションです。保存すると、公開中のすべてのページにすぐ反映されます。');
+  // On its own there is no preview site: its pages wait for the switch (standalone-editions.md §2.2).
+  if (standalone) return text('p', 'edition-note', `${STATE_WORDS.preparing}のエディションです。保存すると、このエディションの公開済みページに反映されます（公開を切り替えるまで、サイトには表示されません）。`);
   return text('p', 'edition-note', `${STATE_WORDS.preparing}のエディションです。保存すると、確認用サイトの公開済みページに反映されます。`);
 }
 

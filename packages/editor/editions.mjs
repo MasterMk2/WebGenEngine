@@ -131,7 +131,7 @@ function renderList() {
     li.dataset.edition = e.id;
     const head = document.createElement('div');
     head.className = 'edition-head';
-    head.append(text('h2', 'edition-name', e.label), h('span', { class: 'edition-status' }, text('span', 'edition-state', stateLine(e)),
+    head.append(text('h2', 'edition-name', e.label), h('span', { class: 'edition-status' }, text('span', 'edition-state', stateLine(e, view)),
       h('span', { class: `edition-visibility v-${e.visibility}${e.state === 'live' && e.visibility === 'private' ? ' v-stopped' : ''}`, text: visibilityBadge(e), title: '公開範囲' })));
     li.append(head);
     const about = [
@@ -186,7 +186,7 @@ function renderList() {
       continue;
     }
     // What is left where a private one was served (said to those who manage the site).
-    if (manage) for (const l of leftWords(e)) li.append(text('p', `edition-note ${l.kind}`, l.text));
+    if (manage) for (const l of leftWords(e, view)) li.append(text('p', `edition-note ${l.kind}`, l.text));
     if (manage) li.append(tools(e));
     // The panel open under this row stays (what was typed and chosen in it is kept).
     if (open !== null && open.id === e.id && !APART.includes(open.kind)) li.append(open.el);
@@ -738,7 +738,7 @@ function visibilityPanel(e) {
       return;
     }
     gate();
-    status(done, visibilityRefusal(res, e), 'error');
+    status(done, visibilityRefusal(res, e, view), 'error');
   }));
   el.append(f);
 
@@ -762,7 +762,7 @@ function visibilityPanel(e) {
     el.append(h('section', { class: 'edition-private-tools' },
       text('h4', '', '非公開中の操作'),
       h('div', { class: 'tool-row' },
-        h('button', { type: 'button', 'data-kind': 'sweep', text: '残ったファイルを削除', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e)) }),
+        h('button', { type: 'button', 'data-kind': 'sweep', text: '残ったファイルを削除', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e, view)) }),
         text('p', 'posts-hint', `${e.folder ? `フォルダ ${e.folder}/` : e.state === 'live' ? 'サイトのトップ' : '以前公開していた場所'}に残った、WebGenEngine が作成したファイルを削除します。WebGenEngine 以外で置かれたファイルや、変更されたファイルは削除しません（ある場合はファイル名を表示します）。`)),
       // A server on its own lets in whoever is signed in: signing out or a stopped account ends it.
       standalone ? '' : h('div', { class: 'tool-row' },
@@ -1019,7 +1019,7 @@ function switchPanel(e) {
     if (choose.length > 0) {
       postSection.append(text('p', '', `「${e.label}」で書いた記事です。テスト用の記事がそのまま公開されないよう、1 件ずつ「残す」（${between ? `「${e.label}」のブログで公開` : '公開中のブログに追加'}）か「削除」かを選んでください。${left > 0 ? `あと ${left} 件です。` : ''}`));
       postSection.append(h('ul', { class: 'switch-list' }, choose.map((post) => h('li', { class: 'switch-item' },
-        h('span', { class: 'switch-path' }, post.title, text('span', 'switch-note', post.published ? '（確認用サイトに公開中）' : '（下書き）')),
+        h('span', { class: 'switch-path' }, post.title, text('span', 'switch-note', post.published ? (view.standalone ? '（このエディションで公開済み）' : '（確認用サイトに公開中）') : '（下書き）')),
         h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': `記事「${post.title}」をどうするか` },
           [['keep', '残す'], ['drop', '削除（ゴミ箱へ）']].map(([v, w]) => h('label', {},
             h('input', { type: 'radio', name: `post-${e.id}-${post.id}`, value: v, checked: posts[post.id] === v, onchange: () => { posts[post.id] = v; ask(); } }), ` ${w}`)))))));

@@ -1484,7 +1484,9 @@ $standalone = new Standalone(
             return null;
         }
         $edition = $openEdition($row);
-        return is_string($edition) ? $edition : $edition + ['state' => $row['state'], 'folder' => $editions->folderOf($row)];
+        // Whether it is stopped (private): the live one not stopped is the site at the root, whose
+        // publishing does the root's after-work at its address too (Standalone::forEdition).
+        return is_string($edition) ? $edition : $edition + ['state' => $row['state'], 'folder' => $editions->folderOf($row), 'private' => Editions::isPrivate($row)];
     },
     // GET /api/editions lists them (none before the first is made: the site at the root said apart, as
     // current, standalone-editions.md §0.8); POST makes one, the first time with the site at the root

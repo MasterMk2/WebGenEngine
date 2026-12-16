@@ -7,6 +7,8 @@
 
 import { call, offerSignIn, said, signedOut } from './session.mjs';
 import { commandNotes, cronWords, fieldValue, localLabel, nextHour, scheduleMark, scheduleRefusal, scheduleWords, zoneWords } from './operations-core.mjs';
+import { editionPageOf } from './edition-core.mjs';
+import { siteWaysOf } from './nav-core.mjs';
 
 function el(tag, props = {}, ...children) {
   const e = Object.assign(document.createElement(tag), props);
@@ -287,18 +289,23 @@ export async function markScheduled(refresh) {
 /**
  * For admins (GET /api/cron answers them only): the way to the backups' page in the toolbar, and a
  * line at the top of the list while cron is not running (requirements R6, R7: setting up is not
- * over until cron has run once).
+ * over until cron has run once). Cron is the site's: from the live edition's editor it is read at the
+ * root and its page is the root's; from a preparing or a past one's, none of it (`ping`, the screen's;
+ * nav-core.mjs siteWaysOf, standalone-editions.md §2.4).
  */
-export async function showOperations() {
-  const status = await call('/cron');
+export async function showOperations(ping = null) {
+  const ways = siteWaysOf(ping, editionPageOf(location.pathname));
+  if (ways === null) return;
+  const status = await call('/cron', undefined, ways.api);
   if (status.ok !== true) return;
-  const link = el('a', { className: 'link needs-admin', href: 'operations.html', textContent: 'バックアップと定期実行' });
+  const page = ways.page('operations.html');
+  const link = el('a', { className: 'link needs-admin', href: page, textContent: 'バックアップと定期実行' });
   // A screen with the navigation on the left has the way in there (admin-nav.mjs); only the line below.
   const end = document.querySelector('.toolbar .group.end');
   if (end && !document.getElementById('admin-nav')) end.prepend(link);
   const words = cronWords(status);
   if (words.kind === 'ok') return;
-  const line = el('p', { className: `ops-banner ${words.kind}` }, words.kind === 'never' ? 'セットアップが完了していません。サーバーの cron がまだ一度も実行されていません。' : 'サーバーの cron が停止しています。毎日のバックアップが行われていません。', ' ', el('a', { href: 'operations.html', textContent: words.kind === 'never' ? 'cron を登録' : 'cron の状態を確認' }));
+  const line = el('p', { className: `ops-banner ${words.kind}` }, words.kind === 'never' ? 'セットアップが完了していません。サーバーの cron がまだ一度も実行されていません。' : 'サーバーの cron が停止しています。毎日のバックアップが行われていません。', ' ', el('a', { href: page, textContent: words.kind === 'never' ? 'cron を登録' : 'cron の状態を確認' }));
   line.setAttribute('role', 'status');
   document.querySelector('main')?.prepend(line);
 }

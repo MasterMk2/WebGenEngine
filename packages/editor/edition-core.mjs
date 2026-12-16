@@ -26,8 +26,26 @@ export function editionOf(ping) {
 /** Whether the edition may be changed: one being prepared, the live one, and a past one kept in its own folder (editions.md §14.3). */
 export const editable = (edition) => edition.state !== 'past' || typeof edition.folder === 'string';
 
-/** The line under the toolbar: which edition, and what publishing in it does. */
-export function editionLine(edition) {
+/**
+ * Whether ping is a server on its own's (Standalone.php: it says who is signed in; behind a front it
+ * says no one). There an edition being prepared has no address to be seen at (standalone-editions.md
+ * §2.2): its pages are seen in the editor's preview, or by whoever is signed in once it is private.
+ */
+export const standaloneOf = (ping) => ping?.wge === 1 && ping.account !== null && typeof ping.account === 'object' && !Array.isArray(ping.account);
+
+/**
+ * Whether the screens are the site's own, as without editions: no edition named, or on a server on its
+ * own the live one, which is the site at the root (its ping names it under its own address too since
+ * 2026-12-17, standalone-editions.md §2.4). Not the live one stopped (private), whose ping named it
+ * before too, nor behind a front: as before, an edition named is not.
+ */
+export const siteItself = (edition, ping) => edition === null || (edition.state === 'live' && edition.visibility !== 'private' && standaloneOf(ping));
+
+/**
+ * The line under the toolbar: which edition, and what publishing in it does. `standalone`: a server on
+ * its own (standaloneOf), where one being prepared is seen nowhere until it is made live.
+ */
+export function editionLine(edition, standalone = false) {
   const name = `${edition.label}（${STATE_WORDS[edition.state]}）`;
   // Shown other than its state's own (editions.md §8.6): where publishing puts a page then.
   const v = edition.visibility ?? null;
@@ -41,6 +59,8 @@ export function editionLine(edition) {
       : `${name}を編集しています。公開すると非公開の保管場所に置かれ、「関係者に見せる」からだけ見られます。`;
   }
   if (edition.state === 'live' && v === 'noindex') return `${name}を編集しています。公開するとサイトに表示されます（検索エンジンには表示されません）。`;
+  // On its own there is no preview site (standalone-editions.md §2.2, 2026-12-17): published, a page waits for the switch.
+  if (edition.state === 'preparing' && standalone) return `${name}を編集しています。公開したページは、公開を切り替えるとサイトに表示されます（それまでは各ページの編集画面のプレビューで確認します）。`;
   if (edition.state === 'preparing' && v === 'public') return `${name}を編集しています。公開すると確認用サイトに表示されます（検索エンジンにも表示されます）。`;
   if (edition.state === 'preparing') return `${name}を編集しています。公開すると確認用サイトに表示されます（検索エンジンには表示されません）。`;
   // A past one in its own folder is edited as the live one (§14.3): publishing puts a page there.

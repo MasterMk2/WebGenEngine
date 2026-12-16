@@ -13,11 +13,12 @@ const HEADERS = { 'content-type': 'application/json', 'x-wge-request': '1', ...l
 
 /**
  * Beats for page `pageId` and says in `bar` who else has it open. The tab's mark is made here, in
- * memory: a tab copied by the browser is another tab.
+ * memory: a tab copied by the browser is another tab. `api`: where the way is (the root's from the
+ * live edition's editor, whose pages are the root's: nav-core.mjs siteWaysOf).
  */
-export function startPresence(pageId, bar) {
+export function startPresence(pageId, bar, api = '../api') {
   const tab = newTab();
-  const url = `../api/pages/${encodeURIComponent(pageId)}/presence`;
+  const url = `${api}/pages/${encodeURIComponent(pageId)}/presence`;
   let shown = '';
   let timer = null;
   let stopped = false;
@@ -82,9 +83,9 @@ export function startPresence(pageId, bar) {
 /**
  * The list's marks (posts.mjs): beside each page's state, who has it open; read now and every
  * minute while the list is seen. Where the server has no such way, or one is signed out, it is read
- * no more; on the server's error for a while, the marks stay as they were.
+ * no more; on the server's error for a while, the marks stay as they were. `api` as startPresence's.
  */
-export function listPresence() {
+export function listPresence(api = '../api') {
   let timer = null;
   let stopped = false;
   async function mark() {
@@ -92,7 +93,7 @@ export function listPresence() {
     let status = 0;
     let res = null;
     try {
-      const r = await fetch('../api/presence', { cache: 'no-store', headers: langHeader });
+      const r = await fetch(`${api}/presence`, { cache: 'no-store', headers: langHeader });
       status = r.status;
       res = await r.json().catch(() => null);
     } catch {

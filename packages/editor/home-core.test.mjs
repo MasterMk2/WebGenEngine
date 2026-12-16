@@ -81,6 +81,15 @@ test('はじめにすること: the kind of site first, for an admin, while none
 test('はじめにすること: not behind a front, nor in an edition', () => {
   assert.equal(firstSteps({ ping: { wge: 1, ok: true, blog: true }, listed: { pages: [] } }), null);
   assert.equal(firstSteps({ ping: { ...blog(admin), edition: { id: '2027', label: '2027', state: 'preparing' } }, listed: { pages: [] } }), null);
+  assert.equal(firstSteps({ ping: { wge: 1, ok: true, blog: true, edition: { id: '2026', label: '2026', state: 'live' } }, listed: { pages: [] } }), null, 'behind a front, the live one: as before');
+});
+
+test('はじめにすること on a server on its own: the live one is the site itself, its ping naming it under its own address too (standalone-editions.md §2.4)', () => {
+  const live = { id: '2026', label: '2026', state: 'live' };
+  assert.deepEqual(firstSteps({ ping: { ...site(admin), edition: live }, listed: { pages: [page('top', false, 1)] } }), firstSteps({ ping: site(admin), listed: { pages: [page('top', false, 1)] } }));
+  assert.notEqual(firstSteps({ ping: { ...site(admin), edition: live }, listed: { pages: [page('top', false, 1)] } }), null);
+  assert.equal(firstSteps({ ping: { ...site(admin), edition: { ...live, state: 'past' } }, listed: { pages: [page('top', false, 1)] } }), null, 'a past one: not');
+  assert.equal(firstSteps({ ping: { ...site(admin), edition: { ...live, visibility: 'private' } }, listed: { pages: [page('top', false, 1)] } }), null, 'the live one stopped (its ping named it before too): as before');
 });
 
 test('the security summary in plain words', () => {
