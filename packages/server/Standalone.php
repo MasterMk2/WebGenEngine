@@ -2105,7 +2105,10 @@ final class Standalone
     private function forEdition(string $id, array $opened): self
     {
         $live = ($opened['state'] ?? null) === 'live' && ($this->here['id'] ?? null) === $id;
-        $theSite = $live && ($opened['private'] ?? true) === false;
+        // And opened as the root's own (the entry hands on the Api it gave the root): not one opened anew
+        // because a switch or a change of the way ended between the entry's reads and its lock, whose
+        // pages are elsewhere than the root's block (siteAwayDir, blockDir) says (the review of #366).
+        $theSite = $live && ($opened['private'] ?? true) === false && ($opened['api'] ?? null) === $this->api;
         $this->cloneWith = [
             'api' => $opened['api'], 'db' => $opened['db'], 'siteDir' => $opened['siteDir'],
             'theme' => $opened['theme'] ?? null, 'copySamples' => (bool) ($opened['copySamples'] ?? false),
