@@ -814,6 +814,45 @@ if ($editionsKept && $rootFolder !== null && $rootLive !== null) {
     $reservedAtRoot = $editions->archiveFirsts($rootLive['id']);
     $rootOuter = ['depth' => 1, 'first' => $reservedAtRoot, 'urls' => $editions->outerUrls($rootLive)];
 }
+// Where the site at the root was opened above, as the ledger said then (edition-rename.md §9.6): the live
+// edition's data folder, how it is shown, its own folder, where it is written and seen, whether at an
+// address of its own, and the other editions' folders its pages keep off and link out to. A write takes
+// the shared lock only after (below): an operation that moved the live one meanwhile (its folder renamed,
+// the move to folders or its undo, a switch, how it is shown) let go of its lock before, and the site
+// opened above would write where the live one no longer is. $rootPlace reads the same from the ledger
+// as it is, under that lock: any difference refuses the write (409 edition-switching), as cron and
+// --rebuild end. Null: no ledger.
+$rootPlace = static function (?Editions $ledger): ?array {
+    if ($ledger === null || !$ledger->exist()) {
+        return null;
+    }
+    $live = $ledger->live();
+    if ($live === null) {
+        return ['live' => null];
+    }
+    $folder = $ledger->folderOf($live);
+    $apart = Editions::isPrivate($live) || $folder !== null;
+    return ['dir' => $live['dir'], 'visibility' => Editions::visibilityOf($live), 'folder' => $folder,
+        'siteDir' => $apart ? $ledger->siteDirOf($live) : null, 'siteUrl' => $apart ? $ledger->siteUrlOf($live) : null,
+        'away' => !Editions::isPrivate($live) && $folder !== null && $ledger->hostUrlOf($folder) !== null,
+        'reserved' => $ledger->archiveFirsts($folder === null ? null : $live['id']), 'urls' => $folder === null ? null : $ledger->outerUrls($live)];
+};
+$rootOpened = !$editionsKept ? null : ($rootLive === null ? ['live' => null] : ['dir' => $rootLive['dir'], 'visibility' => Editions::visibilityOf($rootLive), 'folder' => $rootFolder,
+    'siteDir' => $rootPrivate !== null || $rootFolder !== null ? $rootSiteDir : null, 'siteUrl' => $rootPrivate !== null || $rootFolder !== null ? $rootSiteUrl : null,
+    'away' => $rootAway, 'reserved' => $reservedAtRoot, 'urls' => $rootOuter['urls'] ?? null]);
+// For the tests only (WGE_TEST_WRITE_HOLD, never on a rental server): a write, and cron and --rebuild, wait
+// here before they take the shared lock while that file is there (saying so in <file>.held): as one begun
+// before an operation that moved the live edition meanwhile (edition-rename.md §9.6).
+$holdForTest = static function () use ($home): void {
+    $file = $home === null ? (string) getenv('WGE_TEST_WRITE_HOLD') : '';
+    if ($file === '' || !is_file($file)) {
+        return;
+    }
+    @touch($file . '.held');
+    for ($i = 0; $i < 300 && is_file($file); $i++) {
+        usleep(50_000);
+    }
+};
 $open = static function () use ($packages, $siteData, $rootSiteDir, $rootSiteUrl, $siteDb, $format, $siteOperator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $reservedAtRoot, $editionsKept, $movedPages, $rootLive, $rootPrivate, $rootFolder, $rootOuter, $rootAway, $siteUrl): array|string {
     $screen = SiteAdmin::readScreen($siteData . '/' . SiteAdmin::FILE);
     // Made private, it is said to be an edition (no 404 page, old address nor form at the root, which
@@ -1235,9 +1274,22 @@ if ($cli && $editionsKept && ($args[0] ?? '') === '--rebuild') {
 }
 // While a switch runs, cron and --rebuild do not write (it holds the lock, editions.md §9); while they
 // write, none starts: they hold the same lock, shared, to their end (until the process ends).
-if ($cli && $editionsKept && in_array($args[0] ?? '', ['--cron', '--rebuild'], true) && $editions->lockShared() === null) {
-    fwrite(STDERR, "wge: a switch of editions is running; try again when it has ended\n");
-    exit($args[0] === '--cron' ? 0 : 1);
+if ($cli && $editionsKept && in_array($args[0] ?? '', ['--cron', '--rebuild'], true)) {
+    $holdForTest();
+}
+// (The lock kept in a variable: a handle let go at once would let the lock go with it.)
+$cliWriting = null;
+if ($cli && $editionsKept && in_array($args[0] ?? '', ['--cron', '--rebuild'], true)) {
+    $cliWriting = $editions->lockShared();
+    if ($cliWriting === null) {
+        fwrite(STDERR, "wge: a switch of editions is running; try again when it has ended\n");
+        exit($args[0] === '--cron' ? 0 : 1);
+    }
+    // The live one moved since this began (§9.6): nothing written where it no longer is.
+    if ($rootPlace($editions) !== $rootOpened) {
+        fwrite(STDERR, "wge: the live edition moved while this began (a switch, a move to folders or a rename of its folder); try again\n");
+        exit($args[0] === '--cron' ? 0 : 1);
+    }
 }
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
@@ -1759,7 +1811,14 @@ $editionsWriting = null;
 // The editions' own ways are not held: making one waits for nothing, and the switch takes the lock
 // itself, for itself alone.
 if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|rename|settings/restore|theme/restore|types/restore)|/undo-switch|/folders|/top)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
+    $holdForTest();
     $editionsWriting = $editions->lockShared();
+    // The live one moved since this request began (§9.6): what was opened above writes where it no
+    // longer is. Refused as while a switch runs; nothing done.
+    if ($editionsWriting !== null && $rootPlace($editions) !== $rootOpened) {
+        $editions->unlock($editionsWriting);
+        $editionsWriting = null;
+    }
     if ($editionsWriting === null) {
         http_response_code(409);
         header('Content-Type: application/json; charset=utf-8');

@@ -2289,10 +2289,6 @@ final class Standalone
     }
 
     /**
-     * The body as JSON, or null. One that would decode to far more than its bytes (some 60 times them,
-     * within post_max_size; Api::jsonFits) is not decoded: BodyTooLarge, handle() answers 413.
-     */
-    /**
      * Whether a body of POST /api/editions/<id>/rename (as JSON decodes it) renames the public folder
      * (edition-rename.md §4.1): folder named, whatever its value, and no look (dryRun true) asked. Who
      * one is is confirmed again and the time is looked at by it, and the entry runs it to its end with
@@ -2304,6 +2300,10 @@ final class Standalone
         return is_array($input) && array_key_exists('folder', $input) && ($input['dryRun'] ?? false) !== true;
     }
 
+    /**
+     * The body as JSON, or null. One that would decode to far more than its bytes (some 60 times them,
+     * within post_max_size; Api::jsonFits) is not decoded: BodyTooLarge, handle() answers 413.
+     */
     private static function input(string $body): ?array
     {
         if (!Api::jsonFits($body)) {

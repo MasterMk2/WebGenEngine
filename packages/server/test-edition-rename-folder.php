@@ -72,7 +72,8 @@ $run = static function (array $args, string $stdin = '', array $more = []) use (
 [$code] = $run(['--add-admin', 'chief'], "chief-password-1\n");
 check($code === 0, 'an admin made from the command line');
 
-$server = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port}", TestDb::entryRouter($data, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
+// (A write waits before the shared lock while the file hold is there: the tests' own, §9.6.)
+$server = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port}", TestDb::entryRouter($data, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, ['WGE_TEST_WRITE_HOLD' => $root . '/hold'] + $env);
 TestDb::waitForServer($server, $port);
 
 $cookies = [];
@@ -371,6 +372,13 @@ check($sendsTo($siteDir . '/archive/26/about/index.html') === '../../../p26/abou
 [$status, $body] = $http('POST', '/api/editions/2025/rename', ['dropFolderRedirect' => 'archive/26']);
 check($status === 200 && !file_exists($siteDir . '/archive') && $rows('SELECT old_path FROM folder_renames') === [['old26']] && $rows("SELECT COUNT(*) FROM moved_pages WHERE path LIKE 'archive/%'") === [[0]],
     '転送を削除 of archive/26: its pages put, the folder and its first folder left empty go: ' . $says(array_diff_key((array) $body, ['editions' => 1])));
+// A new place of two names whose first folder is not there (zz/ of zz/y26), made to fail once written: the
+// first folder the rename made goes too, and its name stays free.
+$before = $state();
+[$code, $out] = $run(['--edition-rename', '2025', '--folder', 'zz/y26'], '', ['WGE_TEST_SWITCH_FAIL' => 'rename-folder']);
+check($code === 1 && (json_decode($out, true)['recovered'] ?? null) === true && !file_exists($siteDir . '/zz') && $state() === $before, 'zz/y26 made to fail: recovered, and zz/ (made by it) taken away: ' . $out . ' ' . json_encode(file_exists($siteDir . '/zz')));
+[$status, $body] = $http('POST', '/api/editions/2025/rename', ['folder' => 'zz', 'dryRun' => true]);
+check($status === 200 && ($body['ready'] ?? null) === true, 'zz free after: ' . $says($body['problems'] ?? $body));
 
 // ------------------------------------------------ in their own folders: a past one and the live one
 $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
@@ -447,6 +455,85 @@ foreach ([['--edition-rename', '2028', '--folder'], ['--edition-rename', '2028',
     [$code, , $err] = $run($args);
     check($code === 1 && str_contains($err, 'usage'), implode(' ', $args) . ': usage: ' . $err);
 }
+
+// ------------------------------------------------ a write begun before the live one moved (§9.6)
+// It read the ledger and opened the live one in its folder as it began, and takes the shared lock after
+// the rename let its lock go: refused (409), nothing written in the old folder (which the rename took away).
+$hold = $root . '/hold';
+$waitFor = static function (string $file): bool {
+    for ($i = 0; $i < 200 && !is_file($file); $i++) {
+        usleep(50_000);
+    }
+    return is_file($file);
+};
+$mediaNow = static fn (): array => array_map(static fn (string $f): string => substr($f, strlen($siteDir) + 1), array_merge(glob($siteDir . '/*/media/*') ?: [], glob($siteDir . '/media/*') ?: []));
+$client = <<<'PHP'
+[, $origin, $cookie, $out] = $argv;
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+$context = stream_context_create(['http' => ['method' => 'POST', 'header' => "Origin: {$origin}
+Content-Type: application/json
+X-WGE-Request: 1
+Cookie: {$cookie}", 'content' => json_encode(['data' => base64_encode($png . 'held')]), 'ignore_errors' => true, 'timeout' => 60]]);
+$text = @file_get_contents($origin . '/api/media', false, $context);
+$head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+file_put_contents($out, (preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? $m[1] : '0') . "\n" . $text);
+PHP;
+$picturesBefore = $mediaNow();
+touch($hold);
+$proc = proc_open([PHP_BINARY, '-r', $client, '--', $origin, $cookies['chief'], $root . '/held.txt'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $clientPipes);
+check($waitFor($hold . '.held'), 'a picture\'s upload waits before the shared lock (the tests\' hold)');
+[$code, $out] = $run(['--edition-rename', '2028', '--folder', 'm28', '--no-redirect']);
+unlink($hold);
+proc_close($proc);
+[$answer, $text] = explode("\n", (string) @file_get_contents($root . '/held.txt'), 2) + [1 => ''];
+check($code === 0 && !file_exists($siteDir . '/k28') && is_dir($siteDir . '/m28'), 'meanwhile, the live one renamed k28 → m28, not sending on: ' . $out);
+check($answer === '409' && (json_decode($text, true)['reason'] ?? null) === 'edition-switching' && !file_exists($siteDir . '/k28') && $mediaNow() === $picturesBefore,
+    'the upload begun before it: 409 edition-switching, the old folder not made again, no picture written: ' . $answer . ' ' . $text . ' ' . $says(array_diff($mediaNow(), $picturesBefore)));
+[$status, $body] = $http('POST', '/api/media', ['data' => base64_encode($png . 'after')]);
+check($status === 200 && is_file($siteDir . '/m28/media/' . basename((string) ($body['src'] ?? 'x'))), 'sent again: in the new folder m28/: ' . $status . ' ' . $says($body));
+// --rebuild the same way: begun before, it writes nothing once it has the lock.
+@unlink($hold . '.held');
+touch($hold);
+$rebuild = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($data), $entry, '--rebuild'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $rebuildPipes, null, ['WGE_TEST_WRITE_HOLD' => $hold] + $env);
+check($waitFor($hold . '.held'), '--rebuild waits before the shared lock');
+[$code, $out] = $run(['--edition-rename', '2028', '--folder', 'n28', '--no-redirect']);
+unlink($hold);
+$rebuildOut = (string) stream_get_contents($rebuildPipes[1]);
+$rebuildErr = (string) stream_get_contents($rebuildPipes[2]);
+$rebuildCode = proc_close($rebuild);
+check($code === 0 && $rebuildCode === 1 && str_contains($rebuildErr, 'try again') && !file_exists($siteDir . '/m28') && is_file($siteDir . '/n28/index.html'),
+    '--rebuild begun before the live one moved m28 → n28: it ends (1) and writes nothing in m28/: ' . $rebuildCode . ' ' . $rebuildErr . $rebuildOut);
+
+// ------------------------------------------------ links in the old folder's pictures (§9.2)
+rename($siteDir . '/n28/media', $root . '/media-elsewhere');
+symlink($root . '/media-elsewhere', $siteDir . '/n28/media');
+[$status, $body] = $http('POST', '/api/editions/2028/rename', ['folder' => 'q28', 'dryRun' => true]);
+check($status === 200 && ($body['ready'] ?? null) === false && in_array('folder-link', $reasons($body), true), 'its media/ a link: folder-link (no picture read through it): ' . $says($body['problems'] ?? $body));
+unlink($siteDir . '/n28/media');
+rename($root . '/media-elsewhere', $siteDir . '/n28/media');
+file_put_contents($root . '/secret.txt', 'not a picture of the site');
+symlink($root . '/secret.txt', $siteDir . '/n28/media/0123456789abcdef.png');
+[$code, $out] = $run(['--edition-rename', '2028', '--folder', 'q28']);
+check($code === 0 && is_dir($siteDir . '/q28') && !file_exists($siteDir . '/q28/media/0123456789abcdef.png') && !is_link($siteDir . '/q28/media/0123456789abcdef.png') && is_link($siteDir . '/n28/media/0123456789abcdef.png'),
+    'a link in media/: never copied to the new folder, left where it is: ' . $out);
+// ------------------------------------------------ 転送を削除 that fails: the pages taken away put back
+$port2 = TestDb::freePort();
+$origin2 = "http://127.0.0.1:{$port2}";
+$failing = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port2}", TestDb::entryRouter($data, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $failingPipes, null, ['WGE_TEST_SWITCH_FAIL' => 'rename-drop', 'WGE_ORIGIN' => $origin2] + $env);
+TestDb::waitForServer($failing, $port2);
+$origin1 = $origin;
+$origin = $origin2;
+$http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+$before = $state();
+[$status, $body] = $http('POST', '/api/editions/2028/rename', ['dropFolderRedirect' => 'n28']);
+$origin = $origin1;
+proc_terminate($failing);
+proc_close($failing);
+check($status === 500 && ($body['reason'] ?? null) === 'rename-failed' && ($body['recovered'] ?? null) === true && $state() === $before && $sendsTo($siteDir . '/n28/index.html') === '../q28/',
+    '転送を削除 made to fail once its pages were taken away: 500 rename-failed, recovered, every page and row as it was: ' . $status . ' ' . $says($body) . ' ' . $stateDiff($state(), $before));
+$http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[$status, $body] = $http('POST', '/api/editions/2028/rename', ['dropFolderRedirect' => 'n28']);
+check($status === 200 && $sendsTo($siteDir . '/n28/index.html') === null, 'then done: ' . $status);
 
 proc_terminate($server);
 proc_close($server);

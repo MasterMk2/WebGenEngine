@@ -36,7 +36,7 @@ final class EditionSwitch
      * Where a step may be made to fail (WGE_TEST_SWITCH_FAIL), for the tests only; the rename of a public
      * folder's own, rename-* (edition-rename.md §4.2).
      */
-    public const STEPS = ['posts', 'archive', 'root', 'live', 'preview', 'media', 'ledger', 'rename-folder', 'rename-stubs', 'rename-top', 'rename-old', 'rename-ledger'];
+    public const STEPS = ['posts', 'archive', 'root', 'live', 'preview', 'media', 'ledger', 'rename-folder', 'rename-stubs', 'rename-top', 'rename-old', 'rename-ledger', 'rename-drop'];
 
     public function __construct(
         private readonly Editions $editions,
@@ -2509,7 +2509,10 @@ final class EditionSwitch
         $report['left'] = $left;
         return [200, ['report' => $report, 'row' => $row, 'own' => $own, 'old' => $old, 'to' => $to, 'private' => $private, 'sendOn' => $sendOn, 'a' => $a,
             'ledger' => $ledger, 'blogPaths' => $blogPaths, 'copied' => $copied, 'stubPaths' => $stubPaths, 'mine' => $mine, 'top' => $top, 'name' => $name, 'base' => $base,
-            'renamedFrom' => $this->editions->folderRenamedFrom($old)]];
+            'renamedFrom' => $this->editions->folderRenamedFrom($old),
+            // The first folder of a new place of two names (archive/26) not there yet, another than the
+            // old one's: the rename makes it, and a failure takes it away again (the review of stage B).
+            'newFirst' => str_contains($to, '/') && explode('/', $to)[0] !== explode('/', $old)[0] && !file_exists($root . '/' . explode('/', $to)[0]) && !is_link($root . '/' . explode('/', $to)[0]) ? explode('/', $to)[0] : null]];
     }
 
     /**
@@ -2540,6 +2543,10 @@ final class EditionSwitch
         }
         if (!$this->linkFree($to) || !$this->linkFree($old)) {
             return [['reason' => 'folder-link', 'message' => $to . '/ か ' . $old . '/ までの途中にリンクがあります（サイトの外に書き込むことになるため、変更できません）']];
+        }
+        // Its pictures are copied from the old folder: never through a link (what it leads to would be copied).
+        if (!$this->linkFree($old . '/media')) {
+            return [['reason' => 'folder-link', 'message' => $old . '/media/ はリンクです（リンク先の画像を写すことになるため、変更できません）']];
         }
         if (!$sameFirst && in_array($first, $this->editions->editionFirsts($row['id']), true)) {
             $problems[] = $taken('edition', $first . '/ はほかのエディションが使っています');
@@ -2927,6 +2934,9 @@ final class EditionSwitch
                 foreach ($done['stubs'] as $path => $sha) {
                     if (is_file($root . '/' . $path) && !is_link($root . '/' . $path) && hash_file('sha256', $root . '/' . $path) === $sha) {
                         $this->removeFile($root, (string) $path);
+                        if (file_exists($root . '/' . $path) || is_link($root . '/' . $path)) {
+                            throw new \RuntimeException($path . ' could not be taken away');
+                        }
                     }
                 }
             });
@@ -2957,7 +2967,22 @@ final class EditionSwitch
         if ($done['folder'] ?? false) {
             $try('its ledger', fn () => $this->setLedger($plan['a']['db'], $plan['ledger']));
             if ($notBack === []) {
-                $try('the new folder', fn () => self::removeTree($newDir));
+                $try('the new folder', function () use ($newDir, $root, $plan): void {
+                    self::removeTree($newDir);
+                    if (file_exists($newDir) || is_link($newDir)) {
+                        throw new \RuntimeException($plan['to'] . '/ could not be taken away');
+                    }
+                    // Its first folder too, where the rename made it (archive/ of archive/26).
+                    $first = $plan['newFirst'] ?? null;
+                    if (is_string($first)) {
+                        if (is_dir($root . '/' . $first) && !is_link($root . '/' . $first) && (scandir($root . '/' . $first) ?: []) === ['.', '..']) {
+                            @rmdir($root . '/' . $first);
+                        }
+                        if (file_exists($root . '/' . $first) || is_link($root . '/' . $first)) {
+                            throw new \RuntimeException($first . '/ (made by the rename) could not be taken away');
+                        }
+                    }
+                });
             } else {
                 $errors[] = 'the new folder ' . $plan['to'] . '/ is left: the old folder\'s files are not all back';
             }
@@ -2977,7 +3002,8 @@ final class EditionSwitch
      * the folder of $row now taken away (those as they were put: one changed by hand is no longer
      * WGE's, and stays), and those kept apart; the folders they leave empty with them; $old no longer
      * sent on, its name free (folder-taken no more once nothing is left there). Under the caller's lock.
-     * 404 redirect-unknown when $old is not sent on to it.
+     * 404 redirect-unknown when $old is not sent on to it; 500 rename-failed when it could not be done
+     * (the pages taken away put back: recovered, errors; the tables are written last, not touched).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
@@ -2989,34 +3015,59 @@ final class EditionSwitch
         }
         $root = $this->siteDir;
         $paths = [];
-        $removed = 0;
-        foreach ($this->moved?->all() ?? [] as $path => $r) {
-            $path = (string) $path;
-            if ($r['switch_n'] !== 0 || $r['archive_path'] !== $key || !str_starts_with($path, $old . '/')) {
-                continue;
+        // The bytes of each page taken away, until the ledger says so: a failure puts them back.
+        $removed = [];
+        try {
+            foreach ($this->moved?->all() ?? [] as $path => $r) {
+                $path = (string) $path;
+                if ($r['switch_n'] !== 0 || $r['archive_path'] !== $key || !str_starts_with($path, $old . '/')) {
+                    continue;
+                }
+                $paths[] = $path;
+                if ($this->isStubAt($path) && $this->linkFree($path)) {
+                    $removed[$path] = (string) file_get_contents($root . '/' . $path);
+                    $this->removeFile($root, $path);
+                    if (file_exists($root . '/' . $path) || is_link($root . '/' . $path)) {
+                        throw new \RuntimeException($path . ' could not be taken away');
+                    }
+                }
             }
-            $paths[] = $path;
-            if ($this->isStubAt($path) && $this->linkFree($path)) {
-                $this->removeFile($root, $path);
-                $removed++;
+            $hidden = [];
+            foreach ($this->moved?->hidden() ?? [] as $path => $r) {
+                if ($r['switch_n'] === 0 && $r['archive_path'] === $key && str_starts_with((string) $path, $old . '/')) {
+                    $hidden[] = (string) $path;
+                }
             }
+            $this->removeEmptyFolder($old);
+            $this->editions->inTransaction(function () use ($paths, $hidden, $old, $key): void {
+                $this->moved?->forget($paths);
+                $this->moved?->forgetHidden($hidden);
+                $this->failAt('rename-drop');
+                if (!$this->editions->dropFolderRename($old, $key)) {
+                    throw new \RuntimeException('the old folder ' . $old . ' is not sent on');
+                }
+            });
+        } catch (\Throwable $e) {
+            error_log('wge: taking away the pages sending ' . $old . '/ on to ' . $key . '/ failed: ' . $e->getMessage());
+            // The pages taken away, back where nothing is (the rows were not changed: the transaction is the last).
+            $errors = [];
+            foreach ($removed as $path => $bytes) {
+                $file = $root . '/' . $path;
+                try {
+                    if (!file_exists($file) && !is_link($file)) {
+                        MovedPages::write($file, $bytes);
+                    }
+                    if (!is_file($file) || hash_file('sha256', $file) !== hash('sha256', $bytes)) {
+                        throw new \RuntimeException('another file is there');
+                    }
+                } catch (\Throwable $back) {
+                    $errors[] = $path . ' is not back: ' . $back->getMessage();
+                }
+            }
+            return [500, ['ok' => false, 'reason' => 'rename-failed', 'message' => '転送を削除できませんでした: ' . $e->getMessage(), 'recovered' => $errors === [], 'errors' => $errors]];
         }
-        $hidden = [];
-        foreach ($this->moved?->hidden() ?? [] as $path => $r) {
-            if ($r['switch_n'] === 0 && $r['archive_path'] === $key && str_starts_with((string) $path, $old . '/')) {
-                $hidden[] = (string) $path;
-            }
-        }
-        $this->removeEmptyFolder($old);
-        $this->editions->inTransaction(function () use ($paths, $hidden, $old, $key): void {
-            $this->moved?->forget($paths);
-            $this->moved?->forgetHidden($hidden);
-            if (!$this->editions->dropFolderRename($old, $key)) {
-                throw new \RuntimeException('the old folder ' . $old . ' is not sent on');
-            }
-        });
         $left = $this->linkFree($old) ? $this->leftIn($root . '/' . $old) : [];
-        return [200, ['ok' => true, 'dropped' => $old, 'removed' => $removed] + ($left === [] ? [] : ['leftInFolder' => $left])];
+        return [200, ['ok' => true, 'dropped' => $old, 'removed' => count($removed)] + ($left === [] ? [] : ['leftInFolder' => $left])];
     }
 
     /**
@@ -3038,7 +3089,7 @@ final class EditionSwitch
     /** The names of the pictures in $dir/media, as Api names them. @return list<string> */
     private function mediaNames(string $dir): array
     {
-        return array_values(array_filter(is_dir($dir . '/media') ? (scandir($dir . '/media') ?: []) : [], static fn (string $name): bool => preg_match(self::MEDIA_NAME, $name) === 1 && is_file($dir . '/media/' . $name)));
+        return array_values(array_filter(is_dir($dir . '/media') ? (scandir($dir . '/media') ?: []) : [], static fn (string $name): bool => preg_match(self::MEDIA_NAME, $name) === 1 && is_file($dir . '/media/' . $name) && !is_link($dir . '/media/' . $name)));
     }
 
     /**
@@ -3298,7 +3349,8 @@ final class EditionSwitch
             return [];
         }
         foreach (scandir($from . '/media') ?: [] as $name) {
-            if (preg_match(self::MEDIA_NAME, $name) !== 1 || is_file($to . '/media/' . $name) || ($only !== null && !in_array($name, $only, true))) {
+            // Never a link (what it leads to is not a picture WebGenEngine put there), nor over one.
+            if (preg_match(self::MEDIA_NAME, $name) !== 1 || is_file($to . '/media/' . $name) || is_link($to . '/media/' . $name) || is_link($from . '/media/' . $name) || ($only !== null && !in_array($name, $only, true))) {
                 continue;
             }
             if (!is_dir($to . '/media')) {
