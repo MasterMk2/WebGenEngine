@@ -3,6 +3,7 @@
 // refuses them anyway). Its words are in the tables (words/<language>/media.json).
 
 import { status } from './admin-dom.mjs';
+import { rememberEdition } from './edition-core.mjs';
 import { call, mediaPage } from './media-library.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import { applyWords, words } from './words.mjs';
@@ -11,6 +12,8 @@ applyWords();
 
 const line = document.getElementById('status');
 const ping = await call('/ping');
+// What tells the edition this page is for apart, kept from its first ping (edition-core.mjs).
+rememberEdition(ping);
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok !== true) {

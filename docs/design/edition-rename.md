@@ -1,6 +1,6 @@
 # エディションの名前の変更（v0）
 
-- 状態: 設計。2026-12-17。実装はまだ
+- 状態: 段 A（§3）を実装した（2026-12-17、ブランチ `feat/edition-rename-a-20261217`。中身と設計から変えた所は §8）。段 B（§4）はまだ
 - 依頼（持ち主、2026-12-17）: 「アドレスに使う名前、後から変えられるようにしませんか？転送するか、リンク切れを承知で切り替えられるようにするかは選択できるようにして」
 - 元にした設計: editions.md（§3 台帳、§5 書き出し先と URL、§6 道、§9 入れ替え、§14 フォルダ式）、standalone-editions.md（単独の形）、edition-rename の前提になる「今のサイトを既定で最初のエディションにする」（standalone-editions.md、ブランチ `feat/default-first-edition-20261217`）
 - 下の「推奨で決定」は、2026-12-12 の持ち主の指示「判断系は一旦お勧めで進めよう」による
@@ -172,4 +172,86 @@
 ## 7. 未決
 
 - 画面の言葉「アドレスに使う名前」は、公開サイトのアドレスを直接は決めない（§1）。言い換えるか（例:「編集画面のアドレスに使う名前」）は、段 A の画面の担当が wording.md と合わせて決める
+  - → **推奨で決定（2026-12-17、段 A の実装）：言い換えない。** 作成の欄・一覧・マニュアルが同じ言葉を使っていて、変えるとそれらも直すことになる。代わりに、名前の変更のパネルの欄の説明を「編集画面のアドレスに使われます」とし、その下に「サイトのアドレス（…）は変わりません」を出す（§3.5）
 - 前段の形に通すか（前段のアプリが id の変更に追いつく仕組みが要る）
+
+## 8. 段 A の実装（2026-12-17）
+
+### 8.1 作ったもの
+
+- サーバー
+  - `EditionRename.php`（新しい）：道の中身。本文の検査、`dryRun`（錠を取らない）、サーバー全体の錠を排他で取って行を読み直し、名前の変更と「転送を削除」（`dropRedirect`）。レンタルサーバーの一式（`tools/build-rental.php`）に足した
+  - `Editions.php`：表 `edition_renames` の読み書き（`renames`・`renamedTo`・`renamedFrom`・`recordRename`・`dropRename`）、変わらない識別子 `keyOf`（§8.2 の 1）、作成の `edition-id-renamed` と `edition-folder` の文、一覧から外すときに転送の行を消す（`forget`）、一覧の `renamedFrom`
+  - `Standalone.php`：道の表に `POST /api/editions/<id>/rename`（管理者）、`/e/<古い id>/editor/…`・`/view/<古い id>/…` の 302、`/e/<古い id>/api/…` の 409 `edition-renamed`、照合の 409 `edition-changed`、ping の `edition.key`
+  - `standalone-entry.php`：組み立て、共有の錠の除外に `rename` を足す（足さないと、要求が先に共有の錠を取り、排他の錠が取れず必ず `busy` になる）、コマンドライン `--edition-rename`
+  - 表 `edition_renames` を `Backups::KEPT`・`Schema::TABLES`・`SiteSource::TABLES`（`left`）に足した
+  - 断りの文 `auth.edition-renamed`・`auth.edition-changed`（`words/ja`・`words/en` の `auth.json`）
+- エディタ
+  - `edition-core.mjs`：照合の値を開いたときの最初の ping から 1 回だけ覚え（`rememberEdition`）、そのエディション自身の `/e/<id>/api/…` への書き込みにだけ付ける（`editionHeaders`）。純粋な関数 `editionKeyOf`・`ownEditionApi`・`renamedHref`
+  - `session.mjs`：`editionGone`（2 つの 409 をツールバーの下に 1 回だけ出し、新しいアドレスか一覧へのリンクを付ける）。`call` と `pingOf` が値を覚える
+  - 書き込みの道（§8.3）にヘッダーを付けた。`editor.mjs` の下書きの保存は 2 つの 409 で送り直さない（「削除されたページ」と同じ扱い）
+  - 画面：`editions.mjs`（行のボタン「名前を変更」とパネル）、`editions-core.mjs`（検査・本文・変わるアドレスの行・文）、`editions.html`（`first-id-note`）
+
+### 8.2 設計から変えた所
+
+1. **変わらない識別子は `created_at` だけでは足りない。** `Editions::make` は台帳を作るとき、今のサイトの行と新しい行を同じ時刻で入れるため、台帳のあるすべてのサーバーで最初の 2 行の `created_at` が同じになる。「2026→2025 に変更（転送しない）→ 2027→2026 に変更」とすると、`/e/2026/` を開いたままのタブの値が今の 2026（元の 2027）と一致してしまう。そこで、`created_at` とデータのフォルダ（`dir`。UNIQUE で、段 A では動かさない）の組を識別子にした：`Editions::keyOf` = `<created_at>-<dir の SHA-256 の先頭 12 桁>`（フォルダの名前そのものは出さない）。一覧から外したあと同じ id で作り直すと `dir` は同じになるが、`created_at` が違う
+   - それに合わせて、ヘッダーの名前を `X-WGE-Edition-Key`、ping の値を `edition.key` にした（`createdAt` は一覧にあるまま。ping には足していない）
+   - 作るときの時刻をずらす直し（`make` 側）は、すでにある台帳に効かないので採らなかった
+2. ping の `edition` に `key` を足すのは単独の形の `Standalone` の層だけ（根の `here`、入口の `edition` 閉包、エディションの写し）。`Editions::said` と前段の形の ping は変えていない。根の ping と `/e/<公開中>/` の ping は同じ値
+3. 照合は、ヘッダーがあればどの方法の要求でも見る（読むだけの要求でも違えば 409）。エディタは書き込み（POST）にだけ付ける。ヘッダーの無い要求は今までどおり
+4. `/e/<古い id>/api/…` は、書き込みに限らず 409 `edition-renamed`（ping も）。302 にするのは API 以外の GET・HEAD（エディタのページと、開いたままのページが読むエディタ・ソースのファイルと画像。どれも読むだけ）。どちらもログインしているときだけで、ログインしていなければ今までどおり（ログインの画面へ 302、API は 401）。新しい id は言わない
+5. **転送しない名前の変更でも、前の行（a → b）の行き先を c に付け替える。** 残すと、空いた b を別のエディションが取ったとき、a がそこへ転送してしまう。表の不変条件（行き先はどれも今ある id、古い id はどれも今ある id と重ならない）を、同じトランザクションの最後で確かめる
+6. **一覧から外す（`Editions::forget`）とき、そのエディションへの転送の行を同じトランザクションで消す**（設計に無かった穴。残すと、あとで同じ id で作ったエディションへ古い id が転送される）
+7. 画面の言葉「転送をやめる」は「転送を削除」にした（wording.md の「やめる」の行と、アドレスの転送の画面の「転送を削除」に合わせた）。押すと確認を出す
+8. 一覧の `renamedFrom` は、行があるエディションだけに付ける。前段の形は表を作らないので、一覧は今までと同じ
+9. 本文の知らない鍵は 400（段 B の `folder` を送っても、段 A のサーバーは何もしない）。`dropRedirect` はほかの鍵と一緒に送れない
+10. 照合の値と関数は新しいファイルにせず `edition-core.mjs` に置いた。前段がエディタのファイルを 1 つずつ中継していても、`session.mjs` がすでに読むこのファイルなら届くため
+11. 作成の欄の `new-id-note` は前段の形と共用なので、単独の形のときだけ画面が「あとから「名前を変更」で変えられます。」に差し替える（前段の形では名前を変えられないので元の文のまま）。`first-id-note` は単独の形でしか出ないので HTML を直した
+12. 作るときの `edition-folder`（409）は、名前を変えたエディションがそのフォルダを使っているとき `by`（そのエディションの id と表示名）と、その旨の文を返す。画面はそれを欄の下に出す
+
+### 8.3 エディタの書き込みの道
+
+- 付けた所（`/e/<id>/editor/` のページから、そのエディションの `/e/<id>/api/…` へ送るときだけ値が付く。根の道へは付かない）：`session.mjs` の `call`、`http-store.mjs`（ページの読み込み・下書き・公開・公開の取り消し）、`editor.mjs` の `postJson`（タイトル・説明・アドレス・Html・画像のアップロード）、`posts.mjs`、`entries.mjs`（閉じるときの keepalive の下書き）、`media-library.mjs`、`featured-panel.mjs`、`terms-panel.mjs`、`terms.mjs`、`preview-share.mjs`、`presence.mjs`（拍。今はエディションの道では送らない）、`plugin-host.mjs`（プラグインの画面の書き込みの中継）
+- 付けない所（`/e/<id>/` の下に書き込まない）：`editions.mjs`・`edition-page.mjs`（`/api/editions…` は根の道）、`inquiries.mjs`・`plugins.mjs`・`plugin-export.mjs`・`source.mjs`（サイト全体の画面。その道は `IN_EDITION` に無い）、`plugin-host-core.mjs`（中継の `fetch` は `plugin-host.mjs` のもの）
+- 試験 `edition-key.test.mjs` が、`x-wge-request` を送るすべてのモジュールを読み、付けているか上の除外の一覧にあるかを確かめる（新しい書き込みが付け忘れると落ちる）
+- 値を覚える所：`session.mjs` の `pingOf` と `call('/ping')`、`admin-nav.mjs`、`posts.mjs`・`terms.mjs`・`media-page.mjs` の ping。最初の 1 回だけ（あとから読んだ ping で上書きしない）
+
+### 8.4 id を使う所（§3.2 の表）
+
+| 分け方 | 所 | 名前を変えたとき |
+| --- | --- | --- |
+| 台帳の鍵 | `editions.id`（`Editions`） | 書き換える |
+| 台帳の鍵 | `edition_visibility.id`、`edition_folders.id`、`top_page.id`（`TopPage`） | 書き換える |
+| 台帳の鍵 | `edition_switches.from_id`・`to_id`（取り消しが `Editions::find` で引く） | 書き換える |
+| 台帳の鍵 | `edition_renames`（新しい） | 古い id → 今の id |
+| 台帳の鍵 | `moved_pages`・`moved_pages_hidden` の `archive_path`、`stopped_pages`、`view_tickets`（前段の形の切符） | エディションの id を持たない |
+| 台帳の鍵 | `page_presence.page`（根の表、ページの id だけ）、`preview_links.page`（そのエディションのデータベースのページの id） | エディションの id を持たない |
+| ディスクの道 | データのフォルダ `editions/<作ったときの id>`（台帳の `dir`。`Editions::make` が作るときだけ id から決め、`dataOf` は `dir` を使う） | 動かさない |
+| ディスクの道 | 準備中の書き出し先 `WGE_PREVIEW_DIR/<id>/`（`previewDirOf`・`siteDirOf`） | 前段の形だけ。単独の形はデータのフォルダの `site/` |
+| ディスクの道 | 非公開の書き出し先（データのフォルダの `private-site/`）、バックアップ（データのフォルダの `backups/`） | `dir` の下。変わらない |
+| ディスクの道 | 一覧から外したときの退避先 `editions-removed/<id>-<時刻>`（`EditionAdmin::remove`） | 外す時の id で名付けるだけ |
+| URL | `<base>/e/<id>/editor/…`・`<base>/e/<id>/api/…`（`Standalone::inEdition`、エディタの `pinnedHref`・画面のリンク） | 変わる。転送するときは表で 302・409 |
+| URL | `<base>/view/<id>/`（`Editions::viewUrlOf`、`Standalone::viewed`） | 変わる。転送するときは 302 |
+| URL | 前段の形の `_view/<id>/`・`WGE_PREVIEW_URL/<id>/`・見る道の Cookie の名前と Path | 前段の形だけ（名前を変える道は無い） |
+| URL | `theme.html`・`types.html` の `#e=<id>`、`sessionStorage` のナビの鍵（`nav-core.mjs`） | 開き直せば新しい id |
+| URL | 公開サイトのファイル（ページ・`.htaccess`・案内ページ・トップの 1 枚） | id を含まない（`archive_path`・`folder` と表示名だけ）。1 バイトも変わらない（試験で確かめた） |
+| 記録 | `edition_switches.record` の JSON（`backups` の鍵が id。取り消しは読まない） | 書き換えない（その時のまま） |
+| 記録 | `audit.jsonl`（`/e/<id>/…`・`/api/editions/<id>/…`）、`error_log` の文 | 書き換えない |
+| そのほか | ping の `edition`（根の `here`、エディションの写し）、一覧、入口が起動時に読む `$rootRow`・`$rootLive` | 要求ごとに台帳から読むので、次の要求から新しい id |
+
+### 8.5 試験
+
+- `test-edition-rename.php`（新しい。CI の `test.yml` と `test-docker.sh` に足した。MySQL では飛ばす）：112 件。台帳が無いと 404 で何も書かない、管理者以外・ログインしていない・エディタのヘッダーの無い要求の断り、形の違う本文・id・表示名、重なる id、表示名だけの変更、最初の 2 行の時刻が同じでも鍵が違うこと、id を入れ替えたときの開いたままのタブの 409（読み込み・公開・形の違う値・読むだけの要求。何も書かれない）、新しいアドレスでは通ること、ヘッダーなしは今までどおり、転送しない（404、古い id で作れる、データのフォルダの文）、転送する（302、ログインしていない人には言わない、409、作成と名前の変更の `edition-id-renamed`、a → b → c、古い id に戻す、転送を削除）、非公開の見る道の 302、入れ替えのあとの名前の変更と取り消し、フォルダ式の `edition_folders`・`top_page` と取り消し、錠（409 `busy`、事前チェックは待たない）、コマンドライン、一覧から外すと転送の行も消えること、公開サイトのファイルが 1 バイトも変わらないこと
+  - 照合（`Standalone::inEdition` の 409 `edition-changed`）を外すと 6 件が落ちることを確かめた
+- `test-editions.php`（前段の形）：`POST /api/editions/<id>/rename` が道の無いときと同じ答えで、何も変えず、表も作らない
+- `test-security.php`：道の表に 1 行（全部の行に届くかの検査）
+- `test-standalone-editions.php`：ping の `edition` の完全一致の 2 か所を、`key` があることに合わせた
+- エディタ：`edition-core.test.mjs`、`edition-key.test.mjs`（新しい）、`editions-core.test.mjs`
+
+### 8.6 残り
+
+- 根の案内ページ（`MovedPages::page`）に書いた過去のエディションの表示名は、名前を変えても書き換えない（公開ファイルを動かさない段 A の方針）。次に切り替えたときに書かれる
+- データのフォルダの名前は作ったときの id のまま。名前を変えたエディションのフォルダと同じ名前の id では新しく作れない（`edition-folder` の文で言う）
+- コマンドラインに「転送を削除」は無い（画面と API だけ）
+- 前段の形（§2）と段 B（§4）
+- マニュアルの画像 `docs/manual/images/editions.png` の撮り直し

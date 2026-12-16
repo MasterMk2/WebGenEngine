@@ -60,6 +60,8 @@ export function readEditions(data) {
     ...(typeof e.folder === 'string' && FOLDER.test(e.folder) ? { folder: e.folder } : {}),
     // A private one on a server on its own (standalone-editions.md §3): where whoever is signed in sees it.
     ...(typeof e.viewUrl === 'string' && /^https?:\/\//.test(e.viewUrl) ? { viewUrl: e.viewUrl } : {}),
+    // Its old ids still sent on to it (edition-rename.md §3.3): said only where there are any.
+    ...(Array.isArray(e.renamedFrom) && e.renamedFrom.some((old) => typeof old === 'string' && ID.test(old)) ? { renamedFrom: e.renamedFrom.filter((old) => typeof old === 'string' && ID.test(old)) } : {}),
   }));
 }
 
@@ -167,7 +169,9 @@ export function refusal(res) {
     case 'edition-exists': return field('id', 'この名前はすでに使われています。');
     case 'edition-id': return field('id', '英小文字・数字・ハイフンで、32 文字以内にしてください。');
     case 'edition-label': return field('label', '表示名は 1 行、60 文字以内にしてください。');
-    case 'edition-folder': return field('id', '以前この名前で作成したファイルがサーバーに残っています。別の名前にするか、サーバー管理者に削除を依頼してください。');
+    // The data folder of an edition renamed since keeps its first id's name (edition-rename.md §3.2).
+    case 'edition-folder': return field('id', typeof res.by?.label === 'string' ? `この名前のデータのフォルダは、名前を変更したエディション「${res.by.label}」が使っています。別の名前にしてください。` : '以前この名前で作成したファイルがサーバーに残っています。別の名前にするか、サーバー管理者に削除を依頼してください。');
+    case 'edition-id-renamed': return field('id', typeof res.message === 'string' && res.message ? `${res.message}。` : 'この名前は、名前を変更したエディションの古いアドレスとして使っています。別の名前にしてください。');
     case 'edition-unknown': return field('from', 'コピー元のエディションが見つかりません。再読み込みしてください。');
     case 'edition-copy': return field(res.key === 'copy.entries' ? 'entries' : null, typeof res.message === 'string' ? res.message : 'コピーする内容の指定が正しくありません。');
     case 'copy-source': return field('from', 'コピー元のエディションを開けません。設定やファイルに誤りがないか、サーバー管理者に確認を依頼してください。');
@@ -275,7 +279,7 @@ export function firstSummary(first) {
 }
 
 /** What the row of the site at the root says under it, before the ledger. */
-export const PROVISIONAL_NOTE = '次のエディションを作成すると、今のサイトはこの名前で公開中のエディションになります（URL は変わりません）。名前は、作成する前に下の「今のサイトの名前を変更」で変更できます。';
+export const PROVISIONAL_NOTE = '次のエディションを作成すると、今のサイトはこの名前で公開中のエディションになります（URL は変わりません）。名前は、作成する前は下の「今のサイトの名前を変更」で、作成したあとはこの行の「名前を変更」で変更できます。';
 
 /**
  * The page at the site's top (editions.md §14.6) as the list says it: where it sends (id, and that
@@ -1342,4 +1346,99 @@ export function revokeDone(res, e) {
   return res?.revoked === true
     ? `「${e.label}」の閲覧を取り消しました。これまでに開いた人は、もう見られません。見るには「関係者に見せる」から開き直します。`
     : `「${e.label}」は非公開ではないため、取り消す閲覧はありません。`;
+}
+
+// ------------------------------------------------------------ renaming one (edition-rename.md §3.5)
+
+/**
+ * The note under the field of the next one's address name on a server on its own, where it may be
+ * renamed after (§3.5); behind a front the page's own (it may not).
+ */
+export const NEW_ID_NOTE = '英小文字・数字・ハイフンで入力します（例: 2027）。編集画面などのアドレスに使われます。あとから「名前を変更」で変えられます。';
+
+/**
+ * What is wrong with the name tag and the address name typed to rename $e (null: nothing), as the
+ * server checks them: as checkNew, and an id another edition has, or keeps sending on from (its own
+ * old ids it may take back).
+ */
+export function renameProblems({ label, id }, e, editions = []) {
+  const out = checkNew(label, id);
+  if (out.id !== null || id === e.id) return out;
+  const other = editions.find((x) => x.id === id);
+  if (other) out.id = `この名前は「${other.label}」が使っています。別の名前にしてください。`;
+  else {
+    const by = editions.find((x) => x.id !== e.id && (x.renamedFrom ?? []).includes(id));
+    if (by) out.id = `この名前は「${by.label}」の古いアドレスから転送するために使っています。使うには、「${by.label}」の古いアドレスからの転送を削除してください。`;
+  }
+  return out;
+}
+
+/** Whether what is typed changes $e's name tag or address name. */
+export const renameChanges = (e, { label, id }) => label.trim() !== e.label || id !== e.id;
+
+/** The body of POST /api/editions/<id>/rename: what changes, whether the old address is sent on, and $dryRun. */
+export function renameBody(e, { label, id, redirect = true }, dryRun = false) {
+  const body = {};
+  if (label.trim() !== e.label) body.label = label.trim();
+  if (id !== e.id) {
+    body.id = id;
+    body.redirect = redirect === true;
+  }
+  if (dryRun) body.dryRun = true;
+  return body;
+}
+
+const CHANGE_KINDS = { editor: '編集画面', view: '関係者に見せるページ' };
+
+/** The addresses its look says change (changes: [{kind, from, to}]), as lines: 編集画面: before → after. */
+export function changeLines(changes) {
+  return (Array.isArray(changes) ? changes : [])
+    .filter((c) => c && Object.hasOwn(CHANGE_KINDS, c.kind) && typeof c.from === 'string' && typeof c.to === 'string')
+    .map((c) => `${CHANGE_KINDS[c.kind]}: ${c.from} → ${c.to}`);
+}
+
+/**
+ * The line under the address name: the site's own addresses never change here (§1, §3.5); the live one
+ * at the site's top gives the next switch the name of the folder it is kept in by default.
+ */
+export function renameSiteNote(e) {
+  if (e.state === 'live' && !e.folder) return `サイトのアドレス（${e.url ?? 'サイトのトップ'}）は変わりません。次に公開を切り替えるとき、今のサイトを残すフォルダ名の初期値になります。`;
+  if (e.folder) return `サイトのアドレス（${folderPlace(e)}）は変わりません。`;
+  if (e.state === 'past' && e.archivePath) return `サイトのアドレス（サイトの ${e.archivePath}/）は変わりません。`;
+  return '公開中のサイトのアドレスは変わりません。';
+}
+
+/** What the choice of sending the old address on means, said under it (§3.3, §3.5). */
+export function redirectNote(redirect) {
+  return redirect
+    ? '古いアドレス（ブックマークや、送った「関係者に見せる」のリンク）を開くと、新しいアドレスに移動します。古いアドレスに使っていた名前は、転送を削除するまでほかのエディションに使えません。'
+    : '古いアドレスはリンク切れになります。ブックマークや、送った「関係者に見せる」のリンクは開けなくなります。古い名前は、すぐにほかのエディションに使えます。';
+}
+
+/** Why the server refused a rename, in the screen's words, and which field it is about (null: the form). */
+export function renameRefusal(res) {
+  switch (res?.reason) {
+    case 'edition-exists': return { field: 'id', text: typeof res.message === 'string' && res.message ? `${res.message}。` : 'この名前はすでに使われています。' };
+    case 'edition-id-renamed': return { field: 'id', text: typeof res.message === 'string' && res.message ? `${res.message}。` : 'この名前は、名前を変更したエディションの古いアドレスとして使っています。' };
+    case 'edition-id': return { field: 'id', text: '英小文字・数字・ハイフンで、32 文字以内にしてください。' };
+    case 'edition-label': return { field: 'label', text: '表示名は 1 行、60 文字以内にしてください。' };
+    case 'redirect-unknown': return { field: null, text: 'この転送はすでにありません。一覧を再読み込みしてください。' };
+    default: return { field: null, text: manageRefusal(res, '名前を変更できませんでした。もう一度試してください。') };
+  }
+}
+
+/** What happened: done when $to is listed with the name tag sent, not-done while $from still is as it was. */
+export function renameOutcome(after, { label, id }) {
+  if (after === null) return null;
+  if (after.editions.some((x) => x.id === id && x.label === label.trim())) return 'done';
+  return after.switching ? 'running' : 'not-done';
+}
+
+/** The line that says it was renamed. */
+export function renameDone(e, { label, id, redirect = true }) {
+  const named = label.trim() !== e.label ? `表示名を「${label.trim()}」に` : '';
+  const moved = id !== e.id ? `アドレスに使う名前を「${e.id}」から「${id}」に` : '';
+  const what = [named, moved].filter(Boolean).join('、');
+  const after = id === e.id ? '' : redirect ? '古いアドレスは新しいアドレスに転送します。' : '古いアドレスは転送しません。';
+  return `「${e.label}」の${what}変更しました。${after}`;
 }

@@ -90,6 +90,73 @@ export function rootPageHref(name, pathname) {
   return at === null ? name : `${at.root}editor/${name}`;
 }
 
+// What tells an edition from any other (Editions::keyOf): the time its row was made, and a mark of its
+// data folder. A rename changes neither (edition-rename.md §3.4).
+const KEY = /^[0-9]{1,16}-[0-9a-f]{12}$/;
+
+/**
+ * What tells the edition of a page at /e/<id>/editor/ from any other, as its ping says it (edition-rename.md
+ * §3.4): only where the ping names that edition ($id, the page's) in the form the server writes; else null.
+ */
+export function editionKeyOf(ping, id) {
+  const e = ping?.wge === 1 && ping.ok === true ? ping.edition : null;
+  return e !== null && typeof e === 'object' && e.id === id && typeof e.key === 'string' && KEY.test(e.key) ? e.key : null;
+}
+
+/**
+ * Whether a request to $url, from the page at $href, goes to that page's own edition's API (the page at
+ * <root>e/<id>/editor/, the request under <root>e/<id>/api/ on the same origin): only those carry the
+ * edition's key (edition-rename.md §3.4). The site's own ways at the root and another edition's: never.
+ */
+export function ownEditionApi(url, href) {
+  let page;
+  let target;
+  try {
+    page = new URL(href);
+    target = new URL(url, page);
+  } catch {
+    return false;
+  }
+  const at = editionPageOf(page.pathname);
+  return at !== null && target.origin === page.origin && target.pathname.startsWith(`${at.root}e/${at.id}/api/`);
+}
+
+// The edition this page was opened for (edition-rename.md §3.4): its key, kept from the first ping of
+// its own edition this page reads, and never after (a ping read later may be of another edition that
+// took the id meanwhile). Here rather than in a module of its own: every editor's page reads this one
+// already, so a front that passes the editor's files one by one passes it too.
+let openedKey = null;
+
+/** Keeps the key of the edition this page (at /e/<id>/editor/) was opened for, from its first ping that says it. */
+export function rememberEdition(ping, pathname = globalThis.location?.pathname) {
+  if (openedKey !== null) return;
+  const at = editionPageOf(pathname);
+  if (at !== null) openedKey = editionKeyOf(ping, at.id);
+}
+
+/**
+ * The header a write to $url carries (edition-rename.md §3.4): the key of the edition this page was
+ * opened for, where it goes to that edition's own API; else none. The server refuses a write whose
+ * edition is not the one at that address now (409 edition-changed), and writes nothing.
+ */
+export function editionHeaders(url, href = globalThis.location?.href) {
+  return openedKey !== null && ownEditionApi(url, href) ? { 'x-wge-edition-key': openedKey } : {};
+}
+
+/** The page at $href (an edition's editor's) at the edition's id now, $id: its hash kept; null where it is not one. */
+export function renamedHref(href, id) {
+  let url;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  const at = editionPageOf(url.pathname);
+  if (at === null || !ID.test(String(id))) return null;
+  url.pathname = `${at.root}e/${id}/editor/${url.pathname.slice(url.pathname.lastIndexOf('/') + 1)}`;
+  return url.href;
+}
+
 /**
  * The editor's page at /e/<id>/editor/… when it was opened without /e/<id> (editions.md §6): kept to
  * the edition it opened, it never saves into another one made live meanwhile. Null when it is

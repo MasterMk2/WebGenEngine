@@ -6,6 +6,8 @@
 //   a page that a server's WAF or error handler sent in its place (requirements §3.3)
 // Spec: docs/design/server.md.
 
+import { editionHeaders } from './edition-core.mjs';
+import { editionGone } from './session.mjs';
 import { words, wordsLang } from './words.mjs';
 
 // keepalive lets a save started while the page closes finish, but browsers cap its body.
@@ -50,21 +52,23 @@ export async function openServerPage(base, pageId, initialSource, { fetch = glob
 
 export function createHttpStore(base, pageId, { fetch = globalThis.fetch } = {}) {
   async function call(path, body) {
+    const url = `${base}/pages/${pageId}${path}`;
     const init = { cache: 'no-store', headers: langHeader };
     if (body !== undefined) {
       const json = JSON.stringify(body);
       Object.assign(init, {
         method: 'POST',
         // The custom header and JSON type make a cross-site request need a preflight,
-        // which the API never grants (CSRF).
-        headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader },
+        // which the API never grants (CSRF). Under /e/<id>/, what tells the edition this page is for
+        // apart (edition-core.mjs editionHeaders): never saved into another edition that took its id.
+        headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader, ...editionHeaders(url) },
         body: json,
         keepalive: json.length < KEEPALIVE_LIMIT,
       });
     }
     let res;
     try {
-      res = await fetch(`${base}/pages/${pageId}${path}`, init);
+      res = await fetch(url, init);
     } catch {
       return { ok: false, reason: 'network' };
     }
@@ -75,6 +79,8 @@ export function createHttpStore(base, pageId, { fetch = globalThis.fetch } = {})
       // Not JSON: handled as "blocked" below.
     }
     if (data?.wge !== 1) return { ok: false, reason: 'blocked', status: res.status };
+    // The edition is not at this address any more (renamed, or another has its id): said above the page.
+    editionGone(data);
     delete data.wge;
     return data;
   }

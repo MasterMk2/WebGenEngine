@@ -5,9 +5,9 @@
 
 import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, madeOr, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, siteZone, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
-import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { editionGone, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, scheduleInEntries, showOperations } from './operations-ui.mjs';
-import { editionLine, editionOf, editionPageOf, pinnedHref, siteItself, standaloneOf } from './edition-core.mjs';
+import { editionHeaders, editionLine, editionOf, editionPageOf, pinnedHref, rememberEdition, siteItself, standaloneOf } from './edition-core.mjs';
 import { siteWaysOf } from './nav-core.mjs';
 import { applyWords, words, wordsLang } from './words.mjs';
 
@@ -83,8 +83,10 @@ function status(text, kind = '', action = null) {
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {
   try {
-    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...editionHeaders(`../api${path}`) }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
+    // The edition is not at this address any more (session.mjs editionGone): said above the page.
+    editionGone(data);
     // Signed out meanwhile (standalone.md §5): the page stays, and offers to sign in again.
     if (signedOut(data)) offerSignIn(refresh);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
@@ -780,6 +782,8 @@ $('new-path-field').querySelector('.address-box').addEventListener('mousedown', 
 $('new-folder').addEventListener('change', () => checkAddress());
 
 const ping = await call('/ping');
+// What tells the edition this page is for apart, kept from its first ping (edition-core.mjs).
+rememberEdition(ping);
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {

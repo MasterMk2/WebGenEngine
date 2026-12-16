@@ -790,6 +790,8 @@ if ($editionsKept) {
     require_once __DIR__ . '/EditionAdmin.php';
     require_once __DIR__ . '/EditionVisibility.php';
     require_once __DIR__ . '/PrivateView.php';
+    // An edition renamed: its name tag and the address name of its editor (edition-rename.md §3).
+    require_once __DIR__ . '/EditionRename.php';
 }
 // The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2):
 // the live one at the root may write over them; kept in the first database, as the ledger.
@@ -950,6 +952,9 @@ $editionAdmin = !$editionsKept ? null : new \WebGenEngine\Server\EditionAdmin($e
 // one is written in its data and seen at /view/<id>/ by whoever is signed in; the live one made private
 // leaves the root the pages that say it is stopped.
 $visibility = !$editionsKept ? null : new \WebGenEngine\Server\EditionVisibility($editions, $openEdition, $editionEnv, $site, $movedPages, $stoppedPages, $databaseOf, null, $topPage);
+// An edition's name tag and id (edition-rename.md §3): nothing of the published site moves; its old id
+// may go on sending to the new one. The addresses said to change are the editor's (WGE_ORIGIN, the folder).
+$renamer = !$editionsKept ? null : new \WebGenEngine\Server\EditionRename($editions, $origins === null ? null : $origins[0] . $base);
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
@@ -1143,6 +1148,39 @@ if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo
     }
     fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     exit($status === 200 && ($reply['ok'] ?? false) === true && (!$dry || ($reply['ready'] ?? true) === true) ? 0 : 1);
+}
+// An edition renamed from the command line (edition-rename.md §3.6): its id (--to) and its name tag
+// (--label), its old id sent on to the new one unless --no-redirect; --dry-run says what would change.
+// The report as JSON, recorded as the screen's way under #command-line.
+//   --edition-rename <id> [--to <new id>] [--label <name tag>] [--no-redirect] [--dry-run]
+if ($cli && ($args[0] ?? '') === '--edition-rename') {
+    if ($renamer === null || !$editionsKept) {
+        $refuse('this server keeps no editions');
+    }
+    $options = [];
+    $flags = [];
+    $usage = ($args[1] ?? '') === '' || str_starts_with($args[1], '--');
+    for ($i = 2; $i < count($args) && !$usage; $i++) {
+        if (in_array($args[$i], ['--no-redirect', '--dry-run'], true) && !isset($flags[$args[$i]])) {
+            $flags[$args[$i]] = true;
+        } elseif (in_array($args[$i], ['--to', '--label'], true) && !isset($options[$args[$i]]) && ($args[$i + 1] ?? '') !== '') {
+            $options[$args[$i]] = $args[++$i];
+        } else {
+            $usage = true;
+        }
+    }
+    if ($usage || $options === []) {
+        $refuse('usage: php index.php --edition-rename <id> [--to <new id>] [--label <name tag>] [--no-redirect] [--dry-run] (--to or --label, or both)');
+    }
+    $dry = isset($flags['--dry-run']);
+    $input = (isset($options['--to']) ? ['id' => $options['--to']] : []) + (isset($options['--label']) ? ['label' => $options['--label']] : [])
+        + ['redirect' => !isset($flags['--no-redirect'])] + ($dry ? ['dryRun' => true] : []);
+    [$status, $reply] = $renamer->rename($args[1], $input);
+    if (!$dry) {
+        file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/editions/' . $args[1] . '/rename', 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    }
+    fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    exit($status === 200 && ($reply['ok'] ?? false) === true && ($reply['problems'] ?? []) === [] ? 0 : 1);
 }
 // After editionUrl (WGE_EDITION_URL) is set, changed or taken away (editions.md §14.11.1 6, standalone-
 // editions.md §0.6), --rebuild writes the page at the site's top again first, where it sends on and is
@@ -1410,7 +1448,7 @@ if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
 if ($cli) {
     // As put on a server, the public folder's index.php runs this file (tools/build-rental.php); while
     // developing, this file itself.
-    $refuse('usage: php index.php --add-admin <name> | --reset-2fa <name> | --rebuild | --cron | --update | --rollback | --restore-backup <name> | --db-export <folder> | --db-import <folder> [--replace] | --import-wxr <file> | --accept-htaccess public|site|site-configs|above | --measure-limits | --edition-switch <id> --archive-path <folder> | --edition-switch-undo | --edition-folders --folder <name> | --edition-top <id> (while developing: php -S 127.0.0.1:8080 packages/server/standalone-entry.php, or php packages/server/standalone-entry.php --…)');
+    $refuse('usage: php index.php --add-admin <name> | --reset-2fa <name> | --rebuild | --cron | --update | --rollback | --restore-backup <name> | --db-export <folder> | --db-import <folder> [--replace] | --import-wxr <file> | --accept-htaccess public|site|site-configs|above | --measure-limits | --edition-switch <id> --archive-path <folder> | --edition-switch-undo | --edition-folders --folder <name> | --edition-top <id> | --edition-rename <id> [--to <new id>] [--label <name tag>] [--no-redirect] [--dry-run] (while developing: php -S 127.0.0.1:8080 packages/server/standalone-entry.php, or php packages/server/standalone-entry.php --…)');
 }
 // The site's settings, theme and data types from the admins' screen (site-settings.md); a plugin's zip
 // taken into the site writes its types through the same (nocode-plugins.md §4.9).
@@ -1486,7 +1524,8 @@ $standalone = new Standalone(
         $edition = $openEdition($row);
         // Whether it is stopped (private): the live one not stopped is the site at the root, whose
         // publishing does the root's after-work at its address too (Standalone::forEdition).
-        return is_string($edition) ? $edition : $edition + ['state' => $row['state'], 'folder' => $editions->folderOf($row), 'private' => Editions::isPrivate($row)];
+        // And what tells it from any other, against which the editor's writes are checked (edition-rename.md §3.4).
+        return is_string($edition) ? $edition : $edition + ['state' => $row['state'], 'folder' => $editions->folderOf($row), 'private' => Editions::isPrivate($row), 'key' => Editions::keyOf($row)];
     },
     // GET /api/editions lists them (none before the first is made: the site at the root said apart, as
     // current, standalone-editions.md §0.8); POST makes one, the first time with the site at the root
@@ -1494,7 +1533,7 @@ $standalone = new Standalone(
     // none (§1.3).
     // The switch, its look first, and taking the last one back (§2.3, §2.5): Standalone asks who one is
     // again first, and turns them away where PHP's time is short.
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility, $folderBlocks, $api, $currentSite): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility, $folderBlocks, $api, $currentSite, $renamer): ?array {
         if ($editions === null) {
             if ($path !== '/api/editions') {
                 return null;
@@ -1530,6 +1569,11 @@ $standalone = new Standalone(
             }
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/remove$#D', $path, $m) === 1) {
                 return $method === 'POST' ? $editionAdmin->post($m[1], 'remove', $body) : null;
+            }
+            // Its name tag and id (edition-rename.md §3): nothing of the site is written, so nothing at
+            // the root is written again after; it takes the server's lock itself, alone (its look none).
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/rename$#D', $path, $m) === 1) {
+                return $method === 'POST' && $renamer !== null ? $renamer->rename($m[1], json_decode($body, true)) : null;
             }
             // How it is shown (editions.md §5.1): its files move, so it runs to its end as a switch does.
             // The live one changed, the root is written again as it is shown now (standalone-editions.md §3).
@@ -1631,7 +1675,8 @@ $standalone = new Standalone(
         return [200, ['ok' => true, 'editions' => $kept ? $editions->described() : [], 'standalone' => true] + ($kept ? [] : ['current' => $currentSite($headers)])];
     },
     // The live edition, said by ping at the root, once the server keeps editions.
-    here: $editionsKept && ($liveRow = $editions->live()) !== null ? Editions::said($liveRow) : null,
+    // With what tells it from any other (edition-rename.md §3.4), which ping says too.
+    here: $editionsKept && ($liveRow = $editions->live()) !== null ? Editions::said($liveRow) + ['key' => Editions::keyOf($liveRow)] : null,
     // After a switch, the people and their sessions are in the first database, the site's in the live one's.
     people: $rootRow === null ? null : $db,
     // A private edition's pages, at /view/<id>/ to whoever is signed in (standalone-editions.md §3).
@@ -1643,13 +1688,15 @@ $standalone = new Standalone(
     // page for addresses not found nor of its old addresses (standalone-editions.md §0.6); its own
     // folder's block has its 301 lines (§0.7).
     siteAwayDir: $rootAway ? $rootSiteDir : null,
+    // An old id of an edition renamed, sent on to its id now (edition-rename.md §3.3): only one no edition has.
+    renamed: !$editionsKept ? null : static fn (string $id): ?string => $editions->find($id) === null ? $editions->renamedTo($id) : null,
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.
 $editionsWriting = null;
 // The editions' own ways are not held: making one waits for nothing, and the switch takes the lock
 // itself, for itself alone.
-if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|settings/restore|theme/restore|types/restore)|/undo-switch|/folders|/top)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
+if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|rename|settings/restore|theme/restore|types/restore)|/undo-switch|/folders|/top)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
     $editionsWriting = $editions->lockShared();
     if ($editionsWriting === null) {
         http_response_code(409);

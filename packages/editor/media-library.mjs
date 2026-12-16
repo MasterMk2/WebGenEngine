@@ -10,6 +10,8 @@ import {
   cannotDelete, chosenValue, countWords, dateWords, deleteQuestion, deleteRefusal, dimensionWords, emptyWords, filterFiles, isValueOf,
   listRefusal, PAGE_SIZE, readFiles, shareNote, shownName, sizeWords, tileLabel, uploadRefusal, usageLines, usageSummary,
 } from './media-library-core.mjs';
+import { editionHeaders } from './edition-core.mjs';
+import { editionGone } from './session.mjs';
 import { words, wordsLang } from './words.mjs';
 
 // The screen's language goes with every request, for the server's words (admin-english.md §4.3).
@@ -19,8 +21,10 @@ const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...l
 /** The save API's answer, or a refusal in its form (network, or a page that is not the API's). */
 export async function call(path, body) {
   try {
-    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: lang } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: lang } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...editionHeaders(`../api${path}`) }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
+    // The edition is not at this address any more (session.mjs editionGone): said above the page.
+    editionGone(data);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
   } catch {
     return { ok: false, reason: 'network' };

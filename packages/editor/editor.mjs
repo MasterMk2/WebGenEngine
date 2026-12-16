@@ -11,9 +11,9 @@ import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
 import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, titleHint, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
-import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, pingOf, showAccount, signedOut } from './session.mjs';
+import { currentAccount, editionGone, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, pingOf, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
-import { editionLine, editionOf, editionPageOf, pinnedHref, standaloneOf } from './edition-core.mjs';
+import { editionHeaders, editionLine, editionOf, editionPageOf, pinnedHref, standaloneOf } from './edition-core.mjs';
 import { siteWaysOf } from './nav-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
@@ -3944,6 +3944,13 @@ async function saveDraft() {
     saving.failed = 'refused';
     showSaveState('blocked');
     status(words('editor.save.deleted', { deleted: deletedHelp() }), 'error');
+  } else if (res.reason === 'edition-renamed' || res.reason === 'edition-changed') {
+    // The edition this page was opened for is not at this address any more (edition-rename.md §3.3,
+    // §3.4): never sent again (it would be refused, or once let in, land elsewhere). The text stays on
+    // the page; the line above it (session.mjs editionGone) leads to where to open it again.
+    saving.failed = 'refused';
+    showSaveState('blocked');
+    status(serverMessage(res, words('editor.save.forbidden')), 'error');
   } else {
     saving.failed = res.reason ?? 'unknown';
     // No answer: the text may be saved all the same; kept to know it again (lostSaveFound).
@@ -3978,10 +3985,12 @@ function serverMessage(res, fallback) {
 }
 
 // A POST to the save API, answered in its own form, or as 'blocked' / 'network' like the store's.
+// Under /e/<id>/, with what tells the edition this page is for apart (edition-core.mjs editionHeaders, edition-rename.md §3.4).
 async function postJson(url, body) {
   try {
-    const res = await fetch(url, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader }, body: JSON.stringify(body) });
+    const res = await fetch(url, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader, ...editionHeaders(url) }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
+    editionGone(data);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
   } catch {
     return { ok: false, reason: 'network' };

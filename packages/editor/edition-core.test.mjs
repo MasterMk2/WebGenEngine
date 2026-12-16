@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editable, editionLine, editionOf, editionPageOf, pinnedHref, rootPageHref, siteItself, standaloneOf } from './edition-core.mjs';
+import { editable, editionKeyOf, editionLine, editionOf, editionPageOf, ownEditionApi, pinnedHref, renamedHref, rootPageHref, siteItself, standaloneOf } from './edition-core.mjs';
 
 const prepared = { id: '2027', label: '2027 年のサイト', state: 'preparing' };
 
@@ -112,4 +112,37 @@ test('the screens are the site itself without an edition named, or on a server o
   assert.equal(siteItself(live, front), false, 'behind a front: an edition named, as before');
   assert.equal(siteItself(prepared, own), false);
   assert.equal(siteItself({ ...prepared, state: 'past' }, own), false);
+});
+
+// What tells an edition from any other (edition-rename.md §3.4): its key, read from the ping of the page's own edition only.
+test('the key of the page\'s edition, from its ping', () => {
+  const key = '1797444973731-0123456789ab';
+  const ping = { wge: 1, ok: true, edition: { id: '2027', label: '2027', state: 'preparing', key } };
+  assert.equal(editionKeyOf(ping, '2027'), key);
+  assert.equal(editionKeyOf(ping, '2026'), null, 'a ping that names another edition: none');
+  assert.equal(editionKeyOf({ ...ping, ok: false }, '2027'), null);
+  assert.equal(editionKeyOf({ wge: 1, ok: true, edition: { id: '2027', key: 'x' } }, '2027'), null, 'not in the form the server writes');
+  assert.equal(editionKeyOf({ wge: 1, ok: true, edition: { id: '2027', key: `${key}\n` } }, '2027'), null);
+  assert.equal(editionKeyOf({ wge: 1, ok: true, site: true }, '2027'), null, 'without editions: none');
+  assert.equal(editionKeyOf(null, '2027'), null);
+});
+
+test('only a request to the page\'s own edition\'s API carries its key', () => {
+  const page = 'https://cms.example/cms/e/2027/editor/index.html#p=top';
+  assert.equal(ownEditionApi('../api/pages/top/draft', page), true);
+  assert.equal(ownEditionApi('https://cms.example/cms/e/2027/api/media', page), true);
+  assert.equal(ownEditionApi('../../../api/pages/top/presence', page), false, 'the root\'s ways (the site\'s own)');
+  assert.equal(ownEditionApi('/cms/api/editions/2027/rename', page), false);
+  assert.equal(ownEditionApi('../../2026/api/pages/top/draft', page), false, 'another edition\'s');
+  assert.equal(ownEditionApi('https://elsewhere.example/cms/e/2027/api/pages/top/draft', page), false, 'another origin');
+  assert.equal(ownEditionApi('../api/pages/top/draft', 'https://cms.example/cms/editor/index.html'), false, 'a page at the root: never');
+  assert.equal(ownEditionApi('../api/pages/top/draft', 'not a url'), false);
+});
+
+test('the page at the edition\'s new id, for the line that says it was renamed', () => {
+  assert.equal(renamedHref('https://cms.example/e/2026/editor/index.html#p=top', '2025'), 'https://cms.example/e/2025/editor/index.html#p=top');
+  assert.equal(renamedHref('https://cms.example/cms/e/2026/editor/', '2025'), 'https://cms.example/cms/e/2025/editor/');
+  assert.equal(renamedHref('https://cms.example/e/2026/editor/posts.html', 'Bad!'), null);
+  assert.equal(renamedHref('https://cms.example/editor/posts.html', '2025'), null, 'not an edition\'s page');
+  assert.equal(renamedHref('nope', '2025'), null);
 });

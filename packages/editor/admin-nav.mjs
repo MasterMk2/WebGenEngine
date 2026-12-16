@@ -7,7 +7,7 @@
 // a screen needs only this module, loaded before its own script (security-ui.mjs and operations-ui.mjs
 // look for the element to leave the ways in to it).
 
-import { editionOf, editionPageOf } from './edition-core.mjs';
+import { editionOf, editionPageOf, rememberEdition } from './edition-core.mjs';
 import { markWords } from './security-core.mjs';
 import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf, rootScreensOf } from './nav-core.mjs';
 import { navIcon } from './nav-icons.mjs';
@@ -209,6 +209,8 @@ async function start() {
   }
   nav.setAttribute('aria-label', NAV_WORDS.name);
   const ping = await read('../api/ping');
+  // What tells the edition this page is for apart, kept from its first ping (edition-core.mjs).
+  rememberEdition(ping);
   // Not signed in, not set up, no server: the screen's own script says so; nothing here, and no
   // empty column beside it.
   if (ping?.ok !== true) {

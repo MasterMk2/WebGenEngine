@@ -110,6 +110,9 @@ final class Schema
         'edition_folders' => [
             'CREATE TABLE IF NOT EXISTS edition_folders ( id TEXT PRIMARY KEY, folder TEXT NOT NULL UNIQUE, since INTEGER NOT NULL )',
         ],
+        'edition_renames' => [
+            'CREATE TABLE IF NOT EXISTS edition_renames ( old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL, at INTEGER NOT NULL )',
+        ],
         // FormNotices.php
         'form_notify' => [
             'CREATE TABLE IF NOT EXISTS form_notify ( id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL, recipients TEXT NOT NULL, content INTEGER NOT NULL, since INTEGER NOT NULL, changed_at INTEGER NOT NULL )',

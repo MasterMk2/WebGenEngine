@@ -4,6 +4,8 @@
 // still open, each made unusable at once. What is decided without the DOM: preview-share-core.mjs.
 
 import { DEFAULT_HOURS, HOURS, hoursWord, linkUrl, makeProblem, rowWord, rowsOf } from './preview-share-core.mjs';
+import { editionHeaders } from './edition-core.mjs';
+import { editionGone } from './session.mjs';
 import { words } from './words.mjs';
 
 let box = null;
@@ -65,8 +67,11 @@ const api = (path = '') => `../api/pages/${page}/preview-links${path}`;
 
 async function send(path, body) {
   try {
-    const res = await fetch(api(path), { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...headers }, body: JSON.stringify(body) });
-    return (await res.json().catch(() => null)) ?? { ok: false, reason: 'blocked' };
+    const res = await fetch(api(path), { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...headers, ...editionHeaders(api(path)) }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => null);
+    // The edition is not at this address any more (session.mjs editionGone): said above the page.
+    editionGone(data);
+    return data ?? { ok: false, reason: 'blocked' };
   } catch {
     return { ok: false, reason: 'network' };
   }

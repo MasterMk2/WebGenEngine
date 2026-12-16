@@ -156,6 +156,17 @@
 - 試験: `test-standalone-editions.php`（台帳が無いときの `current`・英語の表示名・ブラウザの言語・ping と表とファイルが変わらないこと、形の違う `first` の 422、既定の id と同じ `id` の 409、`first` なしの写して作る下見、`first` ありは今のまま、別のサーバーで時刻を固定して `first` なしで作り、サイトの時間帯の年（UTC では 2026、Asia/Tokyo では 2027 の時刻）で名付けられること、MySQL では `current` が無く作れないこと）、`test-editions.php`（前段の形の `first-needed` は今のまま）、`editions-core.test.mjs`、`words.test.mjs`
 - 残り: マニュアルの画像 `docs/manual/images/editions.png` の撮り直し。英語の管理画面では「エディション」の画面が日本語のまま（前から）
 
+### 0.9 エディションの名前の変更、段 A（2026-12-17）
+
+- 依頼（持ち主、2026-12-17）: 「アドレスに使う名前、後から変えられるようにしませんか？転送するか、リンク切れを承知で切り替えられるようにするかは選択できるようにして」。設計は edition-rename.md。ここでは段 A（表示名と id。公開サイトのファイルは動かさない）を入れた。段 B（公開フォルダ名）はまだ
+- **道** `POST /api/editions/<id>/rename`（管理者だけ。本文 `{label?, id?, redirect?, dryRun?}` か `{dropRedirect}`）。台帳が無ければ 404。サーバー全体の錠を排他で取り、取れなければ 409 `busy`（事前チェック `dryRun` は錠を取らない）。1 つのトランザクションで `editions`・`edition_visibility`・`edition_folders`・`top_page`・`edition_switches.from_id`・`to_id` を書き換える。データのフォルダ（`dir`）は動かさない。本人確認は求めない。前段の形（`Front.php`・`trusted-front.php`）には足していない
+- **転送**（初期値）: 表 `edition_renames`（最初に転送を残す名前の変更で作る）。`/e/<古い id>/editor/…`（ソースのファイルと画像も）と `/view/<古い id>/…` の GET は、ログインしている人には新しい id の同じ道へ 302。`/e/<古い id>/api/…` は 409 `edition-renamed`（新しい id つき）。a → b → c は a も c へ、古い id に戻すとその行は消える。転送を残している古い id は、ほかのエディションの id（作成・名前の変更）に使えない（409 `edition-id-renamed`）。行の「名前を変更」のパネルの「転送を削除」（`dropRedirect`）で使えるようになる。一覧から外すと、そのエディションへの転送も消える。一覧の各行に `renamedFrom`（行があるときだけ）
+- **転送しない**: 古いアドレスは 404。古い id はすぐほかのエディションに使える（ただしデータのフォルダの名前とぶつかるときは `edition-folder`）
+- **開いたままのタブ**: ping の `edition.key`（`Editions::keyOf`：作った時刻とデータのフォルダの組。最初の 2 行は時刻が同じなので時刻だけでは足りない）。エディタは開いたときの値を覚え、`/e/<id>/api/…` への書き込みに `X-WGE-Edition-Key` を付ける。違えば 409 `edition-changed`（何も書かない）。ヘッダーの無い要求は今までどおり。根の道は照合の外
+- **コマンドライン** `--edition-rename <id> [--to <新しい id>] [--label <表示名>] [--no-redirect] [--dry-run]`（答えは JSON、記録は `#command-line`）
+- **画面**: 行のボタン「名前を変更」。パネルで表示名とアドレスに使う名前、変わるアドレス（変更前 → 変更後）、「古いアドレスを新しいアドレスへ転送する」（初期値オン）、古いアドレスからの転送と「転送を削除」。作成の欄の「あとから変更できません」は「あとから「名前を変更」で変えられます」の形に直した（単独の形だけ）
+- 試験は `test-edition-rename.php`。設計から変えた所と id を使う所の表は edition-rename.md §8
+
 
 ## 1. 何をするか
 

@@ -5,6 +5,7 @@
 // index.html and posts.html, so the form is a view of posts.html.
 
 import { asFormReads, checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey, readValue, unknownFields } from './data-core.mjs';
+import { editionHeaders } from './edition-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
 import { words } from './words.mjs';
@@ -895,12 +896,14 @@ export function createEntries(types, deps) {
 
   $('entry-publish').addEventListener('click', publish);
   $('entry-unpublish').addEventListener('click', takeBack);
-  // A save started while the page closes: sent with keepalive so it may finish.
+  // A save started while the page closes: sent with keepalive so it may finish (under /e/<id>/, with
+  // what tells the edition this page is for apart: edition-core.mjs editionHeaders).
   window.addEventListener('pagehide', () => {
     if (form.timer === null || !form.ready) return;
     const source = check();
     if (source === null || source === form.savedSource) return;
-    fetch(`../api/pages/${form.id}/draft`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', 'x-wge-request': '1' }, body: JSON.stringify({ source, baseRevision: form.revision }) }).catch(() => {});
+    const url = `../api/pages/${form.id}/draft`;
+    fetch(url, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...editionHeaders(url) }, body: JSON.stringify({ source, baseRevision: form.revision }) }).catch(() => {});
   });
 
   return {
