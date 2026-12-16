@@ -54,6 +54,23 @@ export function editionLine(edition) {
 }
 
 /**
+ * Where this page is when it is one of an edition's editor's pages (/e/<id>/editor/…): the server's
+ * root as the address says it (the folder above e/, "/" or "/cms/") and the edition's id. Null at the
+ * root and for a page not the editor's. The site's own screens and ways (the account, the settings,
+ * the security, …) are the root's alone (standalone-editions.md §2.3): from here they are at the root.
+ */
+export function editionPageOf(pathname) {
+  const m = /^(.*?\/)e\/([a-z0-9][a-z0-9-]{0,31})\/editor\/[^/]*$/.exec(String(pathname ?? ''));
+  return m === null ? null : { root: m[1], id: m[2] };
+}
+
+/** One of the root's editor pages ($name, with its #… if any) as a link from the page at $pathname. */
+export function rootPageHref(name, pathname) {
+  const at = editionPageOf(pathname);
+  return at === null ? name : `${at.root}editor/${name}`;
+}
+
+/**
  * The editor's page at /e/<id>/editor/… when it was opened without /e/<id> (editions.md §6): kept to
  * the edition it opened, it never saves into another one made live meanwhile. Null when it is
  * there already, or the address is not an editor's page.

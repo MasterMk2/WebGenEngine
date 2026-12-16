@@ -191,6 +191,14 @@ if (TestDb::onMysql()) {
     check($status === 401, 'and that session is over, there: ' . $status);
     [$status] = $http('GET', '/api/pages', null, 'leaver');
     check($status === 401, 'and at the root: ' . $status);
+    // Answered as at the root, so with its guard: from another origin it is refused and the session stays.
+    $http('POST', '/api/login', ['name' => 'kaki', 'password' => 'writer-password-1'], 'stayer');
+    $away = stream_context_create(['http' => ['method' => 'POST', 'header' => "Origin: https://elsewhere.example\r\nContent-Type: application/json\r\nX-WGE-Request: 1\r\nCookie: " . ($cookies['stayer'] ?? ''), 'content' => '{}', 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 60]]);
+    @file_get_contents($origin . '/e/2027/api/logout', false, $away);
+    $awayHead = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+    check(preg_match('#^HTTP/\S+ 403#', $awayHead[0] ?? '') === 1, 'signing out from an edition\'s address, sent from another origin: refused, as at the root: ' . ($awayHead[0] ?? ''));
+    [$status] = $http('GET', '/e/2027/api/pages', null, 'stayer');
+    check($status === 200, 'and that session stays: ' . $status);
     [$status, $body] = $http('GET', '/e/nope/api/ping');
     check($status === 404 && ($body['reason'] ?? null) === 'edition-unknown', 'an edition not kept: 404');
     [$status, , $headers] = $http('GET', '/e/2027/editor/index.html');
