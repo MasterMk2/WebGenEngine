@@ -917,7 +917,7 @@ $settingsOf = static function (array $row, string $dir) use ($operator): \Closur
 // links out to, as the row it was opened with says; read again (by its data folder, which no rename moves)
 // under the lock.
 $editionPlace = static fn (array $row): array => ['state' => $row['state'], 'visibility' => Editions::visibilityOf($row), 'folder' => $editions->folderOf($row), 'archive' => $row['archive_path'] ?? null,
-    'siteDir' => $editions->siteDirOf($row), 'reserved' => $editions->archiveFirsts($row['id']), 'urls' => $editions->outerUrls($row)];
+    'siteDir' => $editions->siteDirOf($row), 'siteUrl' => $editions->siteUrlOf($row), 'reserved' => $editions->archiveFirsts($row['id']), 'urls' => $editions->outerUrls($row)];
 $guardEdition = static function (array $opened) use ($editions, $editionPlace): \Closure {
     $was = $editionPlace($opened);
     return static function () use ($editions, $editionPlace, $opened, $was): ?\Closure {
