@@ -51,13 +51,17 @@ const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...l
 
 // The server's answer, or a refusal in the same form: "no-answer" when none came (answerOf). A server
 // on its own asks who one is again before a switch and its undo (standalone.md §10.6): asked, and the
-// change sent once more. A write of one edition carries the key the list gave with it ($key, the row the
-// panel was opened for): another edition with that id now refuses it (edition-rename.md §8.2).
+// change sent once more. A write of one edition carries the key the list gave with it ($key: the row the
+// panel was opened for, or the one a new one copies from): another edition with that id now refuses it
+// (edition-rename.md §8.2). A write of an edition's way given none takes its row's in the list as it is
+// now (every caller gives one: edition-key.test.mjs).
+const EDITION_WAY = /^\/editions\/([a-z0-9][a-z0-9-]{0,31})\//;
 async function call(path, body, { key = null, again = false } = {}) {
   let code = 0;
   let data = null;
+  const sent = key ?? (body === undefined ? null : editions.find((e) => e.id === EDITION_WAY.exec(path)?.[1])?.key ?? null);
   try {
-    const res = await fetch(`${root}api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...keyHeaders(key) }, body: JSON.stringify(body) });
+    const res = await fetch(`${root}api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...keyHeaders(sent) }, body: JSON.stringify(body) });
     code = res.status;
     data = await res.json().catch(() => null);
   } catch {
@@ -213,6 +217,8 @@ function renderList() {
   from.replaceChildren(...editions.map((e) => {
     const option = text('option', '', `${e.label}（${STATE_WORDS[e.state]}）`);
     option.value = e.id;
+    // The key of the one shown, sent with the new one made from it (edition-rename.md §8.2).
+    if (e.key) option.dataset.key = e.key;
     return option;
   }));
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
@@ -1625,6 +1631,10 @@ const whatChosen = () => Object.fromEntries(WHAT.map((key) => [key, $(`copy-${ke
 let entriesChosen = new Set();
 let typesOf = null;
 
+// The key of the edition a new one copies from (copy.from, filesFrom), as the list it was chosen from said
+// it; none for one made from nothing, or the first time (the site at the root has none yet).
+const fromKey = (c) => (c.way === 'blank' || c.first !== null ? null : $('from').selectedOptions[0]?.dataset.key ?? null);
+
 function chosen() {
   const first = firstTime() ? { label: $('first-label').value, id: $('first-id').value.trim() } : null;
   return { way: way(), label: $('new-label').value, id: $('new-id').value.trim(), from: first === null ? $('from').value : first.id, what: whatChosen(), entries: [...entriesChosen], first };
@@ -1736,7 +1746,7 @@ function refreshPlan() {
   planTimer = setTimeout(async () => {
     const asked = ++planAsked;
     box.classList.add('loading');
-    const res = await call('/editions', createBody(c, true));
+    const res = await call('/editions', createBody(c, true), { key: fromKey(c) });
     if (asked !== planAsked) return;
     box.classList.remove('loading');
     const plan = res.ok === true ? readPlan(res.plan) : null;
@@ -1796,7 +1806,7 @@ form.addEventListener('submit', async (event) => {
   button.disabled = true;
   button.textContent = '作成しています…';
   status(done, c.way === 'copy' ? '作成しています。ページや画像が多いと、時間がかかることがあります。' : '作成しています…');
-  const res = await call('/editions', createBody(c));
+  const res = await call('/editions', createBody(c), { key: fromKey(c) });
   const made = () => {
     const openIt = text('a', '', '編集画面を開く');
     openIt.href = `${root}e/${c.id}/editor/posts.html`;

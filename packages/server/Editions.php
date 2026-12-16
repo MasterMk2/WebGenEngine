@@ -100,6 +100,13 @@ final class Editions
          * and "/" are added; whoever is signed in sees it there. Null: WGE_VIEW_ORIGIN's, as before.
          */
         private readonly ?string $viewBase = null,
+        /**
+         * Whether each edition is said with its key (keyOf) where it is described (describedOne, the
+         * answer of making one): a server on its own's, whose screens send it back with their writes
+         * (edition-rename.md §8.2). Said from the row the rest is said from, never read apart (the
+         * second review of #367). False: as before (a front's).
+         */
+        private readonly bool $keysSaid = false,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -652,7 +659,8 @@ final class Editions
             + (($row['folder'] ?? null) !== null ? ['folder' => $row['folder']] : [])
             // Its old ids still sent on to it (edition-rename.md §3.3), only where there are any: a
             // server that never renamed one (a front's, always) lists them as before.
-            + ($renamedFrom !== [] ? ['renamedFrom' => $renamedFrom] : []);
+            + ($renamedFrom !== [] ? ['renamedFrom' => $renamedFrom] : [])
+            + ($this->keysSaid ? ['key' => self::keyOf($row)] : []);
     }
 
     /**
@@ -892,12 +900,15 @@ final class Editions
      * is made as a copy of the edition $copy.from names: its settings start from that one's, and its
      * pages, parts, things, design and pictures are copied as $copy says (EditionCopy); with $dryRun,
      * nothing is made, and the answer says what would be copied. Returns [status, body] as the API
-     * answers.
+     * answers. $fromKey: what the screen was given with the edition it copies from ($copy.from or
+     * $filesFrom; keyOf, edition-rename.md §8.2): another edition with that id now is refused (409
+     * edition-changed), checked where its row is read again under the server's lock. Null (a front, the
+     * command line): as before.
      *
      * @param \Closure(string): string $env the environment, by name
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function create(mixed $input, \Closure $env, ?EditionCopy $copier = null): array
+    public function create(mixed $input, \Closure $env, ?EditionCopy $copier = null, ?string $fromKey = null): array
     {
         // One at a time (the command line's and the front's): two made with one id never both pass
         // the checks, and one that fails never takes away the folder another made.
@@ -906,7 +917,7 @@ final class Editions
             return [500, ['ok' => false, 'reason' => 'storage']];
         }
         try {
-            return $this->createLocked($input, $env, $copier);
+            return $this->createLocked($input, $env, $copier, $fromKey);
         } finally {
             flock($handle, LOCK_UN);
             fclose($handle);
@@ -914,7 +925,7 @@ final class Editions
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */
-    private function createLocked(mixed $input, \Closure $env, ?EditionCopy $copier): array
+    private function createLocked(mixed $input, \Closure $env, ?EditionCopy $copier, ?string $fromKey): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -1024,7 +1035,25 @@ final class Editions
             }
         }
         if ($spec === null) {
-            return $this->make($id, $label, $first, $settings, $from, null, null);
+            if ($from === null || $fromKey === null || !$this->exist()) {
+                return $this->make($id, $label, $first, $settings, $from, null, null);
+            }
+            // Its files taken from the edition the screen named by its key (edition-rename.md §8.2): its
+            // row read again under the server's lock, shared, held while they are copied, so that no
+            // rename gives its id to another meanwhile (one holds the lock alone).
+            $lock = $this->lockShared();
+            if ($lock === null) {
+                return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::BUSY]];
+            }
+            try {
+                $from = $this->find($from['id']);
+                if ($from === null) {
+                    return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+                }
+                return self::changed($fromKey, $from) ? self::changedRefusal() : $this->make($id, $label, $first, $settings, $from, null, null);
+            } finally {
+                $this->unlock($lock);
+            }
         }
         // A copy: under the server's lock, shared, so that no switch nor taking one off moves the
         // edition copied meanwhile (editions.md §6); its row read again under it. A look takes none.
@@ -1041,6 +1070,11 @@ final class Editions
                         return [404, ['ok' => false, 'reason' => 'edition-unknown', 'key' => 'copy.from']];
                     }
                 }
+            }
+            // The one the screen chose, by its key (edition-rename.md §8.2): read again under the lock
+            // above (a look, as it reads).
+            if ($this->exist() && self::changed($fromKey, $source)) {
+                return self::changedRefusal();
             }
             [$refused, $plan] = $copier->plan($source, $checked, $spec);
             if ($refused !== null) {
@@ -1162,7 +1196,7 @@ final class Editions
         if (!is_dir($site)) {
             mkdir($site, 0775, true);
         }
-        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => self::isPrivate($row) ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($private ? ['visibility' => 'private', 'viewUrl' => $this->viewUrlOf($row)] : []), 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
+        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => self::isPrivate($row) ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($private ? ['visibility' => 'private', 'viewUrl' => $this->viewUrlOf($row)] : []) + ($this->keysSaid ? ['key' => self::keyOf($row)] : []), 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
     }
 
     private function makeTable(): void

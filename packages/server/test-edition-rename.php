@@ -303,6 +303,26 @@ check($status === 200 && str_contains((string) @file_get_contents($themeFile), '
 check($status === 200 && str_contains((string) @file_get_contents($themeFile), '#c3c3c3'), 'without the key (the command line, a screen before it): as before: ' . $status);
 [$status, $body] = $http('POST', '/api/editions/2030/rename', ['label' => '2027 年度'], 'chief', ["X-WGE-Edition-Key: {$key27}"]);
 check($status === 200 && ($body['changed'] ?? null) === false, 'the one it was, at its own id with its key: as before: ' . $status);
+// The edition a new one copies from (copy.from, filesFrom), chosen on a list left open: the key of the
+// one chosen, checked where its rows are read again under the server's lock (the second review of #367).
+$editionsBefore = $rows('SELECT id FROM editions ORDER BY id');
+foreach ([
+    ['id' => 'c1', 'label' => '写し', 'copy' => ['from' => '2026']],
+    ['copy' => ['from' => '2026'], 'dryRun' => true],
+    ['id' => 'c2', 'label' => '見た目だけ', 'filesFrom' => '2026'],
+] as $input) {
+    [$status, $body] = $http('POST', '/api/editions', $input, 'chief', $stale);
+    check($status === 409 && ($body['reason'] ?? null) === 'edition-changed', 'a new one copied from "2026", chosen when 2026 was another edition: refused: ' . $says($input) . ' → ' . $status . ' ' . $says((array) $body));
+}
+check($rows('SELECT id FROM editions ORDER BY id') === $editionsBefore && !is_dir($data . '/editions/c1') && !is_dir($data . '/editions/c2'), 'nothing made');
+[$status, $body] = $http('POST', '/api/editions', ['copy' => ['from' => '2026'], 'dryRun' => true], 'chief', ["X-WGE-Edition-Key: {$keyNew}"]);
+[$status2, $body2] = $http('POST', '/api/editions', ['id' => 'c3', 'label' => '見た目だけ', 'filesFrom' => '2026'], 'chief', ["X-WGE-Edition-Key: {$keyNew}"]);
+check($status === 200 && ($body['dryRun'] ?? null) === true && $status2 === 200 && is_file($data . '/editions/c3/theme.json') && str_contains((string) file_get_contents($data . '/editions/c3/theme.json'), '#c3c3c3'), 'with the key of the edition it is now: as before (its look copied): ' . $status . ' ' . $status2);
+[$status] = $http('POST', '/api/editions', ['copy' => ['from' => '2026'], 'dryRun' => true]);
+check($status === 200, 'without the key: as before: ' . $status);
+// Each said with its key from the same read of the ledger as the rest of it (Editions' keysSaid): the
+// answers of a write too.
+check(($body2['edition']['key'] ?? null) === ($listed()['c3']['key'] ?? false) && is_string($body2['edition']['key'] ?? null) && ($body2['editions'][count($body2['editions']) - 1]['key'] ?? null) !== null, 'the answer of making one says its key: ' . $says((array) ($body2['edition'] ?? [])));
 
 // ------------------------------------------------ sent on (as chosen by default)
 $site1 = $filesOf($siteDir);
@@ -531,6 +551,17 @@ try {
     $thrown = $e->getMessage();
 }
 check($thrown === null, 'a rename after it: as before: ' . (string) $thrown);
+// Each row said with its key from the same read of the ledger as the rest of the row (a server on its
+// own's Editions, keysSaid: the second review of #367); a front's says none, as before.
+try {
+    $keyed = new \WebGenEngine\Server\Editions($pdo2, $unitData, $unitSite, 'https://x.example/', keysSaid: true);
+    $rowsNow = $other->all();
+    $want = array_combine(array_column($rowsNow, 'id'), array_map([\WebGenEngine\Server\Editions::class, 'keyOf'], $rowsNow));
+    check(array_column($keyed->described(), 'key', 'id') === $want && ($keyed->describedOne($rowsNow[0])['key'] ?? null) === $want[$rowsNow[0]['id']], 'a server on its own\'s list: each row with its own key: ' . $says(array_column($keyed->described(), 'key', 'id')));
+    check(array_filter($other->described(), static fn (array $e): bool => array_key_exists('key', $e)) === [], 'a front\'s: none, as before');
+} catch (\Error $e) {
+    check(false, 'a server on its own\'s list with its keys: ' . $e->getMessage());
+}
 unset($pdo, $pdo2, $unit, $other);
 
 removeTree($root);

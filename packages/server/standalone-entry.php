@@ -767,7 +767,9 @@ $rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && S
 // always was (no 404 page, old address nor contact form stops because editions are kept): before a
 // switch the first, after one the live edition's own (§2.4). Without the ledger nothing here changes
 // anything. On SQLite only (§1.3).
-$editions = $database === null ? new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase, editionUrl: $editionUrl, otherHosts: $otherHosts) : null;
+// Each said with its key (Editions::keyOf), which the screens send back with their writes of it
+// (X-WGE-Edition-Key, edition-rename.md §3.4, §8.2): a server on its own's answers only.
+$editions = $database === null ? new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase, editionUrl: $editionUrl, otherHosts: $otherHosts, keysSaid: true) : null;
 
 $editionsKept = $editions?->exist() ?? false;
 // The site at the root while no ledger is kept (standalone-editions.md §0.8): the live first edition it
@@ -1459,8 +1461,8 @@ if ($cli) {
 // taken into the site writes its types through the same (nocode-plugins.md §4.9).
 $siteAdmin = new SiteAdmin($siteData, $siteOperator, $open, $siteDb, $packages . '/source', scriptsAllowed: $viewerScripts);
 $pluginFiles = $plugins === null ? null : new PluginFiles($api, $plugins, $format, $site, $timeZone, forms: $forms === null ? null : $forms->publishedForms(...));
-// The editions' own ways (standalone-editions.md §2.3, §3): what Standalone's 'editions' answers, each edition
-// then said with its key (at Standalone's construction below).
+// The editions' own ways (standalone-editions.md §2.3, §3): what Standalone's 'editions' answers. Each
+// edition is said with its key from the row it is said from ($editions' keysSaid).
 $editionsWays = static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility, $folderBlocks, $api, $currentSite, $renamer): ?array {
     if ($editions === null) {
         if ($path !== '/api/editions') {
@@ -1604,7 +1606,9 @@ $editionsWays = static function (string $method, string $path, string $body, arr
             $current = $currentSite($headers);
             $input['first'] = ['id' => $current['id'], 'label' => $current['label']];
         }
-        return $editions->create($input, $editionEnv, $editionCopy);
+        // The edition it copies from (copy.from, filesFrom), named by the key the screen was given with it
+        // (edition-rename.md §8.2): checked where its row is read again under the server's lock.
+        return $editions->create($input, $editionEnv, $editionCopy, is_string($headers['x-wge-edition-key'] ?? null) ? $headers['x-wge-edition-key'] : null);
     }
     // The list as the front's (whether a switch runs, the last one, for its undo), said to be a
     // server on its own's: the screen offers what this one has (standalone-editions.md §2.3).
@@ -1696,27 +1700,7 @@ $standalone = new Standalone(
     // none (§1.3).
     // The switch, its look first, and taking the last one back (§2.3, §2.5): Standalone asks who one is
     // again first, and turns them away where PHP's time is short.
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editionsWays, $editions): ?array {
-        $said = $editionsWays($method, $path, $body, $headers);
-        if ($said === null || $editions === null || !$editions->exist()) {
-            return $said;
-        }
-        // Each edition said with its key (Editions::keyOf), which the screens send back with their writes
-        // of it (X-WGE-Edition-Key, edition-rename.md §3.4, §8.2): a server on its own's answers only.
-        $keys = [];
-        foreach ($editions->all() as $row) {
-            $keys[$row['id']] = Editions::keyOf($row);
-        }
-        $keyed = static fn (mixed $e): mixed => is_array($e) && is_string($e['id'] ?? null) && isset($keys[$e['id']]) ? $e + ['key' => $keys[$e['id']]] : $e;
-        [$status, $reply] = $said;
-        if (is_array($reply['editions'] ?? null)) {
-            $reply['editions'] = array_map($keyed, $reply['editions']);
-        }
-        if (is_array($reply['edition'] ?? null)) {
-            $reply['edition'] = $keyed($reply['edition']);
-        }
-        return [$status, $reply];
-    },
+    editions: $editionsWays,
     // The live edition, said by ping at the root, once the server keeps editions.
     // With what tells it from any other (edition-rename.md §3.4), which ping says too.
     here: $editionsKept && ($liveRow = $editions->live()) !== null ? Editions::said($liveRow) + ['key' => Editions::keyOf($liveRow)] : null,

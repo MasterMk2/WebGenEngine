@@ -1049,4 +1049,6 @@ test('the next one\'s address name may be changed after on a server on its own: 
   assert.match(refusal({ ok: false, reason: 'edition-folder', by: { id: '2026', label: '2027 年度' } }).text, /名前を変更したエディション「2027 年度」/);
   assert.match(refusal({ ok: false, reason: 'edition-folder' }).text, /以前この名前で作成したファイル/);
   assert.deepEqual(refusal({ ok: false, reason: 'edition-id-renamed', message: '「2025」は使っています' }), { field: 'id', text: '「2025」は使っています。' });
+  assert.equal(refusal({ ok: false, reason: 'edition-changed', message: 'x' }).field, 'from', 'the one chosen to copy from, renamed meanwhile: said at its field');
+  assert.match(refusal({ ok: false, reason: 'edition-changed' }).text, /何も作成していません/);
 });

@@ -177,6 +177,8 @@ export function refusal(res) {
     case 'edition-unknown': return field('from', 'コピー元のエディションが見つかりません。再読み込みしてください。');
     case 'edition-copy': return field(res.key === 'copy.entries' ? 'entries' : null, typeof res.message === 'string' ? res.message : 'コピーする内容の指定が正しくありません。');
     case 'copy-source': return field('from', 'コピー元のエディションを開けません。設定やファイルに誤りがないか、サーバー管理者に確認を依頼してください。');
+    // The one chosen to copy from has another id since this screen read the list (edition-rename.md §8.2).
+    case 'edition-changed': return field('from', 'コピー元に選んだエディションの名前が、この画面を開いたあとに変更されました（その名前は、今は別のエディションのものです）。何も作成していません。一覧を再読み込みしてから、もう一度選んでください。');
     case 'busy':
     case 'edition-switching': return field(null, '公開の切り替えなどの処理中です。終わってから、もう一度押してください。');
     case 'forbidden': return field(null, 'エディションを作成できるのは、サイトの管理者だけです。');

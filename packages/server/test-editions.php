@@ -331,6 +331,8 @@ check($renames === false, 'and no table of old ids made');
 [, , $got] = $get('/api/editions/2028/settings');
 [$s1, , $b1] = $request('POST', '/api/editions/2028/settings', ['settings' => $got['settings'] ?? [], 'expectedHash' => $got['hash'] ?? null], null, ['x-wge-edition-key' => '1-aaaaaaaaaaaa']);
 check($s1 === 200 && ($b1['ok'] ?? null) === true && array_filter($listAfter['editions'] ?? [], static fn (array $e): bool => array_key_exists('key', $e)) === [], 'behind a front an edition\'s key is not asked for: a write with another\'s is as before: ' . json_encode([$s1, $b1], JSON_UNESCAPED_UNICODE));
+[$s1, , $b1] = $request('POST', '/api/editions', ['copy' => ['from' => '2027'], 'dryRun' => true], null, ['x-wge-edition-key' => '1-aaaaaaaaaaaa']);
+check($s1 === 200 && ($b1['dryRun'] ?? null) === true, 'nor for the edition a new one copies from: as before: ' . json_encode([$s1, $b1], JSON_UNESCAPED_UNICODE));
 
 // ------------------------------------------------- one that cannot be served stops no other
 

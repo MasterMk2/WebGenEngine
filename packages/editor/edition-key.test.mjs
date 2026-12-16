@@ -80,3 +80,15 @@ test('the key the list gave with an edition, as the header of its writes at the 
   assert.deepEqual(keyHeaders(key), { 'x-wge-edition-key': key });
   for (const k of [null, undefined, '', 'x', `${key}\n`, 3]) assert.deepEqual(keyHeaders(k), {});
 });
+
+// The editions' screen names the edition it writes by its id, in the way or in the body (the edition a
+// new one copies from): each such write passes the key of the row it showed (the second review of #367).
+// The writes that name none: taking the last switch back, the move to folders.
+test('every write of the editions\' screen that names an edition passes that row\'s key', () => {
+  const text = readFileSync(new URL('editions.mjs', import.meta.url), 'utf8');
+  const writes = [...text.matchAll(/\bcall\((`\/editions[^`]*`|'\/editions[^']*'),\s*([^\n]*)/g)].map((m) => ({ path: m[1], rest: m[2], line: text.slice(0, m.index).split('\n').length }));
+  assert.ok(writes.length >= 14, `the writes read: ${writes.length}`);
+  const unnamed = ["'/editions/undo-switch'", "'/editions/folders'"];
+  const missing = writes.filter((w) => !unnamed.includes(w.path) && !/\{ key: /.test(w.rest)).map((w) => `${w.line}: ${w.path}`);
+  assert.deepEqual(missing, [], 'a write naming an edition without its key');
+});
