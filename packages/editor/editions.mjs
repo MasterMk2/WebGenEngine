@@ -38,6 +38,7 @@ import {
   topLine, topOutcome, topTargets, undoLines,
   firstProblems, firstSummary, rowsOf, shownCurrent, PROVISIONAL_NOTE,
   NEW_ID_NOTE, changeLines, redirectNote, renameBody, renameChanges, renameDone, renameOutcome, renameProblems, renameRefusal, renameSiteNote,
+  folderRedirectNote, publicFolderOf, publicFolderProblem, readFolderLook, renameProblemLines,
 } from './editions-core.mjs';
 import { wordsLang } from './words.mjs';
 
@@ -674,82 +675,175 @@ function removePanel(e) {
   return { el, dirty: () => false };
 }
 
-// ------------------------------------------------------------ 名前を変更 (edition-rename.md §3.5)
+// ------------------------------------------------------------ 名前を変更 (edition-rename.md §3.5, §4.4)
 
 function renamePanel(e) {
   const el = panel(`「${e.label}」の名前を変更`);
   const label = field('表示名', h('input', { maxlength: '60', autocomplete: 'off', value: e.label }), '管理画面に表示される名前です。');
   const id = field('アドレスに使う名前', h('input', { maxlength: '32', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', inputmode: 'url', value: e.id }), '英小文字・数字・ハイフンで入力します。編集画面のアドレスに使われます。');
   const site = text('p', 'posts-hint', renameSiteNote(e));
+  // Its public folder (§4.4): only one that has one (a past one at the site's root, one in its own folder).
+  const folderNow = publicFolderOf(e);
+  const folder = folderNow === null ? null : field('公開フォルダ名', h('input', { maxlength: '129', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', inputmode: 'url', value: folderNow }),
+    `${e.folder ? '英小文字・数字・ハイフンの名前を 1 つ入力します' : '英小文字・数字・ハイフンの名前を 1 つか 2 つ（例: 2026、archive/2026）入力します'}。公開サイトのアドレス（${e.url ?? `サイトの ${folderNow}/`}）に使われます。`);
   // What changes, as its look says it (the server's: before → after).
   const changes = h('div', { class: 'edition-plan', 'aria-live': 'polite' });
   const keepId = newId('r');
   const keep = h('input', { type: 'checkbox', id: keepId, checked: true });
   const keepNote = text('p', 'posts-hint', redirectNote(true));
   const keepBox = h('div', { class: 'form-field form-choices' }, h('label', { for: keepId }, keep, ' 古いアドレスを新しいアドレスへ転送する'), keepNote);
+  // The public folder's part: what its look says, whether its old address sends on, the name tag typed.
+  const moveId = newId('r');
+  const move = h('input', { type: 'checkbox', id: moveId, checked: true });
+  const moveNote = text('p', 'posts-hint', folderRedirectNote(true, e.url));
+  const moveBox = h('div', { class: 'form-field form-choices' }, h('label', { for: moveId }, move, ' 古いアドレスを新しいアドレスへ転送する'), moveNote);
+  const look = h('div', { class: 'switch-look', 'aria-live': 'polite' });
+  const confirm = field(`確認のため、エディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off' }));
+  const folderPart = folder === null ? null : h('div', { class: 'switch-go', hidden: true },
+    text('h4', '', '公開サイトのアドレスの変更'),
+    text('p', '', '公開フォルダ名を変えると、このエディションのページ・画像を新しいフォルダに書き直します。サイトが大きいと数分かかることがあります。まず事前チェックで何が起きるかを確認します（事前チェックでは何も変更されません）。'),
+    look, moveBox, confirm.el);
   const go = h('button', { type: 'submit', class: 'primary', text: '名前を変更', disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
-  const f = h('form', { class: 'edition-form', novalidate: '' }, label.el, id.el, site, changes, keepBox,
+  const f = h('form', { class: 'edition-form', novalidate: '' }, label.el, id.el, site, changes, keepBox, ...(folder === null ? [] : [folder.el, folderPart]),
     h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('rename', e) }), done), why);
-  const typed = () => ({ label: label.input.value, id: id.input.value.trim(), redirect: keep.checked });
+  const typed = () => ({ label: label.input.value, id: id.input.value.trim(), redirect: keep.checked, ...(folder === null ? {} : { folder: folder.input.value.trim(), folderRedirect: move.checked, confirm: confirm.input.value }) });
 
   let asked = 0;
   let timer = null;
+  let running = false;
+  // The public folder's look as last answered, and what was asked for it (a change asks again).
+  let folderLook = null;
+  let lookedWith = null;
+  const movesFolder = (t) => folder !== null && t.folder !== folderNow && publicFolderProblem(t.folder, e) === null;
+  const lookKey = (t) => JSON.stringify(renameBody(e, t, true));
+
+  function drawLook(res) {
+    if (res.ok !== true) {
+      redraw(look, [text('p', 'plan-line problem', `事前チェックができませんでした。${renameRefusal(res).text}`)]);
+      return;
+    }
+    const p = readFolderLook(res.folder);
+    const problems = renameProblemLines(res.problems);
+    const parts = [];
+    if (problems.length > 0) {
+      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは変更できません。'), h('ul', {}, problems.map((x) => text('li', '', x)))));
+    } else if (res.ready === true) {
+      parts.push(text('p', 'posts-status ok', `変更できます。下に表示名「${e.label}」を入力してください。`));
+    }
+    if (p !== null && !p.private && p.redirect && p.stubs.count > 0) {
+      parts.push(h('section', { class: 'switch-part' },
+        text('h4', '', `案内ページ ${p.stubs.count} 件`),
+        text('p', 'posts-hint', `古いフォルダ（${p.from}/）のページの場所に、新しいフォルダ（${p.to}/）の同じページへ案内するページを置きます。外部のリンクや検索結果から来た人が、行き止まりにならないようにするためです。`),
+        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: '置く場所の例を表示' }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', `${s.path} → ${s.to}`)))) : null));
+    }
+    if (p !== null && p.moved > 0) parts.push(text('p', 'posts-hint', `サイトのトップに置いた案内ページ ${p.moved} 件の行き先も、新しいフォルダに変更します。`));
+    if (p !== null && p.notes.length > 0) {
+      parts.push(h('section', { class: 'switch-part' }, text('h4', '', '変更したあとに必要なこと'), h('ul', { class: 'switch-plain' }, p.notes.map((x) => text('li', '', x.replace(/。?$/, '。'))))));
+    }
+    redraw(look, parts);
+  }
+
+  // The button, and why it waits: a change; with the public folder, its look ready and fresh, the name tag typed.
+  function setGo() {
+    const t = typed();
+    const problems = renameProblems(t, e, editions);
+    const wrong = problems.label !== null || problems.id !== null || (folder !== null && publicFolderProblem(t.folder, e) !== null);
+    let reason = '';
+    if (running) reason = '';
+    else if (switching) reason = '公開の切り替えなどの処理中です。終わるまでお待ちください。';
+    else if (wrong) reason = '';
+    else if (!renameChanges(e, t)) reason = folder === null ? '表示名かアドレスに使う名前を変更すると押せます。' : '表示名・アドレスに使う名前・公開フォルダ名のどれかを変更すると押せます。';
+    else if (movesFolder(t)) {
+      if (folderLook === null || lookedWith !== lookKey(t)) reason = '事前チェックが終わると押せます。';
+      else if (folderLook.ok !== true || folderLook.ready !== true) reason = '事前チェックで見つかった問題を解決すると押せます。';
+      else if (t.confirm.trim() !== e.label) reason = `表示名「${e.label}」を入力すると押せます。`;
+    }
+    go.disabled = running || wrong || reason !== '' || !renameChanges(e, t);
+    why.textContent = reason;
+  }
+
   // What is typed checked as the server checks it; the addresses that change asked of the server a
-  // moment after (the last one asked wins). The button says why it waits.
+  // moment after (the last one asked wins).
   function gate() {
     const t = typed();
     const problems = renameProblems(t, e, editions);
     fieldNote(label.input, label.note, problems.label);
     fieldNote(id.input, id.note, problems.id);
+    const folderWrong = folder === null ? null : publicFolderProblem(t.folder, e);
+    if (folder !== null) fieldNote(folder.input, folder.note, folderWrong);
     const moving = problems.id === null && t.id !== e.id;
+    const moved = movesFolder(t);
     keepBox.hidden = !moving;
     keepNote.textContent = redirectNote(keep.checked);
-    const wrong = problems.label !== null || problems.id !== null;
-    go.disabled = wrong || !renameChanges(e, t) || switching;
-    why.textContent = switching ? '公開の切り替えなどの処理中です。終わるまでお待ちください。' : !wrong && !renameChanges(e, t) ? '表示名かアドレスに使う名前を変更すると押せます。' : '';
+    if (folderPart !== null) folderPart.hidden = !moved;
+    // The site's address does change with its public folder.
+    site.hidden = moved;
+    moveNote.textContent = folderRedirectNote(move.checked, e.url);
     clearTimeout(timer);
     asked++;
-    if (!moving) {
+    if (!moved) {
+      folderLook = null;
+      lookedWith = null;
+    }
+    if ((!moving && !moved) || problems.label !== null || problems.id !== null || folderWrong !== null) {
       changes.replaceChildren();
+      setGo();
       return;
     }
     const n = asked;
+    const key = lookKey(t);
+    if (moved && lookedWith !== key) {
+      look.classList.add('loading');
+      redraw(look, [text('p', 'posts-hint', '事前チェックしています…')]);
+    }
+    setGo();
     timer = setTimeout(async () => {
       const res = await call(`/editions/${e.id}/rename`, renameBody(e, t, true));
       if (n !== asked) return;
-      const problem = Array.isArray(res.problems) ? res.problems.find((x) => typeof x?.message === 'string') : null;
+      look.classList.remove('loading');
+      const problem = !moved && Array.isArray(res.problems) ? res.problems.find((x) => typeof x?.message === 'string') : null;
+      if (moved) {
+        folderLook = res;
+        lookedWith = key;
+        drawLook(res);
+      }
       if (res.ok !== true || problem) {
         changes.replaceChildren(text('p', 'plan-line problem', problem ? `${problem.message}。` : `変わるアドレスを確認できませんでした。${renameRefusal(res).text}`));
+        setGo();
         return;
       }
       const lines = changeLines(res.changes);
       changes.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', '変更すると、次のアドレスが変わります。'), h('ul', {}, lines.map((x) => text('li', '', x)))]));
-    }, 200);
+      setGo();
+    }, moved ? 300 : 200);
   }
-  label.input.addEventListener('input', () => {
-    status(done, '');
-    gate();
-  });
-  id.input.addEventListener('input', () => {
-    status(done, '');
-    gate();
-  });
+  for (const input of [label.input, id.input, ...(folder === null ? [] : [folder.input])]) {
+    input.addEventListener('input', () => {
+      status(done, '');
+      gate();
+    });
+  }
   keep.addEventListener('change', gate);
+  move.addEventListener('change', gate);
+  confirm.input.addEventListener('input', setGo);
   gate();
 
   f.addEventListener('submit', sends(async (event) => {
     event.preventDefault();
     const t = typed();
     const problems = renameProblems(t, e, editions);
-    if (problems.label !== null || problems.id !== null || !renameChanges(e, t)) return;
-    go.disabled = true;
+    if (problems.label !== null || problems.id !== null || !renameChanges(e, t) || go.disabled) return;
+    const moved = movesFolder(t);
+    running = true;
+    setGo();
     go.textContent = '変更しています…';
-    status(done, '名前を変更しています…');
+    status(done, moved ? '公開フォルダ名を変更しています。サイトが大きいと数分かかることがあります。この画面を閉じても、処理は最後まで続きます。' : '名前を変更しています…');
     const res = await call(`/editions/${e.id}/rename`, renameBody(e, t));
     go.textContent = '名前を変更';
-    const finished = async () => {
+    running = false;
+    const finished = async (details = []) => {
       // The page opened at its old address goes on at the new one (reloaded, it is there).
       if (here === e.id && t.id !== e.id) {
         here = t.id;
@@ -757,10 +851,14 @@ function renamePanel(e) {
       }
       open = null;
       await refresh();
-      notify(renameDone(e, t));
+      notify(renameDone(e, t), 'ok', details);
     };
     if (res.ok === true) {
-      await finished();
+      const left = Array.isArray(res.leftInFolder) ? res.leftInFolder.filter((x) => typeof x === 'string') : [];
+      await finished([
+        left.length > 0 ? `古いフォルダ（${folderNow}/）には、WebGenEngine 以外で置かれたファイルを残しました: ${left.slice(0, 5).join('、')}${left.length > 5 ? ' ほか' : ''}` : '',
+        typeof res.rootNotWritten === 'string' ? `サイトのトップの .htaccess とフォームのページを書き直せませんでした（${res.rootNotWritten}）。サーバー管理者に連絡してください。` : '',
+      ].filter(Boolean));
       return;
     }
     if (res.reason === 'no-answer') {
@@ -774,10 +872,24 @@ function renamePanel(e) {
       status(done, outcome === 'not-done' ? 'サーバーから応答がなく、名前は変更されていませんでした。もう一度押してください。' : 'サーバーから応答がなく、変更できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
       return;
     }
+    if (res.reason === 'rename-failed') {
+      open = null;
+      await refresh();
+      notify(res.recovered === true
+        ? `公開フォルダ名の変更に失敗しました。途中までの変更は元に戻したため、「${e.label}」は ${folderNow}/ にあるままです。サーバー管理者に連絡してください。`
+        : '公開フォルダ名の変更に失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+      return;
+    }
+    if (res.reason === 'not-ready') {
+      // The answer is the look as it is now: shown, and the rename waits for it.
+      folderLook = { ok: true, ready: false, problems: res.problems, folder: res };
+      lookedWith = lookKey(t);
+      drawLook(folderLook);
+    }
     gate();
     const refused = renameRefusal(res);
-    if (refused.field !== null) {
-      const at = refused.field === 'label' ? label : id;
+    const at = { label, id, folder, confirm }[refused.field] ?? null;
+    if (at !== null) {
       fieldNote(at.input, at.note, refused.text);
       at.input.focus();
       status(done, '');
@@ -787,34 +899,42 @@ function renamePanel(e) {
   }));
   el.append(f);
 
-  // The old ids still sent on to it (§3.3): each may stop, its address then leading nowhere and its
-  // name free for another edition.
-  if ((e.renamedFrom ?? []).length > 0) {
-    const said = line();
-    const rows = e.renamedFrom.map((old) => h('li', {},
-      text('span', '', `${root}e/${old}/editor/ `),
+  // The old ids still sent on to it (§3.3), and the old public folders (§4.3): each may stop, its
+  // address then leading nowhere and its name free for another edition.
+  const dropList = (title, hint, olds, shown, bodyOf, asked, said) => {
+    const out = line();
+    const rows = olds.map((old) => h('li', {},
+      text('span', '', `${shown(old)} `),
       h('button', {
         type: 'button', 'data-kind': 'drop', text: '転送を削除', 'aria-label': `「${old}」からの転送を削除`, disabled: sending || switching,
         onclick: sends(async () => {
-          if (!window.confirm(`「${old}」からの転送を削除しますか？古いアドレスはリンク切れになり、「${old}」はほかのエディションに使えるようになります。`)) return;
-          status(said, '転送を削除しています…');
-          const res = await call(`/editions/${e.id}/rename`, { dropRedirect: old });
+          if (!window.confirm(asked(old))) return;
+          status(out, '転送を削除しています…');
+          const res = await call(`/editions/${e.id}/rename`, bodyOf(old));
           if (res.ok === true) {
             open = null;
             await refresh();
-            notify(`「${old}」からの転送を削除しました。古いアドレスはリンク切れになります。`);
+            notify(said(old, res));
             return;
           }
-          status(said, res.reason === 'no-answer'
+          status(out, res.reason === 'no-answer'
             ? 'サーバーから応答がありませんでした。一覧を再読み込みして、転送が残っているか確認してください。'
             : renameRefusal(res).text, 'error');
         }),
       })));
-    el.append(h('section', { class: 'edition-private-tools' },
-      text('h4', '', '古いアドレスからの転送'),
-      text('p', 'posts-hint', '次の古いアドレスを開くと、このエディションの同じページに移動します。転送を削除すると、古いアドレスはリンク切れになります。'),
-      h('ul', { class: 'edition-renamed-from' }, rows),
-      said));
+    return h('section', { class: 'edition-private-tools' }, text('h4', '', title), text('p', 'posts-hint', hint), h('ul', { class: 'edition-renamed-from' }, rows), out);
+  };
+  if ((e.renamedFrom ?? []).length > 0) {
+    el.append(dropList('古いアドレスからの転送', '次の古いアドレスを開くと、このエディションの同じページに移動します。転送を削除すると、古いアドレスはリンク切れになります。', e.renamedFrom,
+      (old) => `${root}e/${old}/editor/`, (old) => ({ dropRedirect: old }),
+      (old) => `「${old}」からの転送を削除しますか？古いアドレスはリンク切れになり、「${old}」はほかのエディションに使えるようになります。`,
+      (old) => `「${old}」からの転送を削除しました。古いアドレスはリンク切れになります。`));
+  }
+  if ((e.folderRenamedFrom ?? []).length > 0) {
+    el.append(dropList('公開サイトの古いアドレスからの転送', `次の古いフォルダのページには、このエディションの同じページへ案内するページを置いています。転送を削除すると、案内するページを削除し、古いアドレスはリンク切れになります。`, e.folderRenamedFrom,
+      (old) => `サイトの ${old}/`, (old) => ({ dropFolderRedirect: old }),
+      (old) => `サイトの ${old}/ からの転送を削除しますか？案内するページを削除し、古いアドレスはリンク切れになります。${old} はほかのエディションの公開フォルダ名に使えるようになります。`,
+      (old, res) => `サイトの ${old}/ からの転送を削除しました。古いアドレスはリンク切れになります。${Array.isArray(res.leftInFolder) && res.leftInFolder.length > 0 ? `${old}/ には、WebGenEngine 以外で置かれたファイルが残っています。` : ''}`));
   }
   return { el, dirty: () => renameChanges(e, typed()), first: label.input };
 }

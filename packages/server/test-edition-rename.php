@@ -184,7 +184,9 @@ check($status === 404 && ($body['reason'] ?? null) === 'edition-unknown', 'an ed
 foreach ([
     [['x'], 400, 'bad-request'],
     [[], 400, 'bad-request'],
-    [['folder' => 'f2027'], 400, 'bad-request'],
+    // Stage B's folder (§4): one being prepared has no public folder.
+    [['folder' => 'f2027'], 422, 'folder-none'],
+    [['folder' => 5], 400, 'bad-request'],
     [['id' => '2030', 'redirect' => 'yes'], 400, 'bad-request'],
     [['dropRedirect' => '2020', 'label' => 'x'], 400, 'bad-request'],
     [['id' => 'Bad Id'], 422, 'edition-id'],
@@ -379,7 +381,7 @@ check($code === 0 && ($said['edition']['id'] ?? null) === '2032' && ($said['edit
 check($renamesNow() === ['2022' => '2021', '2023' => '2021', '2025' => '2021', '2026' => '2028', '2030' => '2032'], 'not sent on from 2031, but the older 2030 still sent on, to it now; every other old id to its edition\'s id now: ' . $says($renamesNow()));
 $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"actor":"#command-line","path":"/api/editions/2031/rename","status":200') && str_contains($audit, '"path":"/api/editions/2027/rename"'), 'recorded, the screen\'s under who and the command line\'s under #command-line');
-foreach ([['--edition-rename'], ['--edition-rename', '2032'], ['--edition-rename', '2032', '--to'], ['--edition-rename', '2032', '--to', '2033', '--folder', 'x']] as $args) {
+foreach ([['--edition-rename'], ['--edition-rename', '2032'], ['--edition-rename', '2032', '--to'], ['--edition-rename', '2032', '--to', '2033', '--folder'], ['--edition-rename', '2032', '--to', '2033', '--nope']] as $args) {
     [$code, , $err] = $run($args);
     check($code === 1 && str_contains($err, 'usage'), implode(' ', $args) . ': usage: ' . $err);
 }

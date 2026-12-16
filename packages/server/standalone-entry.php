@@ -879,15 +879,18 @@ $openAtRoot = static function (array $row) use ($editions, $databaseOf, $setting
     }
     return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $dirOut, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups, 'forms' => $o['forms']];
 };
-$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $rootPrivate, $rootLive, $rootFolder, $rootSiteDir, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
+$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $rootPrivate, $rootLive, $rootFolder, $rootSiteDir, $reservedAtRoot, $rootOuter, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
     // The live one is written at the root (§2.4): the one this request serves there is the site opened
     // above; another (the switch's new live one, the first again by its undo) is opened as it is.
     // Kept in its own folder, it is opened there as it is at the root (standalone-editions.md §0.5).
     if ($row['state'] === 'live' && !Editions::isPrivate($row)) {
         // (Not where this request opened it private: shown again, it is opened at the root anew.)
         // Nor where it is now shown otherwise than this request opened it (noindex or not), nor
-        // where it is now kept elsewhere (moved to its folder, or back to the root).
-        if ($rootPrivate === null && $editions->folderOf($row) === $rootFolder && Editions::noindexOf($row) === ($rootLive !== null && Editions::noindexOf($rootLive)) && ($rootRow === null ? Editions::isFirst($row) : $row['id'] === $rootRow['id'])) {
+        // where it is now kept elsewhere (moved to its folder, or back to the root), nor where the
+        // other editions' folders it keeps its pages from and links out to are no longer those it was
+        // opened with (a public folder renamed in this request, edition-rename.md §4.2).
+        if ($rootPrivate === null && $editions->folderOf($row) === $rootFolder && Editions::noindexOf($row) === ($rootLive !== null && Editions::noindexOf($rootLive)) && ($rootRow === null ? Editions::isFirst($row) : $row['id'] === $rootRow['id'])
+            && $editions->archiveFirsts($rootFolder === null ? null : $row['id']) === $reservedAtRoot && ($rootOuter === null || $editions->outerUrls($row) === $rootOuter['urls'])) {
             return ['api' => $api, 'db' => $siteDb, 'siteDir' => $rootSiteDir, 'theme' => $design->live() === null ? $theme : $design->theme(), 'copySamples' => $opened['copySamples'], 'backups' => $backups, 'forms' => $forms];
         }
         return $openAtRoot($row);
@@ -954,7 +957,8 @@ $editionAdmin = !$editionsKept ? null : new \WebGenEngine\Server\EditionAdmin($e
 $visibility = !$editionsKept ? null : new \WebGenEngine\Server\EditionVisibility($editions, $openEdition, $editionEnv, $site, $movedPages, $stoppedPages, $databaseOf, null, $topPage);
 // An edition's name tag and id (edition-rename.md §3): nothing of the published site moves; its old id
 // may go on sending to the new one. The addresses said to change are the editor's (WGE_ORIGIN, the folder).
-$renamer = !$editionsKept ? null : new \WebGenEngine\Server\EditionRename($editions, $origins === null ? null : $origins[0] . $base);
+// And its public folder (§4): its published files written again in the new one, as the switch writes them.
+$renamer = !$editionsKept ? null : new \WebGenEngine\Server\EditionRename($editions, $origins === null ? null : $origins[0] . $base, $switcher);
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
@@ -1151,8 +1155,10 @@ if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo
 }
 // An edition renamed from the command line (edition-rename.md §3.6): its id (--to) and its name tag
 // (--label), its old id sent on to the new one unless --no-redirect; --dry-run says what would change.
-// The report as JSON, recorded as the screen's way under #command-line.
-//   --edition-rename <id> [--to <new id>] [--label <name tag>] [--no-redirect] [--dry-run]
+// Its public folder too (--folder, §4): its old folder's pages send on to the new one unless
+// --no-redirect; the operator runs it, no name tag to type. Where the screen's request may be cut short
+// (§4.1). The report as JSON, recorded as the screen's way under #command-line.
+//   --edition-rename <id> [--to <new id>] [--label <name tag>] [--folder <public folder>] [--no-redirect] [--dry-run]
 if ($cli && ($args[0] ?? '') === '--edition-rename') {
     if ($renamer === null || !$editionsKept) {
         $refuse('this server keeps no editions');
@@ -1163,19 +1169,32 @@ if ($cli && ($args[0] ?? '') === '--edition-rename') {
     for ($i = 2; $i < count($args) && !$usage; $i++) {
         if (in_array($args[$i], ['--no-redirect', '--dry-run'], true) && !isset($flags[$args[$i]])) {
             $flags[$args[$i]] = true;
-        } elseif (in_array($args[$i], ['--to', '--label'], true) && !isset($options[$args[$i]]) && ($args[$i + 1] ?? '') !== '') {
+        } elseif (in_array($args[$i], ['--to', '--label', '--folder'], true) && !isset($options[$args[$i]]) && ($args[$i + 1] ?? '') !== '') {
             $options[$args[$i]] = $args[++$i];
         } else {
             $usage = true;
         }
     }
     if ($usage || $options === []) {
-        $refuse('usage: php index.php --edition-rename <id> [--to <new id>] [--label <name tag>] [--no-redirect] [--dry-run] (--to or --label, or both)');
+        $refuse('usage: php index.php --edition-rename <id> [--to <new id>] [--label <name tag>] [--folder <public folder>] [--no-redirect] [--dry-run] (--to, --label or --folder, or more of them)');
     }
     $dry = isset($flags['--dry-run']);
     $input = (isset($options['--to']) ? ['id' => $options['--to']] : []) + (isset($options['--label']) ? ['label' => $options['--label']] : [])
-        + ['redirect' => !isset($flags['--no-redirect'])] + ($dry ? ['dryRun' => true] : []);
-    [$status, $reply] = $renamer->rename($args[1], $input);
+        + ['redirect' => !isset($flags['--no-redirect'])]
+        + (isset($options['--folder']) ? ['folder' => $options['--folder'], 'folderRedirect' => !isset($flags['--no-redirect'])] : []) + ($dry ? ['dryRun' => true] : []);
+    // Its public folder moved: no folder keeps a block of WebGenEngine's meanwhile, the root written again after (§0.7).
+    $moving = Standalone::movesFolder($input);
+    if ($moving) {
+        $folderBlocks(null);
+    }
+    [$status, $reply] = $renamer->rename($args[1], $input, true);
+    if ($moving && $status === 200 && ($reply['ok'] ?? false) === true && ($reply['changed'] ?? false) === true) {
+        if (($why = $afterSwitch()) !== null) {
+            $reply['rootNotWritten'] = $why;
+        }
+    } elseif ($moving) {
+        $folderBlocks($api);
+    }
     if (!$dry) {
         file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/editions/' . $args[1] . '/rename', 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
     }
@@ -1573,7 +1592,32 @@ $standalone = new Standalone(
             // Its name tag and id (edition-rename.md §3): nothing of the site is written, so nothing at
             // the root is written again after; it takes the server's lock itself, alone (its look none).
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/rename$#D', $path, $m) === 1) {
-                return $method === 'POST' && $renamer !== null ? $renamer->rename($m[1], json_decode($body, true)) : null;
+                if ($method !== 'POST' || $renamer === null) {
+                    return null;
+                }
+                $input = json_decode($body, true);
+                if (!Standalone::movesFolder($input)) {
+                    return $renamer->rename($m[1], $input);
+                }
+                // Its public folder renamed too (§4.2): the published files move, so it runs to its end as
+                // a switch does; no folder keeps a block of WebGenEngine's meanwhile (standalone-editions.md
+                // §0.7), and after it the root is written again as the live one has it now.
+                if (function_exists('ignore_user_abort')) {
+                    ignore_user_abort(true);
+                }
+                if (function_exists('set_time_limit')) {
+                    @set_time_limit(0);
+                }
+                $folderBlocks(null);
+                [$status, $reply] = $renamer->rename($m[1], $input);
+                if ($status === 200 && ($reply['ok'] ?? false) === true && ($reply['changed'] ?? false) === true) {
+                    if (($why = $afterSwitch()) !== null) {
+                        $reply['rootNotWritten'] = $why;
+                    }
+                } else {
+                    $folderBlocks($api);
+                }
+                return [$status, $reply];
             }
             // How it is shown (editions.md §5.1): its files move, so it runs to its end as a switch does.
             // The live one changed, the root is written again as it is shown now (standalone-editions.md §3).

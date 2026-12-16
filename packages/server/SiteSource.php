@@ -82,6 +82,7 @@ final class SiteSource
         'stopped_pages' => 'left',
         'edition_folders' => 'left',
         'edition_renames' => 'left',
+        'folder_renames' => 'left',
         'top_page' => 'left',
         'view_tickets' => 'left',
         // Links that show a page's draft to someone not signed in (editor-ux.md §3.15): they open this server's pages only.

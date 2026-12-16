@@ -147,12 +147,15 @@ final class MovedPages
      * address in the past folder as canonical (with the site's URL); sent on at once by refresh, and
      * a link. A folder's index.html goes to the folder; under en/ it says so in English too. With
      * $base (an edition's address of its own, Editions::hostUrlOf; the move to folders alone gives
-     * one, §14.11.4), it sends to the page there instead, its canonical address too.
+     * one, §14.11.4), it sends to the page there instead, its canonical address too. With $up, the
+     * page is put $up folders below the site's root, at <those folders>/$path (the old folder of an
+     * edition whose public folder was renamed, edition-rename.md §4.3): its way to the site's root is
+     * that much longer; what it says and where it sends are the same.
      */
-    public static function page(string $path, string $archivePath, string $label, ?string $siteUrl, ?string $base = null): string
+    public static function page(string $path, string $archivePath, string $label, ?string $siteUrl, ?string $base = null, int $up = 0): string
     {
         $target = $archivePath . '/' . Site::addressOf($path);
-        $relative = str_repeat('../', Site::depth($path)) . $target;
+        $relative = str_repeat('../', Site::depth($path) + max(0, $up)) . $target;
         $h = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $canonical = $siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) === 1
             ? '<link rel="canonical" href="' . $h(rtrim($siteUrl, '/') . '/' . $target) . '">' . "\n"
@@ -304,6 +307,18 @@ final class MovedPages
             throw $e;
         }
         return [array_map('strval', $put), array_map('strval', $dropped)];
+    }
+
+    /** The rows of pages kept apart at $paths taken away (no file is there to take). In the caller's transaction, if any. @param list<string> $paths */
+    public function forgetHidden(array $paths): void
+    {
+        if ($paths === [] || $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::HIDDEN . "'")->fetchColumn() === false) {
+            return;
+        }
+        $q = $this->db->prepare('DELETE FROM ' . self::HIDDEN . ' WHERE path = ?');
+        foreach ($paths as $path) {
+            $q->execute([$path]);
+        }
     }
 
     /** The pages kept apart as they are, for restoreHidden(). @return array{made: bool, rows: array<string, array<string, mixed>>} */
