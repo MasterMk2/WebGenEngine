@@ -31,7 +31,7 @@
   "home.action.page": "ページを作成",
   "home.action.post": "記事を作成",
   "home.step.kind": "サイトの種類と名前を設定",
-  "home.step.import": "WordPress から移行する場合はインポート",
+  "home.step.import": "WordPress から移行する場合は、種類を設定してからインポート",
   "home.step.top": "トップページを編集して公開",
   "home.step.first-post": "最初の記事を作成",
   "home.step.publish": "記事を公開"

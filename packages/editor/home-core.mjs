@@ -100,7 +100,9 @@ export function createActions(ping) {
  * is kept). Null when it is not shown: behind a front and in an edition (installing is not theirs),
  * and once all is done. Each step {key, text, href, done, also?}; by what one may do:
  * 1. the site's kind and name (admins, while no kind is chosen: `firstTime`, the settings' answer),
- *    with the way to take a WordPress site in instead (`importOn`: that screen is given);
+ *    with the way to take a WordPress site in after it (`importOn`: that screen is given). Not instead:
+ *    the import refuses a site of no kind (WpImport usable), so its words say the kind comes first
+ *    (editor-ux.md §4.1.1 の 4, 2026-12-16);
  * 2. the top page edited and published (editors and admins, a site);
  * 3. the first post (everyone, a blog);
  * 4. a post published (editors and admins, a blog).

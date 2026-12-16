@@ -34,7 +34,7 @@
   "home.action.page": "Create page",
   "home.action.post": "Create post",
   "home.step.kind": "Set site type and name",
-  "home.step.import": "Import from WordPress instead",
+  "home.step.import": "Moving from WordPress: import after setting the type",
   "home.step.top": "Edit and publish the home page",
   "home.step.first-post": "Write your first post",
   "home.step.publish": "Publish a post"

@@ -1116,6 +1116,18 @@ export function viewLinkOf(list, e) {
   return { reason: why };
 }
 
+/**
+ * What a preparing edition's row says where it has no address to be seen at (not private, no folder).
+ * Behind a front, the operator gives one (WGE_PREVIEW_URL). A server on its own has no such setting
+ * (decided by recommendation, standalone-editions.md §2.2, 2026-12-16): its pages are seen in the
+ * editor's preview, or by whoever is signed in once it is private.
+ */
+export function noPreviewWords(list) {
+  return list?.standalone === true
+    ? '準備中のサイトは、各ページの編集画面のプレビューで確認します（公開範囲を「非公開」にすると、「関係者に見せる」からも開けます）'
+    : '確認用サイトのアドレスは、サーバー管理者が設定すると表示されます';
+}
+
 /** What changing the way an edition is shown to $to does, in lines, said before it is sent ([] when it is the same). */
 export function visibilityEffects(e, to, list = null) {
   const from = e.visibility;

@@ -28,7 +28,7 @@ import {
   LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, manageRefusal, otherNameKey, pendingWords,
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
   serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, undoDetails, undoOutcome,
-  leftWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects, visibilityOutcome, visibilityRefusal,
+  leftWords, noPreviewWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects, visibilityOutcome, visibilityRefusal,
   pastedFrom, SEARCH_KEYS, searchValue,
   editable, folderProblem, foldersBody, foldersDone, foldersOutcome, foldersTaken, folderSwitchBody, lastSwitchWords, needsConfirm, readFoldersLook, relayRefusal,
   topLine, topOutcome, topTargets, undoLines,
@@ -158,7 +158,7 @@ function renderList() {
       site.rel = 'noopener';
       actions.append(site);
     } else if (e.state === 'preparing' && e.visibility !== 'private') {
-      actions.append(text('span', 'edition-no-url', '確認用サイトのアドレスは、サーバー管理者が設定すると表示されます'));
+      actions.append(text('span', 'edition-no-url', noPreviewWords(view)));
     }
     li.append(actions);
     if (shown?.reason) li.append(text('p', 'edition-note', shown.reason));
