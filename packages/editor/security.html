@@ -1,40 +1,42 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-words-groups="security">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>セキュリティ – WebGenEngine</title>
+<title data-words="security.page.title">セキュリティ – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 <!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
 <script src="look-boot.js"></script>
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">セキュリティ</span>
+  <span class="page-name" data-words="security.page.heading">セキュリティ</span>
   <div class="group end">
-    <a class="link" href="posts.html">‹ 一覧に戻る</a>
+    <a class="link" href="posts.html" data-words="security.nav.back">‹ 一覧に戻る</a>
   </div>
 </header>
 <main class="posts" id="security">
   <div class="sec-head">
-    <h1 id="security-title">セキュリティの状態</h1>
-    <button type="button" id="recheck" hidden>再チェック</button>
+    <h1 id="security-title" data-words="security.heading">セキュリティの状態</h1>
+    <button type="button" id="recheck" hidden data-words="security.recheck">再チェック</button>
   </div>
-  <p class="posts-status sec-summary" id="summary" role="status" aria-live="polite">確認しています…</p>
+  <p class="posts-status sec-summary" id="summary" role="status" aria-live="polite" data-words="security.checking">確認しています…</p>
   <section class="sec-group" id="group-alert" aria-labelledby="group-alert-title" hidden>
-    <h2 id="group-alert-title">対応が必要</h2>
+    <h2 id="group-alert-title" data-words="security.group.alert">対応が必要</h2>
     <ul class="sec-list"></ul>
   </section>
   <section class="sec-group" id="group-notice" aria-labelledby="group-notice-title" hidden>
-    <h2 id="group-notice-title">確認をおすすめ</h2>
+    <h2 id="group-notice-title" data-words="security.group.notice">確認をおすすめ</h2>
     <ul class="sec-list"></ul>
   </section>
   <section class="sec-group" id="group-ok" aria-labelledby="group-ok-title" hidden>
-    <h2 id="group-ok-title">問題なし</h2>
+    <h2 id="group-ok-title" data-words="security.group.ok">問題なし</h2>
     <ul class="sec-list"></ul>
   </section>
-  <p class="posts-hint" id="security-hint" hidden>この画面は、開くたびと「再チェック」を押したときに確認します。本体ファイルは、cron でも 1 日 1 回確認します。settings.php の設定は、サーバー管理者が変更します。</p>
+  <p class="posts-hint" id="security-hint" hidden data-words="security.hint">この画面は、開くたびと「再チェック」を押したときに確認します。本体ファイルは、cron でも 1 日 1 回確認します。settings.php の設定は、サーバー管理者が変更します。</p>
 </main>
 <script type="module" src="admin-nav.mjs"></script>
 <script type="module" src="security.mjs"></script>

@@ -10,6 +10,9 @@ import { showOperations } from './operations-ui.mjs';
 import { editionLine, editionOf, editionPageOf, pinnedHref } from './edition-core.mjs';
 import { placeOf, roleOf, rootScreensOf } from './nav-core.mjs';
 import { navReady, securitySummary } from './admin-nav.mjs';
+import { applyWords, words } from './words.mjs';
+
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,7 +28,7 @@ function row(item, now) {
   const li = document.createElement('li');
   if (item.published) li.classList.add('live');
   const link = Object.assign(document.createElement('a'), { href: editorHref(item.id), textContent: item.title });
-  const meta = Object.assign(document.createElement('span'), { className: 'post-meta', textContent: [rowKind(item), savedWords(item.savedAt, now)].filter(Boolean).join('・') });
+  const meta = Object.assign(document.createElement('span'), { className: 'post-meta', textContent: [rowKind(item), savedWords(item.savedAt, now)].filter(Boolean).join(words('home.meta.separator')) });
   li.append(link, meta);
   return li;
 }
@@ -50,7 +53,7 @@ function drawSteps(steps) {
     const li = document.createElement('li');
     li.className = step.done ? 'done' : '';
     if (step.done) {
-      li.append(Object.assign(document.createElement('span'), { textContent: step.text }), Object.assign(document.createElement('span'), { className: 'home-step-done', textContent: `（${HOME_WORDS.done}）` }));
+      li.append(Object.assign(document.createElement('span'), { textContent: step.text }), Object.assign(document.createElement('span'), { className: 'home-step-done', textContent: words('home.step.done-wrap', { done: HOME_WORDS.done }) }));
     } else {
       li.append(Object.assign(document.createElement('a'), { href: step.href, textContent: step.text }));
       if (step.also) li.append(' ', Object.assign(document.createElement('a'), { className: 'home-step-also', href: step.also.href, textContent: step.also.text }));
@@ -60,10 +63,10 @@ function drawSteps(steps) {
 }
 
 async function drawSecurity() {
-  const words = securityWords(await securitySummary);
-  if (words === null) return;
-  $('security-words').textContent = words.text;
-  $('security-line').className = `home-security-line ${words.kind}`;
+  const summary = securityWords(await securitySummary);
+  if (summary === null) return;
+  $('security-words').textContent = summary.text;
+  $('security-line').className = `home-security-line ${summary.kind}`;
   $('home-security').hidden = false;
 }
 
@@ -113,7 +116,7 @@ if (ping.ok === false) {
   const name = ping.site === true ? ping.siteName : ping.blogTitle;
   if (typeof name === 'string' && name !== '') {
     $('site-name').textContent = name;
-    document.title = `${name} – ${HOME_WORDS.title}`;
+    document.title = words('home.page.site-title', { site: name, title: HOME_WORDS.title });
   }
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;

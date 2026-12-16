@@ -682,3 +682,22 @@
 
 - Playwright による実ブラウザでの英語画面の通し（1280px・375px）およびネイティブ見直しは未実施
 - サーバー側 `Data.php`・`SiteFiles.php` 等の英語化（§5）はサーバー側の段で行う
+
+## 23. 段 3a：ホーム・セキュリティの状態・メール通知
+
+- 移したファイル（9、および `account.html` の `#mail-notices` 節の取り込み）：
+  - ホーム：`home.html`・`home.mjs`・`home-core.mjs`（36 鍵：`words/<言語>/home.json`）
+  - メール通知：`account.html`（`#mail-notices`、`data-words-groups="account account-mail"`）・`account-mail.mjs`・`account-mail-core.mjs`（95 鍵：`words/<言語>/account-mail.json`、`NOT_YET` を空に解消）
+  - セキュリティの状態：`security.html`・`security.mjs`・`security-ui.mjs`・`security-core.mjs`（266 鍵：`words/<言語>/security.json`）
+- 表のグループ名と鍵の付け方：
+  - `security-core.mjs` は `home-core.mjs` と `admin-nav.mjs` から読まれ、`LEVEL_WORDS` と `PLACE_WORDS` を先頭で組み立てるため、`words.mjs` の `ALWAYS` に `'security'` を追加した（`home` と `account-mail` はそれぞれの HTML の `data-words-groups` で読む）
+  - `security.title.php-ver` は `words.test.mjs` のファイル名判定（`.php`）を避けるため `.php-ver` にした
+  - `account-mail` の「確認コード」を単独で書かない約束（`wording.md`）を `words/ja/account-mail.json` にも広げ、`account-mail-core.test.mjs` で `account.html` の `data-words` 属性と `words/ja/account-mail.json` を合わせて検査する形に更新した
+  - `security-core.mjs` の `agoWords` は日本語で数字から始まる相対時刻（`3 分前` など）にだけ先頭空白を補い、英語で二重空白にならないようにした
+  - メール通知の節の見出しは `account-mail.heading` にした（`.title` にしない）。`<グループ>.name`・`<グループ>.title` は画面の名前としてプラグインのラベルに使えない名前（`Plugins::SCREEN_NAMES`）に数えられ、`packages/server/test.php` が両者の一致を照合する。節の見出しは画面の名前ではないので、`inquiry.heading`・`rules.heading` と同じく `.heading` を使う
+- 残ること（段 3b 以降の接続）：
+  - `account-mail-core.mjs` が使う `timeLabel`（`inquiries-core.mjs`、段 2c、接続済み）と、`security-core.mjs` が使う `ago`・`localLabel`（`operations-core.mjs`、段 3b）および `rewriteWords`（`updates-core.mjs`、段 3b）は、段 3b がそろうとすべて英語になる
+- 確かめたこと：
+  - `node --test packages/editor/words.test.mjs`（18/18 通過）
+  - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
+  - `WGE_LANG=en` で `home-core.mjs`・`account-mail-core.mjs`・`security-core.mjs` の代表 40 値を調べ、段 3a 範囲の文言に日本語・二重空白・未解決の鍵が無いことを確かめた
