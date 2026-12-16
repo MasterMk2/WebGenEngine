@@ -7,8 +7,8 @@
 import { createActions, draftsOf, editorHref, firstSteps, HOME_WORDS, itemsOf, recentOf, rowKind, savedWords, securityWords } from './home-core.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { showOperations } from './operations-ui.mjs';
-import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
-import { placeOf, roleOf } from './nav-core.mjs';
+import { editionLine, editionOf, editionPageOf, pinnedHref } from './edition-core.mjs';
+import { placeOf, roleOf, rootScreensOf } from './nav-core.mjs';
 import { navReady, securitySummary } from './admin-nav.mjs';
 import { applyWords, words } from './words.mjs';
 
@@ -126,6 +126,8 @@ if (ping.ok === false) {
   // The backups and cron: a line while cron is not running, for admins and behind a front, as the list
   // of pages has it (the way in is the navigation's). The security summary: an admin's account.
   if (roleOf(ping.account) === 'admin') showOperations();
-  if (ping.account && roleOf(ping.account) === 'admin') drawSecurity();
+  // Not in a preparing or a past edition's editor, whose navigation has none of the site's screens
+  // (nav-core.mjs rootScreensOf): the summary is the site's, read at the root.
+  if (ping.account && roleOf(ping.account) === 'admin' && rootScreensOf(ping, editionPageOf(location.pathname))?.live !== false) drawSecurity();
   await load(ping);
 }

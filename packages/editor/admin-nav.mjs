@@ -7,9 +7,9 @@
 // a screen needs only this module, loaded before its own script (security-ui.mjs and operations-ui.mjs
 // look for the element to leave the ways in to it).
 
-import { editionOf } from './edition-core.mjs';
+import { editionOf, editionPageOf } from './edition-core.mjs';
 import { markWords } from './security-core.mjs';
-import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf } from './nav-core.mjs';
+import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf, rootScreensOf } from './nav-core.mjs';
 import { navIcon } from './nav-icons.mjs';
 import { keyName, opensFind } from './find-core.mjs';
 import { words } from './words.mjs';
@@ -40,17 +40,25 @@ const given = async (url) => {
   return data === null ? 'unknown' : data.ok === true ? 'yes' : 'no';
 };
 
+// Where this page is: one of an edition's editor's (/e/<id>/editor/), or null.
+const at = editionPageOf(location.pathname);
+// The site's own ways, from this page (nav-core.mjs rootScreensOf): the root's from an edition's editor
+// on a server on its own, else beside it as before.
+const siteApi = (ping) => `${rootScreensOf(ping, at)?.root ?? '../'}api/`;
+
 // Each question: whether the server gives that screen to this person ("yes", "no" or "unknown").
 async function ask(name, ping) {
+  const site = siteApi(ping);
   switch (name) {
     // Its module loads (a front may not pass its files).
     case 'media': return import('./media-library.mjs').then(() => 'yes', () => 'no');
     case 'inquiries': return 'yes';
-    case 'settings': case 'types': return given('../api/settings');
+    case 'settings': case 'types': return given(`${site}settings`);
+    // The fonts: an edition's own (under /e/<id>/ too).
     case 'design': return given('../api/design');
-    case 'plugins': return given('../api/plugins');
-    case 'import': return given('../api/import');
-    case 'cron': return given('../api/cron');
+    case 'plugins': return given(`${site}plugins`);
+    case 'import': return given(`${site}import`);
+    case 'cron': return given(`${site}cron`);
     case 'security': return 'yes';
     // Those ways are at the server's root, not under /e/<id>/ (editions-core.mjs).
     case 'editions': {
@@ -111,10 +119,10 @@ function findButton() {
 }
 
 function draw(ping, answered, screens = []) {
-  known = { ping, answered, screens };
+  known = { ping, answered, screens, at };
   const here = currentOf(location.pathname, location.hash);
   const groups = new Map();
-  for (const item of navItems(ping, answered, screens)) {
+  for (const item of navItems(ping, answered, screens, at)) {
     if (!groups.has(item.group)) groups.set(item.group, []);
     groups.get(item.group).push(item);
   }
@@ -177,7 +185,7 @@ export const securitySummary = new Promise((resolve) => { summaryRead = resolve;
 async function counts(ping) {
   const inquiries = document.getElementById('nav-inquiries');
   if (inquiries) {
-    const data = await read('../api/inquiries/count');
+    const data = await read(`${siteApi(ping)}inquiries/count`);
     if (data?.ok === true) labelOf(inquiries).textContent = inquiriesLabel(data.unread);
   }
   const security = document.getElementById('nav-security');
@@ -185,7 +193,7 @@ async function counts(ping) {
     summaryRead(null);
     return;
   }
-  const summary = await read('../api/security/summary');
+  const summary = await read(`${siteApi(ping)}security/summary`);
   summaryRead(summary);
   // Not this person's (signed out, the second step to set up): the item without a count.
   if (summary?.ok !== true && ['unauthenticated', 'forbidden', 'enroll'].includes(summary?.reason)) return;
@@ -221,7 +229,7 @@ async function start() {
   let answered = kept(key);
   // The plugins' screens this person may open (plugin-admin-ui.md §3.2), asked each time: a plugin
   // turned on or off shows at once. Only where plugins have a place, and for one signed in here.
-  const screens = ping.plugins === true && ping.account ? read('../api/plugin-ui').then((d) => (d?.ok === true && Array.isArray(d.screens) ? d.screens : [])) : Promise.resolve([]);
+  const screens = ping.plugins === true && ping.account ? read(`${siteApi(ping)}plugin-ui`).then((d) => (d?.ok === true && Array.isArray(d.screens) ? d.screens : [])) : Promise.resolve([]);
   if (answered === null) {
     draw(ping, new Set());
     const answers = await Promise.all(questions.map((q) => ask(q, ping)));

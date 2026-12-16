@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cacheKey, currentOf, inquiriesLabel, listLabel, navItems, NAV_ITEMS, placeOf, questionsFor, roleOf } from './nav-core.mjs';
+import { cacheKey, currentOf, inquiriesLabel, listLabel, navItems, NAV_ITEMS, placeOf, questionsFor, roleOf, rootScreensOf } from './nav-core.mjs';
 import { NAV_ICONS } from './nav-icons.mjs';
 
 const writer = { name: 'kaku', role: 'writer', can: ['edit'] };
@@ -86,6 +86,34 @@ test('the plugins\' screens: in the group 「プラグイン」 after its own it
   assert.equal(navItems(site(admin), everyAnswer, [{ id: 'p', label: '<b>x</b>' }]).find((i) => i.id === 'plugin-ui-p').label, '<b>x</b>');
   // In the plugins' ids' order (§3.2), whatever order they came in.
   assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'zeta', label: 'Z' }, { id: 'alpha', label: 'A' }, { id: 'mid-1', label: 'M' }]).filter((i) => i.id.startsWith('plugin-ui-')).map((i) => i.id), ['plugin-ui-alpha', 'plugin-ui-mid-1', 'plugin-ui-zeta']);
+});
+
+test('an edition\'s editor (/e/<id>/editor/) on a server on its own: the site\'s screens are the root\'s (standalone-editions.md §2.3)', () => {
+  const at = { root: '/', id: '2026' };
+  const live = site(admin, { edition: { id: '2026', label: '2026', state: 'live' } });
+  const preparing = site(admin, { edition: { id: '2027', label: '2027', state: 'preparing' } });
+  const past = site(admin, { edition: { id: '2025', label: '2025', state: 'past' } });
+  assert.equal(rootScreensOf(live, null), null, 'at the root: nothing changes');
+  assert.deepEqual(rootScreensOf(live, at), { root: '/', live: true });
+  assert.deepEqual(rootScreensOf(site(admin), at), { root: '/', live: true }, 'under the live one\'s address ping names no edition: the live one');
+  assert.deepEqual(rootScreensOf(preparing, { root: '/cms/', id: '2027' }), { root: '/cms/', live: false });
+  assert.equal(rootScreensOf({ wge: 1, ok: true, site: true, edition: { id: '2027', label: '2027', state: 'preparing' } }, at), null, 'behind a front (no account): as before');
+  // The live one (the root is the live site): every item, the site's as links to the root.
+  const liveItems = navItems(live, everyAnswer, [{ id: 'tally', label: '集計' }], at);
+  assert.deepEqual(liveItems.map((i) => i.id), [...navItems(live, everyAnswer, [{ id: 'tally', label: '集計' }]).map((i) => i.id)]);
+  const href = Object.fromEntries(liveItems.map((i) => [i.id, i.href]));
+  for (const id of ['home', 'list', 'media', 'design']) assert.equal(href[id], navItems(live, everyAnswer).find((i) => i.id === id).href, `${id}: the edition's own, beside the page`);
+  for (const id of ['inquiries', 'theme', 'plugins', 'settings', 'types', 'editions', 'redirects', 'security', 'operations', 'source', 'import']) assert.equal(href[id], `/editor/${NAV_ITEMS.find((i) => i.id === id).href}`, `${id}: the root's`);
+  assert.equal(href['plugin-ui-tally'], '/editor/plugin-ui.html#id=tally', 'a plugin\'s screen: the root\'s');
+  // One being prepared, or a past one: none of the site's screens but the editions' list (the root's).
+  for (const ping of [preparing, past]) {
+    const items = navItems(ping, everyAnswer, [{ id: 'tally', label: '集計' }], { root: '/cms/', id: ping.edition.id });
+    assert.deepEqual(items.map((i) => i.id), ['home', 'list', 'media', 'design', 'editions'], ping.edition.state);
+    assert.equal(items.find((i) => i.id === 'editions').href, '/cms/editor/editions.html');
+    assert.equal(items.find((i) => i.id === 'list').href, 'posts.html');
+  }
+  // A writer in an edition: the same as before (no screen of the site's is theirs).
+  assert.deepEqual(navItems(site(writer, { edition: preparing.edition }), everyAnswer, [], at).map((i) => i.id), ['home', 'list', 'media']);
 });
 
 test('the icons: each a list of path data, drawn with the item\'s color', () => {

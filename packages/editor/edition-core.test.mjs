@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editable, editionLine, editionOf, pinnedHref } from './edition-core.mjs';
+import { editable, editionLine, editionOf, editionPageOf, pinnedHref, rootPageHref } from './edition-core.mjs';
 
 const prepared = { id: '2027', label: '2027 年のサイト', state: 'preparing' };
 
@@ -61,4 +61,16 @@ test('a past one kept in its own folder may be edited: ping names its folder, an
   assert.equal(editionLine({ ...past, folder: '2025', url: null, visibility: 'private' }), '2025 年のサイト（過去）を編集しています。過去のエディションですが編集できます。公開すると非公開の保管場所に置かれ、「関係者に見せる」からだけ見られます。');
   assert.equal(editionLine(past), '2025 年のサイト（過去）です。閲覧のみで、編集はできません。', 'at the root\'s way: as before');
   assert.equal(editionLine({ id: '2026', label: '2026 年のサイト', state: 'live', visibility: 'private', folder: '2026', url: null }), '2026 年のサイト（公開中・停止中）を編集しています。公開すると非公開の保管場所に置かれ、サイトの 2026/ には表示されません。', 'the live one stopped in its folder: the root is not said to be stopped');
+});
+
+test('an edition\'s editor\'s page: where the server\'s root is, and the root\'s pages from it (standalone-editions.md §2.3)', () => {
+  assert.deepEqual(editionPageOf('/e/2027/editor/posts.html'), { root: '/', id: '2027' });
+  assert.deepEqual(editionPageOf('/cms/e/fest-2027/editor/'), { root: '/cms/', id: 'fest-2027' });
+  assert.equal(editionPageOf('/editor/posts.html'), null, 'the root\'s');
+  assert.equal(editionPageOf('/e/2027/site/index.html'), null, 'not the editor\'s');
+  assert.equal(editionPageOf('/e/Bad/editor/posts.html'), null);
+  assert.equal(editionPageOf(undefined), null);
+  assert.equal(rootPageHref('account.html#second-factor', '/e/2027/editor/home.html'), '/editor/account.html#second-factor');
+  assert.equal(rootPageHref('login.html', '/cms/e/2027/editor/posts.html'), '/cms/editor/login.html');
+  assert.equal(rootPageHref('account.html', '/editor/home.html'), 'account.html', 'at the root: beside the page, as before');
 });

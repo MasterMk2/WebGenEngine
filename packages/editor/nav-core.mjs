@@ -115,12 +115,33 @@ function screenItems(screens) {
 }
 
 /**
+ * The screens an edition's editor (/e/<id>/editor/) has of its own: their ways are under /e/<id>/
+ * (Standalone::IN_EDITION). Every other item is a screen of the site's, whose ways are at the root.
+ */
+const EDITION_OWN = ['home', 'list', 'media', 'design'];
+
+/**
+ * Where the site's own screens are for the page at `at` (edition-core.mjs editionPageOf: null at the
+ * root), on a server on its own (ping with an account; behind a front, as before): null where nothing
+ * changes; else {root, live}: asked of the root (`root`, the server's root's address), shown as links
+ * to it when the edition is the live one (the root is the live site), and not shown in a preparing or
+ * a past one, which they are not about (standalone-editions.md §2.3, 2026-12-16). The editions' list
+ * is the root's in either. Under the live one's address (where the root's list and editor go, edition-
+ * core.mjs pinnedHref) ping names no edition: that is the live one too.
+ */
+export function rootScreensOf(ping, at) {
+  if (!ping?.account || !at || typeof at.root !== 'string') return null;
+  return { root: at.root, live: (editionOf(ping)?.state ?? 'live') === 'live' };
+}
+
+/**
  * The items to show, in their order, for this person and place: those `who` lets whose question (if
  * any) answered yes ($answered, a set of the questions' names), and the plugins' screens (`screens`,
  * GET /api/plugin-ui's rows) in the group 「プラグイン」 after the plugins' own item, or where that
- * group would be when the item is not there (§3.2). Each {id, href, label, group, icon}.
+ * group would be when the item is not there (§3.2). Each {id, href, label, group, icon}. On a page of an
+ * edition's editor (`at`, see rootScreensOf), the site's screens are the root's, or not shown.
  */
-export function navItems(ping, answered, screens = []) {
+export function navItems(ping, answered, screens = [], at = null) {
   const role = roleOf(ping?.account);
   const yes = answered instanceof Set ? answered : new Set(answered ?? []);
   const items = NAV_ITEMS
@@ -129,8 +150,13 @@ export function navItems(ping, answered, screens = []) {
   const plugins = screenItems(screens);
   const own = items.findLastIndex((item) => item.group === PLUGINS);
   const after = items.findIndex((item) => item.group === SETTINGS || item.group === TOOLS);
-  const at = own !== -1 ? own + 1 : after !== -1 ? after : items.length;
-  return [...items.slice(0, at), ...plugins, ...items.slice(at)];
+  const place = own !== -1 ? own + 1 : after !== -1 ? after : items.length;
+  const all = [...items.slice(0, place), ...plugins, ...items.slice(place)];
+  const rooted = rootScreensOf(ping, at);
+  if (rooted === null) return all;
+  return all
+    .filter((item) => EDITION_OWN.includes(item.id) || item.id === 'editions' || rooted.live)
+    .map((item) => (EDITION_OWN.includes(item.id) ? item : { ...item, href: `${rooted.root}editor/${item.href}` }));
 }
 
 /**

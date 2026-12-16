@@ -150,6 +150,16 @@ if (TestDb::onMysql()) {
     [, $rootPages] = $http('GET', '/api/pages');
     [, $edPages] = $http('GET', '/e/2027/api/pages');
     check(!str_contains(json_encode($rootPages), '"news"') && str_contains(json_encode($edPages), '"news"') && !str_contains(json_encode($edPages), '"top"'), 'each lists its own pages');
+    // The list's reads of its pages are its own: the drafts to publish together, and a year's check
+    // (what a new year's site is for). Before 2026-12-16 they were the root's ways only.
+    $http('POST', '/e/2027/api/pages/plan/load', ['initialSource' => $page('2027年の計画')]);
+    [$status, $body] = $http('GET', '/e/2027/api/unpublished');
+    $unpublished = array_column(is_array($body['pages'] ?? null) ? $body['pages'] : [], 'id');
+    check($status === 200 && in_array('plan', $unpublished, true) && !in_array('news', $unpublished, true), 'its drafts not yet published, its own: ' . $status . ' ' . json_encode($unpublished));
+    [, $rootBody] = $http('GET', '/api/unpublished');
+    check(!in_array('plan', array_column(is_array($rootBody['pages'] ?? null) ? $rootBody['pages'] : [], 'id'), true), 'never the root\'s');
+    [$status, $body] = $http('GET', '/e/2027/api/year-check/2026');
+    check($status === 200 && ($body['year'] ?? null) === 2026 && is_array($body['pages'] ?? null), 'a year\'s check of its pages: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/e/2027/api/pages', null, 'kaki');
     check($status === 200, 'a writer opens its pages too');
     [$status, $body] = $http('POST', '/e/2027/api/pages/news/publish', ['revision' => 1], 'kaki');
@@ -172,6 +182,33 @@ if (TestDb::onMysql()) {
         [$status] = $http($method, $path, $method === 'POST' ? [] : null);
         check($status === 404, "{$method} {$path}: not an edition's way (404): {$status}");
     }
+    // The root's own ways asked from an edition's editor (one of the site's screens opened there): still
+    // 404 and nothing opened, but said in JSON with why, so that the screen says so rather than taking
+    // a page not the API's for a WAF's (standalone-editions.md §2.3, 2026-12-16).
+    foreach ([['GET', '/e/2027/api/redirects'], ['GET', '/e/2027/api/settings'], ['GET', '/e/2027/api/security/summary'], ['GET', '/e/2027/api/account'], ['POST', '/e/2027/api/backups']] as [$method, $path]) {
+        [$status, $body] = $http($method, $path, $method === 'POST' ? [] : null);
+        check($status === 404 && ($body['reason'] ?? null) === 'not-in-edition' && is_string($body['message'] ?? null) && $body['message'] !== '', "{$method} {$path}: the root's way, said as such: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
+    [$status, $body] = $http('GET', '/e/2027/api/nope');
+    check($status === 404 && !is_array($body), 'no way at all: as before, not an answer of the API: ' . $status);
+    // Signing out from an edition's editor ends the session (the root's: one for every edition).
+    $http('POST', '/api/login', ['name' => 'kaki', 'password' => 'writer-password-1'], 'leaver');
+    [$status] = $http('GET', '/e/2027/api/pages', null, 'leaver');
+    check($status === 200, 'signed in, an edition\'s pages open: ' . $status);
+    [$status, $body] = $http('POST', '/e/2027/api/logout', [], 'leaver');
+    check($status === 200 && ($body['ok'] ?? null) === true, 'signing out from an edition\'s editor: ' . $status . ' ' . json_encode($body));
+    [$status] = $http('GET', '/e/2027/api/pages', null, 'leaver');
+    check($status === 401, 'and that session is over, there: ' . $status);
+    [$status] = $http('GET', '/api/pages', null, 'leaver');
+    check($status === 401, 'and at the root: ' . $status);
+    // Answered as at the root, so with its guard: from another origin it is refused and the session stays.
+    $http('POST', '/api/login', ['name' => 'kaki', 'password' => 'writer-password-1'], 'stayer');
+    $away = stream_context_create(['http' => ['method' => 'POST', 'header' => "Origin: https://elsewhere.example\r\nContent-Type: application/json\r\nX-WGE-Request: 1\r\nCookie: " . ($cookies['stayer'] ?? ''), 'content' => '{}', 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 60]]);
+    @file_get_contents($origin . '/e/2027/api/logout', false, $away);
+    $awayHead = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+    check(preg_match('#^HTTP/\S+ 403#', $awayHead[0] ?? '') === 1, 'signing out from an edition\'s address, sent from another origin: refused, as at the root: ' . ($awayHead[0] ?? ''));
+    [$status] = $http('GET', '/e/2027/api/pages', null, 'stayer');
+    check($status === 200, 'and that session stays: ' . $status);
     [$status, $body] = $http('GET', '/e/nope/api/ping');
     check($status === 404 && ($body['reason'] ?? null) === 'edition-unknown', 'an edition not kept: 404');
     [$status, , $headers] = $http('GET', '/e/2027/editor/index.html');

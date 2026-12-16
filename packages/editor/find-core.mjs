@@ -83,10 +83,10 @@ export function pagesOf(listed) {
 
 /**
  * Everything there is to find for this person, in the order shown when nothing is typed: the actions,
- * the screens of the navigation (as it shows them: nav-core.mjs navItems), then the pages.
+ * the screens of the navigation (as it shows them for the page at `at`: nav-core.mjs navItems), then the pages.
  */
-export function candidates(ping, answered, screens = [], listed = null) {
-  const shown = navItems(ping, answered, screens).map((item) => ({ id: `screen-${item.id}`, kind: 'screen', label: item.label, sub: item.group, href: item.href }));
+export function candidates(ping, answered, screens = [], listed = null, at = null) {
+  const shown = navItems(ping, answered, screens, at).map((item) => ({ id: `screen-${item.id}`, kind: 'screen', label: item.label, sub: item.group, href: item.href }));
   // Everyone signed in may make a post or a page (a writer's is a draft): the actions for all.
   return [...actionsFor(ping), ...shown, ...pagesOf(listed)];
 }
