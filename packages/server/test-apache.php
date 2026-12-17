@@ -264,7 +264,8 @@ if (in_array('--no-headers', $argv, true)) {
     servedAs($siteA, polyglots('/var/www/a/site/media'), false, 'without mod_headers, A');
     foreach (["{$a}/editor/", "{$a}/api/ping", "{$b}/cms/editor/", "{$b}/cms/editor/editor.mjs", "{$b}/cms/api/ping", "{$editorC}/editor/", "{$d}/editor/"] as $url) {
         [$status, $headers] = http('GET', $url);
-        check(in_array($status, [200, 401], true) && nosniff($headers) && ($headers['cache-control'] ?? '') === 'no-store, private', "without mod_headers, the editor's {$url} says nosniff itself, never kept by a cache ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ')');
+        // (Its code alone is kept and asked again, no-cache: standalone.md §7.2.)
+        check(in_array($status, [200, 401], true) && nosniff($headers) && ($headers['cache-control'] ?? '') === (str_ends_with($url, '.mjs') ? 'no-cache, private' : 'no-store, private'), "without mod_headers, the editor's {$url} says nosniff itself, its page and API never kept by a cache ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ')');
     }
     report();
 }
@@ -334,9 +335,19 @@ check($lookStatus === 200 && str_contains($lookHeaders['content-type'] ?? '', 'j
 [$status, , $body] = http('GET', "{$a}/api/ping", null, ['X-WGE-Lang' => 'en']);
 check($status === 401 && (json_decode($body, true)['message'] ?? null) === 'Please sign in. If you have been away for a while, sign in again.', "A: the server's words in English, from its own tables ({$status})");
 // The editor's answers are PHP's, each saying nosniff once (Standalone::HEADERS): its page, its files, the API.
-foreach (['/editor/', '/editor/editor.mjs', '/api/ping'] as $path) {
+// Its page and the API are never kept by a cache; its code is kept and asked again (standalone.md §7.2).
+foreach (['/editor/' => 'no-store, private', '/editor/editor.mjs' => 'no-cache, private', '/editor/words/en.json' => 'no-cache, private', '/api/ping' => 'no-store, private'] as $path => $cache) {
     [$status, $headers] = http('GET', $a . $path);
-    check(nosniff($headers) && ($headers['cache-control'] ?? '') === 'no-store, private', "A: the editor's {$path} says nosniff once, never kept by a cache ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ')');
+    check(nosniff($headers) && ($headers['cache-control'] ?? '') === $cache && isset($headers['etag']) === ($cache === 'no-cache, private'), "A: the editor's {$path} says nosniff once, {$cache} ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ' ' . ($headers['cache-control'] ?? '') . ')');
+}
+// Asked again with its ETag, as a browser asks (gzip, as mod_deflate may change the ETag it is sent
+// with): 304 and no body, through index.php; another ETag, the file.
+foreach (['/editor/editor.mjs', '/editor/words/ja.json'] as $path) {
+    [$status, $headers] = http('GET', $a . $path, null, ['Accept-Encoding' => 'gzip']);
+    [$again, $againHeaders, $againBody] = http('GET', $a . $path, null, ['Accept-Encoding' => 'gzip', 'If-None-Match' => $headers['etag'] ?? '"none"']);
+    [$other] = http('GET', $a . $path, null, ['Accept-Encoding' => 'gzip', 'If-None-Match' => '"0000"']);
+    // (mod_deflate adds -gzip to the ETag of what it compresses, not to a 304's.)
+    check($status === 200 && $again === 304 && $againBody === '' && preg_replace('/-gzip"$/', '"', (string) ($againHeaders['etag'] ?? '')) === preg_replace('/-gzip"$/', '"', (string) ($headers['etag'] ?? '-')) && ($againHeaders['cache-control'] ?? '') === 'no-cache, private' && $other === 200, "A: {$path} asked again with its ETag " . ($headers['etag'] ?? 'none') . ": 304 ({$status} {$again} {$other})");
 }
 [, , $body] = http('GET', "{$a}/api/setup");
 check((json_decode($body, true)['open'] ?? null) === true, 'A: the first admin can be made from the screen');
@@ -446,7 +457,7 @@ check($status === 200 && $siteStatus === 200 && str_contains($body, '合成の�
 foreach (["{$b}/" => 'text/html', "{$b}/style.css" => 'text/css', "{$b}/evil.php" => 'text/html', "{$b}/cms/editor/" => 'text/html', "{$b}/cms/editor/editor.mjs" => 'javascript', "{$b}/cms/api/ping" => 'application/json'] as $url => $type) {
     [$status, $headers] = http('GET', $url);
     $editor = str_contains($url, '/cms/');
-    check(nosniff($headers) && str_contains($headers['content-type'] ?? '', $type) && (!$editor || ($headers['cache-control'] ?? '') === 'no-store, private'), "B: {$url} says nosniff once, as {$type}" . ($editor ? ', never kept by a cache' : '') . " ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ' ' . ($headers['cache-control'] ?? '') . ')');
+    check(nosniff($headers) && str_contains($headers['content-type'] ?? '', $type) && (!$editor || ($headers['cache-control'] ?? '') === (str_ends_with($url, '.mjs') ? 'no-cache, private' : 'no-store, private')), "B: {$url} says nosniff once, as {$type}" . ($editor ? ', its page and API never kept by a cache, its code asked again' : '') . " ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ' ' . ($headers['cache-control'] ?? '') . ')');
 }
 // Cron, as registered (the web server's user), takes the day's backup in the data folder; nothing of
 // it is served (docs/design/operations.md §3).
@@ -523,9 +534,11 @@ check($status === 200 && $pageStatus === 200 && str_contains($pageBody, '<iframe
 foreach (['/cms/editor/index.html', '/cms/editor/login.html', '/cms/editor/editor.mjs', '/cms/api/ping', '/cms/', '/cms/editor/none.html', '/cms/api/none'] as $path) {
     foreach ([[], ['Cookie' => (string) $cookieB]] as $signedIn) {
         [$status, $headers] = http('GET', $b . $path, null, $signedIn);
-        // And stylesheets and fonts from the editor's server and Google Fonts only (the site's theme has no font.stylesheet; standalone.md §7.1).
+        // And stylesheets and fonts from the editor's server and Google Fonts only (the site's theme has no font.stylesheet; standalone.md §7.1);
+        // the editor's code, answered before the theme is read, with none but the editor's own (standalone.md §7.2).
         $policy = array_map('trim', explode(';', $headers['content-security-policy'] ?? ''));
-        check(in_array("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", $policy, true) && in_array("font-src 'self' https://fonts.gstatic.com", $policy, true), "B: {$path}: stylesheets and fonts from the editor's server and Google Fonts only" . ($signedIn === [] ? '' : ', signed in'));
+        $code = str_ends_with($path, '.mjs');
+        check(in_array($code ? "style-src 'self' 'unsafe-inline'" : "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", $policy, true) && in_array($code ? "font-src 'self'" : "font-src 'self' https://fonts.gstatic.com", $policy, true), "B: {$path}: stylesheets and fonts from the editor's server" . ($code ? '' : ' and Google Fonts') . ' only' . ($signedIn === [] ? '' : ', signed in'));
         check(($headers['x-frame-options'] ?? null) === 'DENY' && in_array("frame-ancestors 'none'", array_map('trim', explode(';', $headers['content-security-policy'] ?? '')), true), "B: {$path} is put in no frame" . ($signedIn === [] ? '' : ', signed in') ." ({$status} " . ($headers['x-frame-options'] ?? '-') . ' / ' . ($headers['content-security-policy'] ?? '-') . ')');
     }
 }

@@ -1,6 +1,8 @@
 <?php
-// Files of the editor and the source packages, for router.php (development) and Front.php.
-// Only the listed types are given out (never .php), and no dot segments or hidden files.
+// Files of the editor and the source packages, for router.php (development), Front.php and
+// Standalone (EditorFiles). Only the listed types are given out (never .php), and no dot segments or
+// hidden files. The editor's words/<language>.json is no file: it is the language's tables put
+// together (words()), read in one request (admin-english.md §2.7).
 
 declare(strict_types=1);
 
@@ -27,6 +29,10 @@ final class StaticFiles
     // $more gives out more types there (extension => type), for a caller that serves such files.
     public static function read(string $root, string $relative, array $more = []): ?array
     {
+        if (preg_match('#^words/(ja|en)\.json$#D', $relative, $m) === 1 && self::isEditor($root)) {
+            $words = self::words($root . '/words/' . $m[1]);
+            return $words === null ? null : ['application/json; charset=utf-8', $words];
+        }
         if (str_ends_with($relative, '/') || $relative === '') {
             $relative .= 'index.html';
         }
@@ -35,6 +41,43 @@ final class StaticFiles
             return null;
         }
         return [$type, (string) file_get_contents($root . '/' . $relative)];
+    }
+
+    /**
+     * A language's tables of words (words/<language>/<group>.json) as one object, as words.mjs reads
+     * them (admin-english.md §2.7): made from the tables each time, never kept as a file, so that it
+     * cannot differ from them. A group that is not a JSON object is passed over, as the editor passes
+     * over one it cannot read. No folder: null. No two groups give one key two values
+     * (test-words.php), so their order does not matter.
+     */
+    public static function words(string $dir): ?string
+    {
+        if (!is_dir($dir)) {
+            return null;
+        }
+        $files = glob($dir . '/*.json') ?: [];
+        sort($files, SORT_STRING);
+        $all = [];
+        foreach ($files as $file) {
+            // As objects, so that a word's {one, other} and any empty object stay as they are written.
+            $table = json_decode((string) file_get_contents($file), false);
+            if (!$table instanceof \stdClass) {
+                continue;
+            }
+            foreach ($table as $key => $value) {
+                $all[(string) $key] = $value;
+            }
+        }
+        // An object even when empty or when its keys are 0, 1, 2…
+        $text = json_encode((object) $all, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return is_string($text) ? $text : null;
+    }
+
+    /** Whether $root is the editor's package beside this one (words/<language>.json is its alone). */
+    private static function isEditor(string $root): bool
+    {
+        $root = realpath($root);
+        return $root !== false && $root === realpath(dirname(__DIR__) . '/editor');
     }
 
     // Sends the file, or answers 404.

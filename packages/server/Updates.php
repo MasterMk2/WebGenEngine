@@ -17,6 +17,9 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+// kitOf()'s, which the entry reads before this file (standalone.md §7.2).
+require_once __DIR__ . '/EditorPlace.php';
+
 final class Updates
 {
     /** This version of WebGenEngine. tools/build-rental.php --version= writes a release's here. */
@@ -299,8 +302,7 @@ final class Updates
      */
     public static function kitOf(string $home): string
     {
-        $parent = dirname($home);
-        return basename($parent) === Integrity::VERSIONS && preg_match(self::FOLDER, basename($home)) === 1 && is_file(dirname($parent) . '/settings.php') ? dirname($parent) : $home;
+        return EditorPlace::kitOf($home);
     }
 
     private function dir(): string

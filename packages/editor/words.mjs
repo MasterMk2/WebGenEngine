@@ -6,9 +6,12 @@
 // one Japanese lacks too is its key (§2.4), said in the browser's console where the editor is tried
 // (this machine's address).
 //
-// The groups read in the browser: those every screen may show (ALWAYS: the toolbar's account, signing
-// in again, confirming who one is, the passkeys' words, the navigation) and those the page names in
-// <html data-words-groups="…">. In node (tests), every group of WGE_LANG (else Japanese), from
+// In the browser, a language's tables put together by the server, in one request (words/<language>.json,
+// §2.7; kept by the browser and asked again with its ETag). Where that cannot be read (a front that
+// passes only the paths it knows), the groups one by one, as before: those every screen may show
+// (ALWAYS: the toolbar's account, signing in again, confirming who one is, the passkeys' words, the
+// navigation) and those the page names in <html data-words-groups="…">. Japanese and the screen's
+// language are read side by side. In node (tests), every group of WGE_LANG (else Japanese), from
 // WGE_WORDS_DIR where a test gives tables of its own.
 
 /** The languages WGE has words in (§3.3): anything else is "auto". */
@@ -71,6 +74,8 @@ async function readTables(language) {
     const dir = env.WGE_WORDS_DIR ? pathToFileURL(`${env.WGE_WORDS_DIR}/${language}/`) : new URL(`./words/${language}/`, import.meta.url);
     return merged(readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'))));
   }
+  const all = await readAll(language);
+  if (all !== null) return merged([all]);
   const named = (document.documentElement.dataset.wordsGroups ?? '').split(/\s+/).filter((g) => GROUP.test(g));
   const read = await Promise.all([...new Set([...ALWAYS, ...named])].map(async (g) => {
     try {
@@ -83,8 +88,20 @@ async function readTables(language) {
   return merged(read);
 }
 
-const tables = { ja: await readTables('ja') };
-if (lang !== 'ja') tables[lang] = await readTables(lang);
+/** The language's tables as one (§2.7), or null where they cannot be read so: then the groups. */
+async function readAll(language) {
+  try {
+    const res = await fetch(new URL(`./words/${language}.json`, import.meta.url));
+    if (!res.ok) return null;
+    const all = await res.json();
+    return all !== null && typeof all === 'object' && !Array.isArray(all) ? all : null;
+  } catch {
+    return null;
+  }
+}
+
+const [ja, other] = await Promise.all([readTables('ja'), lang === 'ja' ? null : readTables(lang)]);
+const tables = { ja, ...(other === null ? {} : { [lang]: other }) };
 
 /** The language the screen is in. */
 export const wordsLang = () => lang;

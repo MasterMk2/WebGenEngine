@@ -14,6 +14,10 @@ namespace WebGenEngine\Server;
 
 // The words of the answers, in the request's language (docs/design/admin-english.md).
 require_once __DIR__ . '/Words.php';
+// Where the editor is, from the settings, and the editor's code answered before anything else is read
+// (standalone.md §7.2): the entry reads both before the large files; the installer reads this file alone.
+require_once __DIR__ . '/EditorPlace.php';
+require_once __DIR__ . '/EditorFiles.php';
 
 final class Standalone
 {
@@ -273,7 +277,7 @@ final class Standalone
      * server's, https addresses) and blob: for one chosen before it is uploaded. Nothing else is
      * fetched, framed, posted to or embedded.
      */
-    private const POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    private const POLICY = EditorFiles::POLICY;
     private const HEADERS = [
         'Cache-Control' => 'no-store, private',
         'X-Content-Type-Options' => 'nosniff',
@@ -366,6 +370,8 @@ final class Standalone
 
     /** @var list<string> */
     private readonly array $origins;
+    /** Whether /e/<id>/ gives the editor's code (the constructor's $editionCode). */
+    private readonly bool $editionCode;
     /** @var list<string> */
     private readonly array $hosts;
     private readonly bool $secure;
@@ -556,7 +562,14 @@ final class Standalone
          * @var (\Closure(string): ?string)|null
          */
         private readonly ?\Closure $renamed = null,
+        /**
+         * Whether /e/<id>/ gives the editor's code (EditorFiles, standalone.md §7.2): the entry says it
+         * as it did before reading the database (EditorFiles::editionsAt), so that the two answer alike.
+         * Null: where there are editions ($edition).
+         */
+        ?bool $editionCode = null,
     ) {
+        $this->editionCode = $editionCode ?? $edition !== null;
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
         }
@@ -614,20 +627,7 @@ final class Standalone
      */
     public static function base(string $setting): ?string
     {
-        $trimmed = trim($setting, '/');
-        if ($trimmed === '') {
-            return '';
-        }
-        foreach (explode('/', $trimmed) as $part) {
-            if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $part) !== 1 || trim($part, '.') === '') {
-                return null;
-            }
-        }
-        // (Editions::ID, written out: the installer reads this file alone.)
-        if (preg_match('#(?:^|/)e/[a-z0-9][a-z0-9-]{0,31}$#D', $trimmed) === 1) {
-            return null;
-        }
-        return '/' . $trimmed;
+        return EditorPlace::base($setting);
     }
 
     /**
@@ -638,12 +638,7 @@ final class Standalone
      */
     public static function editorAt(string $url): ?array
     {
-        if (preg_match('#^(https?://[^/?\#]+)(/[^?\#]*)?$#D', trim($url), $m) !== 1) {
-            return null;
-        }
-        $origin = self::origins($m[1]);
-        $base = self::base($m[2] ?? '');
-        return $origin === null || $base === null ? null : [$origin[0], $base];
+        return EditorPlace::editorAt($url);
     }
 
     /** The origin of an address (such as the published site's) as browsers write it, or null. */
@@ -712,18 +707,7 @@ final class Standalone
      */
     public static function headersFrom(array $server, array|false|null $all): array
     {
-        $headers = is_array($all) ? array_change_key_case($all, CASE_LOWER) : [];
-        foreach ($server as $key => $value) {
-            if (is_string($key) && is_string($value) && str_starts_with($key, 'HTTP_')) {
-                $headers += [strtolower(str_replace('_', '-', substr($key, 5))) => $value];
-            }
-        }
-        foreach (['CONTENT_TYPE' => 'content-type', 'CONTENT_LENGTH' => 'content-length'] as $key => $name) {
-            if (isset($server[$key]) && is_string($server[$key])) {
-                $headers += [$name => $server[$key]];
-            }
-        }
-        return $headers;
+        return EditorPlace::headersFrom($server, $all);
     }
 
     /**
@@ -736,30 +720,13 @@ final class Standalone
      */
     public static function origins(string $setting): ?array
     {
-        $out = [];
-        foreach (explode(',', $setting) as $one) {
-            $one = strtolower(trim($one));
-            if (preg_match('#^(https?)://([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])(?::(\d{1,5}))?$#D', $one, $m) !== 1) {
-                return null;
-            }
-            $port = isset($m[3]) ? (int) $m[3] : null;
-            if ($port !== null && ($port < 1 || $port > 65535)) {
-                return null;
-            }
-            if ($m[1] === 'http' && !in_array($m[2], ['127.0.0.1', 'localhost', '[::1]'], true)) {
-                return null;
-            }
-            $default = $m[1] === 'https' ? 443 : 80;
-            $out[] = $m[1] . '://' . $m[2] . ($port !== null && $port !== $default ? ':' . $port : '');
-        }
-        $schemes = array_unique(array_map(static fn (string $o): string => strstr($o, ':', true), $out));
-        return $out !== [] && count($out) <= 8 && count($schemes) === 1 ? array_values(array_unique($out)) : null;
+        return EditorPlace::origins($setting);
     }
 
     /** The Host header a browser sends for an origin. */
     public static function hostOf(string $origin): string
     {
-        return substr($origin, strpos($origin, '://') + 3);
+        return EditorPlace::hostOf($origin);
     }
 
     /** @return list<string> */
@@ -783,6 +750,11 @@ final class Standalone
         // the words of "message" and nothing else (admin-english.md §3.3, §4.3).
         $this->words = Words::forRequest($headers);
         $reply = $this->respond($method, $target, $body, $headers);
+        // The editor's code (EditorFiles): as the entry answers it before reading anything, with the
+        // policy without the theme's fonts (standalone.md §7.2).
+        if (($reply[1]['Cache-Control'] ?? null) === EditorFiles::CACHE) {
+            return $reply;
+        }
         // Under the way of the plugins' screens (plugin-admin-ui.md §1.3, §1.5), judged on the target as
         // received (the folder's base, a query, escapes), in any case of its letters (a server whose
         // files' names take any case would give /editor/Plugin-UI/… as the editor's files): the way's own
@@ -860,6 +832,14 @@ final class Standalone
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
         }
+        // The editor's code, the same for everyone (standalone.md §7.2): as the entry gives it before it
+        // reads anything else, so with no cookie read, no session touched and none forgotten. Under
+        // /e/<id>/ too, whatever the id: an edition's editor reads its modules there (standalone-editions.md
+        // §2.3). A file not there goes on as before.
+        $code = EditorFiles::answer($this->packages, $method, $target, $headers, $this->editionCode);
+        if ($code !== null) {
+            return $code;
+        }
         // A private edition's pages (standalone-editions.md §3): to whoever is signed in, whatever their role.
         if ($this->view !== null && preg_match('#^/view/(' . self::EDITION . ')(/.*)?$#D', $target, $v) === 1) {
             return $this->viewed($v[1], $v[2] ?? '', $method, $headers);
@@ -887,7 +867,10 @@ final class Standalone
         // alone); the beat kept out of the record of changes (a line every 30 s), as it changes
         // nothing of the site.
         $beat = $method === 'POST' && preg_match(self::PRESENCE, $target) === 1;
-        $quiet = $beat || ($method === 'GET' && $target === '/api/presence');
+        // Nor by a page of the editor's opened or read again, nor what it reads beside its code (the
+        // theme): a screen left open keeps its session by its pings and its API's (standalone.md §7.2).
+        // One that is over is still forgotten (below).
+        $quiet = $beat || ($method === 'GET' && ($target === '/api/presence' || preg_match('#^/(?:editor|source)/#', $target) === 1));
         $account = $token === null ? null : $this->accounts->session($token, !$quiet);
         $need = isset($route[3]) && $this->isLive($target) ? $route[3] : $route[2];
         if ($method === 'POST' && $account !== null && !$beat) {

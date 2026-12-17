@@ -3,14 +3,17 @@
 // its form for a number (English), the Japanese one where the language lacks it, the key where
 // Japanese lacks it too; in HTML its text and its values escaped, only the code's Html as it is; and
 // a request's language (its header, its cookie, its browser), taken only when it is one WGE has, so
-// that nothing in it names another file. The tables themselves are checked by words.test.mjs.
+// that nothing in it names another file. The tables themselves are checked by words.test.mjs; here,
+// the editor's tables of a language put together as one (StaticFiles::words, admin-english.md §2.7).
 // Usage: php packages/server/test-words.php
 
 declare(strict_types=1);
 
 require __DIR__ . '/Words.php';
+require __DIR__ . '/StaticFiles.php';
 
 use WebGenEngine\Server\Html;
+use WebGenEngine\Server\StaticFiles;
 use WebGenEngine\Server\Words;
 
 $failures = [];
@@ -106,6 +109,52 @@ $real = new Words('en');
 $jaReal = new Words('ja');
 check($jaReal->t('auth.login-failed') === 'ユーザー名かパスワードが違います。' && $real->t('auth.login-failed') !== 'auth.login-failed' && $real->t('auth.login-failed') !== $jaReal->t('auth.login-failed'), 'the server\'s own tables are read beside this file');
 check($jaReal->t('auth.passphrase-short', ['min' => 16]) === 'セットアップ用パスフレーズが短すぎます（16 文字以上）。サーバー管理者がファイルを書き直してください。', 'a word with a value from the code');
+
+// ------------------------------------------------- part 5: the editor's tables of a language as one (§2.7)
+
+$editor = dirname(__DIR__) . '/editor';
+foreach (['ja', 'en'] as $lang) {
+    // Each key in one group only, or with the same value in each: the order of the groups never matters.
+    $groups = [];
+    $clash = [];
+    $expected = [];
+    foreach (glob("{$editor}/words/{$lang}/*.json") ?: [] as $file) {
+        $table = json_decode((string) file_get_contents($file), true);
+        check(is_array($table) && !array_is_list($table) || $table === [], "{$lang}/" . basename($file) . ' is an object');
+        foreach (is_array($table) ? $table : [] as $key => $value) {
+            if (array_key_exists($key, $expected) && $expected[$key] !== $value) {
+                $clash[] = "{$key} (" . basename($file) . ', ' . $groups[$key] . ')';
+            }
+            $expected[$key] = $value;
+            $groups[$key] ??= basename($file);
+        }
+    }
+    check($clash === [], "{$lang}: no key has two values in two groups: " . json_encode($clash));
+    $read = StaticFiles::read($editor, "words/{$lang}.json");
+    $all = $read === null ? null : json_decode($read[1], true);
+    check($read !== null && $read[0] === 'application/json; charset=utf-8' && $all === $expected && count($expected) > 1000, "words/{$lang}.json: every group's words, as they are (" . count($expected) . ' keys)');
+    check(!file_exists("{$editor}/words/{$lang}.json"), "words/{$lang}.json is made each time, never a file beside the groups (it could differ from them)");
+    check(StaticFiles::read($editor, "words/{$lang}.json") === $read, "words/{$lang}.json: the same each time (its ETag stays)");
+}
+check(StaticFiles::read($editor, 'words/fr.json') === null && StaticFiles::read($editor, 'words/JA.json') === null && StaticFiles::read($editor, 'words/ja.json/') === null && StaticFiles::read($editor, 'words/../words/ja.json') === null, 'only ja and en, as written');
+check(StaticFiles::read(dirname(__DIR__) . '/source', 'words/ja.json') === null && StaticFiles::read($tables . '/..', 'words/ja.json') === null, 'only the editor\'s own: another folder\'s words/ja.json is no table of WGE\'s');
+// Put together as written: a word's forms, an empty object, keys of digits or none, non-ASCII; a group
+// that is no object passed over (as the editor passes over one it cannot read).
+mkdir("{$dir}/odd/ja", 0775, true);
+file_put_contents("{$dir}/odd/ja/a.json", '{"0":"zero","1":"one","":"none","x.count":{"one":"{count} item","other":"{count} items"},"x.empty":{},"x.list":[1,2],"x.ja":"日本語 / \\\\ \"q\""}');
+file_put_contents("{$dir}/odd/ja/b.json", '["not", "an", "object"]');
+file_put_contents("{$dir}/odd/ja/c.json", '{broken');
+file_put_contents("{$dir}/odd/ja/d.json", '{"y":"why"}');
+$odd = StaticFiles::words("{$dir}/odd/ja");
+check($odd === '{"0":"zero","1":"one","":"none","x.count":{"one":"{count} item","other":"{count} items"},"x.empty":{},"x.list":[1,2],"x.ja":"日本語 / \\\\ \\"q\\"","y":"why"}', 'put together as written: ' . $odd);
+mkdir("{$dir}/odd/en", 0775, true);
+check(StaticFiles::words("{$dir}/odd/en") === '{}' && StaticFiles::words("{$dir}/odd/fr") === null, 'no group: an empty object; no folder: none');
+foreach (['a', 'b', 'c', 'd'] as $f) {
+    @unlink("{$dir}/odd/ja/{$f}.json");
+}
+foreach (['odd/ja', 'odd/en', 'odd'] as $d) {
+    @rmdir("{$dir}/{$d}");
+}
 
 foreach (['words/ja/demo.json', 'words/en/demo.json', 'words/ja/odd.json', 'words/en/odd.json', 'words/secret.json'] as $f) {
     @unlink("{$dir}/{$f}");
