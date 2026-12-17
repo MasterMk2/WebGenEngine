@@ -680,7 +680,8 @@ if (TestDb::onMysql()) {
     $port = TestDb::freePort();
     $origin = "http://127.0.0.1:{$port}";
     $env['WGE_ORIGIN'] = $origin;
-    $server = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port}", TestDb::entryRouter($data, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
+    // (A change of the editions waits after it opened the site while the file hold is there: the tests' own, edition-rename.md §9.8.)
+    $server = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port}", TestDb::entryRouter($data, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, ['WGE_TEST_WRITE_HOLD' => $root . '/hold'] + $env);
     TestDb::waitForServer($server, $port);
     $http('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1']);
     $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
@@ -744,6 +745,92 @@ if (TestDb::onMysql()) {
     check($status === 200 && ($body['ok'] ?? null) === true && !isset($body['leftBehind']) && !file_exists($siteDir . '/2027/.htaccess'), '2027 made private: no block left in its folder: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('POST', '/api/editions/2027/visibility', ['visibility' => 'public']);
     check($status === 200 && ($body['ok'] ?? null) === true && str_contains((string) @file_get_contents($siteDir . '/2027/.htaccess'), 'RedirectMatch 301 ^/news/?$ /topics/') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=https://2027.fest.example/'), 'shown again: its block back: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+
+    // Refused, the folders' blocks untouched (edition-rename.md §9.8): an operation that may take a folder away
+    // takes WebGenEngine's block out of every folder itself, under its lock, once nothing refuses it. One refused
+    // (another edition's key, the server's lock held, what stands in the way) never takes 2027's block out nor
+    // writes it again meanwhile: its 301 lines are there all along (the file's time, set in the past, kept).
+    $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+    [, $listed] = $http('GET', '/api/editions');
+    $keyOf = array_column(array_map(static fn (array $e): array => [$e['id'], $e['key'] ?? null], $listed['editions'] ?? []), 1, 0);
+    $own2027 = $siteDir . '/2027/.htaccess';
+    $ownBefore = (string) @file_get_contents($own2027);
+    $untouched = static function () use ($own2027, $ownBefore): bool {
+        clearstatcache();
+        return is_file($own2027) && (string) file_get_contents($own2027) === $ownBefore && filemtime($own2027) === 1_000_000_000;
+    };
+    $other = ['X-WGE-Edition-Key: ' . ($keyOf['2026'] ?? '')];
+    foreach ([
+        ['/api/editions/2027/rename', ['folder' => 'k2027', 'confirm' => '2027年'], $other, 409, 'edition-changed', 'its public folder renamed, another edition\'s key'],
+        ['/api/editions/2027/visibility', ['visibility' => 'noindex'], $other, 409, 'edition-changed', 'how it is shown, another edition\'s key'],
+        ['/api/editions/2026/switch', ['folder' => 'x2026'], [], 409, 'not-ready', 'a switch to a past one (refused under the lock)'],
+        ['/api/editions/folders', ['folder' => 'x2027', 'confirm' => '2027年'], [], 409, 'not-ready', 'the move to folders, in folders already (refused under the lock)'],
+    ] as [$path, $input, $more, $want, $reason, $what]) {
+        touch($own2027, 1_000_000_000);
+        [$status, $body] = $http('POST', $path, $input, 'chief', $more);
+        check($status === $want && ($body['reason'] ?? null) === $reason && $untouched(), "{$what}: {$want} {$reason}, 2027's block untouched: {$status} " . json_encode($body['reason'] ?? $body, JSON_UNESCAPED_UNICODE) . ' ' . json_encode([filemtime($own2027), (string) @file_get_contents($own2027) === $ownBefore]));
+    }
+    $lock = fopen($data . '/.editions.lock', 'c');
+    flock($lock, LOCK_EX);
+    foreach ([
+        ['/api/editions/undo-switch', [], 'the switch taken back'],
+        ['/api/editions/2027/rename', ['folder' => 'k2027', 'confirm' => '2027年'], 'its public folder renamed'],
+        ['/api/editions/2027/visibility', ['visibility' => 'noindex'], 'how it is shown'],
+        ['/api/editions/2026/switch', ['folder' => 'x2026'], 'a switch'],
+        ['/api/editions/folders', ['folder' => 'x2027', 'confirm' => '2027年'], 'the move to folders'],
+    ] as [$path, $input, $what]) {
+        touch($own2027, 1_000_000_000);
+        [$status, $body] = $http('POST', $path, $input);
+        check($status === 409 && ($body['reason'] ?? null) === 'busy' && $untouched(), "{$what} while the server's lock is held: 409 busy, 2027's block untouched: {$status} " . json_encode($body['reason'] ?? $body));
+    }
+    foreach ([[['--edition-switch-undo'], 'busy'], [['--edition-rename', '2027', '--folder', 'k2027'], 'busy']] as [$args, $reason]) {
+        touch($own2027, 1_000_000_000);
+        [$code, $out] = $run($args);
+        check($code === 1 && (json_decode($out, true)['reason'] ?? null) === $reason && $untouched(), implode(' ', $args) . " while the lock is held: {$reason}, 2027's block untouched: {$code} " . substr($out, 0, 200));
+    }
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    touch($own2027, 1_000_000_000);
+    [$code, $out] = $run(['--edition-folders', '--folder', 'x2027']);
+    check($code === 1 && (json_decode($out, true)['reason'] ?? null) === 'not-ready' && $untouched(), '--edition-folders, in folders already: not-ready, 2027\'s block untouched: ' . $code . ' ' . substr($out, 0, 200));
+    // Asked before another operation moved the live one: held once it opened the site (2027 live in its folder,
+    // its block with 2027's old addresses), the switch taken back meanwhile from the command line (2026 live in
+    // its folder again, its block with its own), then let go and refused (another edition's key). 2026's block
+    // keeps 2026's lines: never 2027's, those of the site the request had opened.
+    $hold = $root . '/hold';
+    $client = <<<'PHP'
+[, $origin, $cookie, $key, $out] = $argv;
+$context = stream_context_create(['http' => ['method' => 'POST', 'header' => "Origin: {$origin}\r\nContent-Type: application/json\r\nX-WGE-Request: 1\r\nX-WGE-Edition-Key: {$key}\r\nCookie: {$cookie}", 'content' => json_encode(['visibility' => 'noindex']), 'ignore_errors' => true, 'timeout' => 60]]);
+$text = @file_get_contents($origin . '/api/editions/2027/visibility', false, $context);
+$head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+file_put_contents($out, (preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? $m[1] : '0') . "\n" . $text);
+PHP;
+    touch($hold);
+    $proc = proc_open([PHP_BINARY, '-r', $client, '--', $origin, $cookies['chief'], (string) ($keyOf['2026'] ?? ''), $root . '/held.txt'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $clientPipes);
+    for ($i = 0; $i < 200 && !is_file($hold . '.held'); $i++) {
+        usleep(50_000);
+    }
+    check(is_file($hold . '.held'), 'a change of how 2027 is shown waits once it opened the site (the tests\' hold)');
+    [$code, $out] = $run(['--edition-switch-undo']);
+    unlink($hold);
+    proc_close($proc);
+    [$answer, $text] = explode("\n", (string) @file_get_contents($root . '/held.txt'), 2) + [1 => ''];
+    $own2026 = (string) @file_get_contents($siteDir . '/2026/.htaccess');
+    check($code === 0 && !is_dir($siteDir . '/2027') && str_contains($own2026, 'RedirectMatch 301 ^/host-news/?$ /host-topics/'), 'meanwhile the switch taken back: 2026 live in its folder, its block there: ' . substr($out, 0, 200) . ' ' . $own2026);
+    check($answer === '409' && (json_decode($text, true)['reason'] ?? null) === 'edition-changed' && str_contains($own2026, 'RedirectMatch 301 ^/host-news/?$ /host-topics/') && !str_contains($own2026, '^/news/?$'),
+        'the change asked before it: refused, 2026\'s block left with its own lines (none of 2027\'s): ' . $answer . ' ' . $text . ' ' . $own2026);
+    @unlink($hold . '.held');
+    [$status, $body] = $http('POST', '/api/editions/2027/switch', ['folder' => '2027']);
+    check($status === 200 && ($body['ok'] ?? null) === true && str_contains((string) @file_get_contents($siteDir . '/2027/.htaccess'), 'RedirectMatch 301 ^/news/?$ /topics/') && !file_exists($siteDir . '/2026/.htaccess'), 'switched to 2027/ again: ' . json_encode($body['ok'] ?? $body, JSON_UNESCAPED_UNICODE));
+    // Done without moving the live one (how the past 2026 is shown): the blocks taken out under its lock, then
+    // put back as the live one has them now (§9.8): 2027's folder written anew with its 301 lines, none in 2026's.
+    touch($own2027, 1_000_000_000);
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'noindex']);
+    clearstatcache();
+    check($status === 200 && ($body['ok'] ?? null) === true && filemtime($own2027) !== 1_000_000_000 && str_contains((string) @file_get_contents($own2027), 'RedirectMatch 301 ^/news/?$ /topics/') && !file_exists($siteDir . '/2026/.htaccess'),
+        'the past 2026 shown with noindex: 2027\'s block taken out and written again, its 301 lines there: ' . json_encode($body['ok'] ?? $body, JSON_UNESCAPED_UNICODE));
+    [$status] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'public']);
+    check($status === 200 && str_contains((string) @file_get_contents($own2027), 'RedirectMatch 301 ^/news/?$ /topics/'), '2026 shown to everyone again, 2027\'s block as it was');
 
     // Its contact form (standalone-editions.md §0.6): the page at that address, served as files, sends to the editor.
     check(str_contains((string) @file_get_contents($siteDir . '/2027/entry/index.html'), 'action="' . $origin . '/api/forms/entry/apply"'), 'the form at 2027\'s address sends to the editor\'s, not to that host');

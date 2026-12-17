@@ -426,8 +426,26 @@ $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"actor":"#command-line","path":"/api/editions/2028/rename","status":200') && str_contains($audit, '"path":"/api/editions/2026/rename","status":200'), 'recorded, the command line\'s under #command-line');
 
 // ------------------------------------------------ a private one: its names only
+$servedBefore = (string) @file_get_contents($siteDir . '/g27/news/index.html');
 [$status, $body] = $http('POST', '/api/editions/2027/visibility', ['visibility' => 'private']);
 check($status === 200 && !is_file($siteDir . '/g27/news/index.html') && $rows("SELECT COUNT(*) FROM moved_pages_hidden WHERE archive_path = 'g27'")[0][0] >= 1, '2027 made private: g27/ emptied, the pages sending to it kept apart: ' . $says(array_diff_key((array) $body, ['editions' => 1])));
+// What it had written where it was served, left there (put back as a backup restored by hand would: its bytes
+// as WebGenEngine wrote them, visibility_written), is swept from where it is served only (edition-rename.md
+// §9.8): its public folder is not renamed while it is there, and says so; the operator's file there is said
+// to stay. Once swept, it may be.
+mkdir($siteDir . '/g27/news', 0775, true);
+file_put_contents($siteDir . '/g27/news/index.html', $servedBefore);
+file_put_contents($siteDir . '/g27/own.txt', 'the operator\'s');
+[$status, $body] = $http('POST', '/api/editions/2027/rename', ['folder' => 'h27', 'dryRun' => true]);
+$problem = array_values(array_filter($body['problems'] ?? [], static fn (array $p): bool => ($p['reason'] ?? null) === 'private-left'))[0] ?? [];
+check($servedBefore !== '' && $status === 200 && ($body['ready'] ?? null) === false && ($problem['path'] ?? null) === 'g27/news/index.html' && str_contains((string) ($problem['message'] ?? ''), '残ったファイルを削除')
+    && ($body['folder']['left'] ?? null) === ['own.txt'] && str_contains(implode("\n", $body['folder']['notes'] ?? []), 'own.txt'), 'a page it had written left in g27/: not ready (private-left), the operator\'s file said to stay: ' . $says([$body['problems'] ?? $body, $body['folder']['left'] ?? null]));
+$before = $state();
+[$code, $out] = $run(['--edition-rename', '2027', '--folder', 'h27']);
+check($code === 1 && (json_decode($out, true)['reason'] ?? null) === 'not-ready' && $state() === $before, 'not renamed from the command line either: nothing changed: ' . substr($out, 0, 300));
+unlink($siteDir . '/g27/own.txt');
+[$status, $body] = $http('POST', '/api/editions/2027/visibility', ['visibility' => 'private', 'sweep' => true]);
+check($status === 200 && ($body['swept'] ?? null) === 1 && !file_exists($siteDir . '/g27'), 'swept where it is served: the page left there taken away, g27/ with it: ' . $says(array_diff_key((array) $body, ['editions' => 1])));
 $siteNow = $filesOf($siteDir);
 [$status, $body] = $http('POST', '/api/editions/2027/rename', ['folder' => 'h27', 'dryRun' => true]);
 check($status === 200 && ($body['folder']['private'] ?? null) === true && ($body['folder']['redirect'] ?? null) === false && str_contains(implode("\n", $body['folder']['notes'] ?? []), '非公開'), 'its look says no file moves: ' . $says($body['folder'] ?? $body));
@@ -575,6 +593,91 @@ check($code === 0 && str_contains((string) @file_get_contents($root . '/pinged.t
     'renamed q28 → r28 meanwhile: the ping answers 200, publishes nothing, and q28/ is not made again: ' . (string) @file_get_contents($root . '/pinged.txt') . ' ' . json_encode([file_exists($siteDir . '/q28'), glob($siteDir . '/q28/*') ?: []]));
 [$status] = $http('GET', '/api/ping');
 check($status === 200 && str_contains((string) @file_get_contents($siteDir . '/r28/later/index.html'), 'あとで公開') && !file_exists($siteDir . '/q28'), 'the next ping publishes it, in the new folder r28/');
+
+// ------------------------------------------------ the pages a switch wrote over, sending to a folder renamed since (§9.8)
+// Another server of its own: 2026 kept in 2026/ by a switch to 2027 (the root's about/ a page sending there),
+// then a switch to 2028, whose about/ is written over that page (kept in its record, stubsReplaced, to be put
+// back by its undo). 2026's public folder renamed after: taking the switch back would put back a page sending
+// to a folder no edition has. Refused (folder-renamed) until 2026's folder has its name again; then taken back
+// as before. The same for the move to folders, over the page a switch had put at the site's top.
+$root2 = $root . '/second';
+$data2 = $root2 . '/data';
+$site2 = $root2 . '/site';
+mkdir($data2, 0775, true);
+mkdir($site2, 0775, true);
+$port2 = TestDb::freePort();
+$origin2 = "http://127.0.0.1:{$port2}";
+$env2 = ['WGE_DATA' => $data2, 'WGE_SITE_DIR' => $site2, 'WGE_ORIGIN' => $origin2] + $env;
+$run2 = static function (array $args) use ($entry, $data2, $env2): array {
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($data2), $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env2);
+    fwrite($pipes[0], "chief-password-1\n");
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), (string) $out, (string) $err];
+};
+[$code] = $run2(['--add-admin', 'chief']);
+$server2 = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port2}", TestDb::entryRouter($data2, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes2, null, $env2);
+TestDb::waitForServer($server2, $port2);
+$origin = $origin2;
+$rows2 = static function (string $sql) use ($data2): array {
+    return (new PDO('sqlite:' . $data2 . '/wge.sqlite'))->query($sql)->fetchAll(PDO::FETCH_NUM);
+};
+$state2 = static fn (): array => [$filesOf($site2), $rows2('SELECT id, state, archive_path FROM editions ORDER BY id'), $rows2('SELECT * FROM moved_pages ORDER BY path'), $rows2('SELECT n, undone_at FROM edition_switches ORDER BY n'), $rows2("SELECT name FROM sqlite_master WHERE name = 'folder_renames'") === [] ? [] : $rows2('SELECT old_path, new_path FROM folder_renames ORDER BY old_path')];
+$http('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1']);
+$http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+check($code === 0 && $publish('', 'top', 'トップ', '') === 200 && $publish('', 'about', '2026年の案内', 'about') === 200, 'another server: its site at the root, with about/');
+[$status] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027年', 'first' => ['id' => '2026', 'label' => '2026年']]);
+check($status === 200 && $publish('/e/2027', 'top', '2027年のトップ', '') === 200 && $publish('/e/2027', 'news', '2027年のお知らせ', 'news') === 200, '2027 made, its top page and news/');
+[$status, $body] = $http('POST', '/api/editions/2027/switch', ['archivePath' => '2026']);
+check($status === 200 && $sendsTo($site2 . '/about/index.html') === '../2026/about/', 'switched to 2027: about/ at the root sends to 2026/: ' . $says($body['reason'] ?? $body['ok'] ?? $body));
+[$status] = $http('POST', '/api/editions', ['id' => '2028', 'label' => '2028年']);
+check($status === 200 && $publish('/e/2028', 'about', '2028年の案内', 'about') === 200, '2028 made: its own about/, no top page');
+[$status, $body] = $http('POST', '/api/editions/2028/switch', ['archivePath' => '2027']);
+$record = json_decode((string) ($rows2('SELECT record FROM edition_switches WHERE n = 2')[0][0] ?? ''), true);
+check($status === 200 && $sendsTo($site2 . '/about/index.html') === null && str_contains((string) @file_get_contents($site2 . '/about/index.html'), '2028年の案内') && $sendsTo($site2 . '/index.html') === '2027/'
+    && array_column($record['stubsReplaced'] ?? [], 'archive_path', 'path') === ['about/index.html' => '2026'], 'switched to 2028: its about/ written over the page sending to 2026/ (kept in the record), the site\'s top sending to 2027/: ' . $says([$body['reason'] ?? $body['ok'] ?? null, $record['stubsReplaced'] ?? null]));
+// 2026 renamed y2026 (sending on): the switch to 2028 is no longer taken back, and its look said so.
+[$status, $body] = $http('POST', '/api/editions/2026/rename', ['folder' => 'y2026', 'dryRun' => true]);
+check($status === 200 && ($body['ready'] ?? null) === true && str_contains(implode("\n", $body['folder']['notes'] ?? []), '直前の切り替え'), '2026\'s look: the last switch (to 2028, wrote over a page sending to 2026/) said to be no longer taken back: ' . $says($body['folder']['notes'] ?? $body));
+[$status, $body] = $http('POST', '/api/editions/2026/rename', ['folder' => 'y2026', 'confirm' => '2026年']);
+check($status === 200 && ($body['changed'] ?? null) === true && is_file($site2 . '/y2026/about/index.html'), '2026 renamed y2026: ' . $says($body['reason'] ?? $body['ok'] ?? $body));
+$before = $state2();
+[$status, $body] = $http('POST', '/api/editions/undo-switch', ['dryRun' => true]);
+$problem = array_values(array_filter($body['problems'] ?? [], static fn (array $p): bool => ($p['reason'] ?? null) === 'folder-renamed'))[0] ?? [];
+check($status === 200 && ($body['ready'] ?? null) === false && ($problem['path'] ?? null) === 'about/index.html' && str_contains((string) ($problem['message'] ?? ''), '2026/') && str_contains((string) ($problem['message'] ?? ''), 'y2026'),
+    'its undo: refused (folder-renamed), the page and the folder named: ' . $says($body['problems'] ?? $body));
+[$status, $body] = $http('POST', '/api/editions/undo-switch', []);
+check($status === 409 && ($body['reason'] ?? null) === 'not-ready' && $state2() === $before, 'not taken back: nothing changed: ' . $status . ' ' . $says($body['reason'] ?? $body));
+[$status, $body] = $http('POST', '/api/editions/2026/rename', ['folder' => '2026', 'confirm' => '2026年']);
+[$status2, $body2] = $http('POST', '/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 200 && $status2 === 200 && ($body2['ready'] ?? null) === true, '2026 back in 2026/: the undo ready again: ' . $says([$body['reason'] ?? null, $body2['problems'] ?? $body2]));
+[$status, $body] = $http('POST', '/api/editions/undo-switch', []);
+check($status === 200 && ($body['ok'] ?? null) === true && $sendsTo($site2 . '/about/index.html') === '../2026/about/' && $rows2("SELECT archive_path FROM moved_pages WHERE path = 'about/index.html'") === [['2026']] && str_contains((string) @file_get_contents($site2 . '/news/index.html'), '2027年のお知らせ'),
+    'taken back: 2027 at the root again, about/ sending to 2026/ as before: ' . $says($body['reason'] ?? $body['ok'] ?? $body));
+// The move to folders over the page a switch put at the site's top (2028 again, without a top page), then
+// 2027's folder renamed without sending on: the move no longer taken back until 2027's name is its again.
+[$status] = $http('POST', '/api/editions/2028/switch', ['archivePath' => '2027']);
+[$status2, $body] = $http('POST', '/api/editions/folders', ['folder' => 'f28', 'confirm' => '2028年']);
+$record = json_decode((string) ($rows2('SELECT record FROM edition_switches ORDER BY n DESC LIMIT 1')[0][0] ?? ''), true);
+check($status === 200 && $status2 === 200 && $sendsTo($site2 . '/index.html') === 'f28/' && array_column($record['stubsReplaced'] ?? [], 'archive_path', 'path') === ['index.html' => '2027'],
+    '2028 switched to again, then moved to f28/: the page at the top written over the page sending to 2027/ (kept in the record): ' . $says([$body['reason'] ?? $body['ok'] ?? null, $record['stubsReplaced'] ?? null]));
+[$status, $body] = $http('POST', '/api/editions/2027/rename', ['folder' => 'y2027', 'folderRedirect' => false, 'dryRun' => true]);
+check($status === 200 && ($body['ready'] ?? null) === true && str_contains(implode("\n", $body['folder']['notes'] ?? []), '直前の切り替え'), '2027\'s look: the move to folders said to be no longer taken back: ' . $says($body['folder']['notes'] ?? $body));
+[$status, $body] = $http('POST', '/api/editions/2027/rename', ['folder' => 'y2027', 'folderRedirect' => false, 'confirm' => '2027年']);
+check($status === 200 && !file_exists($site2 . '/2027'), '2027 renamed y2027, not sending on: 2027/ gone: ' . $says($body['reason'] ?? $body['ok'] ?? $body));
+$before = $state2();
+[$status, $body] = $http('POST', '/api/editions/undo-switch', ['dryRun' => true]);
+$problem = array_values(array_filter($body['problems'] ?? [], static fn (array $p): bool => ($p['reason'] ?? null) === 'folder-renamed'))[0] ?? [];
+check($status === 200 && ($body['ready'] ?? null) === false && ($problem['path'] ?? null) === 'index.html' && str_contains((string) ($problem['message'] ?? ''), '2027/'), 'the move\'s undo: refused (folder-renamed): ' . $says($body['problems'] ?? $body));
+[$status, $body] = $http('POST', '/api/editions/undo-switch', []);
+check($status === 409 && ($body['reason'] ?? null) === 'not-ready' && $state2() === $before, 'not taken back: nothing changed: ' . $status . ' ' . $says($body['reason'] ?? $body));
+[$status, $body] = $http('POST', '/api/editions/2027/rename', ['folder' => '2027', 'folderRedirect' => false, 'confirm' => '2027年']);
+[$status2, $body2] = $http('POST', '/api/editions/undo-switch', []);
+check($status === 200 && $status2 === 200 && ($body2['ok'] ?? null) === true && $sendsTo($site2 . '/index.html') === '2027/' && $rows2("SELECT archive_path FROM moved_pages WHERE path = 'index.html'") === [['2027']],
+    '2027 back in 2027/: the move taken back, the site\'s top sending to 2027/ again: ' . $says([$body['reason'] ?? null, $body2['reason'] ?? $body2['problems'] ?? null]));
+proc_terminate($server2);
+proc_close($server2);
 
 proc_terminate($server);
 proc_close($server);

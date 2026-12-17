@@ -1032,19 +1032,21 @@ if ($rootRow !== null) {
         }
     }
 }
-// The switch (editions.md §9, standalone-editions.md §2.5): the live one written in a folder of the
-// site as a past one, the one prepared written at the root, and the pages put where pages left. Its
-// failures for the tests only (WGE_TEST_SWITCH_FAIL, WGE_TEST_SWITCH_IO), never on a rental server.
-$failAt = $home === null ? (string) getenv('WGE_TEST_SWITCH_FAIL') : '';
-$switcher = !$editionsKept ? null : new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages, $topPage, $editionEnv, $home === null ? (((string) getenv('WGE_TEST_SWITCH_IO')) ?: null) : null);
-// An edition's settings, theme and data types, their versions before, and taking one off (editions.md
-// §8.4, standalone-editions.md §2.3): as the front's. The one at the root has them on the site's own
-// screens (サイト設定・デザイン・データの種類), so here they are only read (§2.1).
-$editionAdmin = !$editionsKept ? null : new \WebGenEngine\Server\EditionAdmin($editions, $openEdition, $databaseOf, $packages . '/source', $editionEnv, null, null, $topPage);
 // How each is shown: public, noindex or private (editions.md §5.1, standalone-editions.md §3). A private
 // one is written in its data and seen at /view/<id>/ by whoever is signed in; the live one made private
 // leaves the root the pages that say it is stopped.
 $visibility = !$editionsKept ? null : new \WebGenEngine\Server\EditionVisibility($editions, $openEdition, $editionEnv, $site, $movedPages, $stoppedPages, $databaseOf, null, $topPage);
+// The switch (editions.md §9, standalone-editions.md §2.5): the live one written in a folder of the
+// site as a past one, the one prepared written at the root, and the pages put where pages left. Its
+// failures for the tests only (WGE_TEST_SWITCH_FAIL, WGE_TEST_SWITCH_IO), never on a rental server. A
+// private one's public folder is renamed only once what it left where it was served is swept
+// (leftPublic, edition-rename.md §9.8).
+$failAt = $home === null ? (string) getenv('WGE_TEST_SWITCH_FAIL') : '';
+$switcher = !$editionsKept ? null : new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages, $topPage, $editionEnv, $home === null ? (((string) getenv('WGE_TEST_SWITCH_IO')) ?: null) : null, $visibility->leftPublic(...));
+// An edition's settings, theme and data types, their versions before, and taking one off (editions.md
+// §8.4, standalone-editions.md §2.3): as the front's. The one at the root has them on the site's own
+// screens (サイト設定・デザイン・データの種類), so here they are only read (§2.1).
+$editionAdmin = !$editionsKept ? null : new \WebGenEngine\Server\EditionAdmin($editions, $openEdition, $databaseOf, $packages . '/source', $editionEnv, null, null, $topPage);
 // An edition's name tag and id (edition-rename.md §3): nothing of the published site moves; its old id
 // may go on sending to the new one. The addresses said to change are the editor's (WGE_ORIGIN, the folder).
 // A private one's pages name its way of viewing (/view/<id>/): written again, under the rename's lock,
@@ -1161,6 +1163,43 @@ $afterSwitch = static function () use ($editions, $openEdition, $site, $siteHtac
     $folderBlocks($private ? null : $now['api']);
     return null;
 };
+// An operation that may take a folder away (a switch, its undo, the move to folders, how one is shown, a
+// public folder renamed) finds no block of WebGenEngine's in any folder (standalone-editions.md §0.7):
+// $operation is given what takes them out, which it calls under its own lock once nothing refuses it
+// (edition-rename.md §9.8; the lock is not taken here: each takes it itself, on a handle of its own). One
+// refused (another edition's key, the lock held, what stands in the way) has taken none out: nothing is
+// written after. Else, done as $rootAgain says (the live one changed), the root as the live one has it now
+// (afterSwitch); otherwise the blocks back as the live one has them now, opened anew where it is not the
+// one this request opened (another operation may have moved it before this one took the lock).
+$withBlocksOut = static function (\Closure $operation, \Closure $rootAgain) use ($editions, $openEdition, $folderBlocks, $afterSwitch): array {
+    $out = false;
+    [$status, $reply] = $operation(static function () use (&$out, $folderBlocks): void {
+        $folderBlocks(null);
+        $out = true;
+    });
+    if (!$out) {
+        return [$status, $reply];
+    }
+    if ($rootAgain($status, $reply)) {
+        if (($why = $afterSwitch()) !== null) {
+            $reply['rootNotWritten'] = $why;
+        }
+        return [$status, $reply];
+    }
+    $live = $editions?->live();
+    $folder = $live === null || Editions::isPrivate($live) ? null : $editions->folderOf($live);
+    $now = $folder !== null && $editions->hostUrlOf($folder) !== null ? $openEdition($live) : null;
+    // Not opened: its folder keeps no block (as afterSwitch), and the answer says why.
+    if (is_string($now)) {
+        $reply['rootNotWritten'] = $now;
+    }
+    $folderBlocks(is_array($now) ? $now['api'] : null);
+    return [$status, $reply];
+};
+// A switch, its undo or the move to folders done, or a public folder renamed: the root written again as
+// the live one has it now.
+$switchDone = static fn (int $status, array $reply): bool => $status === 200 && ($reply['ok'] ?? false) === true;
+$folderRenamed = static fn (int $status, array $reply): bool => $status === 200 && ($reply['ok'] ?? false) === true && ($reply['changed'] ?? false) === true;
 // The switch from the command line (standalone-editions.md §2.5), where the screen's request may be cut
 // short: the report as JSON, as trusted-front.php's. The live one moved to its own folder, the page at
 // the site's top sent to another, and a switch while the live one is in its folder (editions.md §14.4,
@@ -1205,16 +1244,15 @@ if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo
     $dry = isset($flags['--dry-run']);
     $list = static fn (?string $value): array => $value === null ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
     // One that may take a folder away finds no block of WebGenEngine's there (standalone-editions.md
-    // §0.7): taken out first, put back after, whatever became of it.
-    if (!$dry && $run !== '--edition-top') {
-        $folderBlocks(null);
-    }
+    // §0.7): taken out by it once nothing refuses it, put back after as the live one has them then
+    // ($withBlocksOut, edition-rename.md §9.8). The page at the site's top changes nothing else at the root.
     if ($undoRun) {
-        [$status, $reply] = $switcher->undo($dry);
+        [$status, $reply] = $withBlocksOut(static fn (\Closure $out): array => $switcher->undo($dry, $out), $switchDone);
         $path = '/api/editions/undo-switch';
     } elseif ($run === '--edition-folders') {
         // The operator runs it: no name tag to type (as trusted-front.php's).
-        [$status, $reply] = $switcher->folders(['folder' => $options['--folder'], 'copy' => $list($options['--copy'] ?? null), 'retire' => $list($options['--retire'] ?? null)] + ($dry ? ['dryRun' => true] : []), true);
+        $input = ['folder' => $options['--folder'], 'copy' => $list($options['--copy'] ?? null), 'retire' => $list($options['--retire'] ?? null)] + ($dry ? ['dryRun' => true] : []);
+        [$status, $reply] = $withBlocksOut(static fn (\Closure $out): array => $switcher->folders($input, true, $out), $switchDone);
         $path = '/api/editions/folders';
     } elseif ($run === '--edition-top') {
         [$status, $reply] = $switcher->changeTop(['id' => $args[1]]);
@@ -1231,16 +1269,8 @@ if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo
         if (isset($options['--archive-path'])) {
             $input['archivePath'] = $options['--archive-path'];
         }
-        [$status, $reply] = $dry ? $switcher->preview($args[1], $input) : $switcher->run($args[1], $input);
+        [$status, $reply] = $dry ? $switcher->preview($args[1], $input) : $withBlocksOut(static fn (\Closure $out): array => $switcher->run($args[1], $input, null, $out), $switchDone);
         $path = '/api/editions/' . $args[1] . '/switch';
-    }
-    // The page at the site's top changes nothing else at the root.
-    $after = !$dry && $run !== '--edition-top' && $status === 200 && ($reply['ok'] ?? false) === true;
-    if ($after && ($why = $afterSwitch()) !== null) {
-        $reply['rootNotWritten'] = $why;
-    }
-    if (!$dry && $run !== '--edition-top' && !$after) {
-        $folderBlocks($api);
     }
     if (!$dry) {
         file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => $path, 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
@@ -1277,19 +1307,9 @@ if ($cli && ($args[0] ?? '') === '--edition-rename') {
     $input = (isset($options['--to']) ? ['id' => $options['--to']] : []) + (isset($options['--label']) ? ['label' => $options['--label']] : [])
         + ['redirect' => !isset($flags['--no-redirect'])]
         + (isset($options['--folder']) ? ['folder' => $options['--folder'], 'folderRedirect' => !isset($flags['--no-redirect'])] : []) + ($dry ? ['dryRun' => true] : []);
-    // Its public folder moved: no folder keeps a block of WebGenEngine's meanwhile, the root written again after (§0.7).
-    $moving = Standalone::movesFolder($input);
-    if ($moving) {
-        $folderBlocks(null);
-    }
-    [$status, $reply] = $renamer->rename($args[1], $input, null, true);
-    if ($moving && $status === 200 && ($reply['ok'] ?? false) === true && ($reply['changed'] ?? false) === true) {
-        if (($why = $afterSwitch()) !== null) {
-            $reply['rootNotWritten'] = $why;
-        }
-    } elseif ($moving) {
-        $folderBlocks($api);
-    }
+    // Its public folder moved: no folder keeps a block of WebGenEngine's meanwhile, the root written again
+    // after (§0.7); the blocks taken out by the rename once nothing refuses it (edition-rename.md §9.8).
+    [$status, $reply] = $withBlocksOut(static fn (\Closure $out): array => $renamer->rename($args[1], $input, null, true, $out), $folderRenamed);
     if (!$dry) {
         file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/editions/' . $args[1] . '/rename', 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
     }
@@ -1575,7 +1595,7 @@ if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
 if ($cli) {
     // As put on a server, the public folder's index.php runs this file (tools/build-rental.php); while
     // developing, this file itself.
-    $refuse('usage: php index.php --add-admin <name> | --reset-2fa <name> | --rebuild | --cron | --update | --rollback | --restore-backup <name> | --db-export <folder> | --db-import <folder> [--replace] | --import-wxr <file> | --accept-htaccess public|site|site-configs|above | --measure-limits | --edition-switch <id> --archive-path <folder> | --edition-switch-undo | --edition-folders --folder <name> | --edition-top <id> | --edition-rename <id> [--to <new id>] [--label <name tag>] [--no-redirect] [--dry-run] (while developing: php -S 127.0.0.1:8080 packages/server/standalone-entry.php, or php packages/server/standalone-entry.php --…)');
+    $refuse('usage: php index.php --add-admin <name> | --reset-2fa <name> | --rebuild | --cron | --update | --rollback | --restore-backup <name> | --db-export <folder> | --db-import <folder> [--replace] | --import-wxr <file> | --accept-htaccess public|site|site-configs|above | --measure-limits | --edition-switch <id> --archive-path <folder> | --edition-switch-undo | --edition-folders --folder <name> | --edition-top <id> | --edition-rename <id> [--to <new id>] [--label <name tag>] [--folder <public folder>] [--no-redirect] [--dry-run] (while developing: php -S 127.0.0.1:8080 packages/server/standalone-entry.php, or php packages/server/standalone-entry.php --…)');
 }
 // The site's settings, theme and data types from the admins' screen (site-settings.md); a plugin's zip
 // taken into the site writes its types through the same (nocode-plugins.md §4.9).
@@ -1583,7 +1603,12 @@ $siteAdmin = new SiteAdmin($siteData, $siteOperator, $open, $siteDb, $packages .
 $pluginFiles = $plugins === null ? null : new PluginFiles($api, $plugins, $format, $site, $timeZone, forms: $forms === null ? null : $forms->publishedForms(...));
 // The editions' own ways (standalone-editions.md §2.3, §3): what Standalone's 'editions' answers. Each
 // edition is said with its key from the row it is said from ($editions' keysSaid).
-$editionsWays = static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility, $folderBlocks, $api, $currentSite, $renamer): ?array {
+$editionsWays = static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $editionAdmin, $visibility, $currentSite, $renamer, $holdForTest, $withBlocksOut, $switchDone, $folderRenamed): ?array {
+    // (The tests' hold, WGE_TEST_WRITE_HOLD: a change asked before another moved the live one, the
+    // site opened above as it was then; edition-rename.md §9.8.)
+    if ($method === 'POST' && $editions !== null) {
+        $holdForTest();
+    }
     if ($editions === null) {
         if ($path !== '/api/editions') {
             return null;
@@ -1639,22 +1664,11 @@ $editionsWays = static function (string $method, string $path, string $body, arr
                 @set_time_limit(0);
             }
             $input = json_decode($body, true);
-            if (!Standalone::movesFolder($input)) {
-                return $renamer->rename($m[1], $input, $key);
-            }
             // Its public folder renamed too (§4.2): the published files move; no folder keeps a block of
-            // WebGenEngine's meanwhile (standalone-editions.md §0.7), and after it the root is written
-            // again as the live one has it now. The key is checked by the rename, under its lock (§9.5).
-            $folderBlocks(null);
-            [$status, $reply] = $renamer->rename($m[1], $input, $key);
-            if ($status === 200 && ($reply['ok'] ?? false) === true && ($reply['changed'] ?? false) === true) {
-                if (($why = $afterSwitch()) !== null) {
-                    $reply['rootNotWritten'] = $why;
-                }
-            } else {
-                $folderBlocks($api);
-            }
-            return [$status, $reply];
+            // WebGenEngine's meanwhile (standalone-editions.md §0.7), taken out by the rename under its lock
+            // once the key (§9.5) and its look let it (§9.8), and after it the root is written again as the
+            // live one has it now. Its name tag and id alone take none out.
+            return $withBlocksOut(static fn (\Closure $out): array => $renamer->rename($m[1], $input, $key, false, $out), $folderRenamed);
         }
         // How it is shown (editions.md §5.1): its files move, so it runs to its end as a switch does.
         // The live one changed, the root is written again as it is shown now (standalone-editions.md §3).
@@ -1668,17 +1682,10 @@ $editionsWays = static function (string $method, string $path, string $body, arr
             if (function_exists('set_time_limit')) {
                 @set_time_limit(0);
             }
-            // Its folder may be taken away: no block of WebGenEngine's left in it (standalone-editions.md §0.7).
-            $folderBlocks(null);
-            [$status, $reply] = $visibility->change($m[1], json_decode($body, true), $key);
-            if ($status === 200 && ($reply['ok'] ?? false) === true && ($editions->live()['id'] ?? null) === $m[1]) {
-                if (($why = $afterSwitch()) !== null) {
-                    $reply['rootNotWritten'] = $why;
-                }
-            } else {
-                $folderBlocks($api);
-            }
-            return [$status, $reply];
+            // Its folder may be taken away: no block of WebGenEngine's left in it (standalone-editions.md §0.7),
+            // taken out by the change once nothing refuses it (edition-rename.md §9.8).
+            return $withBlocksOut(static fn (\Closure $out): array => $visibility->change($m[1], json_decode($body, true), $key, $out),
+                static fn (int $status, array $reply): bool => $status === 200 && ($reply['ok'] ?? false) === true && ($editions->live()['id'] ?? null) === $m[1]);
         }
         if ($method !== 'POST') {
             return null;
@@ -1692,40 +1699,24 @@ $editionsWays = static function (string $method, string $path, string $body, arr
         }
         $input = json_decode($body, true);
         // One that may take a folder away finds no block of WebGenEngine's there (standalone-editions.md
-        // §0.7): taken out first, put back after, whatever became of it.
+        // §0.7): taken out by it once nothing refuses it, put back after as the live one has them then
+        // (edition-rename.md §9.8). Its look (dryRun, preview) takes none out.
         if ($path === '/api/editions/undo-switch') {
             $dry = is_array($input) && ($input['dryRun'] ?? false) === true;
-            if (!$dry) {
-                $folderBlocks(null);
-            }
-            [$status, $reply] = $switcher->undo($dry);
-        } elseif (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
-            $dry = isset($m[2]);
-            if (!$dry) {
-                $folderBlocks(null);
-            }
-            [$status, $reply] = $dry ? $switcher->preview($m[1], $input, $key) : $switcher->run($m[1], $input, $key);
-        } elseif ($path === '/api/editions/folders') {
+            return $withBlocksOut(static fn (\Closure $out): array => $switcher->undo($dry, $out), $switchDone);
+        }
+        if (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
+            return isset($m[2]) ? $switcher->preview($m[1], $input, $key) : $withBlocksOut(static fn (\Closure $out): array => $switcher->run($m[1], $input, $key, $out), $switchDone);
+        }
+        if ($path === '/api/editions/folders') {
             // The live one moved to its own folder, its look first with dryRun (editions.md §14.4).
-            $dry = is_array($input) && ($input['dryRun'] ?? false) === true;
-            if (!$dry) {
-                $folderBlocks(null);
-            }
-            [$status, $reply] = $switcher->folders($input);
-        } elseif ($path === '/api/editions/top') {
+            return $withBlocksOut(static fn (\Closure $out): array => $switcher->folders($input, false, $out), $switchDone);
+        }
+        if ($path === '/api/editions/top') {
             // Where the page at the site's top sends (§14.6): nothing else at the root changes.
             return $switcher->changeTop($input, $key);
-        } else {
-            return null;
         }
-        $after = !$dry && $status === 200 && ($reply['ok'] ?? false) === true;
-        if ($after && ($why = $afterSwitch()) !== null) {
-            $reply['rootNotWritten'] = $why;
-        }
-        if (!$dry && !$after) {
-            $folderBlocks($api);
-        }
-        return [$status, $reply];
+        return null;
     }
     if ($method === 'POST') {
         // Copying a whole site may take long: it runs to its end even when the browser stops waiting.
