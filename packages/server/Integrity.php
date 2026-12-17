@@ -176,6 +176,8 @@ final class Integrity
      * @var array{0: int, 1: int}|null
      */
     private ?array $deadline = null;
+    /** The summary's try markTry() marked, for its own check after the answer (trying()). */
+    private ?int $marked = null;
     /** The place being looked through, for a check stopped by its time limit ("incomplete" there). */
     private string $place = 'home';
     /** The step of scan() being done (STEPS), for what a check stopped by its time limit keeps of the one before (carried()). */
@@ -784,7 +786,7 @@ final class Integrity
             return $this->keep($by, $before, $seen ?? '', null, 0, [$this->finding('home', $listRel, 'list-missing')]);
         }
         // Begun: marked before anything that could stop it (§13.1), taken away once its result is written.
-        $this->trying($by);
+        $begun = $this->trying($by);
         $text = self::readSmall($listFile, self::READ_STATE);
         $list = $text === null ? null : self::readList($text);
         if ($list === null) {
@@ -815,6 +817,7 @@ final class Integrity
             // completed check back to "incomplete" on a site whose check takes longer than the summary's
             // limit but ends within cron's: the files' alarm bad an hour after cron's check each day, and
             // good again at the next (the e-mail each time). Its try is left marked, as when it is written.
+            $this->endedLate($begun);
             return ['state' => 'unfinished', 'reason' => 'time', 'kept' => false, 'unkept' => 'partial', 'findings' => $findings];
         }
         $kept = $this->keep($by, $before, $listHash, $list['made'], $known, $findings, $late);
@@ -900,8 +903,10 @@ final class Integrity
      * The checks begun and not completed (TRIES_FILE, security-status.md §13.1): when the first of
      * them was begun and the last, and the last that was not the summary's ("other": null when every
      * one since the last completed was the summary's), or null (none, or a mark that cannot be read).
+     * "late": the last of the summary's known to have ended by its time limit alone, having found nothing
+     * new (endedLate()); null when none is, or a try since ended any other way.
      *
-     * @return array{since: int, last: int, other: ?int}|null
+     * @return array{since: int, last: int, other: ?int, late: ?int}|null
      */
     public function tries(): ?array
     {
@@ -913,7 +918,7 @@ final class Integrity
         // Written only by the summary's tries (§4.5.1); a mark without it (cron's, the screen's, an
         // older version's) is of tries that were not the summary's alone.
         $other = array_key_exists('other', $mark) ? (is_int($mark['other']) ? $mark['other'] : null) : $mark['last'];
-        return ['since' => $mark['since'], 'last' => $mark['last'], 'other' => $other];
+        return ['since' => $mark['since'], 'last' => $mark['last'], 'other' => $other, 'late' => is_int($mark['late'] ?? null) ? $mark['late'] : null];
     }
 
     /**
@@ -939,7 +944,20 @@ final class Integrity
      */
     public function markTry(string $by): ?int
     {
-        return $this->trying($by);
+        return $this->marked = $this->trying($by);
+    }
+
+    /**
+     * The summary's try begun at $begun ended by its time limit, having found nothing new: said in its
+     * mark ("late"), where no other was begun since. Only such a try may be left to cron's daily check
+     * (Security::cronCompletes); one that ended any other way (killed, its result found and not kept) is not.
+     */
+    private function endedLate(?int $begun): void
+    {
+        $tries = $this->tries();
+        if ($tries !== null && $tries['last'] === $begun) {
+            self::writeFile($this->data . '/' . self::TRIES_FILE, self::json(['v' => 1, 'late' => $begun] + $tries) . "\n");
+        }
     }
 
     /**
@@ -970,17 +988,24 @@ final class Integrity
      * ahead (a clock set back since: counted again from now). Nothing when it cannot be written: then
      * the result cannot be either, and cron's runs tell of a last check grown old (Security::alarms).
      * The summary's ($by "summary", §4.5.1) keeps the last try that was not its own ("other"), and
-     * writes it; any other's leaves it out (it is its own "last"). The time marked, or null when it
-     * cannot be written.
+     * writes it; any other's leaves it out (it is its own "last"). It keeps "late" too, but only where the
+     * try before ended so: a try that ended any other way is not forgotten at the next. The try markTry()
+     * marked is this check's own: not marked again. The time marked, or null when it cannot be written.
      */
     private function trying(string $by): ?int
     {
         $now = ($this->now)();
         $tries = $this->tries();
+        $marked = $this->marked;
+        $this->marked = null;
+        if ($by === 'summary' && $marked !== null && ($tries['last'] ?? null) === $marked) {
+            return $marked;
+        }
         $since = $tries['since'] ?? $now;
         $mark = ['v' => 1, 'since' => $since > $now + self::FAILING_AHEAD_MS ? $now : $since, 'last' => $now];
         if ($by === 'summary') {
             $mark['other'] = $tries['other'] ?? null;
+            $mark['late'] = $tries !== null && $tries['late'] === $tries['last'] ? $tries['late'] : null;
         }
         return self::writeFile($this->data . '/' . self::TRIES_FILE, self::json($mark) . "\n") ? $now : null;
     }

@@ -1173,6 +1173,26 @@ if ($do === 'lines') {
     $queued = $out->count();
     $out->run();
     echo json_encode(['first' => $first, 'queued' => $queued, 'next' => $s->summary(), 'tries' => is_file($data . '/' . Integrity::TRIES_FILE)], $flags), "\n";
+} elseif ($do === 'summary-unkept') {
+    // part 19: cron runs; the summary an hour after the check kept, its work after it, and the next one 11 minutes on.
+    require "{$server}/Outbox.php";
+    $clock = json_decode((string) file_get_contents($data . '/' . Integrity::STATE_FILE), true)['at'] + 60_000;
+    $now = static function () use (&$clock): int {
+        return $clock;
+    };
+    $in = new Integrity($home, $public, $data, null, $now);
+    $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $db->exec('CREATE TABLE cron_runs (started_at INTEGER NOT NULL, finished_at INTEGER, sapi TEXT NOT NULL, php TEXT NOT NULL, php_version TEXT NOT NULL, report TEXT NOT NULL)');
+    $out = new WebGenEngine\Server\Outbox();
+    $s = new Security(new WebGenEngine\Server\Accounts($db), new WebGenEngine\Server\Cron($db, $data, $now), new WebGenEngine\Server\Backups($db, $data, $data . '/site'), $in, [], $now, null, Security::CHECK_LIMIT_MS, $out);
+    $said = [];
+    foreach ([0, 60, 11] as $minutes) {
+        $clock += $minutes * 60_000;
+        $db->exec("INSERT INTO cron_runs VALUES ({$clock}, {$clock}, 'cli', 'php', '8.3', '{}')");
+        $said[] = $s->summary();
+        $out->run();
+    }
+    echo json_encode(['said' => $said, 'tries' => $in->tries() !== null, 'by' => $in->latest()['by'] ?? null], $flags), "\n";
 } elseif (str_starts_with($do, 'quarantine=')) {
     $path = substr($do, 11);
     foreach ($in->check('child')['findings'] as $f) {
@@ -3187,6 +3207,32 @@ $mRan();
 $mRun = new Security($fAccounts, $mRuns, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
 $mTries = (string) file_get_contents("{$mData}/" . Integrity::TRIES_FILE);
 $mBase = $mRun->summary();
+// The same try, not known to have ended by its limit (killed on its way, its result not kept).
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['late' => null] + json_decode($mTries, true)));
+$mKilled = $mRun->summary();
+// The next one, under way after one that ended by its limit: no alert; after one that did not: an alert
+// still (nor where one before that had ended so).
+$mNext = [];
+$mMark = json_decode($mTries, true);
+foreach ([$mTries, json_encode(['late' => null] + $mMark), json_encode(['late' => $mMark['last'] - Security::CHECK_RETRY_MS] + $mMark)] as $mText) {
+    file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mText);
+    $mAt = $clock;
+    $clock += Security::CHECK_RETRY_MS;
+    $mRan();
+    $mNext[] = $mRun->summary()['alerts'];
+    $clock += 60_000;
+    $mNext[] = $mRun->summary()['alerts'];
+    $mOut->run();
+    $clock += Security::RUN_STOPPED_MS;
+    $mRan();
+    $mNext[] = $mRun->summary()['alerts'];
+    $clock = $mAt;
+}
+$mDb->exec('DELETE FROM cron_runs');
+$mRan();
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
+check($mKilled['alerts'] === $mBase['alerts'] + 1 && $mNext === [$mBase['alerts'], $mBase['alerts'], $mBase['alerts'], $mBase['alerts'] + 1, $mBase['alerts'] + 1, $mBase['alerts'], $mBase['alerts'] + 1, $mBase['alerts'] + 1, $mBase['alerts']],
+    'cron running: only a summary\'s try that ended by its limit is left to cron\'s check; one that ended any other way an alert, until one ends so: ' . json_encode([$mBase, $mKilled, $mNext]));
 file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::RUN_STOPPED_MS, 'last' => $clock - Security::RUN_STOPPED_MS]));
 $mOwn = $mRun->summary();
 file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
@@ -3197,7 +3243,7 @@ unlink("{$mData}/" . Integrity::TRIES_FILE);
 file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - 60_000, 'last' => $clock - 60_000, 'other' => null]));
 $mStaleBase = $mRun->summary();
 $clock = $mWas + Security::CRON_EVERY_MS;
-file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::RUN_STOPPED_MS, 'last' => $clock - Security::RUN_STOPPED_MS, 'other' => null]));
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::RUN_STOPPED_MS, 'last' => $clock - Security::RUN_STOPPED_MS, 'other' => null, 'late' => $clock - Security::RUN_STOPPED_MS]));
 $mRan();
 $mOld = $mRun->summary();
 $clock = $mWas;
@@ -3212,6 +3258,41 @@ $mNew = $mFiles->latest() ?? [];
 check(($mNew['by'] ?? null) === 'summary' && ($mNew['unfinished'] ?? null) === 'time' && in_array('index.php', array_column($mNew['findings'] ?? [], 'path'), true) && ($mCron->alarms()['files']['bad'] ?? null) === true,
     'the summary\'s check past its limit, a change found that the one kept had not: kept and told at once: ' . json_encode([$mNew['by'] ?? null, array_column($mNew['findings'] ?? [], 'path')]));
 unlink($mBig);
+// Its try marked, what it found not kept (the disk or the quota with room for the mark alone; here the kept
+// check another user's in a sticky folder, which "nobody" cannot replace): an alert ten minutes on though cron
+// runs and its check completed, never the old result until cron's next (the second review of #385/#386, middle 1).
+$uKit = $fresh('summary-unkept');
+(new Integrity($uKit[0], $uKit[1], $uKit[2], null, $now))->check('cron');
+$readable("{$tmp}/review/summary-unkept");
+put("{$uKit[0]}/packages/server/evil.php", '<?php');
+chmod("{$uKit[0]}/packages/server/evil.php", 0644);
+chmod($uKit[2], 01777);
+[$uCode, $uSaid, $uErr] = $child($uKit, 'summary-unkept', null, true);
+chmod($uKit[2], 0775);
+$uAlerts = array_column($uSaid['said'] ?? [], 'alerts');
+check($uCode === 0 && count($uAlerts) === 3 && $uAlerts[1] === $uAlerts[0] && $uAlerts[2] === $uAlerts[0] + 1 && $uSaid['tries'] === true && $uSaid['by'] === 'cron',
+    'the summary\'s check found a script, its result not kept (its try was): an alert ten minutes on, cron running or not: ' . json_encode([$uSaid, $uErr]));
+// A check begun between the summary's answer and its work (cron's, the screen's: the mark no longer its own): the work does nothing.
+[$iHome, $iPublic, $iData] = $fresh('summary-overtaken');
+$iFiles = new Integrity($iHome, $iPublic, $iData, null, $now);
+$iFiles->check('screen');
+$iAt = $iFiles->latest()['at'] ?? null;
+$iOut = new Outbox();
+$iSec = new Security($fAccounts, $fCron, $fBackups, $iFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $iOut, 5_000);
+$clock += 2 * Security::SUMMARY_FRESH_MS;
+$iSec->summary();
+$iQueued = $iOut->count();
+$clock += 1_000;
+file_put_contents("{$iData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock, 'last' => $clock]));
+$iOut->run();
+check($iQueued === 1 && ($iFiles->latest()['at'] ?? null) === $iAt && ($iFiles->tries()['other'] ?? null) === $clock, 'a check begun since the summary answered: its work checks nothing, the other\'s mark left: ' . json_encode([$iQueued, $iFiles->tries()]));
+// The summary's mark keeps the last try that was not its own: a screen's that did not end is not forgotten when the summary tries an hour on.
+$iOther = $clock;
+$clock += Security::CHECK_RETRY_MS;
+$iSec->summary();
+$iTries = $iFiles->tries();
+check($iOut->count() === 1 && ($iTries['last'] ?? null) === $clock && ($iTries['other'] ?? null) === $iOther && ($iTries['since'] ?? null) === $iOther, 'the summary\'s try after one of the screen\'s that did not end: that one kept in its mark: ' . json_encode($iTries));
+$iOut->run();
 // One summary's check at a time across workers (the review of #385/#386, low 4): its work, run while another
 // holds the lock (a check of another worker's under way), does nothing.
 [$lHome, $lPublic, $lData] = $fresh('summary-lock');

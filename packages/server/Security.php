@@ -236,7 +236,7 @@ final class Security
         $tries = $this->integrity->tries();
         $since = $tries['since'] ?? null;
         if (is_int($since) && $since <= $now + Integrity::FAILING_AHEAD_MS && $now - $since >= self::RUN_STOPPED_MS && ($latest === null || $since >= $latest['at'])
-            && !$this->cronCompletes($latest, $tries['other'] ?? null, $now)) {
+            && !$this->cronCompletes($latest, $tries, $now)) {
             return ['state' => 'stopped'];
         }
         if ($latest === null) {
@@ -248,14 +248,20 @@ final class Security
 
     /**
      * Whether cron's own daily check stands for the summary's that did not end (§4.5.1): cron runs, the
-     * check kept is one completed within its day (and the hour it may wait to try again), and every try
-     * since was the summary's ($other null). A check that takes longer than the summary's limit but ends
-     * within cron's would else turn the mark to an alert each day, with nothing to do about it. Once cron
-     * stops, its check does not end, or a day passes without one, the mark is an alert as before.
+     * check kept is one completed within its day (and the hour it may wait to try again), every try since
+     * was the summary's ("other" null), and the last of them is known to have ended by its time limit alone,
+     * having found nothing new ("late"; one just begun after such a one may be under way). A check that
+     * takes longer than the summary's limit but ends within cron's would else turn the mark to an alert each
+     * day, with nothing to do about it. Once cron stops, its check does not end, a day passes without one,
+     * or the summary's ended any other way (killed; what it found not kept, the disk full: the second review
+     * of #385/#386, middle 1), the mark is an alert as before.
+     *
+     * @param array{since: int, last: int, other: ?int, late: ?int} $tries
      */
-    private function cronCompletes(?array $latest, ?int $other, int $now): bool
+    private function cronCompletes(?array $latest, array $tries, int $now): bool
     {
-        return $latest !== null && $other === null && Integrity::completedAt($latest) === $latest['at']
+        return $latest !== null && $tries['other'] === null && $tries['late'] !== null
+            && ($tries['late'] === $tries['last'] || $now - $tries['last'] < self::RUN_STOPPED_MS) && Integrity::completedAt($latest) === $latest['at']
             && $latest['at'] <= $now && $now - $latest['at'] < self::CRON_EVERY_MS + self::CHECK_RETRY_MS
             && $this->cron->status()['state'] === 'ok';
     }
