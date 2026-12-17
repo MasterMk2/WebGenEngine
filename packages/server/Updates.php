@@ -677,7 +677,13 @@ final class Updates
         $text = Integrity::readText($this->program . '/before.json');
         $before = $text === null ? null : json_decode($text, true);
         if (!is_array($before) || !is_string($before['dir'] ?? null) || !is_file($before['dir'] . '/packages/server/standalone-entry.php')) {
-            return [null, $text === null ? null : 'previous-changed'];
+            if ($text === null) {
+                return [null, null];
+            }
+            // The version before taken away by an update kept since (prune(), and this version gone back
+            // to): none to go back to, not one changed (Integrity::namesGone, updates.md §6).
+            $own = $this->listFor((string) realpath($this->program));
+            return [null, $own !== null && Integrity::namesGone($text, $this->kit, $this->index, Integrity::indexesOf($own)) ? null : 'previous-changed'];
         }
         // Back to the kit as made: an index.php the running version's own signed list names ("indexes").
         $own = $this->listFor((string) realpath($this->program));
@@ -1810,7 +1816,9 @@ final class Updates
 
     /**
      * The version folders that are neither the program running nor the one its before.json names (as
-     * it names it: one found changed is kept all the same, for an admin to look at), taken away.
+     * it names it: one found changed is kept all the same, for an admin to look at), taken away. The one
+     * kept still names in its own before.json the one before it, taken away here: no way back from it
+     * any further, which the checks do not take for a change (Integrity::namesGone).
      */
     private function prune(): array
     {

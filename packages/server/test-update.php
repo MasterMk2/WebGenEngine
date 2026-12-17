@@ -1670,6 +1670,81 @@ entry($public, ['--update']);
 $historyText = json_encode(stateOf($data)['history'] ?? []);
 check(str_contains($historyText, 'self-check') && str_contains($historyText, 'error 1142') && !str_contains($historyText, 'wge_user') && !str_contains($historyText, 'db.example.com'), 'a version\'s check that ran into a server\'s error: its number in the history, never the user nor the host: ' . $historyText);
 
+// ------------------------------------------------- part 17: updated from one version folder to another, twice (2026-12-17; updates.md §7)
+// A version kept takes away every version folder but its own and the one its before.json names
+// (prune()). Once a site has gone from a version folder to another twice, the version kept to go back
+// to names in its own before.json a folder taken away: there is no way back from it any further, and
+// that is no before.json changed (a site updated from 0.4.0 to 0.5.0 was told 0.4.0's was, every check).
+[$s40, $zip40] = repack($fx, '0.1.40');
+[$s41, $zip41] = repack($fx, '0.1.41');
+[, $home, $public, $data] = freshKit($fx, 'twice');
+publishRelease($fx, '0.1.1');
+updateTo($public, $data);
+$first = programOf($public);
+publish($fx, $s40, Updates::packageName('0.1.40'), $zip40);
+updateTo($public, $data);
+$second = programOf($public);
+publish($fx, $s41, Updates::packageName('0.1.41'), $zip41);
+updateTo($public, $data);
+$third = programOf($public);
+$left = versionFolders($home);
+sort($left);
+$expected = [basename($second), basename($third)];
+sort($expected);
+check(str_starts_with(basename($first), '0.1.1-') && str_starts_with(basename($second), '0.1.40-') && str_starts_with(basename($third), '0.1.41-') && $left === $expected && !file_exists($first),
+    'part 17: kept three times; the folders left are the version running and the one it goes back to: ' . json_encode([$left, array_column(stateOf($data)['history'] ?? [], 'event')]));
+$beforeFound = 'home:versions/' . basename($second) . '/before.json:changed:before';
+$seen = found($fx, $home, $public, $data);
+check(preg_grep('/before\.json/', $seen) === [], 'part 17: the before.json of the version kept to go back to, naming the folder taken away, is no finding: ' . json_encode($seen));
+$seen = cronFound($public, $data);
+check(preg_grep('/before\.json/', $seen) === [], 'part 17: nor in cron\'s own check: ' . json_encode($seen));
+// What is still found: anything but the folder taken away, named in its "dir" and its one line alike,
+// with an index.php WebGenEngine's kits have had.
+$beforeFile = "{$second}/before.json";
+$asWritten = (string) file_get_contents($beforeFile);
+$before = json_decode($asWritten, true);
+$gone = (string) $before['dir'];
+$kitReal = (string) realpath($home);
+$lineOf = static fn (string $index, string $to): string => (string) preg_replace('/^\$home = .*$/m', "\$home = '" . str_replace('\\', '/', $to) . "';", $index);
+$forged = [
+    'its dir another folder taken away than its line names' => ['dir' => dirname($gone) . '/0.1.39-0a1b2c3d'] + $before,
+    'its dir and its line a folder taken away, not one of versions/' => ['dir' => "{$kitReal}/elsewhere/" . basename($gone), 'index' => $lineOf($before['index'], "{$kitReal}/elsewhere/" . basename($gone))] + $before,
+    'its dir and its line a folder of versions/ not named as a version\'s' => ['dir' => "{$kitReal}/versions/old", 'index' => $lineOf($before['index'], "{$kitReal}/versions/old")] + $before,
+    'its dir a folder there (WebGenEngine\'s), its line the one taken away' => ['dir' => $kitReal] + $before,
+    'its dir and its line the folder taken away, the rest a web shell' => ['index' => $lineOf("<?php\n\$home = '';\necho 'WEBSHELL gone', PHP_EOL;\n", $gone)] + $before,
+];
+check(!file_exists($gone) && basename($gone) === basename($first) && str_contains($before['index'], basename($gone)), 'part 17: the version kept to go back to names, in its dir and its line, the folder taken away: ' . $gone);
+foreach ($forged as $what => $one) {
+    file_put_contents($beforeFile, json_encode($one, JSON_UNESCAPED_SLASHES));
+    $seen = found($fx, $home, $public, $data);
+    check(in_array($beforeFound, $seen, true), "part 17: still found, a before.json {$what}: " . json_encode($seen));
+}
+file_put_contents($beforeFile, $asWritten);
+check(preg_grep('/before\.json/', found($fx, $home, $public, $data)) === [], 'part 17: put back as written: no finding again');
+// Each of those for its own reason: none is a folder taken away by Integrity::namesGone, the one written is.
+$indexesOf40 = Integrity::indexesOf(json_decode((string) file_get_contents("{$second}/checksums.json"), true));
+$takenGone = array_keys(array_filter($forged, static fn (array $one): bool => Integrity::namesGone(json_encode($one, JSON_UNESCAPED_SLASHES), $home, "{$public}/index.php", $indexesOf40)));
+check($indexesOf40 !== [] && Integrity::namesGone($asWritten, $home, "{$public}/index.php", $indexesOf40) && !Integrity::namesGone($asWritten, $home, "{$public}/index.php", []) && $takenGone === [],
+    'part 17: namesGone: the before.json as written (not without the indexes), none of those changed: ' . json_encode($takenGone));
+// Going back from the version running still works. Once there, the next cron takes the version left
+// away, and the one running names the folder taken away before: none to go back to (no-previous),
+// neither found nor refused as one changed.
+[$code, $said] = entry($public, ['--rollback']);
+entry($public, ['--cron']);
+$u = updatesFor($fx, $home, $public, $data);
+check($code === 0 && programOf($public) === $second && versionFolders($home) === [basename($second)] && $u->status()['previous'] === null,
+    "part 17: back to the version kept before ({$code}: {$said}); the one left taken away, none to go back to: " . json_encode([versionFolders($home), $u->status()['previous']]));
+$seen = found($fx, $home, $public, $data);
+check(preg_grep('/before\.json/', $seen) === [], 'part 17: the version running, gone back to, naming the folder taken away: no finding: ' . json_encode($seen));
+[$code, $said] = entry($public, ['--rollback']);
+check($code === 1 && str_contains($said, 'no-previous') && programOf($public) === $second, "part 17: --rollback from it: no-previous, not previous-changed ({$code}: {$said})");
+// The same before.json in the version running, its index.php a web shell: found, and refused as changed.
+file_put_contents($beforeFile, json_encode($forged['its dir and its line the folder taken away, the rest a web shell'], JSON_UNESCAPED_SLASHES));
+$seen = found($fx, $home, $public, $data);
+[$code, $said] = entry($public, ['--rollback']);
+check(in_array($beforeFound, $seen, true) && $code === 1 && str_contains($said, 'previous-changed') && !str_contains((string) file_get_contents("{$public}/index.php"), 'WEBSHELL'),
+    "part 17: the version running's before.json naming the folder taken away with a web shell: found, refused as changed ({$code}: {$said}): " . json_encode($seen));
+
 // ------------------------------------------------- part 16: on MySQL or MariaDB (CI's mysql jobs; mysql.md §6.3)
 // A kit whose settings.php names the server (a prefix of its own), updated through its own entry as
 // cron and the operator do it, end to end: the switch's backup as rows, the self-check on a throwaway
