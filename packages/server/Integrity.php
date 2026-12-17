@@ -958,8 +958,12 @@ final class Integrity
                 $rel = $dir === $home ? '' : ($home !== false && str_starts_with($dir, $home . '/') ? substr($dir, strlen($home) + 1) . '/' : null);
                 return $rel === null ? null : ($listsTaken[$rel] ?? null);
             };
-            // Back to the kit as made: one of the index.php this version's own (signed) list names.
-            if ($text === null || self::beforeProblem($text, $this->home, $this->public . '/index.php', $listOf, self::indexesOf($listsTaken[$rel])) !== null) {
+            // Back to the kit as made: one of the index.php this version's own (signed) list names. One
+            // that names a version folder taken away since (the version before this one, once a later
+            // one was kept) is no way back, not a before.json changed (namesGone(), 2026-12-17).
+            $indexes = self::indexesOf($listsTaken[$rel]);
+            if ($text === null || (self::beforeProblem($text, $this->home, $this->public . '/index.php', $listOf, $indexes) !== null
+                && !self::namesGone($text, $this->home, $this->public . '/index.php', $indexes))) {
                 $this->add($findings, $this->finding('home', $rel . 'before.json', 'changed', 'before'));
             }
         }
@@ -2284,7 +2288,7 @@ final class Integrity
     {
         $text = self::readSmall($this->home . '/' . $prefix . 'before.json', self::READ_TEXT);
         $before = $text === null ? null : json_decode($text, true);
-        $dir = is_array($before) && is_string($before['dir'] ?? null) && $before['dir'] !== '' ? realpath($before['dir']) : false;
+        $dir = is_array($before) && is_string($before['dir'] ?? null) && $before['dir'] !== '' && !str_contains($before['dir'], "\0") ? realpath($before['dir']) : false;
         $home = realpath($this->home);
         if ($dir === false || $home === false || dirname($dir) !== $home . '/' . self::VERSIONS || preg_match(self::VERSION_FOLDER, basename($dir)) !== 1 || !is_dir($dir)) {
             return null;
@@ -2316,7 +2320,8 @@ final class Integrity
     public static function beforeProblem(string $text, string $kit, string $index, \Closure $listOf, array $indexes = []): ?string
     {
         $before = json_decode($text, true);
-        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null)) {
+        // A NUL byte in "dir" is no folder's (realpath() throws on one: the review of #377, low 2).
+        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null) || str_contains($before['dir'], "\0")) {
             return 'form';
         }
         $content = str_replace("\r\n", "\n", $before['index']);
@@ -2339,6 +2344,42 @@ final class Integrity
             return 'index';
         }
         return null;
+    }
+
+    /**
+     * Whether a version folder's before.json names, in its "dir" and its one line alike, a version folder
+     * of this WebGenEngine folder that is no longer there (nothing at that path, not even a link), the
+     * rest of its index.php one that WebGenEngine's kits have had ($indexes, as beforeProblem() takes
+     * them): the version before, taken away by an update kept since (Updates::prune keeps the version
+     * running and the one its before.json names, which still names the one before it). There is no way
+     * back from that version, and nothing is written from it: going back, the trial's failure and the
+     * guard in index.php all refuse a folder that is not there. So it is not a before.json changed
+     * (2026-12-17, updates.md §7). A folder put there later by that name is checked as ever (beforeProblem()).
+     *
+     * @param list<string> $indexes
+     */
+    public static function namesGone(string $text, string $kit, string $index, array $indexes): bool
+    {
+        $before = json_decode($text, true);
+        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null) || str_contains($before['dir'], "\0")) {
+            return false;
+        }
+        $content = str_replace("\r\n", "\n", $before['index']);
+        if (preg_match_all(self::HOME_LINE_PARTS, $content, $m) !== 1 || !in_array(hash('sha256', self::homeLine($content)), $indexes, true)) {
+            return false;
+        }
+        $kitReal = realpath($kit);
+        if ($kitReal === false || is_link($kit . '/' . self::VERSIONS)) {
+            return false;
+        }
+        $dir = $before['dir'];
+        foreach ([($m[1][0] !== '' ? dirname($index) : '') . $m[2][0], $dir] as $path) {
+            if ($path === '' || file_exists($path) || is_link($path) || basename($path) !== basename($dir)
+                || preg_match(self::VERSION_FOLDER, basename($path)) !== 1 || realpath(dirname($path)) !== $kitReal . '/' . self::VERSIONS) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

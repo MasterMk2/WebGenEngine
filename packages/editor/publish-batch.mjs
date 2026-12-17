@@ -85,7 +85,10 @@ function draw() {
     const id = `batch-${row.id}`;
     const check = el('input', { type: 'checkbox', id, value: row.id });
     const result = el('span', { className: 'batch-result', id: `${id}-result` });
-    return el('li', { dataset: { id: row.id } }, check, el('label', { htmlFor: id }, el('span', { className: 'batch-name', textContent: nameOf(row, deps.langNames) }), ' ', el('span', { className: 'batch-note', textContent: noteOf(row) })), result);
+    const li = el('li', {}, check, el('label', { htmlFor: id }, el('span', { className: 'batch-name', textContent: nameOf(row, deps.langNames) }), ' ', el('span', { className: 'batch-note', textContent: noteOf(row) })), result);
+    // Into the element's own map: a browser's dataset is read-only, so el() cannot be given one (2026-12-15).
+    li.dataset.id = row.id;
+    return li;
   }));
   const none = rows.length === 0;
   parts.all.closest('.batch-all').hidden = none;

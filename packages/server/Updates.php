@@ -485,7 +485,8 @@ final class Updates
     /** $dir's real path when it is a version folder of WebGenEngine's folder (versions/<a version's name>), else null. */
     private function versionDir(mixed $dir): ?string
     {
-        $real = is_string($dir) ? realpath($dir) : false;
+        // A NUL byte is no folder's (realpath() throws on one; the state is the data folder's: the review of #377, low 2).
+        $real = is_string($dir) && !str_contains($dir, "\0") ? realpath($dir) : false;
         $kit = realpath($this->kit);
         return $real !== false && $kit !== false && dirname($real) === $kit . '/' . Integrity::VERSIONS && preg_match(self::FOLDER, basename($real)) === 1 ? $real : null;
     }
@@ -677,7 +678,13 @@ final class Updates
         $text = Integrity::readText($this->program . '/before.json');
         $before = $text === null ? null : json_decode($text, true);
         if (!is_array($before) || !is_string($before['dir'] ?? null) || !is_file($before['dir'] . '/packages/server/standalone-entry.php')) {
-            return [null, $text === null ? null : 'previous-changed'];
+            if ($text === null) {
+                return [null, null];
+            }
+            // The version before taken away by an update kept since (prune(), and this version gone back
+            // to): none to go back to, not one changed (Integrity::namesGone, updates.md §6).
+            $own = $this->listFor((string) realpath($this->program));
+            return [null, $own !== null && Integrity::namesGone($text, $this->kit, $this->index, Integrity::indexesOf($own)) ? null : 'previous-changed'];
         }
         // Back to the kit as made: an index.php the running version's own signed list names ("indexes").
         $own = $this->listFor((string) realpath($this->program));
@@ -1810,13 +1817,15 @@ final class Updates
 
     /**
      * The version folders that are neither the program running nor the one its before.json names (as
-     * it names it: one found changed is kept all the same, for an admin to look at), taken away.
+     * it names it: one found changed is kept all the same, for an admin to look at), taken away. The one
+     * kept still names in its own before.json the one before it, taken away here: no way back from it
+     * any further, which the checks do not take for a change (Integrity::namesGone).
      */
     private function prune(): array
     {
         $text = $this->programIsKit() ? null : Integrity::readText($this->program . '/before.json');
         $named = $text === null ? null : (json_decode($text, true)['dir'] ?? null);
-        $keep = array_filter([realpath($this->program), is_string($named) ? realpath($named) : false]);
+        $keep = array_filter([realpath($this->program), is_string($named) && !str_contains($named, "\0") ? realpath($named) : false]);
         $versions = $this->kit . '/' . Integrity::VERSIONS;
         $gone = [];
         foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
