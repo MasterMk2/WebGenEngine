@@ -364,7 +364,7 @@ $clock += 30_000;
 $req('GET', '/api/ping', null, 'editor');
 check((int) $db->query("SELECT seen_at FROM sessions WHERE user = 'editor'")->fetchColumn() === $clock, 'and then written');
 
-// The time of use never waits for another's write (standalone.md §4.2.1, #383): two connections to
+// The time of use does not wait long for another's write (standalone.md §4.2.1, #383): two connections to
 // one database file, the other holding the write lock as a long write would.
 $lkFile = sys_get_temp_dir() . '/wge-test-lock-' . bin2hex(random_bytes(4)) . '.sqlite';
 $lkClock = 1_000_000_000_000;
@@ -387,7 +387,7 @@ $lkStart = hrtime(true);
 $lkAccount = $lkAccounts->session($lkToken);
 $lkTook = (hrtime(true) - $lkStart) / 1e6;
 // MySQL waits a second at least (innodb_lock_wait_timeout): still well short of the 5 s set.
-check($lkAccount !== null && $lkAccount['name'] === 'locker' && $lkTook < (TestDb::onMysql() ? 2500 : 500), "lock: with another's write lock held, the session is answered at once ({$lkTook} ms), not after 5 s nor as an error");
+check($lkAccount !== null && $lkAccount['name'] === 'locker' && $lkTook < (TestDb::onMysql() ? 2500 : 500), "lock: with another's write lock held, the session is answered soon ({$lkTook} ms), not after 5 s nor as an error");
 check($lkSeen() === $lkFirst, 'lock: its time of use is left as it was');
 check($lkWait() === \WebGenEngine\Server\Db::BUSY_MS, 'lock: the wait is put back as it was (' . $lkWait() . ' ms)');
 $lkOther->exec('COMMIT');
