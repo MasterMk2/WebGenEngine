@@ -1501,7 +1501,7 @@ function wgi_do_configure(
     // The editor's own rule for its address (standalone.md §8.5): no second one to drift apart.
     require_once $home . '/packages/server/Standalone.php';
     if (\WebGenEngine\Server\Standalone::editorAt($state['editorUrl']) === null) {
-        return wgi_fail(409, 'editor-url', '編集画面のアドレスが WebGenEngine の決まりに合いません（https:// で始まるアドレスで開いてください）。', $state);
+        return wgi_fail(409, 'editor-url', '編集画面のアドレスが WebGenEngine の決まりに合いません（https:// で始まるアドレスで開いてください。最後が「e/名前」のフォルダには置けません）。', $state);
     }
     // The database (mysql.md §4.1): MySQL's settings come with this request, every time (they are
     // never in the state file), are checked on the server before anything is written, and go into

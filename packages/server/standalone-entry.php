@@ -561,8 +561,8 @@ if ($home !== null) {
 }
 if (!$cli && ($origins === null || $base === null)) {
     return $refuse($home !== null
-        ? 'settings.php: editorUrl must be https://<host>[:port]/[folder/] (http:// only for 127.0.0.1, localhost and [::1])'
-        : 'WGE_ORIGIN must be https://<host>[:port] (http:// only for 127.0.0.1, localhost and [::1]), and WGE_BASE a folder such as /cms');
+        ? 'settings.php: editorUrl must be https://<host>[:port]/[folder/] (http:// only for 127.0.0.1, localhost and [::1]; the folder not ending in e/<name>, the editions\' way)'
+        : 'WGE_ORIGIN must be https://<host>[:port] (http:// only for 127.0.0.1, localhost and [::1]), and WGE_BASE a folder such as /cms (not ending in e/<name>, the editions\' way)');
 }
 $siteUrl = $setting('siteUrl', 'WGE_SITE_URL') ?: null;
 if ($siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {

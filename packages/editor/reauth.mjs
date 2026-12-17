@@ -3,8 +3,13 @@
 // up), and the change is sent again. The same window as account.mjs's own, for the pages that are not
 // it (the security status's moving files aside and back, security-status.md §5).
 
+import { rootApiOf } from './edition-core.mjs';
 import { call, currentAccount, said } from './session.mjs';
 import { endSentence, words } from './words.mjs';
+
+// Who one is is the site's, asked at the root's API also from an edition's page (/e/<id>/editor/: the
+// editions' screen opened there), whose own API answers the account's ways 404 not-in-edition.
+const atRoot = (path, body) => call(path, body, rootApiOf(globalThis.location?.pathname));
 
 /** Sends a change; when the server asks who one is first, asks, and sends it once more. */
 export async function weighty(path, body) {
@@ -16,8 +21,11 @@ export async function weighty(path, body) {
 /** Asks who one is (the password, and a code where one is set up); true once the server took it. */
 export async function confirmWho(refusal) {
   // Another provider's account confirms who it is there (external-login.md §7): this page is left.
-  if (currentAccount()?.external === true) return (await import('./external.mjs')).reauthAtProvider(call, said);
-  const own = await call('/account');
+  if (currentAccount()?.external === true) return (await import('./external.mjs')).reauthAtProvider(atRoot, said);
+  const own = await atRoot('/account');
+  // A page that never showed the account (the editions' screen) learns it here: never a password asked of
+  // one who has none.
+  if (own.ok === true && own.account?.external === true) return (await import('./external.mjs')).reauthAtProvider(atRoot, said);
   const withCode = own.ok === true && own.secondFactor?.on === true;
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
@@ -51,7 +59,7 @@ export async function confirmWho(refusal) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       ok.disabled = true;
-      const res = await call('/account/reauth', { password: password.value, ...(code ? { current: code.value } : {}) });
+      const res = await atRoot('/account/reauth', { password: password.value, ...(code ? { current: code.value } : {}) });
       ok.disabled = false;
       if (!res.ok) {
         problem.textContent = said(res, words('reauth.failed'));

@@ -608,7 +608,9 @@ final class Standalone
 
     /**
      * The folder from a setting such as "/cms/" or "cms": "/cms", or "" for the root. Null when it is
-     * not plain names (letters, digits, ".", "_", "-") separated by "/".
+     * not plain names (letters, digits, ".", "_", "-") separated by "/", or when it ends as an edition's
+     * way does (e/<id>): the editor would take its own pages for an edition's, and ask the root's ways
+     * (who one is again, with the password) above the folder (edition-rename.md §9.4).
      */
     public static function base(string $setting): ?string
     {
@@ -620,6 +622,10 @@ final class Standalone
             if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $part) !== 1 || trim($part, '.') === '') {
                 return null;
             }
+        }
+        // (Editions::ID, written out: the installer reads this file alone.)
+        if (preg_match('#(?:^|/)e/[a-z0-9][a-z0-9-]{0,31}$#D', $trimmed) === 1) {
+            return null;
         }
         return '/' . $trimmed;
     }
