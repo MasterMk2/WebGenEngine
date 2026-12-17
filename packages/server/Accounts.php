@@ -609,12 +609,21 @@ final class Accounts
         // Someone with the second step has only sessions that passed it (one opened in a race with
         // setting it up did not, §10.2).
         $unpassed = (int) $row['has_second'] === 1 && (int) ($row['second'] ?? 0) !== 1;
-        if ($unpassed || (int) $row['disabled'] === 1 || $now - (int) $row['seen_at'] >= $this->idleMs || $now - (int) $row['created_at'] >= $this->lifetimeMs) {
+        if ($unpassed || (int) $row['disabled'] === 1) {
             $this->run('DELETE FROM sessions WHERE token_hash = ?', [$hash]);
             return null;
         }
+        // Over by time: refused whether or not the row goes now. Its time only grows, so a row left
+        // because another write held the lock is refused again and taken by a later request
+        // (standalone.md §4.2.1).
+        if ($now - (int) $row['seen_at'] >= $this->idleMs || $now - (int) $row['created_at'] >= $this->lifetimeMs) {
+            $this->writeUnlessBusy('DELETE FROM sessions WHERE token_hash = ?', [$hash]);
+            return null;
+        }
+        // The time of use is not worth waiting for (#383): with another write holding the lock, it
+        // is left to the next request, which tries again (standalone.md §4.2.1).
         if ($touch && $now - (int) $row['seen_at'] >= self::TOUCH_EVERY) {
-            $this->run('UPDATE sessions SET seen_at = ? WHERE token_hash = ?', [$now, $hash]);
+            $this->writeUnlessBusy('UPDATE sessions SET seen_at = ? WHERE token_hash = ?', [$now, $hash]);
         }
         return self::account((string) $row['user'], (string) $row['role']);
     }
@@ -1299,6 +1308,45 @@ final class Accounts
     private function run(string $sql, array $params): void
     {
         $this->db->prepare($sql)->execute($params);
+    }
+
+    /**
+     * A write that may wait for a later request (standalone.md §4.2.1, #383): done at once, or, when
+     * another connection holds the lock, given up without waiting. Whether it was written. The wait
+     * is set to none for this statement alone and put back as it was, whatever happens; only the
+     * lock's error is let by (SQLite's BUSY and LOCKED; MySQL's lock wait timeout and deadlock),
+     * anything else is thrown. Inside a transaction PDO knows of (beginTransaction(); MysqlDb's BEGIN
+     * too) it runs as any write does, an error let by there being the caller's to see. PDO does not
+     * know of SQLite's own BEGIN IMMEDIATE (PHP 8.3), but its caller holds the lock already
+     * (Notices::knowIfStill), so the write is not refused there. On MySQL the least wait is one
+     * second (innodb_lock_wait_timeout; MysqlSql::pragma).
+     */
+    private function writeUnlessBusy(string $sql, array $params): bool
+    {
+        if ($this->db->inTransaction()) {
+            $this->run($sql, $params);
+            return true;
+        }
+        $before = (int) $this->db->query('PRAGMA busy_timeout')->fetchColumn();
+        $this->db->exec('PRAGMA busy_timeout = 0');
+        try {
+            $this->run($sql, $params);
+            return true;
+        } catch (\PDOException $e) {
+            if (!self::lockedOut($e, (string) $this->db->getAttribute(PDO::ATTR_DRIVER_NAME))) {
+                throw $e;
+            }
+            return false;
+        } finally {
+            $this->db->exec('PRAGMA busy_timeout = ' . $before);
+        }
+    }
+
+    /** Whether $e says only that another connection held the lock: SQLite's BUSY (5) or LOCKED (6), MySQL's 1205 or 1213. */
+    private static function lockedOut(\PDOException $e, string $driver): bool
+    {
+        $code = is_int($e->errorInfo[1] ?? null) ? $e->errorInfo[1] : 0;
+        return $driver === 'mysql' ? in_array($code, [1205, 1213], true) : in_array($code & 0xFF, [5, 6], true);
     }
 
     private function row(string $sql, array $params): ?array

@@ -285,6 +285,11 @@ final class MysqlSql
         if (preg_match('/^\s*PRAGMA\s+busy_timeout\s*=\s*(\d{1,9})\s*;?\s*$/iD', $sql, $m) === 1) {
             return ['exec', 'SET SESSION innodb_lock_wait_timeout = ' . max(1, (int) ceil((int) $m[1] / 1000))];
         }
+        // Read back in SQLite's unit, so that a wait set for a while is put back as it was
+        // (Accounts::writeUnlessBusy, standalone.md §4.2.1).
+        if (preg_match('/^\s*PRAGMA\s+busy_timeout\s*;?\s*$/iD', $sql) === 1) {
+            return ['query', 'SELECT @@SESSION.innodb_lock_wait_timeout * 1000 AS timeout'];
+        }
         if (preg_match('/^\s*PRAGMA\s+table_info\s*\(\s*"?([a-z_][a-z0-9_]*)"?\s*\)\s*;?\s*$/iD', $sql, $m) === 1) {
             return ['query', "SELECT \"COLUMN_NAME\" AS \"name\", \"COLUMN_TYPE\" AS \"type\", \"IS_NULLABLE\" = 'NO' AS \"notnull\", \"COLUMN_DEFAULT\" AS \"dflt_value\" FROM information_schema.\"COLUMNS\" WHERE \"TABLE_SCHEMA\" = DATABASE() AND \"TABLE_NAME\" = '" . $prefix . $m[1] . "' ORDER BY \"ORDINAL_POSITION\""];
         }
