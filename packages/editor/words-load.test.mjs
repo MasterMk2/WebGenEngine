@@ -1,0 +1,90 @@
+// Tests for how words.mjs reads its tables in the browser (docs/design/admin-english.md §2.7): a
+// language's tables as one (words/<language>.json) in one request; where that cannot be read (a front
+// that passes only the paths it knows, an answer that is no object), the groups one by one, as before;
+// Japanese and the screen's language side by side. On a stand-in for the page (only what words.mjs
+// reads of it), each case its own copy of the module.
+// Usage: node --test packages/editor/words-load.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+let copy = 0;
+
+/**
+ * words.mjs read as a page in $lang would read it, its requests answered by $answer(path) ({ status,
+ * body }): the module and the paths asked, in the order asked, with how many were asked at once.
+ */
+async function load(lang, answer, groups = '') {
+  const asked = [];
+  let open = 0;
+  let most = 0;
+  globalThis.document = { cookie: `wge_lang=${lang}`, documentElement: { dataset: { wordsGroups: groups }, classList: { remove() {} } } };
+  globalThis.location = { hostname: 'cms.example' };
+  globalThis.fetch = async (url) => {
+    const path = new URL(url).pathname.replace(/^.*\/editor\//, '');
+    asked.push(path);
+    open += 1;
+    most = Math.max(most, open);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    open -= 1;
+    const { status = 200, body } = answer(path);
+    return { ok: status >= 200 && status < 300, status, json: async () => (typeof body === 'string' ? JSON.parse(body) : body) };
+  };
+  try {
+    copy += 1;
+    const module = await import(`./words.mjs?copy=${copy}`);
+    return { module, asked, most };
+  } finally {
+    delete globalThis.document;
+    delete globalThis.location;
+    delete globalThis.fetch;
+  }
+}
+
+test('the tables as one, in one request a language', async () => {
+  const { module, asked } = await load('ja', (path) => (path === 'words/ja.json' ? { body: { 'common.save': '保存' } } : { status: 500 }));
+  assert.deepEqual(asked, ['words/ja.json']);
+  assert.equal(module.words('common.save'), '保存');
+});
+
+test('English: Japanese and English side by side, each as one', async () => {
+  const { module, asked, most } = await load('en', (path) => ({
+    'words/ja.json': { body: { 'a.only-ja': 'ja だけ', 'a.both': '両方' } },
+    'words/en.json': { body: { 'a.both': 'both', 'a.count': { one: '{count} item', other: '{count} items' } } },
+  })[path] ?? { status: 404 });
+  assert.deepEqual([...asked].sort(), ['words/en.json', 'words/ja.json']);
+  assert.equal(most, 2, 'both asked before either is answered');
+  assert.equal(module.words('a.both'), 'both');
+  assert.equal(module.words('a.only-ja'), 'ja だけ');
+  assert.equal(module.words('a.count', { count: 1 }), '1 item');
+  assert.equal(module.words('a.count', { count: 2 }), '2 items');
+});
+
+test('not read as one (404, a front that passes only the paths it knows): the groups, as before', async () => {
+  const { module, asked } = await load('ja', (path) => {
+    if (path === 'words/ja.json') return { status: 404 };
+    if (path === 'words/ja/common.json') return { body: { 'common.save': '保存' } };
+    if (path === 'words/ja/home.json') return { body: { 'home.title': 'ホーム' } };
+    return { body: {} };
+  }, 'home');
+  assert.equal(asked[0], 'words/ja.json');
+  assert.ok(asked.includes('words/ja/common.json') && asked.includes('words/ja/nav.json') && asked.includes('words/ja/home.json'), asked.join(' '));
+  assert.equal(module.words('common.save'), '保存');
+  assert.equal(module.words('home.title'), 'ホーム');
+});
+
+for (const [what, body] of [['a list', ['x']], ['null', null], ['a string', 'text'], ['not JSON', '{broken']]) {
+  test(`an answer that is ${what}: the groups`, async () => {
+    const { module, asked } = await load('ja', (path) => {
+      if (path === 'words/ja.json') return { body: what === 'a string' ? JSON.stringify(body) : body };
+      return path === 'words/ja/common.json' ? { body: { 'common.save': '保存' } } : { body: {} };
+    });
+    assert.ok(asked.length > 1 && asked.includes('words/ja/common.json'));
+    assert.equal(module.words('common.save'), '保存');
+  });
+}
+
+test('a key such as __proto__ is a word like any other', async () => {
+  const { module } = await load('ja', () => ({ body: '{"__proto__":"x","toString":"y"}' }));
+  assert.equal(module.words('__proto__'), 'x');
+  assert.equal(module.words('toString'), 'y');
+});

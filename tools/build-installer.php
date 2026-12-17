@@ -123,7 +123,7 @@ if ($entryTakesMysql === null) {
 if ($tryMysql || $entryTakesMysql) {
     $template = str_replace(MYSQL_LINE, "define('WGE_MYSQL', true);", $template);
 }
-foreach (['home/.htaccess', 'home/data/.htaccess', 'public/.htaccess', 'home/packages/server/Htaccess.php', 'home/packages/server/Standalone.php', 'home/packages/server/MysqlDb.php'] as $need) {
+foreach (['home/.htaccess', 'home/data/.htaccess', 'public/.htaccess', 'home/packages/server/Htaccess.php', 'home/packages/server/Standalone.php', 'home/packages/server/EditorPlace.php', 'home/packages/server/EditorFiles.php', 'home/packages/server/MysqlDb.php'] as $need) {
     if (!isset($files[$need])) {
         fail("the kit has no {$need}");
     }

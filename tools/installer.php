@@ -437,7 +437,7 @@ function wgi_kit()
         }
         $files[$f['path']] = array('size' => $f['size'], 'sha256' => $f['sha256'], 'at' => $blob + $f['offset'], 'length' => $f['length']);
     }
-    foreach (array('home/.htaccess', 'home/data/.htaccess', 'home/settings.php', 'home/packages/server/Htaccess.php', 'home/packages/server/Standalone.php', 'public/index.php', 'public/.htaccess') as $need) {
+    foreach (array('home/.htaccess', 'home/data/.htaccess', 'home/settings.php', 'home/packages/server/Htaccess.php', 'home/packages/server/Standalone.php', 'home/packages/server/EditorPlace.php', 'home/packages/server/EditorFiles.php', 'public/index.php', 'public/.htaccess') as $need) {
         if (!isset($files[$need])) {
             return $kit = 'broken';
         }

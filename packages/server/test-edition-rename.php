@@ -335,8 +335,12 @@ check($filesOf($siteDir) === $site1, 'the published site: not a byte changed');
 check($status === 302 && ($headers['location'] ?? null) === '/e/2024/editor/posts.html' && str_contains($headers['cache-control'] ?? '', 'no-store'), 'its editor\'s old address: 302 to the same page at the new one: ' . $status . ' ' . ($headers['location'] ?? ''));
 [$status, , $headers] = $http('GET', '/e/2025/editor/');
 check($status === 302 && ($headers['location'] ?? null) === '/e/2024/editor/', 'its folder too');
-[$status, , $headers] = $http('GET', '/e/2025/source/schema.json');
-check($status === 302 && ($headers['location'] ?? null) === '/e/2024/source/schema.json', 'and the files a page left open reads (the source\'s), read only');
+// The editor's code (its modules, the source's schema) is the same at every id, answered before the
+// edition is looked for (standalone.md §7.2, 2026-12-18; before, sent on as the pages are): a page left
+// open at the old id goes on reading it, and nothing is said of the new id.
+[$status, $body, $headers] = $http('GET', '/e/2025/source/schema.json');
+[, $bodyNew] = $http('GET', '/e/2024/source/schema.json');
+check($status === 200 && !isset($headers['location']) && $body === $bodyNew && ($headers['cache-control'] ?? null) === 'no-cache, private', 'and the code a page left open reads: the same at the old id, never sent on: ' . $status . ' ' . ($headers['location'] ?? ''));
 [$status, , $headers] = $http('GET', '/e/2025/editor/posts.html', null, 'kaki');
 check($status === 302 && ($headers['location'] ?? null) === '/e/2024/editor/posts.html', 'for anyone signed in');
 [$status, $body] = $http('POST', '/e/2025/api/pages/top/publish', ['revision' => 0], 'kaki');
@@ -500,10 +504,14 @@ foreach (['/e/2023/api/ping', '/e/2023/api/pages', '/e/2023/api/pages/top/publis
     [$statusNew, $bodyNew] = $http($method, str_replace('/e/2023/', '/e/2021/', $path), $method === 'POST' ? ['revision' => 0] : null, 'kaki');
     check($status === 403 && ($body['reason'] ?? null) === 'enroll' && [$status, $body] === [$statusNew, $bodyNew] && !isset($headers['location']), "{$method} {$path} by one who must set up the second step: refused as at the new id, the new id not said: {$status} " . $says((array) $body));
 }
-foreach (['/e/2023/editor/index.html', '/e/2023/source/schema.json'] as $path) {
+foreach (['/e/2023/editor/index.html', '/e/2023/editor/'] as $path) {
     [$status, $body, $headers] = $http('GET', $path, null, 'kaki');
     check($status === 302 && ($headers['location'] ?? null) === '/editor/login.html' && !str_contains($says((array) $body), '2021'), "GET {$path} by one who must set up the second step: to the sign-in page, the new id not said: {$status} " . ($headers['location'] ?? ''));
 }
+// The editor's code is everyone's, at any id (standalone.md §7.2): nothing of the new id in it.
+[$status, $body, $headers] = $http('GET', '/e/2023/source/schema.json', null, 'kaki');
+[, $bodyRoot] = $http('GET', '/source/schema.json', null, null);
+check($status === 200 && !isset($headers['location']) && $body === $bodyRoot, 'GET /e/2023/source/schema.json by one who must set up the second step: the code, as anyone\'s, the new id not said: ' . $status);
 // The private view: one who must set up the second step sees none of it, at its old address or its own.
 foreach (['/view/2026/', '/view/2026/next/', '/view/2028/'] as $path) {
     [$status, , $headers] = $http('GET', $path, null, 'kaki');

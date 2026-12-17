@@ -76,6 +76,9 @@ $home = $inside ? $public . '/' . $name : $out . '/' . $name;
 
 // The program: the files that run, as in the Dockerfile, with the standalone entry instead of the front's.
 $server = ['Accounts.php', 'Api.php', 'Blog.php', 'Data.php', 'Htaccess.php', 'PageStore.php', 'Plugins.php', 'Site.php', 'Standalone.php', 'StaticFiles.php', 'standalone-entry.php'];
+// Where the editor is, and its code answered before the large files are read (docs/design/standalone.md
+// §7.2): the entry reads them first, Standalone.php, Integrity.php and Updates.php read them too.
+$server = [...$server, 'EditorPlace.php', 'EditorFiles.php'];
 // MySQL or MariaDB where settings.php names one (docs/design/mysql.md): the entry reads it, and the
 // catalog of the tables it makes (§2.4).
 $server = [...$server, 'MysqlDb.php', 'Schema.php'];

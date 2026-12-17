@@ -165,9 +165,176 @@
 declare(strict_types=1);
 
 // No answer from here is kept by a cache in front (requirements R6), not even PHP's own 500 for an
-// error nothing catches: said before anything that could fail. The answers below say it again.
+// error nothing catches: said before anything that could fail. The answers below say it again; only
+// the editor's code, the same for everyone, says no-cache, private with its ETag in its place: kept by
+// the browser alone, and asked again before each use (EditorFiles, standalone.md §7.2).
 if (PHP_SAPI !== 'cli') {
     header('Cache-Control: no-store, private');
+}
+
+// Small files only, before the settings are read: where the editor is, and its code answered before
+// anything else (EditorFiles, docs/design/standalone.md §7.2). The large ones are read after.
+require_once __DIR__ . '/EditorPlace.php';
+require_once __DIR__ . '/StaticFiles.php';
+require_once __DIR__ . '/EditorFiles.php';
+
+use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Db;
+use WebGenEngine\Server\EditorFiles;
+use WebGenEngine\Server\EditorPlace;
+use WebGenEngine\Server\Editions;
+use WebGenEngine\Server\EditionSwitch;
+use WebGenEngine\Server\ExternalLogin;
+use WebGenEngine\Server\FormRules;
+use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\Limits;
+use WebGenEngine\Server\Mail;
+use WebGenEngine\Server\MovedPages;
+use WebGenEngine\Server\MysqlOutage;
+use WebGenEngine\Server\Notices;
+use WebGenEngine\Server\Outbox;
+use WebGenEngine\Server\Passkeys;
+use WebGenEngine\Server\PluginAdopt;
+use WebGenEngine\Server\PluginFiles;
+use WebGenEngine\Server\Redirects;
+use WebGenEngine\Server\Rewrites;
+use WebGenEngine\Server\Schedules;
+use WebGenEngine\Server\Security;
+use WebGenEngine\Server\SiteAdmin;
+use WebGenEngine\Server\SiteSource;
+use WebGenEngine\Server\Smtp;
+use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Updates;
+use WebGenEngine\Server\WpImport;
+use WebGenEngine\Server\WpThemeParts;
+use WebGenEngine\Source\SourceFormat;
+
+
+header_remove('X-Powered-By');
+// Errors go to the log, never into an answer (they name files and settings).
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
+$cli = PHP_SAPI === 'cli';
+$args = $cli ? array_slice($argv ?? [], 1) : [];
+$refuse = static function (string $why) use ($cli): bool {
+    if ($cli) {
+        fwrite(STDERR, 'wge: ' . $why . "\n");
+        exit(1);
+    }
+    error_log('wge: ' . $why . '; nothing is served');
+    http_response_code(503);
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: no-store, private');
+    echo "not configured\n";
+    return true;
+};
+
+// The settings: WGE_HOME/settings.php when index.php named the folder (a rental server), else the
+// environment. After an update, WGE_HOME is a version kept in WebGenEngine's folder ($kit), where
+// settings.php and the data stay (updates.md §4).
+$home = defined('WGE_HOME') ? (string) constant('WGE_HOME') : null;
+$kit = $home === null ? null : EditorPlace::kitOf($home);
+$file = [];
+if ($kit !== null) {
+    $file = is_file($kit . '/settings.php') ? (static fn (string $f): mixed => require $f)($kit . '/settings.php') : null;
+    if (!is_array($file)) {
+        return $refuse('settings.php must return the settings as an array');
+    }
+}
+// The updater's trial of this version (updates.md §5): the data and the site are copies, in folders
+// of the check's own, never the site's. A backup of rows (MySQL's, mysql.md §4.2) comes as --rows=,
+// which fill a database of the check's own; on MySQL, tables of a throwaway prefix of the updater's
+// (--db-prefix=), which it takes away after.
+$check = $cli && $home !== null && ($args[0] ?? '') === '--self-check' ? [(string) ($args[1] ?? ''), (string) ($args[2] ?? '')] : null;
+$checkMore = [];
+foreach ($check === null ? [] : array_slice($args, 3) as $more) {
+    if ($checkMore === null || preg_match('/^--(rows|db-prefix)=(.+)$/D', (string) $more, $m) !== 1 || isset($checkMore[$m[1]])) {
+        $checkMore = null;
+        break;
+    }
+    $checkMore[$m[1]] = $m[2];
+}
+if ($check !== null && ($checkMore === null || count($args) < 3 || !is_dir($check[0]) || !is_dir($check[1]) || (isset($checkMore['rows']) && !is_dir($checkMore['rows'])) || (isset($checkMore['db-prefix']) && !isset($checkMore['rows'])))) {
+    return $refuse('usage: php index.php --self-check <data folder> <site folder> [--rows=<folder> [--db-prefix=<prefix>]] (the updater runs it)');
+}
+$setting = static function (string $key, string $env) use ($home, $file): string {
+    $value = $home !== null ? ($file[$key] ?? '') : getenv($env);
+    return is_bool($value) ? ($value ? '1' : '') : (is_string($value) ? trim($value) : '');
+};
+
+$packages = dirname(__DIR__);
+$dataSetting = $setting('data', 'WGE_DATA');
+// settings.php's data as a relative path: from WebGenEngine's folder, as the guard in index.php reads
+// it (updates.md §6), never from wherever PHP runs (cron and the web run from different folders).
+if ($check === null && $home !== null && $kit !== null && $dataSetting !== '' && preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $dataSetting) !== 1) {
+    $dataSetting = $kit . '/' . $dataSetting;
+}
+$data = $check[0] ?? ($dataSetting ?: ($kit !== null ? $kit . '/data' : __DIR__ . '/data'));
+$site = $check[1] ?? ($setting('siteDir', 'WGE_SITE_DIR') ?: ($home !== null ? '' : $data . '/site'));
+if ($site === '') {
+    return $refuse('settings.php: siteDir, the folder the published pages are written to, is needed');
+}
+// The site's .htaccess block (§8.2): "auto" writes it only while the site's folder runs no script
+// of its own. Not looked into: WebGenEngine's folders and the editor's public one, which may be inside.
+$siteHtaccess = $home !== null
+    ? ($file['siteHtaccess'] ?? 'auto')
+    : match ((string) getenv('WGE_SITE_HTACCESS')) { '', 'auto' => 'auto', 'always' => true, 'never' => false, default => null };
+if (!in_array($siteHtaccess, ['auto', true, false], true)) {
+    return $refuse('siteHtaccess must be "auto", true or false (WGE_SITE_HTACCESS: auto, always or never)');
+}
+// The second step of signing in is required unless the operator says otherwise (requirements R6, §10).
+$secondFactor = $setting('secondFactor', 'WGE_SECOND_FACTOR') ?: 'required';
+if (!in_array($secondFactor, ['required', 'optional'], true)) {
+    return $refuse('secondFactor (WGE_SECOND_FACTOR) must be "required" or "optional"');
+}
+$skip = array_values(array_unique(array_filter([$kit, $home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null])));
+// The site in the editor's own public folder would put the site's .htaccess block in place of the
+// editor's, and index.php would be refused from then on (§8.1): the site needs a folder of its own.
+$siteReal = realpath($site);
+foreach ($skip as $folder) {
+    if ($siteReal !== false && $siteReal === realpath($folder)) {
+        return $refuse('the site\'s folder (siteDir) is the editor\'s public folder or WebGenEngine\'s own; give the site a folder of its own');
+    }
+}
+// Where people open the editor: its origins, and the folder it is in on its host (refused below,
+// after the command line's tasks, which may not know it).
+if ($home !== null) {
+    $at = EditorPlace::editorAt($setting('editorUrl', ''));
+    [$origins, $base] = $at === null ? [null, null] : [[$at[0]], $at[1]];
+} else {
+    $origins = EditorPlace::origins($setting('', 'WGE_ORIGIN'));
+    $base = EditorPlace::base($setting('', 'WGE_BASE'));
+}
+// The database (docs/design/mysql.md): SQLite in the data folder, or settings.php's database (MySQL
+// or MariaDB, D13); one written wrong is refused, before anything is made there. The tests' constant
+// WGE_TEST_DATABASE, defined before this file is read (test-db-open.php, as the command line's
+// auto_prepend_file), names their server without settings.php; it is read only without WGE_HOME
+// (a server's index.php defines WGE_HOME), and nothing on a server defines it.
+$testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
+$database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
+// The editor's code (scripts, stylesheets, words, the schema: the same for everyone), answered here,
+// before the large files are read, the database opened or the cookie read (EditorFiles, standalone.md
+// §7.2), and as Standalone would answer it. Only where the settings read so far are right: else on
+// as before, to the 503 below. A request it does not answer goes on as before. The tests' constant
+// WGE_TEST_NO_EARLY_FILES (test-editor-files.php, defined in the router of a php -S of theirs) has it
+// go the whole way, to be compared with this; read only without WGE_HOME, as WGE_TEST_DATABASE.
+// /e/<id>/ gives it too where the data folder has editions (EditorFiles::editionsAt): Standalone is told
+// the same, so that the two never differ.
+$editionCode = EditorFiles::editionsAt($data, $database);
+if (!$cli && $origins !== null && $base !== null && !($home === null && defined('WGE_TEST_NO_EARLY_FILES'))) {
+    $codeFile = EditorFiles::early($packages, $_SERVER, function_exists('getallheaders') ? getallheaders() : null, array_map(EditorPlace::hostOf(...), $origins), $base, $editionCode);
+    if ($codeFile !== null) {
+        http_response_code($codeFile[0]);
+        foreach ($codeFile[1] as $name => $value) {
+            header($name . ': ' . $value);
+        }
+        echo $codeFile[2];
+        return true;
+    }
 }
 
 require __DIR__ . '/../source/php/SourceFormat.php';
@@ -183,7 +350,6 @@ require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
-require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
@@ -239,116 +405,7 @@ require __DIR__ . '/Redirects.php';
 // A block theme's header and footer made the site's drafts (theme-import.md §11).
 require __DIR__ . '/WpThemeParts.php';
 
-use WebGenEngine\Server\Accounts;
-use WebGenEngine\Server\Backups;
-use WebGenEngine\Server\Cron;
-use WebGenEngine\Server\Db;
-use WebGenEngine\Server\Editions;
-use WebGenEngine\Server\EditionSwitch;
-use WebGenEngine\Server\ExternalLogin;
-use WebGenEngine\Server\FormRules;
-use WebGenEngine\Server\Htaccess;
-use WebGenEngine\Server\Integrity;
-use WebGenEngine\Server\Limits;
-use WebGenEngine\Server\Mail;
-use WebGenEngine\Server\MovedPages;
-use WebGenEngine\Server\MysqlOutage;
-use WebGenEngine\Server\Notices;
-use WebGenEngine\Server\Outbox;
-use WebGenEngine\Server\Passkeys;
-use WebGenEngine\Server\PluginAdopt;
-use WebGenEngine\Server\PluginFiles;
-use WebGenEngine\Server\Redirects;
-use WebGenEngine\Server\Rewrites;
-use WebGenEngine\Server\Schedules;
-use WebGenEngine\Server\Security;
-use WebGenEngine\Server\SiteAdmin;
-use WebGenEngine\Server\SiteSource;
-use WebGenEngine\Server\Smtp;
-use WebGenEngine\Server\Standalone;
-use WebGenEngine\Server\Updates;
-use WebGenEngine\Server\WpImport;
-use WebGenEngine\Server\WpThemeParts;
-use WebGenEngine\Source\SourceFormat;
 
-header_remove('X-Powered-By');
-// Errors go to the log, never into an answer (they name files and settings).
-ini_set('display_errors', '0');
-ini_set('log_errors', '1');
-
-$cli = PHP_SAPI === 'cli';
-$args = $cli ? array_slice($argv ?? [], 1) : [];
-$refuse = static function (string $why) use ($cli): bool {
-    if ($cli) {
-        fwrite(STDERR, 'wge: ' . $why . "\n");
-        exit(1);
-    }
-    error_log('wge: ' . $why . '; nothing is served');
-    http_response_code(503);
-    header('Content-Type: text/plain; charset=utf-8');
-    header('Cache-Control: no-store, private');
-    echo "not configured\n";
-    return true;
-};
-
-// The settings: WGE_HOME/settings.php when index.php named the folder (a rental server), else the
-// environment. After an update, WGE_HOME is a version kept in WebGenEngine's folder ($kit), where
-// settings.php and the data stay (updates.md §4).
-$home = defined('WGE_HOME') ? (string) constant('WGE_HOME') : null;
-$kit = $home === null ? null : Updates::kitOf($home);
-$file = [];
-if ($kit !== null) {
-    $file = is_file($kit . '/settings.php') ? (static fn (string $f): mixed => require $f)($kit . '/settings.php') : null;
-    if (!is_array($file)) {
-        return $refuse('settings.php must return the settings as an array');
-    }
-}
-// The updater's trial of this version (updates.md §5): the data and the site are copies, in folders
-// of the check's own, never the site's. A backup of rows (MySQL's, mysql.md §4.2) comes as --rows=,
-// which fill a database of the check's own; on MySQL, tables of a throwaway prefix of the updater's
-// (--db-prefix=), which it takes away after.
-$check = $cli && $home !== null && ($args[0] ?? '') === '--self-check' ? [(string) ($args[1] ?? ''), (string) ($args[2] ?? '')] : null;
-$checkMore = [];
-foreach ($check === null ? [] : array_slice($args, 3) as $more) {
-    if ($checkMore === null || preg_match('/^--(rows|db-prefix)=(.+)$/D', (string) $more, $m) !== 1 || isset($checkMore[$m[1]])) {
-        $checkMore = null;
-        break;
-    }
-    $checkMore[$m[1]] = $m[2];
-}
-if ($check !== null && ($checkMore === null || count($args) < 3 || !is_dir($check[0]) || !is_dir($check[1]) || (isset($checkMore['rows']) && !is_dir($checkMore['rows'])) || (isset($checkMore['db-prefix']) && !isset($checkMore['rows'])))) {
-    return $refuse('usage: php index.php --self-check <data folder> <site folder> [--rows=<folder> [--db-prefix=<prefix>]] (the updater runs it)');
-}
-$setting = static function (string $key, string $env) use ($home, $file): string {
-    $value = $home !== null ? ($file[$key] ?? '') : getenv($env);
-    return is_bool($value) ? ($value ? '1' : '') : (is_string($value) ? trim($value) : '');
-};
-
-$packages = dirname(__DIR__);
-$dataSetting = $setting('data', 'WGE_DATA');
-// settings.php's data as a relative path: from WebGenEngine's folder, as the guard in index.php reads
-// it (updates.md §6), never from wherever PHP runs (cron and the web run from different folders).
-if ($check === null && $home !== null && $kit !== null && $dataSetting !== '' && preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $dataSetting) !== 1) {
-    $dataSetting = $kit . '/' . $dataSetting;
-}
-$data = $check[0] ?? ($dataSetting ?: ($kit !== null ? $kit . '/data' : __DIR__ . '/data'));
-$site = $check[1] ?? ($setting('siteDir', 'WGE_SITE_DIR') ?: ($home !== null ? '' : $data . '/site'));
-if ($site === '') {
-    return $refuse('settings.php: siteDir, the folder the published pages are written to, is needed');
-}
-// The site's .htaccess block (§8.2): "auto" writes it only while the site's folder runs no script
-// of its own. Not looked into: WebGenEngine's folders and the editor's public one, which may be inside.
-$siteHtaccess = $home !== null
-    ? ($file['siteHtaccess'] ?? 'auto')
-    : match ((string) getenv('WGE_SITE_HTACCESS')) { '', 'auto' => 'auto', 'always' => true, 'never' => false, default => null };
-if (!in_array($siteHtaccess, ['auto', true, false], true)) {
-    return $refuse('siteHtaccess must be "auto", true or false (WGE_SITE_HTACCESS: auto, always or never)');
-}
-// The second step of signing in is required unless the operator says otherwise (requirements R6, §10).
-$secondFactor = $setting('secondFactor', 'WGE_SECOND_FACTOR') ?: 'required';
-if (!in_array($secondFactor, ['required', 'optional'], true)) {
-    return $refuse('secondFactor (WGE_SECOND_FACTOR) must be "required" or "optional"');
-}
 // The fronts trusted to say where a request comes from (X-Forwarded-For), for the limit on sign-ins
 // by source (standalone.md §4.4.1): none unless the operator names them.
 $proxies = $home !== null ? ($file['trustedProxies'] ?? []) : (string) getenv('WGE_TRUSTED_PROXIES');
@@ -356,22 +413,6 @@ $proxies = is_string($proxies) || is_array($proxies) ? Accounts::proxies($proxie
 if ($proxies === null) {
     return $refuse('trustedProxies (WGE_TRUSTED_PROXIES) must be addresses or CIDRs, such as 198.51.100.0/24');
 }
-$skip = array_values(array_unique(array_filter([$kit, $home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null])));
-// The site in the editor's own public folder would put the site's .htaccess block in place of the
-// editor's, and index.php would be refused from then on (§8.1): the site needs a folder of its own.
-$siteReal = realpath($site);
-foreach ($skip as $folder) {
-    if ($siteReal !== false && $siteReal === realpath($folder)) {
-        return $refuse('the site\'s folder (siteDir) is the editor\'s public folder or WebGenEngine\'s own; give the site a folder of its own');
-    }
-}
-// The database (docs/design/mysql.md): SQLite in the data folder, or settings.php's database (MySQL
-// or MariaDB, D13); one written wrong is refused, before anything is made there. The tests' constant
-// WGE_TEST_DATABASE, defined before this file is read (test-db-open.php, as the command line's
-// auto_prepend_file), names their server without settings.php; it is read only without WGE_HOME
-// (a server's index.php defines WGE_HOME), and nothing on a server defines it.
-$testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
-$database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
 // Its password may be in a file of its own, passwordFile (mysql.md §3.1; as smtp's, mail.md §16.5):
 // read here on every start (cron's and the updater's self-check's too), never from inside the
 // site's folder; the reason it is refused never has the password in it.
@@ -551,14 +592,7 @@ if ($cli && ($args[0] ?? '') === '--measure-limits') {
     exit(0);
 }
 
-// Where people open the editor: its origins, and the folder it is in on its host.
-if ($home !== null) {
-    $at = Standalone::editorAt($setting('editorUrl', ''));
-    [$origins, $base] = $at === null ? [null, null] : [[$at[0]], $at[1]];
-} else {
-    $origins = Standalone::origins($setting('', 'WGE_ORIGIN'));
-    $base = Standalone::base($setting('', 'WGE_BASE'));
-}
+// Where people open the editor (read above, before the large files): refused here, as it always was.
 if (!$cli && ($origins === null || $base === null)) {
     return $refuse($home !== null
         ? 'settings.php: editorUrl must be https://<host>[:port]/[folder/] (http:// only for 127.0.0.1, localhost and [::1]; the folder not ending in e/<name>, the editions\' way)'
@@ -1844,6 +1878,8 @@ $standalone = new Standalone(
     siteAwayDir: $rootAway ? $rootSiteDir : null,
     // An old id of an edition renamed, sent on to its id now (edition-rename.md §3.3): only one no edition has.
     renamed: !$editionsKept ? null : static fn (string $id): ?string => $editions->find($id) === null ? $editions->renamedTo($id) : null,
+    // The editor's code under /e/<id>/, as the fast way above gives it (standalone.md §7.2).
+    editionCode: $editionCode,
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.

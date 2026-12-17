@@ -893,17 +893,23 @@ foreach ($samples as [$method, $target]) {
 check(count(array_unique(array_filter($rows, 'is_int'))) === count(Standalone::ROUTES), 'the samples reach every row of the table: missing rows ' . json_encode(array_values(array_diff(array_keys(Standalone::ROUTES), $rows))));
 $without = [];
 $asked = 0;
+$code = 0;
 foreach ($samples as [$method, $target]) {
     foreach ([null, 'writer', 'editor', 'admin'] as $role) {
         // The form's way takes a plain form (no JSON, no cookie); the rest as the editor sends them.
         $more = str_starts_with($target, '/api/forms/') ? ['content-type' => 'application/x-www-form-urlencoded', 'origin' => 'http://127.0.0.1:8770'] : [];
         [$status, , $headers] = $as($role, $method, $target, $method === 'POST' ? [] : null, $more);
         $asked++;
-        if (($headers['Cache-Control'] ?? null) !== 'no-store, private') {
+        // The editor's code alone (EditorFiles: the same for everyone, never a page, the theme or a
+        // plugin's screen) is kept and asked again with its ETag (standalone.md §7.2); all else no-store.
+        $isCode = $status === 200 && \WebGenEngine\Server\EditorFiles::wayOf($method, $target, false) !== null;
+        $code += $isCode ? 1 : 0;
+        if (($headers['Cache-Control'] ?? null) !== ($isCode ? 'no-cache, private' : 'no-store, private') || isset($headers['ETag']) !== $isCode) {
             $without[] = "{$method} {$target} as " . ($role ?? 'nobody') . " ({$status})";
         }
     }
 }
+check($code === 4, "the editor's code among the rows (/source/schema.json, by each of four): {$code}");
 foreach ([['GET', '/api/nothing'], ['HEAD', '/editor/'], ['GET', '/editor/../server/Api.php'], ['GET', '/editor/nope.html'], ['GET', '/api/pages?x=1'], ['DELETE', '/api/pages/live']] as [$method, $target]) {
     [$status, , $headers] = $as('admin', $method, $target);
     $asked++;
@@ -914,7 +920,7 @@ foreach ([['GET', '/api/nothing'], ['HEAD', '/editor/'], ['GET', '/editor/../ser
 [$status, $headers] = $gate->handle('GET', '/api/ping', '', ['host' => 'evil.example']);
 [$status2, $headers2] = $gate->handle('POST', '/api/pages', '{}', ['host' => '127.0.0.1:8770']);
 $asked += 2;
-check($without === [] && ($headers['Cache-Control'] ?? null) === 'no-store, private' && ($headers2['Cache-Control'] ?? null) === 'no-store, private', "every one of {$asked} answers (each row by four, the ways not in the table, a wrong Host, no CSRF header) is never kept by a cache: missing " . json_encode($without));
+check($without === [] && ($headers['Cache-Control'] ?? null) === 'no-store, private' && ($headers2['Cache-Control'] ?? null) === 'no-store, private', "every one of {$asked} answers (each row by four, the ways not in the table, a wrong Host, no CSRF header) is never kept by a cache, but the editor's code, kept and asked again: missing " . json_encode($without));
 
 // ------------------------------------------------- part 6: the entry (php -S and --cron)
 

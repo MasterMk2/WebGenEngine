@@ -17,6 +17,9 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+// The versions' folder and its names, which the entry reads before this file (standalone.md §7.2).
+require_once __DIR__ . '/EditorPlace.php';
+
 /** A check past its time limit (Integrity::check's $limitMs): caught there, never thrown out of it. */
 final class IntegrityLate extends \RuntimeException
 {
@@ -46,9 +49,9 @@ final class Integrity
      * The program folders an update unpacked, in the WebGenEngine folder (Updates.php, updates.md §4):
      * versions/<version>-<random>/, each with its own list, compared with it.
      */
-    public const VERSIONS = 'versions';
+    public const VERSIONS = EditorPlace::VERSIONS;
     /** A version folder's name: the version, "-", eight random hex digits (Updates::FOLDER). */
-    public const VERSION_FOLDER = '/^(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})-[0-9a-f]{8}$/D';
+    public const VERSION_FOLDER = EditorPlace::VERSION_FOLDER;
     /** A version folder's files that are not the program's: its list, its signed manifest, and the update's own. */
     public const VERSION_FILES = ['checksums.json', 'wge-update.json', 'before.json', 'trial.json', 'failed.json'];
     /** Entries looked at, at most, in each place (the public folder first, then the data folder, then the WebGenEngine folder). */
