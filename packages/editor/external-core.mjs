@@ -23,7 +23,7 @@ const LOGIN = {
 };
 
 /** A link begins by itself at most once in this long in one browser (external-login.md §8.1). */
-export const LINK_GAP_MS = 120_000;
+export const LINK_GAP_MS = 10_000;
 
 /** Whether a link may begin by itself now: the last time one did ($last, as kept in localStorage) LINK_GAP_MS ago or more. */
 export function linkMayStart(last, now) {
