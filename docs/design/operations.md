@@ -403,17 +403,18 @@ WGE_DATA/backups/
 | DELETE | IMMEDIATE | ping・pages（古い） | **2.78〜2.84** | **0.12〜0.35** | 直す前は `UPDATE sessions`（2.65 秒） |
 | DELETE | IMMEDIATE | 在席の心拍（POST presence） | 500（0.1 秒） | 500（0.1 秒） | §8.2 |
 | DELETE | IMMEDIATE | cron | 2.79〜2.80 | 2.81〜2.83 | `INSERT`（書き込みどうし） |
-| DELETE | EXCLUSIVE・大きな書き込み | ping・pages・心拍・cron | 2.75〜3.12 | 2.37〜3.22 | 最初の `CREATE TABLE IF NOT EXISTS`（表の定義を読むのに読みの錠が要る） |
+| DELETE | EXCLUSIVE・大きな書き込み | ping・pages・心拍・cron | 2.75〜3.28 | 2.37〜3.22 | 最初の `CREATE TABLE IF NOT EXISTS`（表の定義を読むのに読みの錠が要る） |
 | WAL | なし | ping・pages | 0.08〜0.35 | 0.06〜0.29 | — |
 | WAL | IMMEDIATE・EXCLUSIVE | ping・pages（新しい） | 0.10〜0.31 | 0.06〜0.16 | — |
 | WAL | IMMEDIATE・EXCLUSIVE | ping・pages（古い） | **2.81〜2.86** | **0.09〜0.20** | 直す前は `UPDATE sessions` |
 | WAL | IMMEDIATE・EXCLUSIVE | cron | 2.77〜3.42 | 2.75〜2.82 | `INSERT`（書き込みどうし） |
 | WAL | 大きな書き込み | ping・pages | 0.15〜0.83 | 0.10〜0.20 | 待つ文は 0.1〜0.2 秒 |
-| WAL | IMMEDIATE・EXCLUSIVE・大きな書き込み | 在席の心拍 | 500（0.1 秒） | 500（0.1 秒） | §8.2 |
+| WAL | IMMEDIATE・EXCLUSIVE | 在席の心拍 | 500（0.1 秒） | 500（0.1 秒） | §8.2 |
+| WAL | 大きな書き込み | 在席の心拍 | 200 と 500 が 1 回ずつ（0.2 秒） | 500（0.1 秒）2 回 | §8.2。錠をつかむ時機しだい |
 
 分かったこと：
 - **2〜3 秒の待ちの主な原因は、読むだけの要求が使った時刻を書くこと。** 1 分たった要求は、ほかの書き込み（cron の公開、保存、在席の心拍）が錠を持っている間、`UPDATE sessions` で待っていた。これは WAL でも消えない（書き手は 1 人）。→ 待たずにあきらめる形にした（standalone.md §4.2.1）。直した後は、どちらのジャーナルでも錠の無いときと同じ
-- **DELETE では、EXCLUSIVE の間は読みも待つ。** 待つのは要求の最初の `CREATE TABLE IF NOT EXISTS`（表を作る文を省いても、最初の読みが同じだけ待つ）。WAL なら待たない。これが WAL でしか消えない残り。ふつうの書き込みが EXCLUSIVE を持つのはコミットの数ミリ秒で、長く持つのはキャッシュを超える大きなトランザクションだけ
+- **DELETE では、EXCLUSIVE の間は読みも待つ。** 待つのは要求の最初の `CREATE TABLE IF NOT EXISTS`（表を作る文を省いても、次の最初の読みが同じだけ待つと見ている。測っていない）。WAL なら待たない。これが WAL でしか消えない残り。ふつうの書き込みが EXCLUSIVE を持つのはコミットの数ミリ秒で、長く持つのはキャッシュを超える大きなトランザクションだけ
 - **書き込みどうしの待ちは WAL でも同じ**（cron・心拍の書き込み）
 
 ### 8.2 見つけたが直していないこと：在席の心拍が 500 になる
@@ -445,7 +446,7 @@ WGE_DATA/backups/
 | `Backups::restoreDatabase` | バックアップのファイルを開いて、行を SQL で今の DB へ戻す | 要らない |
 | `Updates`（更新の自己確認、459〜462・1548 行） | バックアップのフォルダの `wge.sqlite` のハッシュを取り、`copy()` する | 要らない（バックアップの写しは DELETE）。生きている DB に向けて使うなら、先に `PRAGMA wal_checkpoint(TRUNCATE)` が要る |
 | `Editions`（新しいエディション） | `Db::open($dir, null)` で新しいファイルを作る。`theme.json`・`types.json` だけを `copy()` | エディションの DB ごとに WAL にする（方式はファイルごと） |
-| エディションのフォルダの名前替え・片付け（`EditionRename` ほか） | データのフォルダごと動かす | 動かす前に全接続を閉じてチェックポイントするか、`-wal`・`-shm` も一緒に動かすことを確かめる（今回は読んでいない） |
+| エディションのフォルダの名前替え（`EditionRename`）・入れ替え（`EditionSwitch`） | 入れ替えの `move()`・`setAside()` は、読んだ範囲では公開のフォルダのファイルとメディアを動かす。`EditionRename` がデータのフォルダ（`wge.sqlite` のある所）をどう動かすかは読んでいない | データのフォルダを動かすなら、動かす前に全接続を閉じてチェックポイントするか、`-wal`・`-shm` も一緒に動かす。要確認 |
 | `EditionCopy`・`SiteSource`（写し・書き出し） | SQL で読む。DB のファイルは写さない | 要らない |
 | `Integrity`（知らないファイルの見張り） | スクリプトと設定の名前だけを見るので、`-wal`・`-shm` は咎めない | 要らない |
 | 入口（`standalone-entry.php`・`trusted-front.php`・`router.php`） | `is_file(wge.sqlite)` で有無だけを見る | 要らない |
