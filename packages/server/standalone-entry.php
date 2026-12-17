@@ -1189,6 +1189,10 @@ $withBlocksOut = static function (\Closure $operation, \Closure $rootAgain) use 
     $live = $editions?->live();
     $folder = $live === null || Editions::isPrivate($live) ? null : $editions->folderOf($live);
     $now = $folder !== null && $editions->hostUrlOf($folder) !== null ? $openEdition($live) : null;
+    // Not opened: its folder keeps no block (as afterSwitch), and the answer says why.
+    if (is_string($now)) {
+        $reply['rootNotWritten'] = $now;
+    }
     $folderBlocks(is_array($now) ? $now['api'] : null);
     return [$status, $reply];
 };

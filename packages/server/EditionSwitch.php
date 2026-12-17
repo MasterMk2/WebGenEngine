@@ -2541,7 +2541,7 @@ final class EditionSwitch
         $last = $this->editions->lastSwitch();
         $replaced = $last === null || !is_array($last['record']) || !is_array($last['record']['stubsReplaced'] ?? null) ? [] : array_column(array_filter($last['record']['stubsReplaced'], 'is_array'), 'archive_path');
         if ($last !== null && $last['undone_at'] === null && (in_array($row['id'], [$last['from'], $last['to']], true) || in_array($old, $replaced, true))) {
-            $notes[] = '名前を変えると、直前の切り替えは取り消せなくなります';
+            $notes[] = '名前を変えると、直前の切り替えは取り消せなくなります（元の名前に戻せば、また取り消せます）';
         }
         if ($left !== []) {
             $notes[] = '古いフォルダにある、WebGenEngine 以外で置かれたファイル（' . count($left) . ' 件: ' . implode('、', array_slice($left, 0, 5)) . (count($left) > 5 ? ' ほか' : '') . '）は、古いフォルダに残ります';
