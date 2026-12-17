@@ -776,6 +776,8 @@ if (TestDb::onMysql()) {
         ['/api/editions/undo-switch', [], 'the switch taken back'],
         ['/api/editions/2027/rename', ['folder' => 'k2027', 'confirm' => '2027年'], 'its public folder renamed'],
         ['/api/editions/2027/visibility', ['visibility' => 'noindex'], 'how it is shown'],
+        ['/api/editions/2026/switch', ['folder' => 'x2026'], 'a switch'],
+        ['/api/editions/folders', ['folder' => 'x2027', 'confirm' => '2027年'], 'the move to folders'],
     ] as [$path, $input, $what]) {
         touch($own2027, 1_000_000_000);
         [$status, $body] = $http('POST', $path, $input);
@@ -820,6 +822,15 @@ PHP;
     @unlink($hold . '.held');
     [$status, $body] = $http('POST', '/api/editions/2027/switch', ['folder' => '2027']);
     check($status === 200 && ($body['ok'] ?? null) === true && str_contains((string) @file_get_contents($siteDir . '/2027/.htaccess'), 'RedirectMatch 301 ^/news/?$ /topics/') && !file_exists($siteDir . '/2026/.htaccess'), 'switched to 2027/ again: ' . json_encode($body['ok'] ?? $body, JSON_UNESCAPED_UNICODE));
+    // Done without moving the live one (how the past 2026 is shown): the blocks taken out under its lock, then
+    // put back as the live one has them now (§9.8): 2027's folder written anew with its 301 lines, none in 2026's.
+    touch($own2027, 1_000_000_000);
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'noindex']);
+    clearstatcache();
+    check($status === 200 && ($body['ok'] ?? null) === true && filemtime($own2027) !== 1_000_000_000 && str_contains((string) @file_get_contents($own2027), 'RedirectMatch 301 ^/news/?$ /topics/') && !file_exists($siteDir . '/2026/.htaccess'),
+        'the past 2026 shown with noindex: 2027\'s block taken out and written again, its 301 lines there: ' . json_encode($body['ok'] ?? $body, JSON_UNESCAPED_UNICODE));
+    [$status] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'public']);
+    check($status === 200 && str_contains((string) @file_get_contents($own2027), 'RedirectMatch 301 ^/news/?$ /topics/'), '2026 shown to everyone again, 2027\'s block as it was');
 
     // Its contact form (standalone-editions.md §0.6): the page at that address, served as files, sends to the editor.
     check(str_contains((string) @file_get_contents($siteDir . '/2027/entry/index.html'), 'action="' . $origin . '/api/forms/entry/apply"'), 'the form at 2027\'s address sends to the editor\'s, not to that host');
