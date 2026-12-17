@@ -90,6 +90,15 @@ export function rootPageHref(name, pathname) {
   return at === null ? name : `${at.root}editor/${name}`;
 }
 
+/**
+ * The root's API from the page at $pathname: the site's own ways (the account, confirming who one is
+ * again) are there alone, also from an edition's page (/e/<id>/editor/), whose "../api" is its edition's.
+ */
+export function rootApiOf(pathname) {
+  const at = editionPageOf(pathname);
+  return at === null ? '../api' : `${at.root}api`;
+}
+
 // What tells an edition from any other (Editions::keyOf): the time its row was made, and a mark of its
 // data folder. A rename changes neither (edition-rename.md §3.4).
 const KEY = /^[0-9]{1,16}-[0-9a-f]{12}$/;
