@@ -3066,6 +3066,27 @@ $aOut->run();
 $aAfterSummary = $aFiles->latest() ?? [];
 check(($aAfterSummary['by'] ?? null) === 'summary' && ($aAfterSummary['cronUnfinished'] ?? null) === $aAfterCron['cronUnfinished'] && Integrity::completedAt($aAfterSummary) === Integrity::completedAt($aBeforeLate),
     'the summary\'s next check (stopped again): cronUnfinished and the last completed as they were: ' . json_encode(array_intersect_key($aAfterSummary, ['by' => 1, 'cronUnfinished' => 1, 'completed' => 1])));
+// A list that cannot be read (over what is read of it, 8 MB): as before, the list broken said at once (an alert), never
+// "checking" again and again (the check after the answer would end at once each time, and the next summary queue another).
+[$bHome, $bPublic, $bData] = $fresh('summary-broken');
+$bFiles = new Integrity($bHome, $bPublic, $bData, null, $now);
+$bFiles->check('screen');
+$bSec = new Security($fAccounts, $fCron, $fBackups, $bFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $aOut, 1_000);
+$bOk = $bSec->summary();
+file_put_contents("{$bHome}/" . Integrity::LIST_FILE, str_repeat(' ', 8_000_001));
+$bBroken = $bSec->summary();
+check(!isset($bBroken['checking']) && $bBroken['alerts'] === $bOk['alerts'] + 1 && $aOut->count() === 0 && in_array('list-broken', array_column($bFiles->latest()['findings'] ?? [], 'kind'), true),
+    'a list too large to read: the list broken counted at once (an alert), nothing left for after: ' . json_encode([$bOk, $bBroken]));
+// Checks that never end, tried again each hour: the item stays an alert in the ten minutes after each try (counted from the first try).
+[$cHome, $cPublic, $cData] = $fresh('summary-stopped');
+$cFiles = new Integrity($cHome, $cPublic, $cData, null, $now);
+$cFiles->check('screen');
+$cSec = new Security($fAccounts, $fCron, $fBackups, $cFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $aOut, 1_000);
+$cOk = $cSec->summary();
+$clock += 2 * Security::CHECK_RETRY_MS;
+file_put_contents("{$cData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::CHECK_RETRY_MS, 'last' => $clock - 60_000]));
+$cRetried = $cSec->summary();
+check($cRetried['alerts'] === $cOk['alerts'] + 1 && $aOut->count() === 0, 'tried again a minute ago after a try an hour ago that never ended: still an alert (not the old "ok" for ten minutes): ' . json_encode([$cOk, $cRetried]));
 // No list (a front, php -S, a kit without one): answered as before, nothing left for after, never "checking".
 [$nHome, $nPublic, $nData] = $fresh('summary-nolist');
 unlink("{$nHome}/" . Integrity::LIST_FILE);

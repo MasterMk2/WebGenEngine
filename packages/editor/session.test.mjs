@@ -216,3 +216,31 @@ test('the page\'s first ping is asked once for every reader, the later ones anew
     globalThis.fetch = was;
   }
 });
+
+test('the first ping refused or not answered: each reader makes of it what it made of its own (#386)', async () => {
+  const { apiAnswerOf, isFirstPing } = await import('./first-ping.mjs');
+  const login = { wge: 1, ok: false, reason: 'unauthenticated', login: true };
+  const enroll = { wge: 1, ok: false, reason: 'enroll', enroll: true, account: { name: 'a' } };
+  const cases = [
+    // [raw, call('/ping')'s, pingOf()'s, the navigation's]
+    [{ status: 401, data: login }, login, login, login],
+    [{ status: 403, data: enroll }, enroll, enroll, enroll],
+    [{ status: 502, data: undefined }, { ok: false, reason: 'blocked', status: 502 }, 'server', null],
+    [{ status: 404, data: undefined }, { ok: false, reason: 'blocked', status: 404 }, null, null],
+    [{ status: 200, data: { message: 'a WAF page in JSON' } }, { ok: false, reason: 'blocked', status: 200 }, { message: 'a WAF page in JSON' }, null],
+    [null, { ok: false, reason: 'network' }, null, null],
+  ];
+  for (const [raw, called, pinged, nav] of cases) {
+    assert.deepEqual(session.callOfFirst(raw), called, JSON.stringify(raw));
+    const p = session.pingOfFirst(raw);
+    if (pinged === 'server') assert.equal(p.reason, 'server');
+    else assert.deepEqual(p, pinged, JSON.stringify(raw));
+    assert.deepEqual(apiAnswerOf(raw), nav, JSON.stringify(raw));
+  }
+  assert.equal(loginNeeded(session.callOfFirst(cases[0][0])), true);
+  assert.equal(enrollNeeded(session.callOfFirst(cases[1][0])), true);
+  // The root's ping read by the editions' pages (edition-page.mjs): the first one where it is the same address.
+  assert.equal(isFirstPing('/api/ping', 'http://h/editor/theme.html'), true);
+  assert.equal(isFirstPing('/api/ping', 'http://h/e/x/editor/theme.html'), false);
+  assert.equal(isFirstPing('../api/ping', 'http://h/e/x/editor/theme.html'), true);
+});

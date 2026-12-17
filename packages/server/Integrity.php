@@ -824,6 +824,12 @@ final class Integrity
         return $this->check($by);
     }
 
+    /** Whether the list there is read whole (there, a file, not over what is read of it): else a check says it broken at once. */
+    public function listReadable(): bool
+    {
+        return $this->hasList() && self::readSmall($this->listFile(), self::READ_STATE) !== null;
+    }
+
     /**
      * The last check kept, when it was made with the list there now (its SHA-256 the same): null when
      * there is none, it is another list's, or there is no list to read. Nothing is checked: what the

@@ -11,7 +11,7 @@
 // place. The handlers find what they change by its place, read when they run.
 
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
-import { call, callEdition, editionNote, holdWhile, settle, thisEdition } from './edition-page.mjs';
+import { call, callEdition, editionNote, holdWhile, pingEdition, settle, thisEdition } from './edition-page.mjs';
 import { MAX_SIDE } from './media-core.mjs';
 import { editable, manageRefusal } from './editions-core.mjs';
 import {
@@ -1005,7 +1005,7 @@ async function start() {
   readOnly = !editable(edition);
   $('title').textContent = words('types.page.edition-title', { label: edition.label });
   // The site's languages (the words in another one are asked only then) and its pages: neither stops the form.
-  const [ping, list] = await Promise.all([callEdition(edition.id, '/ping'), callEdition(edition.id, '/pages')]);
+  const [ping, list] = await Promise.all([pingEdition(edition.id), callEdition(edition.id, '/pages')]);
   langs = otherLangs(ping);
   pages = pageChoices(list, Array.isArray(ping?.langs) ? ping.langs : []);
   await read();

@@ -59,7 +59,11 @@ export async function pingOf(fetchIt = fetch) {
 
 /** pingOf() from the page's first ping (first-ping.mjs), asked once with the navigation's (#386). */
 export async function firstPingOf() {
-  const raw = await firstPing();
+  return pingOfFirst(await firstPing());
+}
+
+/** pingOf()'s answer from the first ping's as it came ({status, data}, or null: no answer). */
+export function pingOfFirst(raw) {
   return raw === null ? null : pingFrom(raw.status, copyOf(raw.data));
 }
 
@@ -77,7 +81,11 @@ function pingFrom(status, data) {
  * reading is call('/ping'), a new request.
  */
 export async function firstCall() {
-  const raw = await firstPing();
+  return callOfFirst(await firstPing());
+}
+
+/** call('/ping')'s answer from the first ping's as it came ({status, data}, or null: no answer). */
+export function callOfFirst(raw) {
   if (raw === null) return { ok: false, reason: 'network' };
   const data = raw.data === undefined ? null : copyOf(raw.data);
   rememberEdition(data);

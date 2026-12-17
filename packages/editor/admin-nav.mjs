@@ -9,7 +9,7 @@
 // look for the element to leave the ways in to it).
 
 import { editionOf, editionPageOf, rememberEdition } from './edition-core.mjs';
-import { firstPing } from './first-ping.mjs';
+import { apiAnswerOf, firstPing } from './first-ping.mjs';
 import { markWords } from './security-core.mjs';
 import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf, rootScreensOf } from './nav-core.mjs';
 import { navIcon } from './nav-icons.mjs';
@@ -211,8 +211,7 @@ async function start() {
   }
   nav.setAttribute('aria-label', NAV_WORDS.name);
   // The page's first ping, asked once with the screen's own (first-ping.mjs, #386): as read() made it.
-  const first = await firstPing();
-  const ping = first?.data?.wge === 1 ? structuredClone(first.data) : null;
+  const ping = apiAnswerOf(await firstPing());
   // What tells the edition this page is for apart, kept from its first ping (edition-core.mjs).
   rememberEdition(ping);
   // Not signed in, not set up, no server: the screen's own script says so; nothing here, and no

@@ -193,9 +193,10 @@ final class Security
      * check kept them for the list there now (however old), and a new check once the answer is out
      * when that one is older than the hour (or there is none, or it is another list's), with a time
      * limit, not while another is under way or tried within the hour. With none for the list there now,
-     * the files are not counted, and "checking" says so (never "nothing to do"). A check begun after
-     * the last one kept, and not ended RUN_STOPPED_MS on, is the files' item that could not be made
-     * (an alert), as a check that stopped in the request was. Without a list, as before (nothing long).
+     * the files are not counted, and "checking" says so (never "nothing to do"). Checks begun after the
+     * last one kept, the first of them RUN_STOPPED_MS ago and none ended, are the files' item that
+     * could not be made (an alert), as a check that stopped in the request was. Without a list, or one
+     * that cannot be read, as before (nothing long: the check ends before it looks at a file).
      *
      * @return array{alerts: int, notices: int, checking?: true}
      */
@@ -203,7 +204,8 @@ final class Security
     {
         $checking = false;
         $items = $this->items(function () use (&$checking): ?array {
-            return $this->outbox === null || $this->integrity === null || !$this->integrity->hasList()
+            // No list, or one that cannot be read: as before (the check ends before it looks at a file).
+            return $this->outbox === null || $this->integrity === null || !$this->integrity->listReadable()
                 ? $this->integrity?->recent(self::SUMMARY_FRESH_MS, 'summary')
                 : $this->summaryFiles($checking);
         });
@@ -225,9 +227,10 @@ final class Security
         if (!self::fresh($latest, $now)) {
             $this->checkAfter();
         }
+        // Counted from the first try not ended (since): a try again an hour on does not bring the old result back for ten minutes.
         $tries = $this->integrity->tries();
-        $last = $tries['last'] ?? null;
-        if (is_int($last) && $last <= $now + Integrity::FAILING_AHEAD_MS && $now - $last >= self::RUN_STOPPED_MS && ($latest === null || $last >= $latest['at'])) {
+        $since = $tries['since'] ?? null;
+        if (is_int($since) && $since <= $now + Integrity::FAILING_AHEAD_MS && $now - $since >= self::RUN_STOPPED_MS && ($latest === null || $since >= $latest['at'])) {
             return ['state' => 'stopped'];
         }
         if ($latest === null) {
