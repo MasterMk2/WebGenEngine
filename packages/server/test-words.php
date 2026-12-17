@@ -148,7 +148,12 @@ file_put_contents("{$dir}/odd/ja/d.json", '{"y":"why"}');
 $odd = StaticFiles::words("{$dir}/odd/ja");
 check($odd === '{"0":"zero","1":"one","":"none","x.count":{"one":"{count} item","other":"{count} items"},"x.empty":{},"x.list":[1,2],"x.ja":"日本語 / \\\\ \\"q\\"","y":"why"}', 'put together as written: ' . $odd);
 mkdir("{$dir}/odd/en", 0775, true);
-check(StaticFiles::words("{$dir}/odd/en") === '{}' && StaticFiles::words("{$dir}/odd/fr") === null, 'no group: an empty object; no folder: none');
+check(StaticFiles::words("{$dir}/odd/en") === null && StaticFiles::words("{$dir}/odd/fr") === null, 'no group read, no folder: none (the editor then reads the groups one by one)');
+mkdir("{$dir}/odd/[a] b", 0775, true);
+file_put_contents("{$dir}/odd/[a] b/a.json", '{"z":"zed"}');
+check(StaticFiles::words("{$dir}/odd/[a] b") === '{"z":"zed"}', 'a folder whose path has "[": read all the same');
+@unlink("{$dir}/odd/[a] b/a.json");
+@rmdir("{$dir}/odd/[a] b");
 foreach (['a', 'b', 'c', 'd'] as $f) {
     @unlink("{$dir}/odd/ja/{$f}.json");
 }

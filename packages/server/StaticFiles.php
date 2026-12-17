@@ -47,7 +47,7 @@ final class StaticFiles
      * A language's tables of words (words/<language>/<group>.json) as one object, as words.mjs reads
      * them (admin-english.md §2.7): made from the tables each time, never kept as a file, so that it
      * cannot differ from them. A group that is not a JSON object is passed over, as the editor passes
-     * over one it cannot read. No folder: null. No two groups give one key two values
+     * over one it cannot read. No folder, or nothing read of it: null. No two groups give one key two values
      * (test-words.php), so their order does not matter.
      */
     public static function words(string $dir): ?string
@@ -55,12 +55,13 @@ final class StaticFiles
         if (!is_dir($dir)) {
             return null;
         }
-        $files = glob($dir . '/*.json') ?: [];
+        // (Not glob(): a "[" in the folder's own path would be read as a pattern, and nothing found.)
+        $files = array_filter(scandir($dir) ?: [], static fn (string $name): bool => str_ends_with($name, '.json') && $name[0] !== '.');
         sort($files, SORT_STRING);
         $all = [];
         foreach ($files as $file) {
             // As objects, so that a word's {one, other} and any empty object stay as they are written.
-            $table = json_decode((string) file_get_contents($file), false);
+            $table = json_decode((string) file_get_contents($dir . '/' . $file), false);
             if (!$table instanceof \stdClass) {
                 continue;
             }
@@ -68,7 +69,11 @@ final class StaticFiles
                 $all[(string) $key] = $value;
             }
         }
-        // An object even when empty or when its keys are 0, 1, 2…
+        if ($all === []) {
+            // Nothing read: not an answer (the editor then reads the groups one by one), never every word lost.
+            return null;
+        }
+        // An object even when its keys are 0, 1, 2…
         $text = json_encode((object) $all, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         return is_string($text) ? $text : null;
     }
