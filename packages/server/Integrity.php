@@ -729,7 +729,8 @@ final class Integrity
      * it found so far is kept then, with "incomplete" (what: "time") where it stopped, so that a change
      * found is told at once (the review of #301, middle 1); but it is not a check completed: its try is
      * left marked, as a check ended any other way leaves it, and the time of the last one completed
-     * is kept with it ("completed"; §13.1, §13.2).
+     * is kept with it ("completed"; §13.1, §13.2). The summary's ($by "summary") stopped so, having found
+     * nothing the one kept (of this list) had not, is not written ("unkept": "partial"; §4.5.1).
      *
      * @return array<string, mixed>
      */

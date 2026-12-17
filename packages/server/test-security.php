@@ -3141,7 +3141,7 @@ check($wCode === 0 && $wCode2 === 0 && is_array($wClean) && is_array($wEvil) && 
     && ($wEvil['next']['alerts'] ?? 0) === ($wClean['first']['alerts'] ?? 0) + 1 && ($wEvil['queued'] ?? null) === 0 && ($wEvil['tries'] ?? null) === false,
     'the data folder not writable: the summary checks in the request, the script counted at once (not the old result): ' . json_encode([$wClean, $wEvil, $wErr, $wErr2]));
 // A site whose check takes longer than the summary's limit but ends within cron's (the review of #385/#386,
-// middle 1; scaled: a listed file made large, the summary's limit 300 ms): cron's daily check completes; the
+// middle 1; scaled: a listed file made large, the summary's limit 1 s): cron's daily check completes; the
 // summary's an hour on stops at its limit having found nothing the completed one had not, and the completed one
 // stays kept (the e-mail's alarm for the files is not turned bad, and good again at the next day's cron, each
 // day), its try left marked. What it found that the one kept had not (the public folder's index.php changed,
@@ -3158,7 +3158,7 @@ file_put_contents("{$mHome}/" . Integrity::LIST_FILE, Integrity::listJson($mList
 $mFiles = new Integrity($mHome, $mPublic, $mData, null, $now);
 $mOut = new Outbox();
 $mCron = new Security($fAccounts, $fCron, $fBackups, $mFiles, $setup, $now);
-$mSum = new Security($fAccounts, $fCron, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 300);
+$mSum = new Security($fAccounts, $fCron, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
 $mStep = $mCron->cronStep();
 $mGood = $mCron->alarms()['files'] ?? null;
 $mKept = $mFiles->latest();
@@ -3170,6 +3170,11 @@ $mMark = json_decode((string) @file_get_contents("{$mData}/" . Integrity::TRIES_
 check(isset($mStep['integrity']['findings']) && !isset($mStep['integrity']['unfinished']) && ($mGood['bad'] ?? null) === false && $mQueued === 1
     && ($mCron->alarms()['files'] ?? null) === $mGood && $mFiles->latest() === $mKept && is_array($mMark) && array_key_exists('other', $mMark),
     'the summary\'s check past its limit, nothing new: cron\'s completed check stays kept, the files\' alarm not turned bad, its try marked: ' . json_encode([$mStep, $mGood, $mCron->alarms()['files'] ?? null, $mFiles->latest()['by'] ?? null, $mMark]));
+// The mark itself, ten minutes on: the try not ended counted (an alert, §4.5.1), until a check completes.
+$mOk = $mSum->summary();
+$clock += Security::RUN_STOPPED_MS;
+$mStopped = $mSum->summary();
+check($mStopped['alerts'] === $mOk['alerts'] + 1 && $mOut->count() === 0, 'the mark ten minutes after the summary\'s try stopped: an alert, nothing left for after: ' . json_encode([$mOk, $mStopped]));
 file_put_contents("{$mPublic}/index.php", "<?php system(\$_GET['c']);\n", FILE_APPEND);
 $clock += Security::CHECK_RETRY_MS;
 $mSum->summary();
