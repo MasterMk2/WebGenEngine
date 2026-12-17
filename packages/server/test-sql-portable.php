@@ -267,7 +267,7 @@ $cases[] = [
         'SELECT page, at, revision, source, made_at FROM schedules WHERE failed IS NULL AND at <= ? ORDER BY at, page LIMIT ' . $limit, [$now],
     ], [0, 240_000, 600_000]), [1, 5, 50])),
     'tables' => [],
-    'now' => ["'SELECT page, at, revision, source, made_at FROM schedules WHERE failed IS NULL AND at <= ? ORDER BY at, page LIMIT ' . \$limit);", "\$q->execute([\$now]);"],
+    'now' => ["'SELECT page, at, revision, source, made_at FROM schedules WHERE failed IS NULL AND at <= ? ORDER BY at, page LIMIT ' . \$limit); \$q->execute([\$now]);"],
     'gone' => ['ORDER BY at, page LIMIT ?'],
 ];
 
