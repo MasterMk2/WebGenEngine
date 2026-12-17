@@ -5,13 +5,13 @@
 import { status } from './admin-dom.mjs';
 import { rememberEdition } from './edition-core.mjs';
 import { call, mediaPage } from './media-library.mjs';
-import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
+import { enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import { applyWords, words } from './words.mjs';
 
 applyWords();
 
 const line = document.getElementById('status');
-const ping = await call('/ping');
+const ping = await firstCall();
 // What tells the edition this page is for apart, kept from its first ping (edition-core.mjs).
 rememberEdition(ping);
 if (loginNeeded(ping)) await goToLogin();

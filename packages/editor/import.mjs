@@ -8,7 +8,7 @@
 
 import { base64Of } from './media.mjs';
 import { h, status, text } from './admin-dom.mjs';
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import {
   addressHint, addressRows, checkListLabel, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, inSteps, itemMeta, madeItems, nextSteps, noPagesWords, otherItems, othersLines,
   redirectLines, refusalWords, runLabel, stepWords, summaryLines, termLines,
@@ -22,7 +22,7 @@ let busy = false;
 // The zip's part (classic-import.mjs), once read.
 let zip = null;
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === true) showAccount(ping.account);

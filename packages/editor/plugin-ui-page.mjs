@@ -6,7 +6,7 @@
 
 import { WORDS, screenIdOf, screenOf, screenTitleParts } from './plugin-host-core.mjs';
 import { hostScreen } from './plugin-host.mjs';
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, pingOf, showAccount } from './session.mjs';
+import { call, enrollNeeded, firstPingOf, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 import { applyWords, words } from './words.mjs';
 
 applyWords();
@@ -28,7 +28,7 @@ window.addEventListener('hashchange', () => location.reload());
 $('reopen').addEventListener('click', () => location.reload());
 
 async function open() {
-  const ping = await pingOf();
+  const ping = await firstPingOf();
   if (loginNeeded(ping)) {
     await goToLogin();
     return;

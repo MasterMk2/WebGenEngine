@@ -4,7 +4,7 @@
 
 import { addressShown, cleanDescription, cleanName, countLabel, parentChoices, termProblem } from './terms-core.mjs';
 import { editionHeaders, rememberEdition } from './edition-core.mjs';
-import { editionGone, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { editionGone, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { applyWords, words, wordsLang } from './words.mjs';
 
 applyWords();
@@ -245,7 +245,7 @@ function maker(kind, form, input, problem, extra) {
 maker('category', $('new-category'), $('cat-name'), $('cat-problem'), () => ($('cat-parent').value === '' ? {} : { parent: Number($('cat-parent').value) }));
 maker('tag', $('new-tag'), $('tag-name'), $('tag-problem'), () => ({}));
 
-const ping = await call('/ping');
+const ping = await firstCall();
 // What tells the edition this page is for apart, kept from its first ping (edition-core.mjs).
 rememberEdition(ping);
 if (loginNeeded(ping)) await goToLogin();

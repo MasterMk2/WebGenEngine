@@ -4,7 +4,7 @@
 // What the site's visitors typed never comes here: the test's values are the admin's own.
 
 import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, picksChoice, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
-import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, firstCall, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { readerLinesOf, readersParts } from './plugin-host-core.mjs';
 import { applyWords, words, wordsParts } from './words.mjs';
 
@@ -691,7 +691,7 @@ function route() {
   else showList();
 }
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (ping.ok === false) {
   status('status', said(ping, words('rules.load.ping')), 'error');

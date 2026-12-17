@@ -7,7 +7,7 @@
 // added, off until it is turned on here.
 
 import { adoptedText, adoptLines, adoptWrites, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, stylesLine, typesLine } from './plugins-core.mjs';
-import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
+import { enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 import { readerLinesOf, rulesInto, rulesIntoWords, screenRow } from './plugin-host-core.mjs';
 
 // The plugins' screens on and approved (GET /api/plugin-ui) and the site's own form rules (GET
@@ -462,7 +462,7 @@ async function runImport() {
   status(`${row?.state === 'off' ? `「${row.name}」をインポートしました。必要な権限を確認して「上の権限を許可して有効にする」を押すと、使えるようになります。` : `「${row?.name ?? res.id}」を更新しました。`}${cut}`, 'ok');
 }
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {

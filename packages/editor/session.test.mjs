@@ -187,3 +187,32 @@ test('the second step advised where it is optional and not set up: a link to it 
   // On the account page its section says it: none in the toolbar.
   assert.equal(nudgeIn({ ...writer, secondFactor: 'suggested' }, '/editor/account.html'), null);
 });
+
+test('the page\'s first ping is asked once for every reader, the later ones anew (#386, editor-ux.md §4.1.2)', async () => {
+  const asked = [];
+  const was = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    asked.push([url, init?.headers?.['x-wge-lang'] ?? null]);
+    return { status: 200, ok: true, json: async () => ({ wge: 1, ok: true, n: asked.length, account: { name: 'a' } }) };
+  };
+  try {
+    const { firstPing } = await import('./first-ping.mjs');
+    const [a, b, c] = await Promise.all([session.firstCall(), session.firstPingOf(), firstPing()]);
+    assert.equal(asked.length, 1, 'one request for the three readers');
+    assert.equal(asked[0][0], '../api/ping');
+    assert.ok(typeof asked[0][1] === 'string' && asked[0][1] !== '', 'the screen\'s language goes with it, as call() sends it');
+    assert.equal(a.n, 1);
+    assert.equal(b.n, 1);
+    assert.equal(c.data.n, 1);
+    // Each reader its own copy: one changing what it was given does not change another's.
+    a.account.name = 'changed';
+    assert.equal((await session.firstCall()).account.name, 'a');
+    assert.equal(asked.length, 1, 'read again from the page\'s first: still one request');
+    // Every later reading (signing in again, after a save) is a new request.
+    const later = await session.call('/ping');
+    assert.equal(later.n, 2);
+    assert.equal(asked.length, 2);
+  } finally {
+    globalThis.fetch = was;
+  }
+});

@@ -3,6 +3,7 @@
 // this and none of it shows: the pages work as before.
 
 import { editionHeaders, rememberEdition, renamedHref, rootPageHref } from './edition-core.mjs';
+import { firstPing } from './first-ping.mjs';
 import { addedWords, markSeen, unseenPasskeys } from './passkey.mjs';
 import { keepLang, langOf, words, wordsLang, wordsParts } from './words.mjs';
 
@@ -53,13 +54,39 @@ export async function pingOf(fetchIt = fetch) {
   } catch {
     return null;
   }
-  const data = await res.json().catch(() => undefined);
+  return pingFrom(res.status, await res.json().catch(() => undefined));
+}
+
+/** pingOf() from the page's first ping (first-ping.mjs), asked once with the navigation's (#386). */
+export async function firstPingOf() {
+  const raw = await firstPing();
+  return raw === null ? null : pingFrom(raw.status, copyOf(raw.data));
+}
+
+function pingFrom(status, data) {
   // What tells the edition this page is for apart, kept from now on (edition-core.mjs editionHeaders).
   rememberEdition(data);
-  if (data !== undefined && (res.status < 500 || data?.wge === 1)) return data;
-  if (res.status >= 500) return { wge: 1, ok: false, reason: 'server', message: words('session.server-error', { status: res.status }) };
+  if (data !== undefined && (status < 500 || data?.wge === 1)) return data;
+  if (status >= 500) return { wge: 1, ok: false, reason: 'server', message: words('session.server-error', { status }) };
   return null;
 }
+
+/**
+ * call('/ping') from the page's first ping (first-ping.mjs): what a screen reads as it loads, asked once
+ * with the navigation's and the other readers' of the page (#386, editor-ux.md §4.1.2). Every later
+ * reading is call('/ping'), a new request.
+ */
+export async function firstCall() {
+  const raw = await firstPing();
+  if (raw === null) return { ok: false, reason: 'network' };
+  const data = raw.data === undefined ? null : copyOf(raw.data);
+  rememberEdition(data);
+  editionGone(data);
+  return data?.wge === 1 ? data : { ok: false, reason: 'blocked', status: raw.status };
+}
+
+// Each reader its own (one may change what it was given).
+const copyOf = (data) => (data === undefined || data === null ? data : structuredClone(data));
 
 /** The words for a refusal: the server's own, else a fallback. */
 export function said(res, fallback) {

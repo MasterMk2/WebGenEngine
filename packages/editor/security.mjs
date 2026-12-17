@@ -4,7 +4,7 @@
 // fetches WebGenEngine's files in the public folder from this browser and says if any is read (§3).
 // The server decides who may (admins); this page shows its answers.
 
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { acceptQuestion, acceptRefusal, acceptReloads, configsWords, findingWords, itemWords, LEVEL_WORDS, lineAtWords, linesWords, movedWords, moveRefusal, PLACE_WORDS, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, siteScriptItem, siteScriptResult, sinceWords, summaryWords } from './security-core.mjs';
 import { weighty } from './reauth.mjs';
 import { applyWords, endSentence, words } from './words.mjs';
@@ -25,7 +25,7 @@ function status(text, kind = '') {
   $('summary').className = `posts-status sec-summary ${kind}`;
 }
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === true) showAccount(ping.account);

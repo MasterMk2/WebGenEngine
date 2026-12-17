@@ -153,6 +153,10 @@ test('the summary line, the mark, the browser\'s check', () => {
   assert.equal(markWords({ alerts: 2, notices: 1 }, false), 'セキュリティ（要対応 2）');
   assert.equal(markWords({ alerts: 0, notices: 1 }, true), 'セキュリティ');
   assert.equal(markWords({ alerts: 0, notices: 1 }, false), null);
+  // The files not checked yet (§4.5.1, #385): the navigation says so, never the plain name; elsewhere no mark.
+  assert.equal(markWords({ alerts: 0, notices: 0, checking: true }, true), 'セキュリティ（確認中）');
+  assert.equal(markWords({ alerts: 0, notices: 0, checking: true }, false), null);
+  assert.equal(markWords({ alerts: 1, notices: 0, checking: true }, false), 'セキュリティ（要対応 1）');
   assert.match(browserWords({ probes: 3, open: [] }).text, /（3 件）が、ブラウザから読み取れない/);
   assert.match(browserWords({ probes: 3, open: ['/wge-x/settings.php'] }).text, /読み取れる状態です（\/wge-x\/settings\.php）/);
 });

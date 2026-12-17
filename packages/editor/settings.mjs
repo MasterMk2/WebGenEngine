@@ -8,7 +8,7 @@
 import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { SEARCH_KEYS, searchValue } from './editions-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
+import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, ANALYTICS_WHY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
   readSettingsHistory, readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, settingsChanges, settingsRestoredWords, settingsRestoreQuestion, settingsRestoreRefusal,
@@ -505,7 +505,7 @@ $('undo').addEventListener('click', () => {
 
 // ------------------------------------------------------------ start
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok !== true) {

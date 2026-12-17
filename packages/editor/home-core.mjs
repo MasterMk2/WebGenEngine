@@ -134,12 +134,14 @@ export function firstSteps({ ping, listed, firstTime = false, importOn = false }
 /**
  * The security summary (GET /api/security/summary, admins) in plain words, {text, kind}: the security
  * screen's own line (security-core.mjs summaryWords); kind "alert" (something to do), "notice"
- * (something to look at), "ok", or "error" (it could not be read). Null when it is not this person's
+ * (something to look at, or WebGenEngine's own files being checked: `checking`), "ok", or "error" (it could not be read). Null when it is not this person's
  * (signed out, not an admin, the second step to set up).
  */
 export function securityWords(summary) {
   if (summary?.wge === 1 && summary.ok !== true && ['unauthenticated', 'forbidden', 'enroll'].includes(summary.reason)) return null;
   if (summary?.wge !== 1 || summary.ok !== true || !Number.isInteger(summary.alerts) || !Number.isInteger(summary.notices)) return { text: words('home.security.error'), kind: 'error' };
+  // The files not checked yet for the list there now (security-status.md §4.5.1): never "no issues".
+  if (summary.checking === true && summary.alerts === 0) return { text: words('home.security.checking'), kind: 'notice' };
   const text = summaryWords({ alert: summary.alerts, notice: summary.notices });
   return { text, kind: summary.alerts > 0 ? 'alert' : summary.notices > 0 ? 'notice' : 'ok' };
 }

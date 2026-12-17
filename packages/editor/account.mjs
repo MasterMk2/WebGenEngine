@@ -7,7 +7,7 @@ import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHer
 import { qrCode } from './qr.mjs';
 import { askBeforeLeaving } from './recovery-core.mjs';
 import { afterEnroll, cronOrHome } from './setup-core.mjs';
-import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
+import { call, deviceName, enrollNeeded, firstCall, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
 import { applyWords, endSentence, keepLang, langFor, words, wordsLang, wordsLocale } from './words.mjs';
 import { keepLook, readLook } from './look.mjs';
 
@@ -31,7 +31,7 @@ async function send(path, body, retry) {
   return res;
 }
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 // Signed in with the password, where the second step is required and not set up yet (§10.3).
 let enrolling = enrollNeeded(ping);

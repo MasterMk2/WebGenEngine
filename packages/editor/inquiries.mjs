@@ -6,7 +6,7 @@
 // told whether they are on, and when the last one could not be sent.
 
 import { csvDone, csvName, failedNote, idInAddress, keptNote, lastNote, listLine, mailStateNote, noticeLabel, notifyLine, readRecipients, replyHref, timeLabel, titleOf, valueText } from './inquiries-core.mjs';
-import { call, currentAccount, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, currentAccount, firstCall, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { applyWords, words, wordsLang } from './words.mjs';
 
 applyWords();
@@ -176,7 +176,7 @@ async function route() {
   if (location.hash === '#notify' && isAdmin() && $('notify-panel').hidden && !$('notify-line').hidden) await openNotify();
 }
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (ping.ok === false) {
   status('status', said(ping, words('inquiry.err.ping')), 'error');

@@ -2,7 +2,7 @@
 // the command to register, the backups with 「今すぐ取る」, and a restore that asks first, saying it
 // cannot be undone. The server decides who may (admins); this page shows its answers.
 
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { backupFolderWords, backupRefusal, backupsHint, downloadWords, KIND_WORDS, limitsLines, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
 import { weighty } from './reauth.mjs';
@@ -22,7 +22,7 @@ function status(id, text, kind = '') {
   $(id).className = `posts-status ${kind}`;
 }
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === true) showAccount(ping.account);

@@ -5,7 +5,7 @@
 // summary the navigation read).
 
 import { createActions, draftsOf, editorHref, firstSteps, HOME_WORDS, itemsOf, recentOf, rowKind, savedWords, securityWords } from './home-core.mjs';
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { showOperations } from './operations-ui.mjs';
 import { editionLine, editionOf, editionPageOf, pinnedHref, standaloneOf } from './edition-core.mjs';
 import { placeOf, roleOf, rootScreensOf } from './nav-core.mjs';
@@ -94,7 +94,7 @@ async function load(ping) {
   drawSteps(firstSteps({ ping, listed, firstTime: settings?.ok === true && settings.firstTime === true, importOn: answered.has('import') }));
 }
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {

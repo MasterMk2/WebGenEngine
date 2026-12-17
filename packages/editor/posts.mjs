@@ -5,7 +5,7 @@
 
 import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, madeOr, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, siteZone, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
-import { editionGone, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { editionGone, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, scheduleInEntries, showOperations } from './operations-ui.mjs';
 import { editionHeaders, editionLine, editionOf, editionPageOf, pinnedHref, rememberEdition, siteItself, standaloneOf } from './edition-core.mjs';
 import { siteWaysOf } from './nav-core.mjs';
@@ -781,7 +781,7 @@ $('new-path-field').querySelector('.address-box').addEventListener('mousedown', 
 });
 $('new-folder').addEventListener('change', () => checkAddress());
 
-const ping = await call('/ping');
+const ping = await firstCall();
 // What tells the edition this page is for apart, kept from its first ping (edition-core.mjs).
 rememberEdition(ping);
 if (loginNeeded(ping)) await goToLogin();

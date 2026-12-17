@@ -3,11 +3,13 @@
 // screen's own marked (aria-current). An admin's screens show only when the server gives them, asked
 // once a tab (sessionStorage; refused or no answer: not shown, and nothing said), so that a writer's
 // and an editor's screens ask for none of them. The counts (unread messages, security) are asked each
-// time. On a phone (640px and less) it folds under 「メニュー」 in the toolbar. It reads ping itself:
+// time. On a phone (640px and less) it folds under 「メニュー」 in the toolbar. It reads ping itself
+// (the page's first, shared with the screen's own script: first-ping.mjs):
 // a screen needs only this module, loaded before its own script (security-ui.mjs and operations-ui.mjs
 // look for the element to leave the ways in to it).
 
 import { editionOf, editionPageOf, rememberEdition } from './edition-core.mjs';
+import { firstPing } from './first-ping.mjs';
 import { markWords } from './security-core.mjs';
 import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf, rootScreensOf } from './nav-core.mjs';
 import { navIcon } from './nav-icons.mjs';
@@ -208,7 +210,9 @@ async function start() {
     return new Set();
   }
   nav.setAttribute('aria-label', NAV_WORDS.name);
-  const ping = await read('../api/ping');
+  // The page's first ping, asked once with the screen's own (first-ping.mjs, #386): as read() made it.
+  const first = await firstPing();
+  const ping = first?.data?.wge === 1 ? structuredClone(first.data) : null;
   // What tells the edition this page is for apart, kept from its first ping (edition-core.mjs).
   rememberEdition(ping);
   // Not signed in, not set up, no server: the screen's own script says so; nothing here, and no
