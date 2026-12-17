@@ -406,6 +406,73 @@ style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typeki
 - 閉じていないこと：編集画面が `https://` で公開サイトが `http://` のときは、ブラウザが混在の画像として止めうる（方針の外の理由）。前段の形は前段の方針のまま
 - 試験：`test-standalone.php`（`http://` の公開サイトのオリジンが 1 つだけ加わること、`https://` と無しでは前のまま、形の違うアドレスでは加えないか、元のオリジンだけ）。直す前は 1 件落ちた。画面の通し：`http://` の公開サイトのアドレスで、セキュリティの画面の確かめに CSP の違反が出ないこと（1280px・375px。公開サイトへの要求には Playwright の route が答えた。本物の Apache と `.htaccess` では見ていない）
 
+### 7.2 編集画面のコードを先に返す（2026-12-18、#382・#384）
+
+**起きていたこと（計測。php:8.3-apache、`php -S`、OPcache なし）**：編集画面の 1 枚は 40〜90 本の静的ファイル（`.mjs`・`.css`・言葉の表・スキーマ）を読む。そのどれもが入口（`standalone-entry.php`）で約 50 本の PHP を読み、データベースを開き、Cookie があればセッションを読んで、60 秒ごとに `UPDATE sessions` まで行っていた。1 本 約 52〜61ms のほとんどが PHP の読み込みとコンパイルで、答えは毎回 `no-store` なので、ブラウザは画面を開くたびに全部を取り直していた。
+
+**決めたこと（推奨で決定（2026-12-18）。主担当の方針のまま）**
+
+1. **公開のコードは、大きいファイルを読む前に返す。** 判断と答えは `EditorFiles.php` の 1 か所。入口は設定を 1 回だけ読んだあと（大きい `require` の前）に `EditorFiles::early()` を、`Standalone::respond()` は Host・フォルダ・道の形を確かめたあとに `EditorFiles::answer()` を呼ぶ。同じ関数なので答えは食い違わない（`test-editor-files.php` が、同じ表の道を両方に投げて、状態・見出し・本文が一致することを確かめる）
+   - 入口が設定から編集画面の場所を決めるのに要る小さな関数（`origins`・`base`・`editorAt`・`hostOf`・`headersFrom`・`kitOf` と、版のフォルダの名前の定数）は `EditorPlace.php` に移した。`Standalone`・`Updates`・`Integrity` の同名のものは、そこへ渡すだけ（写しは作らない）。インストーラーは `Standalone.php` だけを読むので、`Standalone.php` が `EditorPlace.php` と `EditorFiles.php` を `require_once` する
+2. **対象**：GET の `/editor/…` と `/source/…` のうち、`StaticFiles::TYPES` の拡張子（`html` を除く）のファイル。次は短絡せず、今までの道に落とす（答えは変わらない）
+   - ページ（`*.html`）とフォルダ（`…/` は `index.html`）：CSP にテーマのフォントのホストが要り、それにはデータベースが要るため
+   - `/editor/plugin-ui/…`（大文字小文字を問わず）：プラグインの画面の道で、見出しが別（plugin-admin-ui.md §1.3）
+   - `/source/theme.json`（大文字小文字を問わず）：サイトのテーマ。ログインが要る
+   - Host が設定の名前でない、フォルダ（base）の外、クエリ・エスケープ・`..`・`//`・`/.`（ドットで始まる部分）を含む、`.php` など表に無い拡張子、無いファイル。シンボリックリンクの扱いは `StaticFiles::read` のまま
+   - HEAD・POST など GET でないもの（今までどおり 403）
+3. **見出し**：`Content-Type`、`Cache-Control: no-cache, private`、`ETag`（中身の SHA-256 を `"…"` で囲んだもの）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`、`Content-Security-Policy` はテーマのフォントのホストを足さない既定のもの（`EditorFiles::POLICY`。§7.1 の `POLICY` と同じ）。スクリプトやスタイルシートの答えの CSP はページの方針に関わらず、Worker（`classic-worker.mjs`）は外から何も読まないため。`Standalone::handle()` はこの答えの CSP を書き換えない（入口と同じ答えにするため）。`X-Powered-By` は出さない。`Set-Cookie` は決して付けない
+4. **ETag と 304**：`If-None-Match` が、並び（`,`）のどれか・`W/` つき・`*`・前段が書き換えた形（mod_deflate の `-gzip`、mod_brotli の `-br`、`;gzip`）で、この ETag を指すときは 304。本文は無く、同じ ETag・`Cache-Control`・守りの見出しを付ける。`max-age` は付けない：更新のあと、開いた画面が新しいモジュールと古いモジュールを混ぜて読むことを避けるため（毎回確かめる。変わっていなければ本文は送らない）
+   - 要件 §3.3 の「PHP の応答にはすべて `no-store, private`」を、意図して書き換えた：**公開のコードだけは `no-cache, private`＋`ETag`、それ以外（ページ・API・メディア・`theme.json`・エラー）はすべて `no-store, private`**。`private` なので前段の共有キャッシュには残らない。中身はだれにも同じで、配る一式に入っているものと同じ
+   - 入口の先頭の `header('Cache-Control: no-store, private')`（捕まえられない致命的なエラーのため）は残した。短絡の答えは `header()` で置き換える
+   - 試験で固定した：`test-security.php`（表のすべての道を 4 人で：コードだけ `no-cache`＋`ETag`、ほかは `no-store` で `ETag` なし）、`test-apache.php`（Apache と `index.php` の下で、ページと API は `no-store`、`editor.mjs`・言葉の表は `no-cache`。mod_deflate が `-gzip` を付けた ETag で聞き直して 304）、`test-editor-files.php`
+   - 画面の側に、編集画面の答えの `Cache-Control` を見て警告する確かめは無かった（`fetch` に `cache: 'no-store'` を付けているものはあるが、これは要求の側の指定で、答えを確かめてはいない）
+5. **セッション**：コードの答えは Cookie を読まない（セッションを使ったことにもしない）。開いたままの画面のページ（`GET /editor/…`・`/source/…`。ページと `theme.json`）も、セッションの最後の使用（`seen_at`）を更新しない。開いた画面は ping と API で使っていることを示す。期限の切れた Cookie を消す動き（`Set-Cookie: wge-session=; …`）はページでは残す。以前はコードの答えにも付いていた（下の「前との違い」）
+6. **`/e/<id>/editor/…` と `/e/<id>/source/…`**：エディションを持つサイトの編集画面は、相対の `import` でこの道から全部のモジュールを読む。中身は `/editor/…` と同じ公開のコードなので、上の対象（ページと `theme.json` を除く）は、ログインを見ずに、どの id でも同じものを返す（エディションの有無・名前の変更が答えから分からない）。standalone-editions.md §2.3 の「`/e/<id>/editor/…` は今の表のとおり」と edition-rename.md §3.3 の「古い id の GET は 302」は、ページについての決まりとして残る（コードは対象外になった。両方の節に書いた）
+   - 「エディションを持つ」は、データのフォルダに `editions/` があり、データベースが SQLite のとき（`EditorFiles::editionsAt`）。入口はデータベースを開く前にこれで決め、`Standalone` にも同じ値（`editionCode`）を渡すので、両方の答えはいつも同じ。台帳（`editions` の表）の有無とは、最初のエディションを作りかけて失敗したとき（`editions/` だけが残る）に食い違い、そのときは `/e/<id>/` のコードだけが返り、ほかの道は今までどおり 403（試験 `editions-folder-only`）。MySQL・MariaDB ではエディションを持たないので、フォルダがあっても今までどおり
+   - エディションを持たないサーバーでは今までどおり（`/e/…` は 403）
+7. **設定**：短絡するのは、それまでに読んだ設定（`settings.php` の形、`editorUrl`・`WGE_ORIGIN`・`WGE_BASE`、`siteDir`、`siteHtaccess`、`secondFactor`、サイトのフォルダが編集画面や WGE のフォルダと重ならないこと）が正しいときだけ。どれかが誤りなら今の 503（`not configured`）になる（試験）。**大きいファイルやデータベースが要る設定（`trustedProxies`、`database`、データベースに届かない、`siteUrl`・`editionUrl`、時刻帯、メール、外部のログイン、`backups`、`autoUpdate`、画面で決めたサイトの設定）は確かめずに短絡する**：そのときもページと API は今までどおり 503 で、画面は開かないが、公開のコードのファイルだけは 200 になる。中身は配る一式と同じなので漏れるものは無い。これらを先へ移すと、毎回大きいファイルを読むことになるため
+8. **前段の形（`Front.php`・`trusted-front.php`）は短絡しない**：すべての要求に署名を確かめ、nonce を記録する（server.md §6.1）。それにはデータベースと `SvcAuth` が要り、短絡すると署名の無い要求にも答えることになる。`Cache-Control` も今までどおり `no-store`。言葉の表のまとめ（`/editor/words/<言語>.json`、admin-english.md §2.7）だけは `StaticFiles::read` が答えるので、前段の形でも使える（前段がその道を通さないときは、画面がまとまりごとの読み方に戻る）。Dockerfile は `StaticFiles.php` を写しており、新しいファイルは要らない
+9. **配る一式**：`tools/build-rental.php` の `$server` に `EditorPlace.php`・`EditorFiles.php` を足した。`checksums.json` に入り、`Integrity` は WGE のファイルとして照合する（`test-apache.php` の D：キットのとおりで、見つかったものは 0 件）。インストーラーの必須のファイルの並び（`tools/installer.php`・`tools/build-installer.php`）にも足した。更新の一式（`build-update.php`）はキットから作るので、そのまま入る
+
+**前との違い（意図したもの）**。同じ表の道（3 つの形 × Cookie なし・有効・期限切れ、568 件）を、変える前と後の入口に投げて比べた（`php -S`、php:8.3-apache）：
+
+- 460 件は同じ（ページ、`theme.json`、プラグインの画面、落とす道のすべて）
+- コードの答え：`Cache-Control`・`ETag`・CSP（フォントのホストが無い）だけが違う。期限の切れた Cookie を付けた要求では、`Set-Cookie`（Cookie を消す）が付かなくなった（Cookie はページを開いたときに消える）
+- `/editor/words/ja.json`・`en.json`：404 → 200（admin-english.md §2.7）。`words.mjs` は中身を変えた
+- `/e/<id>/` のコード：ログイン前の 302（ログインの画面へ）と 401、知らない id の 404 → 200
+- `If-None-Match: *`：200 → 304
+
+**計測（2026-12-18。php:8.3-apache、`php -S`、OPcache なし、手元の WSL。変える前と後を続けて同じ条件で）**
+
+| | 前 | 後 |
+| --- | --- | --- |
+| 1 本（`editor.mjs`・`editor.css`・`words.mjs`・言葉のまとまり 1 つ、中央値） | 52〜62ms | 2.2〜3.6ms |
+| 言葉のまとめ 1 本（`words/ja.json`、372 KB） | （無い） | 5.2〜5.8ms |
+| 同じ ETag で聞き直す（304） | 52〜54ms（200） | 2.6〜5.9ms |
+| ページ（`home.html`）・`ping` | 52〜54ms | 52〜58ms（変わらない） |
+| 画面 1 枚ぶん（ページ 1＋モジュール 18＋言葉のまとまり 22＋API 4、6 並列）、1 ワーカー | 2,510ms | 362ms |
+| 同、4 ワーカー | 637ms | 136ms |
+| そのうち静的ファイルだけ（40 本）、1 ワーカー／4 ワーカー | 2,103ms／580ms | 90ms／31ms |
+| 静的ファイル＋言葉のまとめ 1 本（19 本）、1 ワーカー／4 ワーカー | （404 を含む）982ms／326ms | 48ms／18ms |
+
+ブラウザ（Python の Playwright、一時プロファイル、Chromium 1255）で、ログイン → ホーム → 記事一覧 → エディタを 2 回まわした（`php -S`、OPcache なし）：
+
+| | 前 ja | 後 ja | 前 en | 後 en |
+| --- | --- | --- | --- | --- |
+| 1 回目：要求の数（うちコード） | 197（194、すべて 200） | 126（123：200 が 48、304 が 75） | 271（268、すべて 200） | 129（126：200 が 51、304 が 75） |
+| 2 回目 | 197（194、すべて 200） | 126（123：200 が 8、304 が 115） | 271（268、すべて 200） | 129（126：200 が 11、304 が 115） |
+| 言葉の表の要求 | 30 | 1 | 60 | 2 |
+
+- どちらもコンソールのエラーは 0 件（ログインの画面の、ログイン前の ping の 401 を除く。前から同じ）
+- 2 回目にも 200 で読むのは、`theme.json`（`no-store`）と、`fetch` に `cache: 'no-store'` を付けて読む `../source/` のファイル（`schema.json`・`fonts.json`・`render/base.css`・`sample/page.txt`。`editor.mjs`・`design.mjs` などの `fetchText`）。これらを `cache: 'no-cache'` にすれば 304 になるが、この変更には入れていない（まだのこと）
+
+**確かめていないこと**
+
+- 本物のレンタルサーバー（LiteSpeed、前段のキャッシュ）の下での 304 と、前段が ETag を書き換える形（Apache の mod_deflate の `-gzip` は `test-apache.php` で確かめた）
+- OPcache ありでの差（手元のイメージは OPcache が有効。1 本 約 2ms の中での差は測っていない）
+- `classic-worker.mjs`（WordPress からインポートの Worker）：変える前も後も、Chromium で `new Worker(…, {type: 'module'})` が `node:fs` の読み込みで止まる（`words.mjs` が Worker の中を node と見なすため）。CSP とは関係なく、この変更の前からのこと（同じ確かめを変える前の入口でもして、同じ止まり方だった）。そのとき画面が Worker の無いときの道に戻るかは見ていない
+- 前段の形で、前段のアプリが `/editor/words/<言語>.json` を通すか（通さなければ、画面はまとまりごとの読み方に戻る。`words-load.test.mjs`）
+
 ## 8. レンタルサーバーに置く（2026-11-30）
 
 ### 8.1 置き方
