@@ -1214,10 +1214,14 @@ if ($do === 'lines') {
 }
 PHP);
 /** The child's [exit code, what it printed (decoded), what it said on stderr]; as "nobody" when asked and run as root. */
-$child = static function (array $kit, string $do = 'check', ?string $site = null, bool $unprivileged = false, int $seconds = 20) use ($tmp): array {
+$child = static function (array $kit, string $do = 'check', ?string $site = null, bool $unprivileged = false, int $seconds = 20, ?int $blocks = null) use ($tmp): array {
     $cmd = ['timeout', (string) $seconds, PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'display_errors=stderr', "{$tmp}/child.php", __DIR__, $kit[0], $kit[1] ?? '-', $kit[2], $site ?? '-', $do];
     if ($unprivileged && function_exists('posix_geteuid') && posix_geteuid() === 0) {
         $cmd = ['su', '-s', '/bin/sh', 'nobody', '-c', implode(' ', array_map('escapeshellarg', $cmd))];
+    }
+    if ($blocks !== null) {
+        // No file written past so many blocks (512 or 1024 bytes, by the shell): the write fails, as with the disk or the quota full.
+        $cmd = ['/bin/sh', '-c', 'trap "" XFSZ; ulimit -f "$1"; shift; exec "$@"', 'sh', (string) $blocks, ...$cmd];
     }
     $p = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', ['PATH' => (string) getenv('PATH')]);
     fclose($pipes[0]);
@@ -3258,17 +3262,15 @@ $mNew = $mFiles->latest() ?? [];
 check(($mNew['by'] ?? null) === 'summary' && ($mNew['unfinished'] ?? null) === 'time' && in_array('index.php', array_column($mNew['findings'] ?? [], 'path'), true) && ($mCron->alarms()['files']['bad'] ?? null) === true,
     'the summary\'s check past its limit, a change found that the one kept had not: kept and told at once: ' . json_encode([$mNew['by'] ?? null, array_column($mNew['findings'] ?? [], 'path')]));
 unlink($mBig);
-// Its try marked, what it found not kept (the disk or the quota with room for the mark alone; here the kept
-// check another user's in a sticky folder, which "nobody" cannot replace): an alert ten minutes on though cron
-// runs and its check completed, never the old result until cron's next (the second review of #385/#386, middle 1).
+// Its try marked, what it found not kept (the disk or the quota with room for the mark alone; here a limit on
+// a file's size, which the mark is under and the result over): an alert ten minutes on though cron runs and its
+// check completed, never the old result until cron's next (the second review of #385/#386, middle 1).
 $uKit = $fresh('summary-unkept');
 (new Integrity($uKit[0], $uKit[1], $uKit[2], null, $now))->check('cron');
-$readable("{$tmp}/review/summary-unkept");
-put("{$uKit[0]}/packages/server/evil.php", '<?php');
-chmod("{$uKit[0]}/packages/server/evil.php", 0644);
-chmod($uKit[2], 01777);
-[$uCode, $uSaid, $uErr] = $child($uKit, 'summary-unkept', null, true);
-chmod($uKit[2], 0775);
+for ($i = 0; $i < 20; $i++) {
+    put("{$uKit[0]}/packages/server/evil{$i}.php", '<?php');
+}
+[$uCode, $uSaid, $uErr] = $child($uKit, 'summary-unkept', blocks: 1);
 $uAlerts = array_column($uSaid['said'] ?? [], 'alerts');
 check($uCode === 0 && count($uAlerts) === 3 && $uAlerts[1] === $uAlerts[0] && $uAlerts[2] === $uAlerts[0] + 1 && $uSaid['tries'] === true && $uSaid['by'] === 'cron',
     'the summary\'s check found a script, its result not kept (its try was): an alert ten minutes on, cron running or not: ' . json_encode([$uSaid, $uErr]));
