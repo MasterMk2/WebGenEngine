@@ -33,6 +33,14 @@ final class Accounts
     private const TOKEN = '/^[A-Za-z0-9_-]{43}$/D';
     /** A session's time of use is written at most this often, so autosaves do not each write it. */
     private const TOUCH_EVERY = 60_000;
+    /**
+     * How long a write that may wait for a later request waits for the lock (writeUnlessBusy,
+     * standalone.md §4.2.1): enough for another request's read to end, as SQLite's DELETE journal
+     * makes a commit wait for every read going on (milliseconds; with none, the touch was given up
+     * on 107 times in 300 under four readers alone, 2026-12-18), well short of a long write's
+     * seconds. On MySQL it is a second, the least innodb_lock_wait_timeout takes.
+     */
+    public const TOUCH_WAIT_MS = 100;
     /** TOTP as authenticator apps take it by default: SHA-1, 6 digits, 30 seconds (RFC 6238). */
     public const TOTP_PERIOD = 30;
     /** A code of the step before or after is taken too: phones and servers keep slightly different time. */
@@ -620,8 +628,8 @@ final class Accounts
             $this->writeUnlessBusy('DELETE FROM sessions WHERE token_hash = ?', [$hash]);
             return null;
         }
-        // The time of use is not worth waiting for (#383): with another write holding the lock, it
-        // is left to the next request, which tries again (standalone.md §4.2.1).
+        // The time of use is not worth waiting long for (#383): with another write holding the lock
+        // past TOUCH_WAIT_MS, it is left to the next request, which tries again (standalone.md §4.2.1).
         if ($touch && $now - (int) $row['seen_at'] >= self::TOUCH_EVERY) {
             $this->writeUnlessBusy('UPDATE sessions SET seen_at = ? WHERE token_hash = ?', [$now, $hash]);
         }
@@ -1311,15 +1319,16 @@ final class Accounts
     }
 
     /**
-     * A write that may wait for a later request (standalone.md §4.2.1, #383): done at once, or, when
-     * another connection holds the lock, given up without waiting. Whether it was written. The wait
-     * is set to none for this statement alone and put back as it was, whatever happens; only the
-     * lock's error is let by (SQLite's BUSY and LOCKED; MySQL's lock wait timeout and deadlock),
-     * anything else is thrown. Inside a transaction PDO knows of (beginTransaction(); MysqlDb's BEGIN
-     * too) it runs as any write does, an error let by there being the caller's to see. PDO does not
-     * know of SQLite's own BEGIN IMMEDIATE (PHP 8.3), but its caller holds the lock already
-     * (Notices::knowIfStill), so the write is not refused there. On MySQL the least wait is one
-     * second (innodb_lock_wait_timeout; MysqlSql::pragma).
+     * A write that may wait for a later request (standalone.md §4.2.1, #383): done, or, when another
+     * connection holds the lock longer than TOUCH_WAIT_MS, given up on. Whether it was written. The
+     * wait is set to TOUCH_WAIT_MS for this statement alone and put back as it was, whatever
+     * happens; only the lock's error is let by (SQLite's BUSY and LOCKED; MySQL's lock wait timeout
+     * and deadlock), anything else is thrown. Inside a transaction PDO knows of (beginTransaction();
+     * MysqlDb's BEGIN too) it runs as any write does, the lock's error thrown to the caller: MySQL's
+     * deadlock takes back the whole transaction, which the caller must not go on without knowing.
+     * PDO does not know of SQLite's own BEGIN IMMEDIATE on PHP 8.3 (8.5's does), but its caller
+     * holds the lock already (Notices::knowIfStill), so the write is not refused there. On MySQL the
+     * wait is one second, the least (innodb_lock_wait_timeout; MysqlSql::pragma).
      */
     private function writeUnlessBusy(string $sql, array $params): bool
     {
@@ -1328,7 +1337,7 @@ final class Accounts
             return true;
         }
         $before = (int) $this->db->query('PRAGMA busy_timeout')->fetchColumn();
-        $this->db->exec('PRAGMA busy_timeout = 0');
+        $this->db->exec('PRAGMA busy_timeout = ' . self::TOUCH_WAIT_MS);
         try {
             $this->run($sql, $params);
             return true;
