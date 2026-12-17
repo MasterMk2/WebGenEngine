@@ -218,7 +218,7 @@ server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道
 
 ### 4.10 そのほか
 
-- すべての答えに `Cache-Control: no-store, private`（R6）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: same-origin`
+- すべての答えに `Cache-Control: no-store, private`（R6。2026-12-18 から、だれにも同じ編集画面のコードだけは `no-cache, private` と `ETag`。§7.2）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: same-origin`
   - 枠は 2026-12-10 まで `SAMEORIGIN` だった。同じオリジンの置き方（§8.1 の B）では、公開ページの `Embed`（`/cms/editor/…`）が、ログイン中の人の編集画面を枠に入れて見せられたため、同じオリジンのページからも断る（rendering.md §7.2）。エディタが使う枠（プレビューなど）はどれも `srcdoc` なので、この見出しでは止まらない（Chromium で確かめた）
   - 2026-12-10：PHP が自分で返す 500（何も捕まえない誤り）には付いていなかった。入口の先頭と一式の `index.php` で、何かが失敗しうる前に `Cache-Control` を送るようにした（security-status.md §7）
 - 入口は PHP のエラーを答えに出さない（`display_errors=0`。ファイルの場所や設定が出るため）
@@ -455,16 +455,20 @@ style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typeki
 | そのうち静的ファイルだけ（40 本）、1 ワーカー／4 ワーカー | 2,103ms／580ms | 90ms／31ms |
 | 静的ファイル＋言葉のまとめ 1 本（19 本）、1 ワーカー／4 ワーカー | （404 を含む）982ms／326ms | 48ms／18ms |
 
-ブラウザ（Python の Playwright、一時プロファイル、Chromium 1255）で、ログイン → ホーム → 記事一覧 → エディタを 2 回まわした（`php -S`、OPcache なし）：
+ブラウザ（Python の Playwright、一時プロファイル、Chromium 1255）で、ログインのあと ホーム → 記事一覧 → エディタ を 2 回まわした（`php -S`、OPcache なし。数えたのは `/editor/` と `/source/` の要求。`fetch()` の聞き直しはブラウザが 200 として見せるので、要求に `If-None-Match` があり本文が 0 バイトのものを 304 と数えた）：
 
 | | 前 ja | 後 ja | 前 en | 後 en |
 | --- | --- | --- | --- | --- |
-| 1 回目：要求の数（うちコード） | 197（194、すべて 200） | 126（123：200 が 48、304 が 75） | 271（268、すべて 200） | 129（126：200 が 51、304 が 75） |
-| 2 回目 | 197（194、すべて 200） | 126（123：200 が 8、304 が 115） | 271（268、すべて 200） | 129（126：200 が 11、304 が 115） |
-| 言葉の表の要求 | 30 | 1 | 60 | 2 |
+| 1 回目：要求の数（うちページ以外） | 197（194、すべて 200） | 126（123：200 が 45、304 が 78） | 271（268、すべて 200） | 129（126：200 が 45、304 が 81） |
+| 1 回目：本文のバイト数 | 2,781 KB | 922 KB | 3,327 KB | 922 KB |
+| 2 回目：要求の数 | 197（すべて 200） | 126（200 は `theme.json` の 1 本だけ、ほかは 304） | 271（すべて 200） | 129（200 は `theme.json` の 1 本だけ） |
+| 2 回目：本文のバイト数 | 2,781 KB | 25 KB | 3,327 KB | 25 KB |
+| 言葉の表の要求（1 回ぶん） | 30 | 1 | 60 | 2 |
 
-- どちらもコンソールのエラーは 0 件（ログインの画面の、ログイン前の ping の 401 を除く。前から同じ）
-- 2 回目にも 200 で読むのは、`theme.json`（`no-store`）と、`fetch` に `cache: 'no-store'` を付けて読む `../source/` のファイル（`schema.json`・`fonts.json`・`render/base.css`・`sample/page.txt`。`editor.mjs`・`design.mjs` などの `fetchText`）。これらを `cache: 'no-cache'` にすれば 304 になるが、この変更には入れていない（まだのこと）
+- 後の 1 回目は、ログインの画面で読んだもの（言葉のまとめを含む）がすでに 304 になっている
+- どちらもコンソールのエラーは 0 件（ログインの画面の、ログイン前の ping の 401 は数えていない。前から同じ）
+- 2 回目にも 200 で読むのは `theme.json`（`no-store`）だけ
+- エディションの道（エディションを 1 つ作り、`/e/2027/editor/` の ホーム → 記事一覧 → エディタ を 2 回）：コンソールのエラーは 0 件。2 回目はコードがすべて 304 で、200 はページ・API・`theme.json` だけ
 
 **確かめていないこと**
 

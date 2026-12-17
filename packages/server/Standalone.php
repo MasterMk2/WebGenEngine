@@ -263,7 +263,9 @@ final class Standalone
     ];
 
     /**
-     * On every answer. PHP's answers are never kept by a cache in front (requirements R6). None is
+     * On every answer. PHP's answers are never kept by a cache in front (requirements R6); only the
+     * editor's code, the same for everyone, is kept by the browser and asked again (EditorFiles,
+     * standalone.md §7.2). None is
      * put in a frame, not even by a page of the editor's own origin: where the site shares it (§8.1
      * B), a published page's Embed could otherwise show the editor, signed in, inside the page
      * (rendering.md §7.2). The editor's own previews are srcdoc frames, which these do not stop.

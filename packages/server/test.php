@@ -284,6 +284,10 @@ check($status === 200 && str_starts_with($headers['Content-Type'], 'text/javascr
 [$status, $headers, $out] = $call('GET', '/editor/words/en/nav.json');
 [$bootStatus, $bootHeaders] = $call('GET', '/editor/words-boot.js');
 check($status === 200 && str_starts_with($headers['Content-Type'], 'application/json') && (json_decode($out, true)['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'], 'text/javascript'), 'the words\' tables and words-boot.js are served for the editor');
+// And a language's tables as one (admin-english.md §2.7), behind a front too; never kept by a cache
+// there (the front's answers stay no-store: standalone.md §7.2 is the server on its own's).
+[$status, $headers, $out] = $call('GET', '/editor/words/en.json');
+check($status === 200 && str_starts_with($headers['Content-Type'], 'application/json') && (json_decode($out, true)['nav.item.home'] ?? null) === 'Home' && ($headers['Cache-Control'] ?? null) === 'no-store' && !isset($headers['ETag']), 'the words\' tables of a language as one are served for the editor, no-store');
 [$lookStatus, $lookHeaders] = $call('GET', '/editor/look-boot.js');
 check($lookStatus === 200 && str_starts_with($lookHeaders['Content-Type'], 'text/javascript'), 'look-boot.js (the editor\'s look before a page is drawn, admin-look.md) is served for the editor');
 foreach (['/server/Api.php', '/source/php/Renderer.php', '/editor/../server/Api.php', '/editor/editor.mjs?x=1', '/editor/%2e%2e/server/Api.php', '/site/index.html', '/'] as $path) {

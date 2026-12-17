@@ -17,8 +17,9 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
-// kitOf()'s, which the entry reads before this file (standalone.md §7.2).
-require_once __DIR__ . '/EditorPlace.php';
+// kitOf() is EditorPlace's, which the entry reads before this file (standalone.md §7.2); it comes with
+// Integrity.php too, which this file needs read first. (Not read here: test-update.php's mutants of
+// this file run from a folder of their own.)
 
 final class Updates
 {

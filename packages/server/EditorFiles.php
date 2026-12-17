@@ -16,6 +16,10 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+// The files and the request's headers, as the rest of the server reads them.
+require_once __DIR__ . '/EditorPlace.php';
+require_once __DIR__ . '/StaticFiles.php';
+
 final class EditorFiles
 {
     /**
