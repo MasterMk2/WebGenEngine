@@ -3175,6 +3175,35 @@ $mOk = $mSum->summary();
 $clock += Security::RUN_STOPPED_MS;
 $mStopped = $mSum->summary();
 check($mStopped['alerts'] === $mOk['alerts'] + 1 && $mOut->count() === 0, 'the mark ten minutes after the summary\'s try stopped: an alert, nothing left for after: ' . json_encode([$mOk, $mStopped]));
+// With cron running, its own check completed within the day stands for the summary's that did not end: no
+// alert each day on such a site. Not once cron stops, a try of cron's own did not end, or the day has passed.
+$mDb = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$mRuns = new Cron($mDb, $mData, $now);
+$mDb->exec('CREATE TABLE cron_runs (started_at INTEGER NOT NULL, finished_at INTEGER, sapi TEXT NOT NULL, php TEXT NOT NULL, php_version TEXT NOT NULL, report TEXT NOT NULL)');
+$mRan = static function () use ($mDb, &$clock): void {
+    $mDb->exec("INSERT INTO cron_runs VALUES ({$clock}, {$clock}, 'cli', 'php', '8.3', '{}')");
+};
+$mRan();
+$mRun = new Security($fAccounts, $mRuns, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
+$mTries = (string) file_get_contents("{$mData}/" . Integrity::TRIES_FILE);
+$mBase = $mRun->summary();
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::RUN_STOPPED_MS, 'last' => $clock - Security::RUN_STOPPED_MS]));
+$mOwn = $mRun->summary();
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
+$mWas = $clock;
+$clock += Cron::STALE_MS + 60_000;
+$mStale = $mRun->summary();
+unlink("{$mData}/" . Integrity::TRIES_FILE);
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - 60_000, 'last' => $clock - 60_000, 'other' => null]));
+$mStaleBase = $mRun->summary();
+$clock = $mWas + Security::CRON_EVERY_MS;
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::RUN_STOPPED_MS, 'last' => $clock - Security::RUN_STOPPED_MS, 'other' => null]));
+$mRan();
+$mOld = $mRun->summary();
+$clock = $mWas;
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
+check($mOwn['alerts'] === $mBase['alerts'] + 1 && $mOld['alerts'] === $mBase['alerts'] + 1 && $mStale['alerts'] === $mStaleBase['alerts'] + 1 && $mStopped['alerts'] > $mBase['alerts'] && $mOut->count() === 0,
+    'cron running, its check completed within the day: the summary\'s stopped try no alert; an alert when cron\'s own try did not end, cron stopped, or the day has passed: ' . json_encode([$mBase, $mOwn, $mStale, $mStaleBase, $mOld]));
 file_put_contents("{$mPublic}/index.php", "<?php system(\$_GET['c']);\n", FILE_APPEND);
 $clock += Security::CHECK_RETRY_MS;
 $mSum->summary();

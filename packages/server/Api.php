@@ -7830,13 +7830,6 @@ final class Rewrites
     }
 
     /**
-     * An editor's request where cron does not run (Api, GET /api/ping, as it publishes the pages due):
-     * as a cron run would, for the version running, for the request's time (and requestUnits) at most.
-     * Null when nothing was written, or without a version (the tests' and the front's).
-     *
-     * @return array<string, mixed>|null
-     */
-    /**
      * Whether requestStep() may have pages to write (or the version to note): read from the file alone,
      * nothing written, nothing started. What a ping asks before it leaves the writing for after its
      * answer (Api::catchUp, operations.md §1.2.1); may say yes where the step then finds nothing.
@@ -7859,6 +7852,13 @@ final class Rewrites
         return $q !== null && !($trial && $update);
     }
 
+    /**
+     * An editor's request where cron does not run (Api, GET /api/ping, as it publishes the pages due):
+     * as a cron run would, for the version running, for the request's time (and requestUnits) at most.
+     * Null when nothing was written, or without a version (the tests' and the front's).
+     *
+     * @return array<string, mixed>|null
+     */
     public function requestStep(Api $api): ?array
     {
         if ($this->version === null || !$this->begin($api, $this->version, $this->onTrial !== null && ($this->onTrial)())) {

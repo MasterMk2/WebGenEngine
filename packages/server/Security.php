@@ -195,7 +195,8 @@ final class Security
      * limit, not while another is under way or tried within the hour. With none for the list there now,
      * the files are not counted, and "checking" says so (never "nothing to do"). Checks begun after the
      * last one kept, the first of them RUN_STOPPED_MS ago and none ended, are the files' item that
-     * could not be made (an alert), as a check that stopped in the request was. Without a list, or one
+     * could not be made (an alert), as a check that stopped in the request was; not while cron's own
+     * check completes each day and only the summary's did not end (cronCompletes). Without a list, or one
      * that cannot be read, as before (nothing long: the check ends before it looks at a file).
      *
      * @return array{alerts: int, notices: int, checking?: true}
@@ -234,7 +235,8 @@ final class Security
         // Counted from the first try not ended (since): a try again an hour on does not bring the old result back for ten minutes.
         $tries = $this->integrity->tries();
         $since = $tries['since'] ?? null;
-        if (is_int($since) && $since <= $now + Integrity::FAILING_AHEAD_MS && $now - $since >= self::RUN_STOPPED_MS && ($latest === null || $since >= $latest['at'])) {
+        if (is_int($since) && $since <= $now + Integrity::FAILING_AHEAD_MS && $now - $since >= self::RUN_STOPPED_MS && ($latest === null || $since >= $latest['at'])
+            && !$this->cronCompletes($latest, $tries['other'] ?? null, $now)) {
             return ['state' => 'stopped'];
         }
         if ($latest === null) {
@@ -242,6 +244,20 @@ final class Security
             return ['state' => 'checking'];
         }
         return ['state' => 'checked'] + $latest;
+    }
+
+    /**
+     * Whether cron's own daily check stands for the summary's that did not end (§4.5.1): cron runs, the
+     * check kept is one completed within its day (and the hour it may wait to try again), and every try
+     * since was the summary's ($other null). A check that takes longer than the summary's limit but ends
+     * within cron's would else turn the mark to an alert each day, with nothing to do about it. Once cron
+     * stops, its check does not end, or a day passes without one, the mark is an alert as before.
+     */
+    private function cronCompletes(?array $latest, ?int $other, int $now): bool
+    {
+        return $latest !== null && $other === null && Integrity::completedAt($latest) === $latest['at']
+            && $latest['at'] <= $now && $now - $latest['at'] < self::CRON_EVERY_MS + self::CHECK_RETRY_MS
+            && $this->cron->status()['state'] === 'ok';
     }
 
     /** Whether a check kept is of the last hour (and not dated after now), as Integrity::recent takes it. */
