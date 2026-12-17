@@ -781,6 +781,7 @@ https://cms.example.com/editor/account.html
 4. 答えを終える：`fastcgi_finish_request()`（PHP-FPM）、無ければ `litespeed_finish_request()`（LiteSpeed）、どちらも無ければ（mod_php・CGI・PHP の組み込みサーバー）出力のバッファをすべて流して `flush()`
 5. `set_time_limit()` で、送る間の上限を決め直す：15 秒（§15.3）＋1 通の最長（SMTP なら `timeout` の 3 倍と QUIT の 2 秒、`mail()` なら 30 秒）＋10 秒。答えまでに使った時間に食われないように、数え直す。Linux の PHP ではこの上限はソケットを待つ時間を数えない（数えるのは CPU の時間。Windows では実時間）。実際に待つ時間の上限は、1 通の SMTP の締め切り（`timeout` の 3 倍）と 15 秒が決める
 6. 列を流す
+   - 2026-12-18（operations.md §1.2.1、security-status.md §4.5.1）：列には知らせのほかに、長い仕事（cron が止まっているときの便乗の仕事、目印の照合）も入る。長い仕事は `Outbox::add($job, $seconds)` で秒数を申告し、知らせのあとに流す。5. の上限は `Outbox::limit()`（上の秒数に申告の合計を足したもの）。長い仕事は自分で失敗の文をエラーの記録に書く（`run` の「送れなかった」の文は知らせ用）
 
 - `disable_functions` で止められた関数は使わない（`function_exists` で見る）。`fastcgi_finish_request` も `flush` も使えないサーバーでは、答えは送り終えるまで終わらない（前と同じ）
 - 一式の `index.php` は `standalone-entry.php` を読むだけなので、同じ手順になる

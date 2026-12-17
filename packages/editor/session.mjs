@@ -73,7 +73,7 @@ function pingFrom(status, data) {
 
 /**
  * call('/ping') from the page's first ping (first-ping.mjs): what a screen reads as it loads, asked once
- * with the navigation's and the other readers' of the page (#386, editor-ux.md §4.1.2). Every later
+ * with the navigation's and the other readers' of the page (#386, editor-ux.md §4.1.4). Every later
  * reading is call('/ping'), a new request.
  */
 export async function firstCall() {

@@ -1,5 +1,5 @@
 // The page's first GET ../api/ping, asked once for everything that reads it while the page loads
-// (docs/design/editor-ux.md §4.1.2, #386): the navigation (admin-nav.mjs) and the screen's own script
+// (docs/design/editor-ux.md §4.1.4, #386): the navigation (admin-nav.mjs) and the screen's own script
 // (and the home's list of what waits, home-inbox.mjs) each asked it before, two or three times for one
 // screen. Only that first look is shared: reading it again later (signing in again in place, after a
 // save, on a timer) is always a new request (session.mjs call('/ping'), pingOf()). The answer is kept

@@ -188,7 +188,7 @@ test('the second step advised where it is optional and not set up: a link to it 
   assert.equal(nudgeIn({ ...writer, secondFactor: 'suggested' }, '/editor/account.html'), null);
 });
 
-test('the page\'s first ping is asked once for every reader, the later ones anew (#386, editor-ux.md §4.1.2)', async () => {
+test('the page\'s first ping is asked once for every reader, the later ones anew (#386, editor-ux.md §4.1.4)', async () => {
   const asked = [];
   const was = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
