@@ -1233,3 +1233,21 @@ API の下請けの推定使用額：直近 30 日 $180.43（月 $200 の枠、�
 - 利用者に届けるにはリリースが要る。v0.4.0 のエディションの道でログアウトが効かない件（#361 で直した）を含め、パッチ版を出すかは持ち主の判断（公開は承認が要る）
 - 片付けの残り：作業コピー `wge-worktrees/WebGenEngine-{default-first-edition,edition-rename-a,edition-rename-b}` とローカルのブランチ。中に開発用サーバー（`run-dev-standalone.sh`）が作ったデータ（`packages/server/data/standalone-*`、合わせて約 3.5MB）が残っているので、消すには利用者の了承が要る
 - 起きたこと：#368 の CI で 8 段が Docker Hub の 429（取得の制限）で落ちた。コードとは関係なく、`gh run rerun --failed` で通った
+
+### 残りの直しと v0.4.1・v0.5.0 のリリース（2026-12-17 の続き）
+
+利用者「終わったらリリース切りましょう」。上の「残り」4 件を片付けてからリリースする、と読んだ。
+- 版の番号：利用者の選択で **v0.4.1 と v0.5.0 の 2 本**
+  - v0.4.1：v0.4.0 に #361・#359 だけを当てる。既定の `autoUpdate: 'patch'` で全サイトに自動で当たる。`--security` を付ける（自動で当てない設定のサイトでは知らせが強くなるだけ）
+  - v0.5.0：main の全部
+- 出し方（利用者に説明済み。公開の前に最終の形を見せて承認を得る）
+  - 更新の確かめは `releases/latest/download/wge-update.json` だけを読み、24 時間に 1 回
+  - このため、2 本を同時に公開し、v0.4.1 を「最新」、v0.5.0 は `--latest=false` にする。3 日後（12/20 ごろ）に `gh release edit v0.5.0 --latest` で切り替える
+  - v0.5.0 を手で置いて（`updates/inbox/`）当てたサイトは、v0.4.1 が「最新」の間に確かめると `older` の失敗が記録される。このため、v0.5.0 の本文では手で置く案内をしない
+- v0.4.1 の受け皿：v0.4.0（00e2196）から作ったブランチ `release/0.4`。#370 を取り込んだ d081a91 から作って署名し、検証した（WSL の `~/wge-release/v0.4.1-d081a91/out`）。走査の当たりは v0.4.0 と同じ 3 件（配布元のアドレスの `MasterMk2`、注釈の `/home/<account>/…`）
+  - `verify-release.php` は `php:8.3-apache` に `ZipArchive` が無く、zip の段で止まる。zip の中は `scan_release.py` で見る（台本はスクラッチパッドの `build-release.sh`・`scan-release.sh`）
+- 直したもの
+  - #371：本人確認の窓を根の API へ送る（`rootApiOf`）。レビューの中（前から）：外部アカウントは「エディション」の画面でパスワードの窓になっていた → `/account` の `account.external` で提供元へ、戻り先の一覧に `editions.html`。レビューの低：基点が `e/<名前>` で終わる置き方を `Standalone::base` で断る（既存の設置は更新で編集画面が止まる。v0.5.0 の本文で知らせる）
+  - #372：マニュアルを v0.5.0 に合わせた（取り込み済み）
+  - #373：区画を外すのを各操作の錠の中へ（`$beforeFiles`・`$withBlocksOut`）、`stubsReplaced` は取り消しを `folder-renamed` で、`visibility_written` は名前の変更を `private-left` で断る。独立レビューは中以上なし。残した低 2 件（書き戻しが錠の外）は edition-rename.md §9.8
+- 片付けの残り：レビュー担当の作業コピー `wge-worktrees/WebGenEngine-review-373`（試しの 2 行が未コミット）、確かめ用の `WebGenEngine-v040-check`（`release/v0.4.1-20261217` のブランチ。stash に #361 の当て試しが 1 つ）、ローカルのブランチ `fix/v0.4.1-20261217`（push していない当て直し前のもの）、マニュアルの担当の `packages/server/data/manual-editions/`
