@@ -774,11 +774,11 @@ final class Integrity
             if ($seen === null && !file_exists($this->data . '/' . self::STATE_FILE) && !file_exists($this->data . '/' . self::TRIES_FILE)) {
                 return ['state' => 'none'];
             }
-            $this->trying();
+            $this->trying($by);
             return $this->keep($by, $before, $seen ?? '', null, 0, [$this->finding('home', $listRel, 'list-missing')]);
         }
         // Begun: marked before anything that could stop it (§13.1), taken away once its result is written.
-        $this->trying();
+        $this->trying($by);
         $text = self::readSmall($listFile, self::READ_STATE);
         $list = $text === null ? null : self::readList($text);
         if ($list === null) {
@@ -824,6 +824,20 @@ final class Integrity
         return $this->check($by);
     }
 
+    /**
+     * The last check kept, when it was made with the list there now (its SHA-256 the same): null when
+     * there is none, it is another list's, or there is no list to read. Nothing is checked: what the
+     * summary answers with at once (Security::summary, security-status.md §4.5.1).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function latestForList(): ?array
+    {
+        $latest = $this->latest();
+        $text = $latest !== null && $this->hasList() ? self::readSmall($this->listFile(), self::READ_STATE) : null;
+        return $text !== null && ($latest['list'] ?? null) === hash('sha256', $text) ? $latest : null;
+    }
+
     /** Whether the last check completed is younger than $ms (and not dated after now): one stopped by its time limit is not. */
     public function checkedWithin(int $ms): bool
     {
@@ -847,40 +861,55 @@ final class Integrity
 
     /**
      * The checks begun and not completed (TRIES_FILE, security-status.md §13.1): when the first of
-     * them was begun and the last, or null (none, or a mark that cannot be read).
+     * them was begun and the last, and the last that was not the summary's ("other": null when every
+     * one since the last completed was the summary's), or null (none, or a mark that cannot be read).
      *
-     * @return array{since: int, last: int}|null
+     * @return array{since: int, last: int, other: ?int}|null
      */
     public function tries(): ?array
     {
         $text = self::readSmall($this->data . '/' . self::TRIES_FILE, self::READ_TEXT);
         $mark = $text === null ? null : json_decode($text, true);
-        return is_array($mark) && ($mark['v'] ?? null) === 1 && is_int($mark['since'] ?? null) && is_int($mark['last'] ?? null)
-            ? ['since' => $mark['since'], 'last' => $mark['last']]
-            : null;
+        if (!is_array($mark) || ($mark['v'] ?? null) !== 1 || !is_int($mark['since'] ?? null) || !is_int($mark['last'] ?? null)) {
+            return null;
+        }
+        // Written only by the summary's tries (§4.5.1); a mark without it (cron's, the screen's, an
+        // older version's) is of tries that were not the summary's alone.
+        $other = array_key_exists('other', $mark) ? (is_int($mark['other']) ? $mark['other'] : null) : $mark['last'];
+        return ['since' => $mark['since'], 'last' => $mark['last'], 'other' => $other];
     }
 
     /**
      * Whether a check was begun less than $ms ago and not completed. A try dated over
      * FAILING_AHEAD_MS ahead (a clock set back since) is not waited for; one less far ahead is.
+     * $others: only a try that was not the summary's (§4.5.1): cron waits an hour after a check of its
+     * own or of the screen that did not end, never after the summary's, which has a shorter limit than
+     * cron's (Security::SUMMARY_LIMIT_MS): its try stopped says nothing of whether cron's would end.
      */
-    public function triedWithin(int $ms): bool
+    public function triedWithin(int $ms, bool $others = false): bool
     {
         $tries = $this->tries();
+        $last = $others ? ($tries['other'] ?? null) : ($tries['last'] ?? null);
         $now = ($this->now)();
-        return $tries !== null && $tries['last'] <= $now + self::FAILING_AHEAD_MS && $now - $tries['last'] < $ms;
+        return $last !== null && $last <= $now + self::FAILING_AHEAD_MS && $now - $last < $ms;
     }
 
     /**
      * A check begun (TRIES_FILE): the first try's time kept, unless it is dated over FAILING_AHEAD_MS
      * ahead (a clock set back since: counted again from now). Nothing when it cannot be written: then
      * the result cannot be either, and cron's runs tell of a last check grown old (Security::alarms).
+     * The summary's ($by "summary", §4.5.1) keeps the last try that was not its own ("other"), and
+     * writes it; any other's leaves it out (it is its own "last").
      */
-    private function trying(): void
+    private function trying(string $by): void
     {
         $now = ($this->now)();
-        $since = $this->tries()['since'] ?? $now;
+        $tries = $this->tries();
+        $since = $tries['since'] ?? $now;
         $mark = ['v' => 1, 'since' => $since > $now + self::FAILING_AHEAD_MS ? $now : $since, 'last' => $now];
+        if ($by === 'summary') {
+            $mark['other'] = $tries['other'] ?? null;
+        }
         self::writeFile($this->data . '/' . self::TRIES_FILE, self::json($mark) . "\n");
     }
 

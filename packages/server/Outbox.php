@@ -18,28 +18,45 @@ final class Outbox
 
     /** @var list<\Closure(): mixed> */
     private array $jobs = [];
+    /** @var list<\Closure(): mixed> the longer work (add()'s $seconds), done after the notices */
+    private array $later = [];
+    /** The seconds the longer work waiting may take, all together (limit()). */
+    private int $laterSeconds = 0;
 
-    /** To do once the answer is out: one notice (or a few), and what became of it written down. */
-    public function add(\Closure $job): void
+    /**
+     * To do once the answer is out: one notice (or a few), and what became of it written down. Or,
+     * with $seconds, longer work that would else keep the answer waiting (operations.md §1.2.1: what a
+     * ping does where cron does not run; security-status.md §4.5.1: the summary's check), for so many
+     * seconds at most: done after every notice (a notice is never held behind it, nor lost with it
+     * where the server stops the request), and counted in limit(). Such a job says what stopped it in
+     * the server's log itself: run()'s line is the notices'.
+     */
+    public function add(\Closure $job, int $seconds = 0): void
     {
+        if ($seconds > 0) {
+            $this->later[] = $job;
+            $this->laterSeconds += $seconds;
+            return;
+        }
         $this->jobs[] = $job;
     }
 
     /** How many wait. */
     public function count(): int
     {
-        return count($this->jobs);
+        return count($this->jobs) + count($this->later);
     }
 
     /**
-     * Does them in order (and any they add), each on its own: one that throws does not stop the
-     * rest, and says only a fixed line in the log. Nothing is written out. The number done.
+     * Does them in order (and any they add), each on its own, the notices first and the longer work
+     * after: one that throws does not stop the rest, and says only a fixed line in the log. Nothing
+     * is written out. The number done.
      */
     public function run(): int
     {
         $done = 0;
-        while ($this->jobs !== []) {
-            $job = array_shift($this->jobs);
+        while ($this->jobs !== [] || $this->later !== []) {
+            $job = $this->jobs !== [] ? array_shift($this->jobs) : array_shift($this->later);
             try {
                 $job();
             } catch (\Throwable) {
@@ -117,5 +134,15 @@ final class Outbox
     public static function seconds(?Smtp $smtp): int
     {
         return (int) ceil(Notices::BUDGET_S + ($smtp === null ? self::MAIL_S : $smtp->longest()) + 10);
+    }
+
+    /**
+     * Seconds what waits may take after the answer, for set_time_limit(): the notices' (seconds()) and
+     * the longer work's that waits (add()'s $seconds), so that a ping's catching up or the summary's
+     * check is not cut off by the notices' time alone.
+     */
+    public function limit(?Smtp $smtp): int
+    {
+        return self::seconds($smtp) + $this->laterSeconds;
     }
 }

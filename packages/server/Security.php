@@ -30,6 +30,13 @@ final class Security
     public const BACKUP_OLD_MS = 2 * 86_400_000;
     /** The mark on the other screens uses a check this young, else checks again. */
     public const SUMMARY_FRESH_MS = 3_600_000;
+    /**
+     * The summary's check, once its answer is out (§4.5.1, #385), ends unfinished past this long: under
+     * PHP's own 30 seconds (max_execution_time's default, counted from the request's start) where the
+     * server does not let set_time_limit() give the time after the answer, and far under cron's
+     * (CHECK_LIMIT_MS). A check is seconds (20,000 entries and WebGenEngine's few hundred files).
+     */
+    public const SUMMARY_LIMIT_MS = 20_000;
     /** Cron checks the files once in this long. */
     public const CRON_EVERY_MS = 86_400_000;
     /** While checks begun are not completed, cron tries again once in this long (§13.1). */
@@ -81,6 +88,13 @@ final class Security
         private readonly ?\PDO $db = null,
         /** How long cron's check may take (CHECK_LIMIT_MS; shorter in the tests) */
         private readonly int $checkLimitMs = self::CHECK_LIMIT_MS,
+        /**
+         * What waits for the answer to be out (the entry's, mail.md §22.3): the summary's check goes
+         * there (§4.5.1). Null: the summary checks before it answers, as before (the tests, the command line).
+         */
+        private readonly ?Outbox $outbox = null,
+        /** How long the summary's check after the answer may take (SUMMARY_LIMIT_MS; shorter in the tests) */
+        private readonly int $summaryLimitMs = self::SUMMARY_LIMIT_MS,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -175,14 +189,83 @@ final class Security
     /**
      * How many items need something done (alerts) and how many to look at (notices): for the mark
      * on the other screens. The files from a check of the last hour, else a new one.
+     * With the entry's outbox (§4.5.1, #385): never checked before the answer. The files as the last
+     * check kept them for the list there now (however old), and a new check once the answer is out
+     * when that one is older than the hour (or there is none, or it is another list's), with a time
+     * limit, not while another is under way or tried within the hour. With none for the list there now,
+     * the files are not counted, and "checking" says so (never "nothing to do"). A check begun after
+     * the last one kept, and not ended RUN_STOPPED_MS on, is the files' item that could not be made
+     * (an alert), as a check that stopped in the request was. Without a list, as before (nothing long).
      *
-     * @return array{alerts: int, notices: int}
+     * @return array{alerts: int, notices: int, checking?: true}
      */
     public function summary(): array
     {
-        $items = $this->items(fn (): ?array => $this->integrity?->recent(self::SUMMARY_FRESH_MS, 'summary'));
+        $checking = false;
+        $items = $this->items(function () use (&$checking): ?array {
+            return $this->outbox === null || $this->integrity === null || !$this->integrity->hasList()
+                ? $this->integrity?->recent(self::SUMMARY_FRESH_MS, 'summary')
+                : $this->summaryFiles($checking);
+        });
         $levels = array_count_values(array_column($items, 'level'));
-        return ['alerts' => $levels['alert'] ?? 0, 'notices' => $levels['notice'] ?? 0];
+        return ['alerts' => $levels['alert'] ?? 0, 'notices' => $levels['notice'] ?? 0] + ($checking ? ['checking' => true] : []);
+    }
+
+    /**
+     * The summary's files with the outbox (summary()): the last check kept for the list there now, a
+     * check that stopped ("stopped"), or none yet ("checking", $checking set); a check left for after
+     * the answer when the one kept is not of the hour.
+     *
+     * @return array<string, mixed>
+     */
+    private function summaryFiles(bool &$checking): array
+    {
+        $now = ($this->now)();
+        $latest = $this->integrity->latestForList();
+        if (!self::fresh($latest, $now)) {
+            $this->checkAfter();
+        }
+        $tries = $this->integrity->tries();
+        $last = $tries['last'] ?? null;
+        if (is_int($last) && $last <= $now + Integrity::FAILING_AHEAD_MS && $now - $last >= self::RUN_STOPPED_MS && ($latest === null || $last >= $latest['at'])) {
+            return ['state' => 'stopped'];
+        }
+        if ($latest === null) {
+            $checking = true;
+            return ['state' => 'checking'];
+        }
+        return ['state' => 'checked'] + $latest;
+    }
+
+    /** Whether a check kept is of the last hour (and not dated after now), as Integrity::recent takes it. */
+    private static function fresh(?array $latest, int $now): bool
+    {
+        return $latest !== null && $latest['at'] <= $now && $now - $latest['at'] < self::SUMMARY_FRESH_MS;
+    }
+
+    /**
+     * The summary's check, once the answer is out (§4.5.1): not while another check is under way or
+     * was tried within the hour and did not end (the mark, Integrity::triedWithin; asked now and again
+     * when it runs, as is the hour of the one kept), with its time limit (SUMMARY_LIMIT_MS: past it,
+     * what it found so far is kept with what the one before found where it did not reach, and its try
+     * left marked, as cron's, §13.2). What stops it is said in the server's log.
+     */
+    private function checkAfter(): void
+    {
+        if ($this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
+            return;
+        }
+        $integrity = $this->integrity;
+        $this->outbox->add(function () use ($integrity): void {
+            try {
+                if ($integrity->triedWithin(self::CHECK_RETRY_MS) || self::fresh($integrity->latestForList(), ($this->now)())) {
+                    return;
+                }
+                $integrity->check('summary', $this->summaryLimitMs);
+            } catch (\Throwable $e) {
+                error_log('wge: security: ' . $e->getMessage());
+            }
+        }, (int) ceil($this->summaryLimitMs / 1000) + 10);
     }
 
     /**
@@ -207,7 +290,7 @@ final class Security
                 return [];
             }
             $owed = is_int($this->integrity->latest()['cronUnfinished'] ?? null);
-            if ((!$owed && $this->integrity->checkedWithin(self::CRON_EVERY_MS)) || $this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
+            if ((!$owed && $this->integrity->checkedWithin(self::CRON_EVERY_MS)) || $this->integrity->triedWithin(self::CHECK_RETRY_MS, others: true)) {
                 return [];
             }
             // With a time limit: past it, the check ends with what it found so far kept (told of at once)
@@ -373,7 +456,15 @@ final class Security
         }
         $item = self::guarded(function () use ($files): array {
             $checked = $files();
-            return $checked === null ? ['id' => 'files', 'level' => 'notice', 'state' => 'none'] : $this->filesItem($checked);
+            return match ($checked['state'] ?? null) {
+                null => ['id' => 'files', 'level' => 'notice', 'state' => 'none'],
+                // The summary's (§4.5.1): none kept for the list there now, one under way after the
+                // answer; not counted, and never "ok".
+                'checking' => ['id' => 'files', 'level' => 'checking', 'state' => 'checking'],
+                // The summary's: a check begun after the last one kept never ended.
+                'stopped' => ['id' => 'files', 'level' => 'alert', 'state' => 'error'],
+                default => $this->filesItem($checked),
+            };
         }, ['id' => 'files', 'level' => 'alert', 'state' => 'error']);
         if ($item['state'] === 'error' && $this->integrity !== null) {
             // When the files were last checked (§13.1): how long nothing has been seen. Not one dated

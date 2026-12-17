@@ -130,6 +130,20 @@ final class Schedules
     }
 
     /**
+     * Whether any has its time come and has not failed (due() without reading them): what a ping asks
+     * before it leaves the publishing for after its answer (Api::catchUp, operations.md §1.2.1).
+     */
+    public function hasDue(int $now): bool
+    {
+        if (!$this->exists()) {
+            return false;
+        }
+        $q = $this->db->prepare('SELECT 1 FROM schedules WHERE failed IS NULL AND at <= ? LIMIT 1');
+        $q->execute([$now]);
+        return $q->fetchColumn() !== false;
+    }
+
+    /**
      * Those whose time has come and that have not failed, the earliest first, at most $limit.
      *
      * @return list<array{page: string, at: int, revision: int, source: string, madeAt: int}>

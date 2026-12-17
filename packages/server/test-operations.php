@@ -1748,6 +1748,86 @@ if ($qapi !== null) {
     $call($qapi, 'GET', '/api/ping');
     check($status === 200 && $before === 0 && $queued === 1 && $after === 1 && $afterOut->count() === 0, 'with an outbox, the ping answers first and the backup is taken after; nothing queued when nothing is to do');
 }
+
+// With the entry's outbox, all of the catching up once the answer is out (operations.md §1.2.1, #386): the
+// page whose time has come is published after the ping answered, once; the guard (the editions' lock and
+// the site's place, edition-rename.md §9.7) is asked then, not while the ping is answered, and let go after
+// the work; cron's state is looked at again then. Nothing due: nothing left for after (the answer as ever).
+$cuOut = new Outbox();
+[$cudb, $cuapi, , $cucron] = $opened('catch-up-after', false, $cuOut);
+$cuGuard = ['asked' => 0, 'released' => 0, 'held' => false];
+$cuapi->guardCatchUp(static function () use (&$cuGuard): ?\Closure {
+    $cuGuard['asked']++;
+    $cuGuard['held'] = true;
+    return static function () use (&$cuGuard): void {
+        $cuGuard['held'] = false;
+        $cuGuard['released']++;
+    };
+});
+$cuSite = "{$tmp}/catch-up-after-site";
+$cuLocal = static fn (int $ms): string => (new DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d\TH:i');
+$call($cuapi, 'POST', '/api/pages/later/load', ['initialSource' => $page('あとで公開')]);
+[$status] = $call($cuapi, 'POST', '/api/pages/later/schedule', ['revision' => 0, 'at' => $cuLocal($clock + 3_600_000)]);
+[$status2] = $call($cuapi, 'GET', '/api/ping');
+check($status === 200 && $status2 === 200 && $cuOut->count() === 0 && $cuGuard['asked'] === 0, 'not due yet: the ping leaves nothing for after its answer, and asks no guard');
+$clock += 2 * 3_600_000;
+[$status, $reply] = $call($cuapi, 'GET', '/api/ping');
+$cuQueued = $cuOut->count();
+$cuBefore = is_file("{$cuSite}/later/index.html");
+$cuAskedBefore = $cuGuard['asked'];
+$cuOut->run();
+check($status === 200 && ($reply['ok'] ?? null) === true && $cuQueued === 1 && !$cuBefore && $cuAskedBefore === 0,
+    'its time come, cron never ran: the ping answers before it is published, the work left for after (one job), the guard not asked yet: ' . json_encode([$status, $cuQueued, $cuBefore, $cuAskedBefore]));
+check(str_contains((string) @file_get_contents("{$cuSite}/later/index.html"), 'あとで公開') && $cuGuard['asked'] === 1 && $cuGuard['released'] === 1 && !$cuGuard['held'],
+    'once the answer is out: published, the guard asked once then and let go after: ' . json_encode($cuGuard));
+$call($cuapi, 'GET', '/api/ping');
+check($cuOut->count() === 0 && $cuGuard['asked'] === 1, 'published: the next ping leaves nothing for after');
+// Due when the ping answered, cron run since (before the work): the work does nothing, not even the guard.
+$call($cuapi, 'POST', '/api/pages/later2/load', ['initialSource' => $page('あとで公開 2')]);
+$call($cuapi, 'POST', '/api/pages/later2/schedule', ['revision' => 0, 'at' => $cuLocal($clock + 3_600_000)]);
+$clock += 2 * 3_600_000;
+$call($cuapi, 'GET', '/api/ping');
+$cuQueued = $cuOut->count();
+$cudb->exec("CREATE TABLE IF NOT EXISTS cron_runs (started_at INTEGER NOT NULL, finished_at INTEGER, sapi TEXT NOT NULL, php TEXT NOT NULL, php_version TEXT NOT NULL, report TEXT NOT NULL DEFAULT '{}')");
+$cudb->exec("INSERT INTO cron_runs (started_at, finished_at, sapi, php, php_version) VALUES ({$clock}, {$clock}, 'cli', 'php', '8.3')");
+$cuOut->run();
+check($cuQueued === 1 && !is_file("{$cuSite}/later2/index.html") && $cuGuard['asked'] === 1, 'cron ran between the answer and the work: the work leaves it to cron (cron\'s state looked at again), no guard asked');
+// The guard refusing then (the lock held, the site moved since the request opened it): nothing published; the next ping's work does it.
+$cudb->exec('DELETE FROM cron_runs');
+$cuRefuse = true;
+$cuapi->guardCatchUp(static function () use (&$cuRefuse, &$cuGuard): ?\Closure {
+    $cuGuard['asked']++;
+    return $cuRefuse ? null : static function () use (&$cuGuard): void {
+        $cuGuard['released']++;
+    };
+});
+$call($cuapi, 'GET', '/api/ping');
+$cuOut->run();
+$cuRefused = is_file("{$cuSite}/later2/index.html");
+$cuRefuse = false;
+$call($cuapi, 'GET', '/api/ping');
+$cuOut->run();
+check(!$cuRefused && str_contains((string) @file_get_contents("{$cuSite}/later2/index.html"), 'あとで公開 2') && $cuGuard['asked'] === 3 && $cuGuard['released'] === 2,
+    'the guard refusing when the work runs: nothing published; the next ping\'s work publishes it: ' . json_encode($cuGuard));
+// The time after the answer counts the work's (Outbox::limit): the notices' alone would cut the rewrite and the backup off.
+require_once __DIR__ . '/Mail.php';
+require_once __DIR__ . '/Notices.php';
+$cuLimit = new Outbox();
+$cuLimit->add(static function (): void {
+}, 20);
+check($cuLimit->limit(null) === Outbox::seconds(null) + 20 && (new Outbox())->limit(null) === Outbox::seconds(null), 'the time after the answer: the notices\' and the longer work\'s: ' . $cuLimit->limit(null));
+// The notices are sent before the longer work, whatever order they were put in (a notice never held behind it).
+$cuOrder = [];
+$cuSeq = new Outbox();
+$cuSeq->add(static function () use (&$cuOrder): void {
+    $cuOrder[] = 'work';
+}, 20);
+$cuSeq->add(static function () use (&$cuOrder): void {
+    $cuOrder[] = 'notice';
+});
+$cuSeq->run();
+check($cuOrder === ['notice', 'work'], 'the notices first, the longer work after: ' . json_encode($cuOrder));
+$cudb = $cuapi = $cucron = null;
 $odb = $oapi = $ob = $ocron = $ndb = $napi = $nb = $fdb = $fapi = $fb = null;
 $cdb = $capi = $cb = $hdb = $hapi = $hb = $tdb = $tapi = $tb = $gdb = $gapi = $gb = $udb = $uapi = $ub = $adb = $aapi = $ab = $ldb = $lapi = $lb = $qdb = $qapi = $qb = null;
 
