@@ -90,11 +90,13 @@ final class EditorFiles
             return null;
         }
         $tag = '"' . hash('sha256', $file[1]) . '"';
-        $out = ['Cache-Control' => self::CACHE, 'ETag' => $tag] + self::HEADERS;
+        // The 304 says the file's type too: without it PHP adds its default (text/html), which a cache
+        // that takes a 304's headers in would keep in place of the module's (standalone.md §7.2).
+        $out = ['Content-Type' => $file[0], 'Cache-Control' => self::CACHE, 'ETag' => $tag] + self::HEADERS;
         if (self::matches((string) ($headers['if-none-match'] ?? ''), $tag)) {
             return [304, $out, ''];
         }
-        return [200, ['Content-Type' => $file[0]] + $out, $file[1]];
+        return [200, $out, $file[1]];
     }
 
     /**

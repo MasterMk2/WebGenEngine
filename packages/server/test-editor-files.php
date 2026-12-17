@@ -76,7 +76,9 @@ check(!str_contains(EditorFiles::POLICY, 'googleapis') && str_contains(EditorFil
 $bare = trim($tag, '"');
 foreach ([$tag, "W/{$tag}", '*', "\"x\", {$tag}", "\"x\",W/{$tag}", "\"{$bare}-gzip\"", "\"{$bare}-br\"", "\"{$bare};gzip\"", "{$tag};gzip", "W/\"{$bare}-gzip\""] as $asked) {
     $r = EditorFiles::answer($packages, 'GET', '/editor/editor.mjs', ['if-none-match' => $asked], false);
-    check($r === [304, ['Cache-Control' => 'no-cache, private', 'ETag' => $tag] + $protect, ''], "If-None-Match {$asked}: 304, no body, the same ETag and guards");
+    // (Its type too: else PHP adds its default text/html, which a cache that takes a 304's headers in
+    // would keep in place of the module's.)
+    check($r === [304, ['Content-Type' => 'text/javascript; charset=utf-8', 'Cache-Control' => 'no-cache, private', 'ETag' => $tag] + $protect, ''], "If-None-Match {$asked}: 304, no body, the same type, ETag and guards");
 }
 foreach (['', '"x"', $bare, "\"{$bare}x\"", "\"{$bare}-deflate\"", 'W/"x"', '"' . strtoupper($bare) . '"', "\"{$bare}", "\"\"{$bare}\""] as $asked) {
     check(EditorFiles::answer($packages, 'GET', '/editor/editor.mjs', ['if-none-match' => $asked], false)[0] === 200, "If-None-Match {$asked}: not this file's, the file");
@@ -85,6 +87,20 @@ check(EditorFiles::answer($packages, 'GET', '/editor/nope.mjs', [], false) === n
 $words = EditorFiles::answer($packages, 'GET', '/editor/words/en.json', [], false);
 check(($words[0] ?? null) === 200 && ($words[1]['Content-Type'] ?? null) === 'application/json; charset=utf-8' && is_array(json_decode($words[2] ?? '', true)), 'words/en.json: the tables as one');
 check(EditorFiles::editionsAt(sys_get_temp_dir(), null) === false, 'no editions/ in the data folder: none');
+$withEditions = sys_get_temp_dir() . '/wge-test-editor-files-editions-' . bin2hex(random_bytes(4));
+mkdir("{$withEditions}/editions", 0775, true);
+check(EditorFiles::editionsAt($withEditions, null) === true, 'editions/ in the data folder, on SQLite: editions');
+check(EditorFiles::editionsAt($withEditions, ['driver' => 'mysql', 'host' => 'db', 'name' => 'wge', 'user' => 'wge']) === false, 'editions/ in the data folder, on MySQL or MariaDB: none, as before (standalone-editions.md §1.3)');
+rmdir("{$withEditions}/editions");
+rmdir($withEditions);
+// The entry's look: only the editor's hosts, and only under its folder (a prefix of the folder's length
+// that is not the folder, or the folder's name with more after it, goes on as before).
+$early = static fn (string $uri, string $host = 'cms.example'): ?int => EditorFiles::early($packages, ['REQUEST_URI' => $uri, 'REQUEST_METHOD' => 'GET', 'HTTP_HOST' => $host], null, ['cms.example'], '/cms', false)[0] ?? null;
+check($early('/cms/editor/editor.mjs') === 200, 'early: under the editor\'s folder, the code');
+foreach (['/editor/editor.mjs', '/xyz/editor/editor.mjs', '/cmsx/editor/editor.mjs', '/CMS/editor/editor.mjs', '/cm/editor/editor.mjs', '/cms', '/cms/'] as $uri) {
+    check($early($uri) === null, "early {$uri}: outside the editor's folder, goes on as before");
+}
+check($early('/cms/editor/editor.mjs', 'evil.example') === null, 'early: another host, goes on as before');
 
 // ------------------------------------------------- part 2: through the entry, the same as the whole way
 
@@ -198,8 +214,11 @@ foreach (['plain' => [], 'folder' => ['WGE_BASE' => '/cms'], 'editions' => [], '
         check($fast === raw($slowPort, $method, "{$base}/editor/editor.mjs", $headers) && $fast[0] === 403 && ($fast[1]['cache-control'] ?? null) === 'no-store, private', "{$setup} {$method} {$headers[0]}: as the whole way, refused ({$fast[0]})");
     }
     if ($base !== '') {
-        $fast = raw($port, 'GET', '/editor/editor.mjs', [$host]);
-        check($fast === raw($slowPort, 'GET', '/editor/editor.mjs', [$host]) && $fast[0] === 404, "{$setup}: outside the editor's folder, as the whole way ({$fast[0]})");
+        // Outside the folder: no folder, another of the folder's length, the folder's name with more.
+        foreach (['/editor/editor.mjs', '/xyz/editor/editor.mjs', '/cmsx/editor/editor.mjs', '/cms/../editor/editor.mjs'] as $outside) {
+            $fast = raw($port, 'GET', $outside, [$host]);
+            check($fast === raw($slowPort, 'GET', $outside, [$host]) && $fast[0] === 404, "{$setup} {$outside}: outside the editor's folder, as the whole way ({$fast[0]})");
+        }
     }
     foreach (['/editor/editor.mjs', '/editor/words/ja.json', '/source/schema.json'] as $path) {
         $first = raw($port, 'GET', $base . $path, [$host]);
@@ -207,7 +226,7 @@ foreach (['plain' => [], 'folder' => ['WGE_BASE' => '/cms'], 'editions' => [], '
         foreach ([$etag, "W/{$etag}", '"' . trim($etag, '"') . '-gzip"', '"x", ' . $etag] as $asked) {
             $again = raw($port, 'GET', $base . $path, [$host, "If-None-Match: {$asked}"]);
             $whole = raw($slowPort, 'GET', $base . $path, [$host, "If-None-Match: {$asked}"]);
-            check($again[0] === 304 && $again[2] === '' && ($again[1]['etag'] ?? null) === $etag && ($again[1]['cache-control'] ?? null) === 'no-cache, private' && ($again[1]['x-content-type-options'] ?? null) === 'nosniff' && ($again[1]['content-security-policy'] ?? null) === EditorFiles::POLICY && !isset($again[1]['set-cookie']) && $again === $whole, "{$setup} {$path} If-None-Match {$asked}: 304, no body, as the whole way");
+            check($again[0] === 304 && $again[2] === '' && ($again[1]['content-type'] ?? null) === ($first[1]['content-type'] ?? '-') && ($again[1]['etag'] ?? null) === $etag && ($again[1]['cache-control'] ?? null) === 'no-cache, private' && ($again[1]['x-content-type-options'] ?? null) === 'nosniff' && ($again[1]['content-security-policy'] ?? null) === EditorFiles::POLICY && !isset($again[1]['set-cookie']) && $again === $whole, "{$setup} {$path} If-None-Match {$asked}: 304, no body, the 200's type (not PHP's text/html), as the whole way (" . ($again[1]['content-type'] ?? 'none') . ')');
         }
         $changed = raw($port, 'GET', $base . $path, [$host, 'If-None-Match: "0000"']);
         check($changed[0] === 200 && $changed[2] === $first[2], "{$setup} {$path}: another ETag, the file");
