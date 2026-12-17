@@ -27,7 +27,7 @@ final class ExternalLogin
      * from one source, counted apart from the button's: another site can have a browser open the link
      * again and again, and must not use up the button's (the link's review, medium 1).
      */
-    public const LINK_BEGINS_PER_SOURCE = 5;
+    public const LINK_BEGINS_PER_SOURCE = 20;
     /** After the provider's discovery document could not be read, it is not asked again for this long (ms). */
     private const FAILED_MS = 60_000;
     /**
