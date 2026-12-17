@@ -671,6 +671,7 @@ foreach ([
     ['PRAGMA foreign_keys', ['query', 'SELECT @@FOREIGN_KEY_CHECKS AS foreign_keys']],
     ['PRAGMA busy_timeout = 5000', ['exec', 'SET SESSION innodb_lock_wait_timeout = 5']],
     ['PRAGMA busy_timeout = 300', ['exec', 'SET SESSION innodb_lock_wait_timeout = 1']],
+    ['PRAGMA busy_timeout', ['query', 'SELECT @@SESSION.innodb_lock_wait_timeout * 1000 AS timeout']],
 ] as [$sql, $expected]) {
     check(MysqlSql::pragma($sql, 'wge_') === $expected, "{$sql}: " . implode(' ', MysqlSql::pragma($sql, 'wge_')));
 }

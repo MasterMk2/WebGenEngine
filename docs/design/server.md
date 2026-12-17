@@ -133,7 +133,7 @@ WGE にまだログインがない間も、利用者のログインと権限を�
 | `Front.php` | すべての要求に署名を求め、エディタ（`/editor/`）・ソースの部品（`/source/`）・保存 API（`/api/`）だけに答える。公開サイト（`/site/`）は配らない。変更（POST）は、誰が・どの道を・結果を `audit.jsonl` に 1 行ずつ残す |
 | `trusted-front.php` | PHP の組み込みサーバー用の入口。設定は環境変数 |
 | `PrivateView.php` | 非公開のエディションを見せる道（§6.5。2026-12-07）。署名を求めず、前段の切符と WGE の Cookie で通す。`WGE_VIEW_ORIGIN` があるときだけ、`/_view/` で始まる道に答える |
-| `Dockerfile` | `php:8.3-cli-alpine` に、上と必要な部品だけを入れる。利用者は `www-data`。組み込みサーバーは OPcache の JIT を切って起こす（`CMD` の `-d opcache.jit=disable -d opcache.jit_buffer_size=0`。2026-12-05）。JIT つきの PHP 8.3 の組み込みサーバーが、エディションの入れ替えの最中に時々 SIGSEGV で落ちたため（editions.md §13）。PHP の既定も JIT なしだが、既定に頼らず明示する |
+| `Dockerfile` | `php:8.3-cli-alpine` に、上と必要な部品だけを入れる。利用者は `www-data`。組み込みサーバーは OPcache の JIT を切って起こす（`CMD` の `-d opcache.jit=disable -d opcache.jit_buffer_size=0`。2026-12-05）。JIT つきの PHP 8.3 の組み込みサーバーが、エディションの入れ替えの最中に時々 SIGSEGV で落ちたため（editions.md §13）。PHP の既定も JIT なしだが、既定に頼らず明示する。OPcache そのものが組み込みサーバーで効いていることを、ビルドの中で確かめる（§6.6、2026-12-18） |
 | `fixtures/svc-auth.json` | 前段（統合アプリ）の署名のコードそのもので作った値。正規文字列と署名が一致することをテストで確かめる |
 
 ### 6.2 設定（環境変数）
@@ -227,3 +227,24 @@ https://<試しの場所>/_view/<id>/…  ──(入口の Web サーバーは /
 | エディションがあるかの読み取り・外からの重い要求・記録の溢れ | 切符・Cookie のどの失敗も、版があってもなくても同じ答え（閉じた答え）。公開中を開く前に振り分ける。断った理由は同じものを 10 分に 1 回だけ記録する | 切符の検査は HMAC 1 回と表への書き込み 1 回（使い回しの表）。数の上限は入口の Web サーバーで（例: 要求の数の制限） |
 
 **確かめたこと**: `test-edition-visibility.php`（editions.md §13）。イメージの組み込みサーバーでの切符・Cookie・見出し。手元のブラウザでの確認（Cookie の扱い・転送・枠の断り）と、入口の Web サーバー（Caddy）を挟んだ確認は、画面を作る次の PR で行う（この PR ではまだ）。
+
+### 6.6 OPcache とワーカーの数（2026-12-18、#387。推奨で決定（2026-12-18））
+
+- **OPcache は公式のイメージでもう効いている。** 手元の `php:8.5-cli-alpine`（OPcache は PHP 8.5 から PHP の一部）、`php:8.3-cli-alpine` から作った WebGenEngine のイメージ（`docker-php-ext-opcache.ini` で `zend_extension=opcache`）、`php:8.3-cli` のどれでも、`php -S` の中で `opcache_enabled` が真だった。#387 の「有効化されていない」は手元では再現しない。古い公式のイメージは opcache を入れていなかったので、それを指していた見込み（確かめていない）
+- **ビルドで確かめる。** `Dockerfile` に、`CMD` と同じ JIT の設定で `php -S` を立て、`opcache_get_status()` で OPcache が効き、JIT が切れていることを確かめる手順を足した。そうでなければビルドが失敗する。ベースのイメージ（`PHP_IMAGE`）を替えて OPcache の無いものにしたとき、黙って 1 要求 約 60ms に戻らないため。足さない案（注釈だけ）より、気づかずに遅くなるほうが困るので足した
+  - 確かめたこと：`--build-arg PHP_IMAGE=php:8.5-cli-alpine --pull=false` で組み立てられる（`wge-perf-check`。確かめたあと消した）。同じ手順を `www-data` で、8.5（作ったイメージ）と 8.3（手元の WebGenEngine のイメージ）の中で回し、そのままなら通り、`-d opcache.enable=0` と JIT を入れたとき（`-d opcache.jit=tracing -d opcache.jit_buffer_size=16M`）は失敗した
+  - 確かめていないこと：既定の `php:8.3-cli-alpine` でのビルド（手元に無く、取得はしなかった。同じ 8.3 の alpine から作ったイメージの中で、同じ手順を手で回した）
+  - 書いたばかりのファイルは OPcache が 2 秒入れない（`opcache.file_update_protection`）。手順は「効いているか」だけを見るので、この影響は受けない
+- **ワーカーは OPcache の共有メモリを分け合う。** `PHP_CLI_SERVER_WORKERS=4` で 40 本を並べて送ると、答えた 4〜5 のプロセス（親も答える）のどれでも、キャッシュの外れ（misses）は同じ 3 のまま、当たり（hits）は通しで 37 まで増え、キャッシュしたスクリプトは 1 つだった（8.5 と 8.3 の alpine）。ワーカーごとに別のキャッシュなら、外れがワーカーごとに数えられる
+- **ワーカーの数は今も `-e PHP_CLI_SERVER_WORKERS=8` で変えられる**（`ENV` の既定 4 を `docker run -e` が上書きする。イメージの中で確かめた）。`Dockerfile` の注釈にも書いた
+- **既定の 4 は変えない。** OPcache ありで、画面 1 枚ぶんの 45 本（ホームの画面・その部品と言葉のファイル・API 4 本）を送った（`php:8.3-apache`、単独の形、ソースはコンテナの中、各 15 回の中央値）：
+
+| ワーカー | 6 並列 | 12 並列 | 1 本の最大 | プロセスのメモリ（負荷のあと、PSS の合計） |
+|---|---|---|---|---|
+| 4 | 40ms | 26ms | 14〜43ms | 約 37MB（5 プロセス） |
+| 8 | 25ms | 20ms | 10〜19ms | 約 49MB（9 プロセス） |
+
+  - OPcache なしの 633ms（4 ワーカー）に比べ、4 のままで十分短い。本番の例（`--memory 256m`、`--pids-limit 64`、editions.md）にはどちらも収まるが、足りているので既定は 4 のまま
+  - RSS の合計は 4 で約 133MB、8 で約 228MB だが、共有のページ（OPcache の共有メモリなど）を重ねて数えた値。cgroup の数え方に近いのは PSS
+- **PHP-FPM には今回は移らない。** 遅さの原因だった再コンパイルは OPcache で消え（1 要求 約 2ms）、残る待ちは SQLite の錠（operations.md §8）で、FPM にしても変わらない。FPM には FastCGI を話す前段（nginx・Caddy など）がイメージの中か外に要り、イメージの作り・前段の設定・利用者の手順がまとめて変わる
+

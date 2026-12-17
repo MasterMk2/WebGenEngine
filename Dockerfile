@@ -33,8 +33,20 @@ COPY packages/server/Taxonomy.php packages/server/
 # A published page's old address sent on to where it is now (docs/design/redirects.md).
 COPY packages/server/Redirects.php packages/server/
 
-# The built-in server, with a few workers so that one slow request does not hold the others.
+# The built-in server, with a few workers so that one slow request does not hold the others. Four is
+# the default; -e PHP_CLI_SERVER_WORKERS=8 on docker run gives more (each worker is a process: mind
+# --memory and --pids-limit; docs/design/server.md §6.6).
 ENV WGE_DATA=/data WGE_SITE_DIR=/site PHP_CLI_SERVER_WORKERS=4
+# OPcache must be on in the built-in server, as the official images have it (docker-php-ext-opcache.ini;
+# part of PHP itself from 8.5): without it every request compiles the PHP files again, some 60 ms
+# (#387, server.md §6.6). The build stops when it is not, asked of php -S with CMD's JIT settings.
+RUN set -e; \
+    printf '%s\n' '<?php $s = function_exists("opcache_get_status") ? opcache_get_status(false) : false;' \
+      'echo is_array($s) && $s["opcache_enabled"] && empty($s["jit"]["on"]) ? "on" : "off";' > /tmp/wge-opcache.php; \
+    php -d opcache.jit=disable -d opcache.jit_buffer_size=0 -S 127.0.0.1:8099 /tmp/wge-opcache.php >/dev/null 2>&1 & pid=$!; \
+    got=''; for i in $(seq 30); do sleep 1; got="$(php -r 'echo @file_get_contents("http://127.0.0.1:8099/");')"; [ -n "$got" ] && break; done; \
+    kill "$pid"; rm /tmp/wge-opcache.php; \
+    [ "$got" = on ] || { echo "OPcache is not on in php -S, or its JIT is (got: ${got:-no answer}): docs/design/server.md 6.6" >&2; exit 1; }
 RUN mkdir -p /data /site && chown www-data:www-data /data /site
 USER www-data
 EXPOSE 8080

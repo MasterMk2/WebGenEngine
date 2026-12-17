@@ -162,6 +162,7 @@
 | `PRAGMA table_info(x)` | `information_schema.COLUMNS` から、`name` の列の形で返す |
 | `PRAGMA foreign_keys = ON/OFF` | `SET FOREIGN_KEY_CHECKS = 1/0`（トランザクションをコミットしない。確かめた） |
 | `PRAGMA busy_timeout = n` | `SET SESSION innodb_lock_wait_timeout = ⌈n/1000⌉` |
+| `PRAGMA busy_timeout`（読むだけ） | `SELECT @@SESSION.innodb_lock_wait_timeout * 1000`（ミリ秒で返す。待ち時間を一時的に変えて元に戻すため。standalone.md §4.2.1、2026-12-18） |
 | `BEGIN IMMEDIATE`・`BEGIN`・`beginTransaction()`／`COMMIT`・`ROLLBACK` | §2.5 |
 | `INSERT OR IGNORE` | ふつうの `INSERT` にし、重複の誤り（1062）だけを「入れなかった」（`rowCount()` 0）とみなす。InnoDB は誤りになったその 1 文だけを取り消し、トランザクションは続く。ほかの誤り（長すぎる値・NULL・参照の誤り）は誤りのまま。MySQL の `INSERT IGNORE` は、長すぎる値を切り詰め、NOT NULL の列に `''` を入れ、参照の誤りを黙って飛ばすので使わない（確かめた。§8.2 P7）。2026-12-12 に PR 4 で、初めの案（`INSERT IGNORE` と `SHOW WARNINGS`）からこの形に変えた：準備文の形（`ATTR_EMULATE_PREPARES => false`）で流す `SHOW WARNINGS` が、前の文の警告を読めるかが確かでないため。SQLite の `OR IGNORE` は NOT NULL と `CHECK` の違反も黙って飛ばすが、今のコードはそれに頼っていない |
 | `INSERT OR REPLACE` | `REPLACE INTO` |

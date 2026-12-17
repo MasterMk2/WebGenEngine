@@ -364,6 +364,152 @@ $clock += 30_000;
 $req('GET', '/api/ping', null, 'editor');
 check((int) $db->query("SELECT seen_at FROM sessions WHERE user = 'editor'")->fetchColumn() === $clock, 'and then written');
 
+// The time of use does not wait long for another's write (standalone.md §4.2.1, #383): two connections to
+// one database file, the other holding the write lock as a long write would.
+$lkFile = sys_get_temp_dir() . '/wge-test-lock-' . bin2hex(random_bytes(4)) . '.sqlite';
+$lkClock = 1_000_000_000_000;
+$lkNow = static function () use (&$lkClock): int {
+    return $lkClock;
+};
+$lkDb = TestDb::open('sqlite:' . $lkFile);
+$lkDb->exec('PRAGMA busy_timeout = ' . \WebGenEngine\Server\Db::BUSY_MS);
+$lkOther = TestDb::open('sqlite:' . $lkFile);
+$lkOther->exec('PRAGMA busy_timeout = ' . \WebGenEngine\Server\Db::BUSY_MS);
+$lkAccounts = new Accounts($lkDb, $lkNow, hashOptions: $cheap);
+check($lkAccounts->addUser('locker', 'editor', $pw['editor'])['ok'], 'lock: a user');
+$lkToken = $lkAccounts->signIn('locker', $pw['editor'])['token'] ?? '';
+$lkSeen = static fn (): int => (int) $lkOther->query("SELECT seen_at FROM sessions WHERE user = 'locker'")->fetchColumn();
+$lkWait = static fn (): int => (int) $lkDb->query('PRAGMA busy_timeout')->fetchColumn();
+$lkFirst = $lkSeen();
+$lkClock += 60_000;
+$lkOther->exec('BEGIN IMMEDIATE');
+$lkStart = hrtime(true);
+$lkAccount = $lkAccounts->session($lkToken);
+$lkTook = (hrtime(true) - $lkStart) / 1e6;
+// MySQL waits a second at least (innodb_lock_wait_timeout): still well short of the 5 s set.
+check($lkAccount !== null && $lkAccount['name'] === 'locker' && $lkTook < (TestDb::onMysql() ? 2500 : 500), "lock: with another's write lock held, the session is answered soon ({$lkTook} ms), not after 5 s nor as an error");
+check($lkSeen() === $lkFirst, 'lock: its time of use is left as it was');
+check($lkWait() === \WebGenEngine\Server\Db::BUSY_MS, 'lock: the wait is put back as it was (' . $lkWait() . ' ms)');
+$lkOther->exec('COMMIT');
+$lkAccounts->session($lkToken);
+check($lkSeen() === $lkClock, 'lock: with no lock held, the next request writes it');
+$lkClock += 30_000;
+$lkAccounts->session($lkToken);
+check($lkSeen() === $lkClock - 30_000 && $lkWait() === \WebGenEngine\Server\Db::BUSY_MS, 'lock: and then at most once a minute, as before');
+// Inside the caller's write transaction (Notices::knowIfStill) it is written: the caller holds the
+// lock. (PHP 8.3's PDO does not see SQLite's BEGIN IMMEDIATE as a transaction; MysqlDb's does.)
+$lkClock += 60_000;
+$lkDb->exec('BEGIN IMMEDIATE');
+$lkAccounts->session($lkToken);
+$lkDb->exec('COMMIT');
+check($lkSeen() === $lkClock && $lkWait() === \WebGenEngine\Server\Db::BUSY_MS, 'lock: inside a transaction, written');
+// Over by time with the lock held: refused at once, the row taken by a later request.
+$lkClock += 2 * 3_600_000;
+$lkOther->exec('BEGIN IMMEDIATE');
+$lkStart = hrtime(true);
+$lkAccount = $lkAccounts->session($lkToken);
+$lkTook = (hrtime(true) - $lkStart) / 1e6;
+$lkRows = (int) $lkOther->query("SELECT COUNT(*) FROM sessions WHERE user = 'locker'")->fetchColumn();
+$lkOther->exec('COMMIT');
+check($lkAccount === null && $lkRows === 1 && $lkTook < (TestDb::onMysql() ? 2500 : 500), "lock: a session over 2 hours is refused at once with the lock held ({$lkTook} ms), its row left");
+check($lkAccounts->session($lkToken) === null && (int) $lkDb->query("SELECT COUNT(*) FROM sessions WHERE user = 'locker'")->fetchColumn() === 0, 'lock: refused again, and removed once the lock is free');
+// Any other error is thrown, the wait put back all the same (SQLite: a read-only connection).
+if (!TestDb::onMysql()) {
+    $lkToken = $lkAccounts->signIn('locker', $pw['editor'])['token'] ?? '';
+    $lkClock += 60_000;
+    $lkDb->exec('PRAGMA query_only = ON');
+    $lkError = null;
+    try {
+        $lkAccounts->session($lkToken);
+    } catch (\PDOException $e) {
+        $lkError = $e;
+    }
+    $lkDb->exec('PRAGMA query_only = OFF');
+    check($lkError !== null && ($lkError->errorInfo[1] & 0xFF) === 8 && $lkWait() === \WebGenEngine\Server\Db::BUSY_MS, 'lock: an error other than the lock\'s is thrown (' . ($lkError?->getMessage() ?? 'none') . '), the wait put back');
+}
+// Another request's read is waited for a little (Accounts::TOUCH_WAIT_MS): SQLite's DELETE journal
+// makes a write's commit wait for every read going on, which ends in milliseconds, where a write
+// may hold the lock for seconds. A read that does not end within it is given up on, as a write.
+if (TestDb::sqliteOnly('the touch waits a little for a read (SQLite\'s DELETE journal)')) {
+    $lkOther->exec("DELETE FROM sessions WHERE user = 'locker'"); // one session, as $lkSeen reads
+    $lkToken = $lkAccounts->signIn('locker', $pw['editor'])['token'] ?? '';
+    $lkFirst = $lkSeen();
+    $lkClock += 60_000;
+    $lkOther->exec('BEGIN');
+    $lkOther->query('SELECT COUNT(*) FROM users')->fetchColumn();
+    $lkStart = hrtime(true);
+    $lkAccount = $lkAccounts->session($lkToken);
+    $lkTook = (hrtime(true) - $lkStart) / 1e6;
+    $lkLeft = $lkSeen();
+    $lkOther->exec('COMMIT');
+    check($lkAccount !== null && $lkLeft === $lkFirst && Accounts::TOUCH_WAIT_MS > 0 && $lkTook >= Accounts::TOUCH_WAIT_MS / 2 && $lkTook < 500 && $lkWait() === \WebGenEngine\Server\Db::BUSY_MS, "lock: with another's read going on, the time of use waits a little ({$lkTook} ms), then is left, the wait put back");
+    $lkAccounts->session($lkToken);
+    check($lkSeen() === $lkClock, 'lock: and is written once the read is over');
+    // A read of another process's that ends while it waits (20 ms, well within it): written by this request.
+    $lkClock += 60_000;
+    $lkChild = proc_open([PHP_BINARY, '-r', '$p = new PDO($argv[1]); $p->exec("BEGIN"); $p->query("SELECT COUNT(*) FROM users")->fetchColumn(); echo "ready\n"; usleep((int) $argv[2] * 1000); $p->exec("COMMIT");', '--', 'sqlite:' . $lkFile, '20'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $lkPipes);
+    $lkReady = trim((string) fgets($lkPipes[1]));
+    $lkAccounts->session($lkToken);
+    $lkWritten = $lkSeen() === $lkClock;
+    $lkChildErr = stream_get_contents($lkPipes[2]);
+    fclose($lkPipes[1]);
+    fclose($lkPipes[2]);
+    proc_close($lkChild);
+    check($lkReady === 'ready' && $lkWritten && $lkChildErr === '', "lock: a read that ends within the wait is waited for, the time of use written ({$lkReady}{$lkChildErr})");
+}
+// Inside the caller's transaction the lock's error is the caller's to see, not let by: MySQL's
+// deadlock (1213) takes back the whole transaction, which its caller must not go on without
+// knowing (Accounts::writeUnlessBusy). SQLite: a transaction PDO knows of, the other holding the
+// write lock. MySQL: the layer's BEGIN takes the lock row, so the other holds the row of sessions
+// itself, from outside the layer, and the statement waits out innodb_lock_wait_timeout (1205).
+$lkToken = $lkAccounts->signIn('locker', $pw['editor'])['token'] ?? '';
+$lkClock += 60_000;
+$lkError = null;
+if (!TestDb::onMysql()) {
+    $lkDb->exec('PRAGMA busy_timeout = 200');
+    $lkOther->exec('BEGIN IMMEDIATE');
+    $lkDb->beginTransaction();
+    try {
+        $lkAccounts->session($lkToken);
+    } catch (\PDOException $e) {
+        $lkError = $e;
+    }
+    $lkDb->rollBack();
+    $lkOther->exec('COMMIT');
+    $lkExpected = [5];
+} else {
+    $lkSettings = json_decode((string) getenv('WGE_TEST_MYSQL'), true, 4, JSON_THROW_ON_ERROR);
+    $lkRaw = new PDO('mysql:host=' . $lkSettings['host'] . ';port=' . (int) ($lkSettings['port'] ?? 3306) . ';dbname=' . $lkSettings['name'] . ';charset=utf8mb4', (string) $lkSettings['user'], (string) $lkSettings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $lkRaw->beginTransaction();
+    $lkRaw->query('SELECT `token_hash` FROM `' . $lkDb->prefix() . 'sessions` FOR UPDATE')->fetchAll();
+    $lkDb->exec('PRAGMA busy_timeout = 1000');
+    $lkDb->exec('BEGIN IMMEDIATE');
+    try {
+        $lkAccounts->session($lkToken);
+    } catch (\PDOException $e) {
+        $lkError = $e;
+    }
+    $lkDb->exec('ROLLBACK');
+    $lkRaw->rollBack();
+    $lkRaw = null;
+    $lkExpected = [1205, 1213];
+}
+$lkDb->exec('PRAGMA busy_timeout = ' . \WebGenEngine\Server\Db::BUSY_MS);
+check($lkError !== null && in_array(TestDb::onMysql() ? $lkError->errorInfo[1] : $lkError->errorInfo[1] & 0xFF, $lkExpected, true), 'lock: inside the caller\'s transaction, the lock\'s error reaches the caller (' . ($lkError?->getMessage() ?? 'none') . ')');
+// Only the lock's errors are let by: SQLite's BUSY and LOCKED with their extended codes, MySQL's
+// lock wait timeout and deadlock.
+$lkLocked = static function (int $code, string $driver): bool {
+    $e = new \PDOException('a test');
+    $e->errorInfo = ['HY000', $code, 'a test'];
+    return (new \ReflectionMethod(Accounts::class, 'lockedOut'))->invoke(null, $e, $driver);
+};
+check($lkLocked(5, 'sqlite') && $lkLocked(6, 'sqlite') && $lkLocked(261, 'sqlite') && $lkLocked(262, 'sqlite') && $lkLocked(1205, 'mysql') && $lkLocked(1213, 'mysql'), 'lock: SQLite\'s BUSY (5, 261) and LOCKED (6, 262), MySQL\'s 1205 and 1213 are the lock\'s');
+check(!$lkLocked(8, 'sqlite') && !$lkLocked(19, 'sqlite') && !$lkLocked(1062, 'mysql') && !$lkLocked(5, 'mysql') && !$lkLocked(1205, 'sqlite'), 'lock: other errors are not (SQLite 8, 19; MySQL 1062, 5; 1205 on SQLite)');
+$lkDb = $lkOther = $lkAccounts = null;
+foreach ([$lkFile, $lkFile . '-journal'] as $f) {
+    is_file($f) && unlink($f);
+}
+
 $login('admin', $pw['admin']);
 $login('editor', $pw['editor']);
 $login('writer', $pw['writer']);
