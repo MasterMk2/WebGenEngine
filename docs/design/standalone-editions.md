@@ -168,6 +168,20 @@
 - **PR #367 のレビューで足した守り**（edition-rename.md §8.2 の 13〜17）: id で引く根の道（`/api/editions/<id>/…` の設定・色とスタイル・データの種類・外す・名前の変更・公開範囲・切り替え、`/api/editions/top`）と作成の写し元（`copy.from`・`filesFrom`）も、一覧の行の `key` を `X-WGE-Edition-Key` で受け、錠の中で読み直した行と違えば 409 `edition-changed`。前段の形は渡さないので今までどおり。作成と名前の変更の競合で転送の表の決まりが崩れないよう、作成は INSERT のあとに確かめ直す。2 段階認証の設定が要るセッションと権限の足りない人には、古い id の新しい id を言わない（`/view/<id>/` も、設定が要るセッションには見せない）。非公開のエディションのページは、名前を変えたら新しい見る道で書き直す
 - 試験は `test-edition-rename.php`。設計から変えた所と id を使う所の表は edition-rename.md §8
 
+### 0.10 エディションの名前の変更、段 B：公開フォルダ名（2026-12-17）
+
+- 設計は edition-rename.md §4、実装と設計から変えた所は §9。根に置く形の過去（`archive_path`。1 段か 2 段）と、フォルダ式の公開中・過去（`edition_folders.folder`）の公開フォルダ名を変える。根にある公開中と準備中には公開フォルダが無い（422 `folder-none`）
+- **道** は段 A と同じ `POST /api/editions/<id>/rename`。本文に `folder`・`folderRedirect`（初期値 true）・`confirm`（表示名。画面からは必須、422 `confirm-needed`）。`folder` があり `dryRun` が `true` でないときは本人確認（403 `reauth`）と時間の制限（409 `edition-time-limit`、コマンドライン `--edition-rename <id> --folder <名前>` を案内）。判定は `Standalone::movesFolder` の 1 つ。`{dropFolderRedirect}`（転送を削除）は本人確認だけ
+- **する**（`EditionSwitch::renameFolderNow`、サーバー全体の錠の中。事前チェックが `ready` でなければ何もしない）：バックアップ → 新しいフォルダに書き直す（画像と、入れ替えで写した運営者のファイルは写して SHA-256 を比べる）→ 根の案内ページとトップの 1 枚の行き先 → 古いフォルダの WGE の物を控え（データの `switch-removed/rename-…`）へ移し、転送するなら `.html` ごとに案内ページ（`404.html` を除く）→ 1 つのトランザクションで台帳・`moved_pages`（`switch_n = 0`）・`moved_pages_hidden`・`top_page`・表 `folder_renames`。失敗したら段ごとに戻して 500 `rename-failed`。非公開のエディションはファイルを動かさず名前だけ
+- **入口の前後処理**：入れ替えと同じく、前に全部のフォルダの区画を外し（§0.7）、成功したら `afterSwitch()`（根の `.htaccess` の 404 と 301、フォームの答えのページ、別アドレスのフォルダの区画）、失敗したら区画を戻す。処理は最後まで続ける（`ignore_user_abort`・`set_time_limit(0)`）。公開中の Api の写しは、ほかの年のフォルダが要求の初めと違えば開き直す
+- **転送している古いフォルダ** は、ほかの年のフォルダと同じく `first`・`reserved`（`Editions::archiveFirsts`）と、別アドレスのエディションの `outerUrls`（サイトのトップの下）に入る。ほかのエディションのページの `/2026/x` は名前を変える前と同じバイトのまま、案内ページから新しいフォルダへ届く。そのため、ほかのエディションは書き直さない（edition-rename.md §9.2 の 1）
+- **コマンドライン** `--edition-rename <id> [--to …] [--label …] [--folder <公開フォルダ名>] [--no-redirect] [--dry-run]`（`--no-redirect` は id と公開フォルダの両方。表示名の確認は聞かない）
+- **切り替えの取り消し**：名前を変えたあとは記録と台帳が合わず `switch-changed`。自分の古いフォルダ名に戻したときは台帳が合うが、そのフォルダへ古いフォルダが転送しているあいだは `folder-renamed` で断る（取り消すとフォルダが無くなるため。edition-rename.md §9.2 の 12）
+- **画面**：「名前を変更」のパネルに「公開フォルダ名」の欄（公開フォルダがあるエディションだけ）、「公開サイトのアドレスの変更」（事前チェック・転送の選択・表示名の確認）、「公開サイトの古いアドレスからの転送」と「転送を削除」
+- 前段の形（`Front.php`・`trusted-front.php`）には足していない。共有の部品（`Editions`・`EditionSwitch`・`MovedPages`）の変更は、表 `folder_renames` が無ければ答えが今と同じ（前段の形は作らない）。試験は `test-edition-rename-folder.php`
+- **書き込みと公開中の移動**（edition-rename.md §9.6）：入口は根の Api を開いた場所（公開中の `dir`・公開範囲・フォルダ・書き出し先と URL・別アドレスか・ほかの年のフォルダ）を覚え、書き込み（POST）が共有の錠を取った直後に台帳から読み直して比べる。違えば 409 `edition-switching` で何もしない。`--cron`・`--rebuild` も同じく比べて、何も書かずに終える。両方の共有の錠は処理の終わりまで持つ
+- **ping の予約公開**（edition-rename.md §9.7）：cron が動いていないときに ping が行う予約公開・書き直し（`Api::catchUp`）は、共有の錠を待たずに取れて、サイトが開いたときの場所のままのときだけ行う（根は上の比べ方、`/e/<id>/` はそのエディションの行を読み直して比べる）。取れなければ次の ping か cron が行う。答えは今までどおり
+
 
 ## 1. 何をするか
 

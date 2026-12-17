@@ -236,7 +236,7 @@ final class Editions
      */
     public function folderTaken(string $folder, ?string $except = null): ?string
     {
-        if (in_array($folder, $this->archiveFirsts($except), true)) {
+        if (in_array($folder, $this->editionFirsts($except), true)) {
             return 'edition';
         }
         $at = $this->siteDir . '/' . $folder;
@@ -248,6 +248,10 @@ final class Editions
             if (explode('/', (string) $path)[0] === $folder) {
                 return 'stub';
             }
+        }
+        // An old folder of an edition renamed, still sending on (edition-rename.md §4.3): its pages' place.
+        if (in_array($folder, $this->renamedFirsts(), true)) {
+            return 'stub';
         }
         return null;
     }
@@ -629,6 +633,13 @@ final class Editions
                 $out[$first] = $root . '/' . $first;
             }
         }
+        // The old folders of the editions renamed that still send on (edition-rename.md §4.3): seen under
+        // the site's top, as a past one at the root's way is; their pages send on to the new places.
+        if ($away) {
+            foreach ($this->renamedFirsts() as $first) {
+                $out[$first] ??= $root . '/' . $first;
+            }
+        }
         return $out;
     }
 
@@ -660,6 +671,8 @@ final class Editions
             // Its old ids still sent on to it (edition-rename.md §3.3), only where there are any: a
             // server that never renamed one (a front's, always) lists them as before.
             + ($renamedFrom !== [] ? ['renamedFrom' => $renamedFrom] : [])
+            // And the old folders of the site still sending on to its folder (§4.3), likewise.
+            + (($folders = $this->folderRenamedFrom(self::stubKeyOf($row))) !== [] ? ['folderRenamedFrom' => $folders] : [])
             + ($this->keysSaid ? ['key' => self::keyOf($row)] : []);
     }
 
@@ -1304,9 +1317,10 @@ final class Editions
      * back). Its data folder stays where it is. The old ids sent on to it go on to $to (never through
      * $from: a → b → c sends a to c); one that is $to again is no longer sent on (c → a). With
      * $redirect, $from is sent on to $to from now on. The record of each switch and the audit keep what
-     * they said then.
+     * they said then. $also runs in the same transaction, after the rows name it $to (a rename of its
+     * public folder, edition-rename.md §4.2 8: its folder, the pages put, the page at the site's top).
      */
-    public function recordRename(string $from, string $to, string $label, bool $redirect): void
+    public function recordRename(string $from, string $to, string $label, bool $redirect, ?\Closure $also = null): void
     {
         $now = ($this->now)();
         $this->db->beginTransaction();
@@ -1335,6 +1349,9 @@ final class Editions
                     $this->db->prepare('DELETE FROM ' . self::RENAMES . ' WHERE old_id = ?')->execute([$from]);
                     $this->db->prepare('INSERT INTO ' . self::RENAMES . ' (old_id, new_id, at) VALUES (?, ?, ?)')->execute([$from, $to, $now]);
                 }
+            }
+            if ($also !== null) {
+                $also();
             }
             $this->checkRenames($to, $to === $from ? null : $from);
             $this->db->commit();
@@ -1381,6 +1398,147 @@ final class Editions
                 throw new \RuntimeException('an old id sent on (' . $old . ' to ' . $new . ') is not as it must be');
             }
         }
+    }
+
+    // ------------------------------------------------------------ renaming a public folder (edition-rename.md §4)
+
+    /**
+     * The old public folders still sending on (edition-rename.md §4.3): a server's table, made by the
+     * first rename of a public folder that keeps the old one sending on (the pages put there, rows of
+     * moved_pages put by a rename, switch_n 0, lead to the new folder), so a server that never renames
+     * one keeps its database as it was. Old folder => the folder now: an edition's own folder, or a past
+     * one's archive path at the root's way (Editions::stubKeyOf).
+     */
+    public const FOLDER_RENAMES = 'folder_renames';
+
+    /** @return array<string, string> the old folders still sending on, each to the folder it sends to now */
+    public function folderRenames(): array
+    {
+        if (!$this->tableThere(self::FOLDER_RENAMES)) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->query('SELECT old_path, new_path FROM ' . self::FOLDER_RENAMES . ' ORDER BY old_path')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['old_path']] = (string) $r['new_path'];
+        }
+        return $out;
+    }
+
+    /** @return list<string> the old folders still sending on to $folder (none for null), by name */
+    public function folderRenamedFrom(?string $folder): array
+    {
+        return $folder === null ? [] : array_map('strval', array_keys(array_filter($this->folderRenames(), static fn (string $to): bool => $to === $folder)));
+    }
+
+    /**
+     * The first folders of the old folders still sending on: kept as the editions' folders are (no page
+     * of another takes them; a page's address there goes to the site's root, where the pages put send
+     * on), until their sending on is taken away (§4.3). None without the table.
+     *
+     * @return list<string>
+     */
+    public function renamedFirsts(): array
+    {
+        return array_values(array_unique(array_map(static fn (string|int $old): string => explode('/', (string) $old)[0], array_keys($this->folderRenames()))));
+    }
+
+    /**
+     * In the caller's transaction (recordRename's $also): the edition $id's public folder $old is $new
+     * now (§4.2 8). $own: its own folder (edition_folders; a past one's archive path is its folder too,
+     * §14.7), else a past one's archive path at the root's way. The old folders sent on to $old go on to
+     * $new (never through it: a → b → c sends a to c); one that is $new is no longer sent on (back to an
+     * old folder of its own); with $redirect, $old is sent on to $new from now on. Throws when the ledger
+     * did not change as asked.
+     */
+    public function moveFolder(string $id, string $old, string $new, bool $own, bool $redirect): void
+    {
+        if ($own) {
+            $q = $this->db->prepare('UPDATE ' . self::FOLDERS . ' SET folder = ? WHERE id = ? AND folder = ?');
+            $q->execute([$new, $id, $old]);
+            if ($q->rowCount() !== 1) {
+                throw new \RuntimeException('the folder of ' . $id . ' is not ' . $old);
+            }
+            $this->db->prepare("UPDATE editions SET archive_path = ? WHERE id = ? AND state = 'past' AND archive_path = ?")->execute([$new, $id, $old]);
+        } else {
+            $q = $this->db->prepare("UPDATE editions SET archive_path = ? WHERE id = ? AND state = 'past' AND archive_path = ?");
+            $q->execute([$new, $id, $old]);
+            if ($q->rowCount() !== 1) {
+                throw new \RuntimeException('the past folder of ' . $id . ' is not ' . $old);
+            }
+        }
+        if ($this->tableThere(self::FOLDER_RENAMES)) {
+            $this->db->prepare('DELETE FROM ' . self::FOLDER_RENAMES . ' WHERE old_path = ?')->execute([$new]);
+            $this->db->prepare('UPDATE ' . self::FOLDER_RENAMES . ' SET new_path = ? WHERE new_path = ?')->execute([$new, $old]);
+        }
+        if ($redirect) {
+            $this->db->exec('CREATE TABLE IF NOT EXISTS folder_renames (
+                old_path TEXT PRIMARY KEY,
+                new_path TEXT NOT NULL,
+                at INTEGER NOT NULL
+            )');
+            $this->db->prepare('DELETE FROM ' . self::FOLDER_RENAMES . ' WHERE old_path = ?')->execute([$old]);
+            $this->db->prepare('INSERT INTO ' . self::FOLDER_RENAMES . ' (old_path, new_path, at) VALUES (?, ?, ?)')->execute([$old, $new, ($this->now)()]);
+        }
+        $keys = array_values(array_filter(array_map(static fn (array $row): ?string => self::stubKeyOf($row), $this->all())));
+        if (!in_array($new, $keys, true) || in_array($old, $keys, true)) {
+            throw new \RuntimeException('the ledger did not change as asked');
+        }
+        foreach ($this->folderRenames() as $from => $to) {
+            $from = (string) $from;
+            if (!in_array($to, $keys, true) || in_array($from, $keys, true) || $from === $to) {
+                throw new \RuntimeException('an old folder sent on (' . $from . ' to ' . $to . ') is not as it must be');
+            }
+        }
+    }
+
+    /**
+     * The old folder $old no longer sent on to $folder (§4.3, 転送を削除): its name may be any
+     * edition's then. In the caller's transaction, if any. False when it is not sent on there.
+     */
+    public function dropFolderRename(string $old, string $folder): bool
+    {
+        if (!$this->tableThere(self::FOLDER_RENAMES)) {
+            return false;
+        }
+        $q = $this->db->prepare('DELETE FROM ' . self::FOLDER_RENAMES . ' WHERE old_path = ? AND new_path = ?');
+        $q->execute([$old, $folder]);
+        return $q->rowCount() === 1;
+    }
+
+    /** Runs $do in one transaction of the first database (the server's tables), or not at all. */
+    public function inTransaction(\Closure $do): void
+    {
+        $this->db->beginTransaction();
+        try {
+            $do();
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The records of the switches and moves to folders not taken back that named the edition $id
+     * (from or to): what they copied into its folders is read from them (§4.2 2).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function switchRecordsOf(string $id): array
+    {
+        if (!$this->tableThere(self::SWITCHES)) {
+            return [];
+        }
+        $q = $this->db->prepare('SELECT record FROM ' . self::SWITCHES . ' WHERE (from_id = ? OR to_id = ?) AND undone_at IS NULL ORDER BY n');
+        $q->execute([$id, $id]);
+        $out = [];
+        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $json) {
+            $record = json_decode((string) $json, true);
+            if (is_array($record)) {
+                $out[] = $record;
+            }
+        }
+        return $out;
     }
 
     /** Whether the server's table $table is in the first database. */
@@ -1487,9 +1645,17 @@ final class Editions
 
     /**
      * The first folders of the past editions' places in the site and the folders of the editions
-     * kept each in its own (the live one's too, §14.14), but $except's. @return list<string>
+     * kept each in its own (the live one's too, §14.14), but $except's; and the first folders of the
+     * old folders of editions renamed that still send on (edition-rename.md §4.3), whoever's they are
+     * (none on a server that never renamed one). @return list<string>
      */
     public function archiveFirsts(?string $except = null): array
+    {
+        return array_values(array_unique(array_merge($this->editionFirsts($except), $this->renamedFirsts())));
+    }
+
+    /** The first folders of the editions' places (archiveFirsts without the old folders sending on). @return list<string> */
+    public function editionFirsts(?string $except = null): array
     {
         $out = [];
         foreach ($this->all() as $row) {

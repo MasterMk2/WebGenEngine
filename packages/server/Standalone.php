@@ -1022,14 +1022,22 @@ final class Standalone
             $input = self::input($body);
             $weighty = $method === 'POST' && (preg_match('#^/api/editions/' . self::EDITION . '/switch$#D', $target) === 1
                 || (in_array($target, ['/api/editions/undo-switch', '/api/editions/folders'], true) && ($input['dryRun'] ?? false) !== true));
-            if ($weighty && ($token === null || !$this->accounts->identityConfirmed($token))) {
+            // A rename that moves its public folder, or takes away the pages its old one keeps to send on
+            // (edition-rename.md §4.1, §4.3): who one is, confirmed again, as for a switch; the folder's
+            // move run from the command line where PHP's time is short. Its look (dryRun) neither.
+            [$renaming, $renameId] = [preg_match('#^/api/editions/(' . self::EDITION . ')/rename$#D', $target, $m) === 1, $m[1] ?? ''];
+            $moving = $method === 'POST' && $renaming && self::movesFolder($input);
+            $dropping = $method === 'POST' && $renaming && is_array($input) && array_key_exists('dropFolderRedirect', $input);
+            if (($weighty || $moving || $dropping) && ($token === null || !$this->accounts->identityConfirmed($token))) {
                 return $this->failed('reauth', 403);
             }
-            if ($weighty && ($short = $this->limits?->cutShort()) !== null) {
+            if (($weighty || $moving) && ($short = $this->limits?->cutShort()) !== null) {
                 return self::json(409, ['ok' => false, 'reason' => 'edition-time-limit', 'seconds' => $short,
-                    'message' => $target === '/api/editions/folders'
-                        ? "このサーバーでは処理時間を {$short} 秒より延ばせないため、フォルダへ移す操作は画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-folders --folder <フォルダ名> を実行してください（取り消しは --edition-switch-undo）"
-                        : "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開の切り替えは画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-switch <id> --archive-path <フォルダ> を実行してください（取り消しは --edition-switch-undo）"]);
+                    'message' => match (true) {
+                        $moving => "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開フォルダ名の変更は画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-rename {$renameId} --folder <フォルダ名> を実行してください",
+                        $target === '/api/editions/folders' => "このサーバーでは処理時間を {$short} 秒より延ばせないため、フォルダへ移す操作は画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-folders --folder <フォルダ名> を実行してください（取り消しは --edition-switch-undo）",
+                        default => "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開の切り替えは画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-switch <id> --archive-path <フォルダ> を実行してください（取り消しは --edition-switch-undo）",
+                    }]);
             }
             $said = ($this->editions)($method, $target, $body, $headers);
             return $said === null ? self::json(404, ['ok' => false, 'reason' => 'not-found']) : self::json($said[0], $said[1]);
@@ -2278,6 +2286,18 @@ final class Standalone
             }
         }
         return $values === [] ? null : implode('.', $values);
+    }
+
+    /**
+     * Whether a body of POST /api/editions/<id>/rename (as JSON decodes it) renames the public folder
+     * (edition-rename.md §4.1): folder named, whatever its value, and no look (dryRun true) asked. Who
+     * one is is confirmed again and the time is looked at by it, and the entry runs it to its end with
+     * the folders' blocks taken out first by it: one predicate for both, so neither lets through what
+     * the other runs.
+     */
+    public static function movesFolder(mixed $input): bool
+    {
+        return is_array($input) && array_key_exists('folder', $input) && ($input['dryRun'] ?? false) !== true;
     }
 
     /**

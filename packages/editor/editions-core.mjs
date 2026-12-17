@@ -64,6 +64,8 @@ export function readEditions(data) {
     ...(typeof e.key === 'string' && /^[0-9]{1,16}-[0-9a-f]{12}$/.test(e.key) ? { key: e.key } : {}),
     // Its old ids still sent on to it (edition-rename.md §3.3): said only where there are any.
     ...(Array.isArray(e.renamedFrom) && e.renamedFrom.some((old) => typeof old === 'string' && ID.test(old)) ? { renamedFrom: e.renamedFrom.filter((old) => typeof old === 'string' && ID.test(old)) } : {}),
+    // And the old public folders still sending on to its folder (edition-rename.md §4.3), likewise.
+    ...(Array.isArray(e.folderRenamedFrom) && e.folderRenamedFrom.some((old) => typeof old === 'string' && ARCHIVE.test(old)) ? { folderRenamedFrom: e.folderRenamedFrom.filter((old) => typeof old === 'string' && ARCHIVE.test(old)) } : {}),
   }));
 }
 
@@ -1379,22 +1381,52 @@ export function renameProblems({ label, id }, e, editions = []) {
   return out;
 }
 
-/** Whether what is typed changes $e's name tag or address name. */
-export const renameChanges = (e, { label, id }) => label.trim() !== e.label || id !== e.id;
+/** The public folder of $e (edition-rename.md §4.1): its own folder, else a past one's at the site's root; null: none (the live one at the site's top, one being prepared). */
+export const publicFolderOf = (e) => e.folder ?? (e.state === 'past' && e.archivePath ? e.archivePath : null);
 
-/** The body of POST /api/editions/<id>/rename: what changes, whether the old address is sent on, and $dryRun. */
-export function renameBody(e, { label, id, redirect = true }, dryRun = false) {
+/** Whether $folder typed (undefined: no field) changes $e's public folder. */
+const folderMoves = (e, folder) => typeof folder === 'string' && publicFolderOf(e) !== null && folder !== publicFolderOf(e);
+
+/** Whether what is typed changes $e's name tag, address name or public folder. */
+export const renameChanges = (e, { label, id, folder }) => label.trim() !== e.label || id !== e.id || folderMoves(e, folder);
+
+/**
+ * What is wrong with the public folder typed for $e (null: nothing), as the server checks its form
+ * (§4.1): one in its own folder, one name; a past one at the site's root, one or two.
+ */
+export function publicFolderProblem(name, e) {
+  if (name === '') return '公開フォルダ名を入力してください（例: 2026）。';
+  if (e.folder) {
+    return !FOLDER.test(name) || name.startsWith('xn--') || name === 'media' || name === 'blog'
+      ? '英小文字・数字・ハイフンの名前を 1 つにしてください（例: 2026。先頭と末尾にハイフンは使えません）。media・blog と、xn-- で始まる名前は使えません。'
+      : null;
+  }
+  return !ARCHIVE.test(name) || ARCHIVE_RESERVED.includes(name.split('/')[0])
+    ? '英小文字・数字・ハイフンの名前を 1 つか 2 つ（「2026」や「archive/2026」）にしてください。media・blog・_wge では始められません。'
+    : null;
+}
+
+/**
+ * The body of POST /api/editions/<id>/rename: what changes, whether the old address is sent on, and
+ * $dryRun; the public folder with whether its old one sends on, and the name tag typed (not in a look).
+ */
+export function renameBody(e, { label, id, redirect = true, folder, folderRedirect = true, confirm = '' }, dryRun = false) {
   const body = {};
   if (label.trim() !== e.label) body.label = label.trim();
   if (id !== e.id) {
     body.id = id;
     body.redirect = redirect === true;
   }
+  if (folderMoves(e, folder)) {
+    body.folder = folder;
+    body.folderRedirect = folderRedirect === true;
+    if (!dryRun) body.confirm = confirm.trim();
+  }
   if (dryRun) body.dryRun = true;
   return body;
 }
 
-const CHANGE_KINDS = { editor: '編集画面', view: '関係者に見せるページ' };
+const CHANGE_KINDS = { editor: '編集画面', view: '関係者に見せるページ', site: '公開サイト' };
 
 /** The addresses its look says change (changes: [{kind, from, to}]), as lines: 編集画面: before → after. */
 export function changeLines(changes) {
@@ -1421,9 +1453,50 @@ export function redirectNote(redirect) {
     : '古いアドレスはリンク切れになります。ブックマークや、送った「関係者に見せる」のリンクは開けなくなります。古い名前は、すぐにほかのエディションに使えます。';
 }
 
+/**
+ * The look of a public folder's rename (§4.4: the folder of the rename's look), as the screen draws it;
+ * null when it is not one.
+ */
+export function readFolderLook(folder) {
+  if (!folder || typeof folder !== 'object' || typeof folder.from !== 'string' || typeof folder.to !== 'string') return null;
+  const strings = (x) => (Array.isArray(x) ? x.filter((s) => typeof s === 'string') : []);
+  return {
+    from: folder.from,
+    to: folder.to,
+    same: folder.same === true,
+    private: folder.private === true,
+    redirect: folder.redirect === true,
+    ready: folder.ready === true,
+    stubs: {
+      count: Number.isInteger(folder.stubs?.count) ? folder.stubs.count : 0,
+      sample: (Array.isArray(folder.stubs?.sample) ? folder.stubs.sample : []).filter((s) => typeof s?.path === 'string' && typeof s?.to === 'string'),
+    },
+    moved: Number.isInteger(folder.moved) ? folder.moved : 0,
+    top: folder.top === true,
+    notes: strings(folder.notes),
+    left: strings(folder.left),
+  };
+}
+
+/** What sending the old public folder on means, said under the choice (§4.3, §4.4); $from: where it is seen now. */
+export function folderRedirectNote(redirect, from = null) {
+  return redirect
+    ? '古いアドレスのページには、新しいアドレスの同じページへ案内するページを置きます。古いフォルダ名は、転送を削除するまでほかのエディションに使えません。'
+    : `古いアドレス${from ? `（${from}…）` : ''}はリンク切れになります。検索エンジンや外のサイトからのリンクも開けなくなります。`;
+}
+
+/** The lines of a rename's problems, each as the server said it (its words are the screen's). */
+export function renameProblemLines(problems) {
+  return (Array.isArray(problems) ? problems : []).filter((p) => typeof p?.message === 'string' && p.message !== '').map((p) => p.message.replace(/。?$/, '。'));
+}
+
 /** Why the server refused a rename, in the screen's words, and which field it is about (null: the form). */
 export function renameRefusal(res) {
   switch (res?.reason) {
+    case 'confirm-needed': return { field: 'confirm', text: '確認のために入力した表示名が違います。このエディションの表示名をそのまま入力してください（何も変更していません）。' };
+    case 'folder-none': return { field: 'folder', text: typeof res.message === 'string' && res.message ? `${res.message}。` : 'このエディションには公開フォルダがありません。' };
+    case 'not-ready': return { field: null, text: '公開フォルダ名を変更する準備ができていません。事前チェックで見つかった問題を解決してください。' };
+    case 'edition-time-limit': return { field: null, text: typeof res.message === 'string' && res.message ? `${res.message}。` : 'このサーバーでは、公開フォルダ名の変更は画面からはできません。サーバーのコマンドラインで実行してください。' };
     case 'edition-exists': return { field: 'id', text: typeof res.message === 'string' && res.message ? `${res.message}。` : 'この名前はすでに使われています。' };
     case 'edition-id-renamed': return { field: 'id', text: typeof res.message === 'string' && res.message ? `${res.message}。` : 'この名前は、名前を変更したエディションの古いアドレスとして使っています。' };
     case 'edition-id': return { field: 'id', text: '英小文字・数字・ハイフンで、32 文字以内にしてください。' };
@@ -1433,18 +1506,20 @@ export function renameRefusal(res) {
   }
 }
 
-/** What happened: done when $to is listed with the name tag sent, not-done while $from still is as it was. */
-export function renameOutcome(after, { label, id }) {
+/** What happened: done when $to is listed with the name tag (and the public folder) sent, not-done while $from still is as it was. */
+export function renameOutcome(after, { label, id, folder }) {
   if (after === null) return null;
-  if (after.editions.some((x) => x.id === id && x.label === label.trim())) return 'done';
+  if (after.editions.some((x) => x.id === id && x.label === label.trim() && (typeof folder !== 'string' || publicFolderOf(x) === null || publicFolderOf(x) === folder))) return 'done';
   return after.switching ? 'running' : 'not-done';
 }
 
 /** The line that says it was renamed. */
-export function renameDone(e, { label, id, redirect = true }) {
+export function renameDone(e, { label, id, redirect = true, folder, folderRedirect = true }) {
   const named = label.trim() !== e.label ? `表示名を「${label.trim()}」に` : '';
   const moved = id !== e.id ? `アドレスに使う名前を「${e.id}」から「${id}」に` : '';
-  const what = [named, moved].filter(Boolean).join('、');
+  const placed = folderMoves(e, folder) ? `公開フォルダ名を「${publicFolderOf(e)}」から「${folder}」に` : '';
+  const what = [named, moved, placed].filter(Boolean).join('、');
   const after = id === e.id ? '' : redirect ? '古いアドレスは新しいアドレスに転送します。' : '古いアドレスは転送しません。';
-  return `「${e.label}」の${what}変更しました。${after}`;
+  const site = placed === '' ? '' : e.visibility === 'private' ? '非公開のため、ファイルは移動していません。' : folderRedirect ? '公開サイトの古いアドレスは、新しいアドレスへ案内します。' : '公開サイトの古いアドレスはリンク切れになります。';
+  return `「${e.label}」の${what}変更しました。${after}${site}`;
 }

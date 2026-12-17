@@ -118,6 +118,20 @@ final class Api
     private ?array $blogNow = null;
     /** The old addresses' 301 lines as the last syncRedirects() left them (redirectLines), null before. */
     private ?array $redirectLinesNow = null;
+    /**
+     * Asked before a ping publishes the pages whose time has come (catchUp): what lets it go on once it
+     * is done, or null to leave them to the next ping or cron (a server on its own's entry, edition-
+     * rename.md §9.7: the editions' lock held, and the site still where it was opened). Null: as before.
+     *
+     * @var (\Closure(): (\Closure(): void)|null)|null
+     */
+    private ?\Closure $catchUpGuard = null;
+
+    /** The guard catchUp asks first (see $catchUpGuard); null: none, as before. */
+    public function guardCatchUp(?\Closure $guard): void
+    {
+        $this->catchUpGuard = $guard;
+    }
 
     public function __construct(
         private readonly PDO $db,
@@ -3860,6 +3874,26 @@ final class Api
         if ($this->cron !== null && Cron::stateOf($this->db, $this->nowMs()) === 'ok') {
             return;
         }
+        // Where it is guarded (a server on its own that keeps editions, edition-rename.md §9.7): only while
+        // the guard lets it, to its end; else nothing now (the next ping, or cron).
+        $release = null;
+        if ($this->catchUpGuard !== null) {
+            $release = ($this->catchUpGuard)();
+            if ($release === null) {
+                return;
+            }
+        }
+        try {
+            $this->catchUpNow();
+        } finally {
+            if ($release !== null) {
+                $release();
+            }
+        }
+    }
+
+    private function catchUpNow(): void
+    {
         if ($this->schedules !== null) {
             try {
                 $this->publishDue(5);

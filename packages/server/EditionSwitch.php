@@ -32,8 +32,11 @@ final class EditionSwitch
     private const COPY_PATH = '#^[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)*$#D';
     /** The files and folders of the root not WGE's that the look lists (rootOther), at most. */
     public const ROOT_OTHER_MAX = 200;
-    /** Where a step may be made to fail (WGE_TEST_SWITCH_FAIL), for the tests only. */
-    public const STEPS = ['posts', 'archive', 'root', 'live', 'preview', 'media', 'ledger'];
+    /**
+     * Where a step may be made to fail (WGE_TEST_SWITCH_FAIL), for the tests only; the rename of a public
+     * folder's own, rename-* (edition-rename.md §4.2).
+     */
+    public const STEPS = ['posts', 'archive', 'root', 'live', 'preview', 'media', 'ledger', 'rename-folder', 'rename-stubs', 'rename-top', 'rename-old', 'rename-ledger', 'rename-drop'];
 
     public function __construct(
         private readonly Editions $editions,
@@ -705,6 +708,10 @@ final class EditionSwitch
             }
             if (($record['visibilityFrom'] ?? null) === 'private' && !Editions::isPrivate($from)) {
                 $problems[] = ['reason' => 'edition-private', 'id' => $from['id'], 'message' => '「' . $from['label'] . '」はこの切り替えの前、公開を停止していました（非公開）。取り消すと停止中ではなく公開中に戻るため、取り消せません'];
+            }
+            // Its folder goes: never while old folders of a rename still send to it (edition-rename.md §9.2).
+            if (($renamed = $this->renamedInto($from, $last['archive_path'])) !== null) {
+                $problems[] = $renamed;
             }
             // Back: the posts that came from the past one, and those written after the switch; those
             // that came from the prepared one (kept) and those deleted at the switch stay.
@@ -1484,6 +1491,9 @@ final class EditionSwitch
         if (Editions::isPrivate($live)) {
             $problems[] = ['reason' => 'edition-private', 'id' => $live['id'], 'message' => '「' . $live['label'] . '」は非公開です。取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください'];
         }
+        if (($renamed = $this->renamedInto($live, $folder)) !== null) {
+            $problems[] = $renamed;
+        }
         $topRow = $this->top?->row();
         if ($this->top === null || $topRow === null || $topRow['id'] !== $live['id'] || !$this->top->isRecorded($root)) {
             $problems[] = ['reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの転送のページが、フォルダへ移したときから変わっています（WebGenEngine 以外で書き換えられたファイルは上書きしません）'];
@@ -2093,6 +2103,9 @@ final class EditionSwitch
         if (Editions::isPrivate($to)) {
             $problems[] = ['reason' => 'edition-private', 'id' => $to['id'], 'message' => '「' . $to['label'] . '」は非公開です。取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください'];
         }
+        if (($renamed = $this->renamedInto($to, $folder)) !== null) {
+            $problems[] = $renamed;
+        }
         // The page at the top sent back only as it was put: one changed by hand is never written over.
         $topRow = $this->top?->row();
         if ($topRow !== null && $topRow['id'] === $to['id'] && !$this->top->isRecorded($root)) {
@@ -2374,6 +2387,694 @@ final class EditionSwitch
         } finally {
             $this->editions->unlock($lock);
         }
+    }
+
+    // ------------------------------------------------------------ renaming a public folder (edition-rename.md §4)
+
+    /**
+     * What renaming the public folder of $row to $to would do, changing nothing (edition-rename.md §4.1,
+     * §4.3): [status, plan], plan['report'] said as the rename's look says it (folder). Its public folder:
+     * its own (edition_folders; a past one's archive path is the same), else a past one's archive path
+     * at the root's way; none (422 folder-none) for the live one at the root and one being prepared.
+     * $to's form as the switch's (validFolder, validArchivePath), and free: no other edition's first
+     * folder, nothing at the site's root, no first folder of a page put there (shown or kept apart) nor
+     * of an old folder still sending on (but its own old folder: back to it, its own pages put there go),
+     * no page of another edition there, no link on the way (to it, nor to the folder it leaves), and its
+     * address of its own not another's (WGE_EDITION_URL). One private moves no file: its names only.
+     *
+     * @return array{0: int, 1: array{report: array<string, mixed>}&array<string, mixed>}
+     */
+    public function renameFolderPlan(array $row, string $to, bool $redirect): array
+    {
+        $own = is_string($row['folder'] ?? null);
+        $old = $own ? (string) $row['folder'] : (Editions::pastAtRoot($row) && is_string($row['archive_path'] ?? null) ? (string) $row['archive_path'] : null);
+        if ($old === null) {
+            return [422, ['report' => ['ok' => false, 'ready' => false, 'reason' => 'folder-none', 'message' => $row['state'] === 'live'
+                ? '「' . $row['label'] . '」はサイトのトップにあるため、公開フォルダがありません'
+                : '「' . $row['label'] . '」は準備中のため、公開フォルダがありません']]];
+        }
+        $private = Editions::isPrivate($row);
+        $sendOn = $redirect && !$private;
+        $at = static fn (string $folder): array => $own ? ['folder' => $folder] + ($row['state'] === 'past' ? ['archive_path' => $folder] : []) + $row : ['archive_path' => $folder] + $row;
+        // Where it is seen, as its public addresses (a private one's are those it has once shown again).
+        $urlOf = fn (string $folder): string => $this->editions->siteUrlOf(['visibility_set' => null] + $at($folder)) ?? $folder . '/';
+        $report = ['kind' => $own ? 'folder' : 'archive', 'from' => $old, 'to' => $to, 'private' => $private, 'redirect' => $sendOn, 'same' => $to === $old,
+            'url' => ['from' => $urlOf($old), 'to' => null], 'problems' => [], 'stubs' => ['count' => 0, 'sample' => []], 'moved' => 0, 'top' => false, 'notes' => [], 'left' => []];
+        $problems = [];
+        $valid = $own ? Editions::validFolder($to) : Editions::validArchivePath($to);
+        $renames = $this->editions->folderRenames();
+        $mine = [];
+        if (!$valid) {
+            $problems[] = ['reason' => 'folder-name', 'message' => $own
+                ? '公開フォルダ名は、英小文字・数字・ハイフンの名前 1 つにしてください（例: 2026。端にハイフンは使えません）。media・blog と xn-- で始まる名前は使えません'
+                : '公開フォルダ名は、英小文字・数字・ハイフンの名前 1 つか 2 つにしてください（例: 2026、archive/2026）。media・blog・_wge は使えません'];
+        } elseif ($to !== $old) {
+            $report['url']['to'] = $urlOf($to);
+            $problems = $this->renameFolderProblems($row, $own, $old, $to, $renames, $mine);
+        }
+        $report['problems'] = $problems;
+        if (!$valid || $to === $old) {
+            $report['ready'] = false;
+            return [200, ['report' => ['ok' => true] + $report]];
+        }
+        $a = ($this->open)($row);
+        if (is_string($a)) {
+            $report['problems'][] = ['reason' => 'edition-unserved', 'message' => 'edition ' . $row['id'] . ': ' . $a];
+            $report['ready'] = false;
+            return [200, ['report' => ['ok' => true] + $report]];
+        }
+        $root = $this->siteDir;
+        $oldDir = $root . '/' . $old;
+        $ledger = $private ? [] : $this->ledger($a['db']);
+        $blogPaths = $own && !$private ? $this->blogPaths($a['api'], $a['db']) : [];
+        // What switches and moves to folders copied into its folder (the operator's files named then),
+        // still there as copied: they go with it.
+        $copied = [];
+        foreach ($private ? [] : $this->editions->switchRecordsOf($row['id']) as $record) {
+            foreach (is_array($record['copied'] ?? null) ? $record['copied'] : [] as $path => $sha) {
+                $path = (string) $path;
+                $file = $oldDir . '/' . $path;
+                if (is_string($sha) && !isset($ledger[$path]) && preg_match(self::COPY_PATH, $path) === 1 && is_file($file) && !is_link($file) && $this->linkFree($old . '/' . $path) && hash_file('sha256', $file) === $sha) {
+                    $copied[$path] = $sha;
+                }
+            }
+        }
+        $stubPaths = $sendOn ? self::renameStubPaths(array_map('strval', array_keys($ledger)), $blogPaths) : [];
+        // The pages put at the site's root that send to it (as put: WGE's), and those kept apart.
+        $moved = 0;
+        foreach ($this->moved?->all() ?? [] as $path => $r) {
+            if ($r['archive_path'] === $old && !isset($mine[(string) $path]) && $this->isStubAt((string) $path)) {
+                $moved++;
+            }
+        }
+        $hidden = count(array_filter($this->moved?->hidden() ?? [], static fn (array $r): bool => $r['archive_path'] === $old));
+        $topRow = $this->top?->row();
+        $top = $own && !$private && $topRow !== null && $topRow['id'] === $row['id'] && $topRow['kind'] === 'redirect' && $this->top->mayRewrite($root);
+        // What is left in the old folder: what is there but WGE's (the operator's, by hand).
+        $wge = array_flip(array_merge(array_map('strval', array_keys($ledger)), $blogPaths, array_keys($copied)));
+        $left = $private ? [] : array_values(array_filter($this->leftIn($oldDir), static fn (string $p): bool => !isset($wge[$p]) && $p !== '.htaccess'));
+        $base = $own ? $this->editions->hostUrlOf($to) : null;
+        $name = $this->stubName($row, $own);
+        $notes = [];
+        if ($private) {
+            $notes[] = '「' . $row['label'] . '」は非公開のため、ファイルは移動しません。公開範囲を戻すと、新しいフォルダ（' . $to . '/）に書き出します。古いアドレスの案内ページは置きません';
+        } elseif (!$redirect) {
+            $notes[] = '古いアドレス（' . $urlOf($old) . '…）はリンク切れになります。検索エンジンや外のサイト、ほかのエディションのページに書いた古いアドレスへのリンクも開けなくなります';
+        }
+        if (!$private) {
+            $notes[] = 'Search Console に送ったサイトマップは ' . $urlOf($to) . 'sitemap.xml に送り直してください';
+        }
+        $notes[] = '外のサイトや印刷物に載せたアドレスは、新しいアドレスに直してください';
+        if ($base !== null && !$private) {
+            $notes[] = '新しいアドレス（' . $base . '）で見られるようにするには、ウェブサーバーの設定で、サイトのフォルダの ' . $to . '/ をそのアドレスのドキュメントルートにしてください';
+            if ($sendOn && ($was = $this->editions->hostUrlOf($old)) !== null) {
+                $notes[] = '古いアドレス（' . $was . '）のウェブサーバーの設定を残すと、古いフォルダの案内ページが新しいアドレスへ案内します';
+            }
+        }
+        if ($top) {
+            $notes[] = 'サイトのトップの転送先を ' . ($base ?? $to . '/') . ' に変更します';
+        }
+        $last = $this->editions->lastSwitch();
+        if ($last !== null && $last['undone_at'] === null && in_array($row['id'], [$last['from'], $last['to']], true)) {
+            $notes[] = '名前を変えると、直前の切り替えは取り消せなくなります';
+        }
+        if ($left !== []) {
+            $notes[] = '古いフォルダにある、WebGenEngine 以外で置かれたファイル（' . count($left) . ' 件: ' . implode('、', array_slice($left, 0, 5)) . (count($left) > 5 ? ' ほか' : '') . '）は、古いフォルダに残ります';
+        }
+        $report = ['ok' => true, 'ready' => $problems === []] + $report;
+        $report['stubs'] = ['count' => count($stubPaths), 'sample' => array_map(static fn (string $p): array => ['path' => $old . '/' . $p, 'to' => ($base ?? $to . '/') . Site::addressOf($p)], array_slice($stubPaths, 0, 20))];
+        $report['moved'] = $moved + $hidden;
+        $report['top'] = $top;
+        $report['notes'] = $notes;
+        $report['left'] = $left;
+        return [200, ['report' => $report, 'row' => $row, 'own' => $own, 'old' => $old, 'to' => $to, 'private' => $private, 'sendOn' => $sendOn, 'a' => $a,
+            'ledger' => $ledger, 'blogPaths' => $blogPaths, 'copied' => $copied, 'stubPaths' => $stubPaths, 'mine' => $mine, 'top' => $top, 'name' => $name, 'base' => $base,
+            'renamedFrom' => $this->editions->folderRenamedFrom($old),
+            // The first folder of a new place of two names (archive/26) not there yet, another than the
+            // old one's: the rename makes it, and a failure takes it away again (the review of stage B).
+            'newFirst' => str_contains($to, '/') && explode('/', $to)[0] !== explode('/', $old)[0] && !file_exists($root . '/' . explode('/', $to)[0]) && !is_link($root . '/' . explode('/', $to)[0]) ? explode('/', $to)[0] : null]];
+    }
+
+    /**
+     * What stands in the way of $to as the public folder of $row (in $old now). $mine is set to its own
+     * pages put at $to (back to an old folder of its own, still sending on to it), which go.
+     *
+     * @param array<string, string> $renames
+     * @return list<array<string, string>>
+     */
+    private function renameFolderProblems(array $row, bool $own, string $old, string $to, array $renames, array &$mine): array
+    {
+        $problems = [];
+        $taken = static fn (string $by, string $message): array => ['reason' => 'folder-taken', 'by' => $by, 'message' => $message];
+        $overlap = static fn (string $x, string $y): bool => str_starts_with($x . '/', $y . '/') || str_starts_with($y . '/', $x . '/');
+        if ($overlap($to, $old)) {
+            return [['reason' => 'folder-name', 'message' => '今の公開フォルダ（' . $old . '/）の中や、それを含むフォルダには変更できません']];
+        }
+        $first = explode('/', $to)[0];
+        $sameFirst = $first === explode('/', $old)[0];
+        // Back to an old folder of its own (§4.2: the way back is another rename): its own pages put there go.
+        $back = ($renames[$to] ?? null) === $old;
+        if ($back) {
+            foreach ($this->moved?->all() ?? [] as $path => $r) {
+                if (str_starts_with((string) $path, $to . '/') && $r['switch_n'] === 0 && $r['archive_path'] === $old) {
+                    $mine[(string) $path] = $r;
+                }
+            }
+        }
+        if (!$this->linkFree($to) || !$this->linkFree($old)) {
+            return [['reason' => 'folder-link', 'message' => $to . '/ か ' . $old . '/ までの途中にリンクがあります（サイトの外に書き込むことになるため、変更できません）']];
+        }
+        // Its pictures are copied from the old folder: never through a link (what it leads to would be
+        // copied), the folder nor a picture in it (the operator's: refused and named, never passed over,
+        // which would leave a page naming a picture not there; edition-rename.md §9.7).
+        if (!$this->linkFree($old . '/media')) {
+            return [['reason' => 'folder-link', 'message' => $old . '/media/ はリンクです（リンク先の画像を写すことになるため、変更できません）']];
+        }
+        $linked = array_values(array_filter(is_dir($this->siteDir . '/' . $old . '/media') ? (scandir($this->siteDir . '/' . $old . '/media') ?: []) : [], fn (string $name): bool => $name !== '.' && $name !== '..' && is_link($this->siteDir . '/' . $old . '/media/' . $name)));
+        if ($linked !== []) {
+            sort($linked, SORT_STRING);
+            return [['reason' => 'folder-link', 'path' => $old . '/media/' . $linked[0], 'message' => $old . '/media/ の ' . implode('、', array_slice($linked, 0, 5)) . (count($linked) > 5 ? ' ほか' : '') . ' はリンクです（リンク先を写すことになるため、変更できません。実際のファイルに置き換えてから、もう一度お試しください）']];
+        }
+        if (!$sameFirst && in_array($first, $this->editions->editionFirsts($row['id']), true)) {
+            $problems[] = $taken('edition', $first . '/ はほかのエディションが使っています');
+        }
+        foreach ($renames as $from => $sendsTo) {
+            $from = (string) $from;
+            if ($sendsTo === $old ? $from !== $to && $overlap($from, $to) : explode('/', $from)[0] === $first) {
+                $problems[] = $taken('stub', $first . '/ は、名前を変更したエディションの古いアドレスから転送するために使っています。使うには、そのエディションの「名前を変更」で、古いアドレスからの転送を削除してください');
+                break;
+            }
+        }
+        // A page put at the site's root (shown, or kept apart) where it would be written: in the first
+        // folder, a new one; in the folder itself, one in a first folder of its own (archive/…). Its own
+        // pages put at an old folder of its own it goes back to are not in the way.
+        $ownAt = static fn (string $path, array $r): bool => $back && $r['switch_n'] === 0 && $r['archive_path'] === $old && str_starts_with($path, $to . '/');
+        foreach ([$this->moved?->all() ?? [], $this->moved?->hidden() ?? []] as $rows) {
+            foreach ($rows as $path => $r) {
+                $path = (string) $path;
+                if (($sameFirst ? str_starts_with($path, $to . '/') : explode('/', $path)[0] === $first) && !$ownAt($path, $r)) {
+                    $problems[] = $taken('stub', ($sameFirst ? $to : $first) . '/ は、サイトのトップに置いた案内ページの場所に使われています');
+                    break 2;
+                }
+            }
+        }
+        // Nothing at the site's root by that name (but its own pages put there, as put), else the
+        // folder it is in: its own already.
+        $place = $sameFirst ? $to : $first;
+        if (!$this->onlyStubs($place, $mine)) {
+            $problems[] = $taken('root', $place . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります');
+        }
+        if (!$sameFirst && ($page = $this->pageTaken($first, $row['id'], [])) !== null) {
+            $problems[] = self::pageTakenProblem($first, $page);
+        }
+        if ($own && ($hostProblem = $this->folderHostProblem($to)) !== null) {
+            $problems[] = $hostProblem;
+        }
+        return $problems;
+    }
+
+    /**
+     * Whether nothing is at $path from the site's root but empty folders and the pages of $mine as they
+     * were put (and so may be written there once they go).
+     *
+     * @param array<string, mixed> $mine
+     */
+    private function onlyStubs(string $path, array $mine): bool
+    {
+        $full = $this->siteDir . '/' . $path;
+        if (is_link($full)) {
+            return false;
+        }
+        if (!file_exists($full)) {
+            return true;
+        }
+        if (!is_dir($full)) {
+            return isset($mine[$path]) && $this->isStubAt($path);
+        }
+        foreach (scandir($full) ?: [] as $name) {
+            if ($name !== '.' && $name !== '..' && !$this->onlyStubs($path . '/' . $name, $mine)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The problem folder-renamed (edition-rename.md §9.2): old folders of a rename still send to
+     * $folder, which taking a switch back takes away from $row (back to the site's top, or prepared
+     * again): their pages would send nowhere, and their names would stay taken by an edition with no
+     * folder. 転送を削除 first. Null where none does (always where no folder was ever renamed).
+     */
+    private function renamedInto(array $row, ?string $folder): ?array
+    {
+        $olds = $folder === null ? [] : $this->editions->folderRenamedFrom($folder);
+        return $olds === [] ? null : ['reason' => 'folder-renamed', 'id' => $row['id'], 'path' => $folder,
+            'message' => '「' . $row['label'] . '」の公開フォルダ（' . $folder . '/）へ、古いアドレス（' . implode('/、', $olds) . '/）から転送しています。取り消すとこのフォルダが無くなるため、先に「名前を変更」で古いアドレスからの転送を削除してください'];
+    }
+
+    /** The empty folders under $path from the site's root taken away, $path too, and its first folder when it is left empty (a past one's of two names). */
+    private function removeEmptyFolder(string $path): void
+    {
+        if (!$this->linkFree($path)) {
+            return;
+        }
+        self::removeEmpty($this->siteDir . '/' . $path);
+        $first = $this->siteDir . '/' . explode('/', $path)[0];
+        if (str_contains($path, '/') && is_dir($first) && !is_link($first) && (scandir($first) ?: []) === ['.', '..']) {
+            @rmdir($first);
+        }
+    }
+
+    /** What the pages put say the edition is (as the switch and the move to folders said it): a folder's, its site's name; a past one's, its name tag. */
+    private function stubName(array $row, bool $own): string
+    {
+        if (!$own || $this->env === null) {
+            return $row['label'];
+        }
+        $get = $this->editions->settingsOf($row, $this->env);
+        $checked = $get instanceof \Closure ? Editions::checkSettings($get, static fn (string $k): string => $k) : null;
+        return is_array($checked) && ($checked['siteName'] ?? '') !== '' ? $checked['siteName'] : $row['label'];
+    }
+
+    /**
+     * The pages put in the old folder where the renamed edition wrote its pages (§4.3): every .html of
+     * its ledger and its blog's but the page for addresses not found (a web server may send every
+     * address there); its top page too (the folder's index.html sends to the new folder).
+     *
+     * @param list<string> $written
+     * @param list<string> $blog
+     * @return list<string>
+     */
+    private static function renameStubPaths(array $written, array $blog): array
+    {
+        $out = [];
+        foreach (array_merge($written, $blog) as $path) {
+            if (str_ends_with($path, '.html') && $path !== Site::NOT_FOUND_PATH) {
+                $out[$path] = true;
+            }
+        }
+        $out = array_map('strval', array_keys($out));
+        sort($out, SORT_STRING);
+        return $out;
+    }
+
+    /**
+     * The page put at $path from the site's root (a row of moved_pages, put by the switch $n) sending on
+     * to $to now: one a rename put in an old folder ($n 0, under one of $renamedFrom) is put that many
+     * folders down (§4.3); any other as the switch or the move to folders put it.
+     *
+     * @param list<string> $renamedFrom
+     */
+    private static function stubAgain(string $path, int $n, string $to, string $name, ?string $rootUrl, ?string $base, array $renamedFrom): string
+    {
+        if ($n === 0) {
+            foreach ($renamedFrom as $from) {
+                if (str_starts_with($path, $from . '/')) {
+                    return MovedPages::page(substr($path, strlen($from) + 1), $to, $name, $rootUrl, $base, substr_count($from, '/') + 1);
+                }
+            }
+        }
+        return MovedPages::page($path, $to, $name, $rootUrl, $base);
+    }
+
+    /**
+     * The rename of the public folder renameFolderPlan() made ready (edition-rename.md §4.2), under the
+     * caller's lock: a backup of it; written again in the new folder (its pictures and the files copied
+     * into it with it, checked byte for byte; the files of its ledger not written there now as they
+     * were); the pages at the site's root that send to it, and the page at the top, sent to the new
+     * folder; WGE's files of the old folder moved aside (kept until it is done), and there, sending on
+     * (§4.3), a page at each place of its pages that sends to the same page in the new folder; then
+     * $commit, given what to write in its transaction ($also, given the edition's id then): its folder,
+     * the pages put, the page at the top. A private one moves no file: its names only (and where the
+     * pages kept apart send to). 200 when done; 500 rename-failed (put back as it was: recovered,
+     * errors, backups); 409 when no backup could be taken.
+     *
+     * @param \Closure(\Closure(string): void): void $commit
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function renameFolderNow(array $plan, \Closure $commit): array
+    {
+        ['row' => $row, 'own' => $own, 'old' => $old, 'to' => $to, 'a' => $a, 'private' => $private, 'sendOn' => $sendOn] = $plan;
+        $root = $this->siteDir;
+        $oldDir = $root . '/' . $old;
+        $newDir = $root . '/' . $to;
+        $rootUrl = $this->editions->rootUrl();
+        $backups = $this->backupBoth([$row['id'] => $a['backups']]);
+        if (isset($backups['reason'])) {
+            return [409, ['ok' => false] + $backups];
+        }
+        // What is set aside until it is done (as the move to folders keeps the root's files, §14.14).
+        $plan['store'] = $this->editions->dataDir() . '/switch-removed/rename-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
+        $plan['movedBefore'] = $this->moved?->snapshot($root);
+        $plan['topBefore'] = $this->top?->snapshot($root);
+        $done = [];
+        try {
+            if (!$private) {
+                // 1. Back to an old folder of its own: its pages put there go first (kept, to be put back).
+                if ($plan['mine'] !== []) {
+                    $done['store'] = true;
+                    $this->setAside($plan['store']);
+                    foreach (array_keys($plan['mine']) as $path) {
+                        if ($this->isStubAt($path)) {
+                            $done['mine'][$path] = $this->move($root . '/' . $path, $plan['store'] . '/mine/' . $path, $path);
+                            $this->removeFile($root, $path);
+                        }
+                    }
+                }
+
+                // 2. Written again in the new folder: its pictures first (checked byte for byte), the
+                // files copied into it with it, then every page, its blog, its sitemap and feed.
+                $done['folder'] = true;
+                $this->copyMedia($oldDir, $newDir);
+                foreach ($this->linkFree($old . '/media') ? $this->mediaNames($oldDir) : [] as $name) {
+                    if (!is_file($newDir . '/media/' . $name) || hash_file('sha256', $newDir . '/media/' . $name) !== hash_file('sha256', $oldDir . '/media/' . $name)) {
+                        throw new \RuntimeException('the picture ' . $name . ' was not copied whole');
+                    }
+                }
+                foreach ($plan['copied'] as $path => $sha) {
+                    if ($this->keep($oldDir . '/' . $path, $newDir . '/' . $path, (string) $path) !== $sha) {
+                        throw new \RuntimeException((string) $path . ' was not copied whole');
+                    }
+                }
+                $there = ($this->open)($own ? ['folder' => $to] + ($row['state'] === 'past' ? ['archive_path' => $to] : []) + $row : ['archive_path' => $to] + $row);
+                if (is_string($there)) {
+                    throw new \RuntimeException('cannot open ' . $row['id'] . ' in ' . $to . '/: ' . $there);
+                }
+                self::rebuildWhole($there['api'], 'in ' . $to . '/');
+                // What of its ledger (and blog) is not written there now (the pages of its blog's
+                // categories and tags written before it was an edition, a form's pages): as it was.
+                $back = $a['db']->prepare('INSERT OR IGNORE INTO site_files (path, page) VALUES (?, ?)');
+                foreach (array_merge(array_map('strval', array_keys($plan['ledger'])), $plan['blogPaths']) as $path) {
+                    $file = $oldDir . '/' . $path;
+                    if (file_exists($newDir . '/' . $path) || is_link($newDir . '/' . $path) || !is_file($file) || is_link($file) || !$this->linkFree($old . '/' . $path)) {
+                        continue;
+                    }
+                    $this->keep($file, $newDir . '/' . $path, $path);
+                    if (isset($plan['ledger'][$path])) {
+                        $back->execute([$path, (string) $plan['ledger'][$path]]);
+                    }
+                }
+                $this->failAt('rename-folder');
+
+                // 3. The pages at the site's root that send to it (as put: WGE's), and the page at the
+                // top (as put), sent to the new folder.
+                foreach ($this->moved?->all() ?? [] as $path => $r) {
+                    $path = (string) $path;
+                    if ($r['archive_path'] !== $old || isset($plan['mine'][$path]) || !$this->isStubAt($path) || !$this->linkFree($path)) {
+                        continue;
+                    }
+                    $html = self::stubAgain($path, $r['switch_n'], $to, $plan['name'], $rootUrl, $plan['base'], $plan['renamedFrom']);
+                    $before = (string) file_get_contents($root . '/' . $path);
+                    MovedPages::write($root . '/' . $path, $html);
+                    $done['restubbed'][$path] = ['before' => $before, 'sha' => hash('sha256', $html)];
+                }
+                $this->failAt('rename-stubs');
+                if ($plan['top'] && $this->top !== null && $this->top->mayRewrite($root)) {
+                    $done['top'] = $this->top->put($root, $this->topBytes(['folder' => $to] + $row, 'redirect'));
+                }
+                $this->failAt('rename-top');
+
+                // 4. The old folder: what WGE wrote and copied there, and its pictures now in the new
+                // folder byte for byte, moved aside; sending on, a page put at each place of its pages.
+                $done['old'] = true;
+                if (!($done['store'] ?? false)) {
+                    $done['store'] = true;
+                    $this->setAside($plan['store']);
+                }
+                foreach (array_unique(array_merge(array_map('strval', array_keys($plan['ledger'])), $plan['blogPaths'], array_map('strval', array_keys($plan['copied'])))) as $path) {
+                    $file = $oldDir . '/' . $path;
+                    if (!is_file($file) || is_link($file) || !$this->linkFree($old . '/' . $path)) {
+                        continue;
+                    }
+                    $done['removed'][$path] = $this->move($file, $plan['store'] . '/old/' . $path, $path);
+                    $this->removeFile($oldDir, $path);
+                }
+                foreach ($this->linkFree($old . '/media') ? $this->mediaNames($oldDir) : [] as $name) {
+                    $sha = (string) hash_file('sha256', $oldDir . '/media/' . $name);
+                    if (is_file($newDir . '/media/' . $name) && hash_file('sha256', $newDir . '/media/' . $name) === $sha) {
+                        $done['media'][$name] = $this->move($oldDir . '/media/' . $name, $plan['store'] . '/media/' . $name, 'media/' . $name);
+                        $this->removeFile($oldDir, 'media/' . $name);
+                    }
+                }
+                if ($sendOn) {
+                    $up = substr_count($old, '/') + 1;
+                    foreach ($plan['stubPaths'] as $path) {
+                        $file = $oldDir . '/' . $path;
+                        if (file_exists($file) || is_link($file) || !$this->linkFree($old . '/' . $path)) {
+                            continue;
+                        }
+                        $html = MovedPages::page($path, $to, $plan['name'], $rootUrl, $plan['base'], $up);
+                        MovedPages::write($file, $html);
+                        $done['stubs'][$old . '/' . $path] = hash('sha256', $html);
+                    }
+                } else {
+                    $this->removeEmptyFolder($old);
+                }
+                $this->failAt('rename-old');
+            }
+
+            // 5. Its folder, the pages put and the page at the top, in one transaction.
+            $this->failAt('rename-ledger');
+            $commit(function (string $id) use ($plan, $done, $old, $to, $own, $sendOn, $rootUrl): void {
+                $this->editions->moveFolder($id, $old, $to, $own, $sendOn);
+                if ($this->moved !== null) {
+                    $rows = [];
+                    foreach ($plan['movedBefore']['rows'] ?? [] as $path => $r) {
+                        if ($r['archive_path'] === $old && !isset($plan['mine'][(string) $path])) {
+                            $rows[] = ['path' => (string) $path, 'archive_path' => $to, 'switch_n' => $r['switch_n'], 'sha256' => $done['restubbed'][(string) $path]['sha'] ?? $r['sha256']];
+                        }
+                    }
+                    foreach ($done['stubs'] ?? [] as $path => $sha) {
+                        $rows[] = ['path' => (string) $path, 'archive_path' => $to, 'switch_n' => 0, 'sha256' => $sha];
+                    }
+                    $this->moved->forget(array_map('strval', array_keys($plan['mine'])));
+                    if ($rows !== []) {
+                        $this->moved->record($rows);
+                    }
+                    // Those kept apart (a private one's): where they send, rewritten; its own at $to go.
+                    $hidden = [];
+                    $gone = [];
+                    foreach ($this->moved->hidden() as $path => $r) {
+                        $path = (string) $path;
+                        if ($r['archive_path'] !== $old) {
+                            continue;
+                        }
+                        if ($r['switch_n'] === 0 && str_starts_with($path, $to . '/')) {
+                            $gone[] = $path;
+                            continue;
+                        }
+                        $html = self::stubAgain($path, $r['switch_n'], $to, $plan['name'], $rootUrl, $plan['base'], $plan['renamedFrom']);
+                        $hidden[] = ['path' => $path, 'archive_path' => $to, 'switch_n' => $r['switch_n'], 'sha256' => hash('sha256', $html), 'html' => $html];
+                    }
+                    if ($hidden !== []) {
+                        $this->moved->recordHidden($hidden);
+                    }
+                    $this->moved->forgetHidden($gone);
+                }
+                if (isset($done['top'])) {
+                    $this->top?->record($id, 'redirect', $done['top']);
+                }
+            });
+        } catch (\Throwable $e) {
+            error_log('wge: renaming the folder ' . $old . '/ of ' . $row['id'] . ' to ' . $to . '/ failed: ' . $e->getMessage());
+            $errors = $this->putBackRename($done, $plan);
+            return [500, ['ok' => false, 'reason' => 'rename-failed', 'message' => $e->getMessage(), 'recovered' => $errors === [], 'errors' => $errors, 'backups' => $backups]];
+        }
+        if ($done['store'] ?? false) {
+            self::removeTree($plan['store']);
+        }
+        $stubs = array_map('strval', array_keys($done['stubs'] ?? []));
+        $left = $private ? [] : array_values(array_filter($this->leftIn($oldDir), static fn (string $p): bool => !in_array($old . '/' . $p, $stubs, true)));
+        return [200, [
+            'folder' => ['kind' => $own ? 'folder' : 'archive', 'from' => $old, 'to' => $to, 'url' => $plan['report']['url']['to'] ?? null],
+            'stubs' => ['count' => count($stubs), 'sample' => array_slice($stubs, 0, 20)],
+            'backups' => $backups,
+        ] + ($left === [] ? [] : ['leftInFolder' => $left])];
+    }
+
+    /**
+     * After a failed rename of a public folder: the old folder as it was (the pages put there taken
+     * away, WGE's files and its pictures moved back), the page at the top and the pages at the root that
+     * send to it as they were (only those it wrote: another file is never written over), its ledger as
+     * it was, then the new folder taken away (the rename made it; never while the old folder's pictures
+     * are not all back), and its own pages put at the new place before put back. The tables are written
+     * only at the end: not touched. Returns what could not be put back.
+     *
+     * @return list<string>
+     */
+    private function putBackRename(array $done, array $plan): array
+    {
+        $errors = [];
+        $try = static function (string $what, \Closure $do) use (&$errors): bool {
+            try {
+                $do();
+                return true;
+            } catch (\Throwable $e) {
+                $errors[] = $what . ': ' . $e->getMessage();
+                return false;
+            }
+        };
+        // Each of $files (its SHA-256 by its path) moved back from $from to $to where nothing is there.
+        $back = function (string $from, string $to, array $files): array {
+            $failed = [];
+            foreach ($files as $path => $sha) {
+                $path = (string) $path;
+                $file = $to . '/' . $path;
+                try {
+                    if (!file_exists($file) && !is_link($file)) {
+                        $this->move($from . '/' . $path, $file, $path);
+                    }
+                    if (!is_file($file) || hash_file('sha256', $file) !== $sha) {
+                        throw new \RuntimeException('another file is there');
+                    }
+                } catch (\Throwable $e) {
+                    $failed[$path] = $e->getMessage();
+                }
+            }
+            return $failed;
+        };
+        $root = $this->siteDir;
+        $oldDir = $root . '/' . $plan['old'];
+        $newDir = $root . '/' . $plan['to'];
+        if (($done['stubs'] ?? []) !== []) {
+            $try('the pages put in ' . $plan['old'] . '/', function () use ($done, $root): void {
+                foreach ($done['stubs'] as $path => $sha) {
+                    if (is_file($root . '/' . $path) && !is_link($root . '/' . $path) && hash_file('sha256', $root . '/' . $path) === $sha) {
+                        $this->removeFile($root, (string) $path);
+                        if (file_exists($root . '/' . $path) || is_link($root . '/' . $path)) {
+                            throw new \RuntimeException($path . ' could not be taken away');
+                        }
+                    }
+                }
+            });
+        }
+        $notBack = [];
+        foreach ($back($plan['store'] . '/old', $oldDir, $done['removed'] ?? []) as $path => $why) {
+            $notBack[] = $path;
+            $errors[] = 'the old folder: ' . $plan['old'] . '/' . $path . ' is not back (' . $why . '); its bytes are kept in switch-removed/';
+        }
+        foreach ($back($plan['store'] . '/media', $oldDir . '/media', $done['media'] ?? []) as $name => $why) {
+            $notBack[] = 'media/' . $name;
+            $errors[] = 'the old folder: ' . $plan['old'] . '/media/' . $name . ' is not back (' . $why . '); its bytes are kept in switch-removed/';
+        }
+        if (isset($done['top']) && $this->top !== null && $plan['topBefore'] !== null) {
+            $try('the page at the top', fn () => $this->top->restore($plan['topBefore'], $root, [$done['top']]));
+        }
+        if (($done['restubbed'] ?? []) !== []) {
+            // MovedPages::restore writes where nothing is: these are written back here, only where the page is as this wrote it.
+            $try('the pages at the root', function () use ($done, $root): void {
+                foreach ($done['restubbed'] as $path => $was) {
+                    $file = $root . '/' . $path;
+                    if (is_file($file) && !is_link($file) && hash_file('sha256', $file) === $was['sha']) {
+                        MovedPages::write($file, $was['before']);
+                    }
+                }
+            });
+        }
+        if ($done['folder'] ?? false) {
+            $try('its ledger', fn () => $this->setLedger($plan['a']['db'], $plan['ledger']));
+            if ($notBack === []) {
+                $try('the new folder', function () use ($newDir, $root, $plan): void {
+                    self::removeTree($newDir);
+                    if (file_exists($newDir) || is_link($newDir)) {
+                        throw new \RuntimeException($plan['to'] . '/ could not be taken away');
+                    }
+                    // Its first folder too, where the rename made it (archive/ of archive/26).
+                    $first = $plan['newFirst'] ?? null;
+                    if (is_string($first)) {
+                        if (is_dir($root . '/' . $first) && !is_link($root . '/' . $first) && (scandir($root . '/' . $first) ?: []) === ['.', '..']) {
+                            @rmdir($root . '/' . $first);
+                        }
+                        if (file_exists($root . '/' . $first) || is_link($root . '/' . $first)) {
+                            throw new \RuntimeException($first . '/ (made by the rename) could not be taken away');
+                        }
+                    }
+                });
+            } else {
+                $errors[] = 'the new folder ' . $plan['to'] . '/ is left: the old folder\'s files are not all back';
+            }
+        }
+        foreach ($back($plan['store'] . '/mine', $root, $done['mine'] ?? []) as $path => $why) {
+            $notBack[] = $path;
+            $errors[] = 'the page put at ' . $path . ' is not back (' . $why . '); its bytes are kept in switch-removed/';
+        }
+        if (($done['store'] ?? false) && $notBack === []) {
+            $try('what was set aside', fn () => self::removeTree($plan['store']));
+        }
+        return $errors;
+    }
+
+    /**
+     * 転送を削除 of an old folder (edition-rename.md §4.3): the pages a rename put in $old that send to
+     * the folder of $row now taken away (those as they were put: one changed by hand is no longer
+     * WGE's, and stays), and those kept apart; the folders they leave empty with them; $old no longer
+     * sent on, its name free (folder-taken no more once nothing is left there). Under the caller's lock.
+     * 404 redirect-unknown when $old is not sent on to it; 500 rename-failed when it could not be done
+     * (the pages taken away put back: recovered, errors; the tables are written last, not touched).
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function dropFolderRedirect(array $row, string $old): array
+    {
+        $key = Editions::stubKeyOf($row);
+        if ($key === null || ($this->editions->folderRenames()[$old] ?? null) !== $key) {
+            return [404, ['ok' => false, 'reason' => 'redirect-unknown', 'message' => '「' . $old . '/」から「' . $row['label'] . '」への転送はありません']];
+        }
+        $root = $this->siteDir;
+        $paths = [];
+        // The bytes of each page taken away, until the ledger says so: a failure puts them back.
+        $removed = [];
+        try {
+            foreach ($this->moved?->all() ?? [] as $path => $r) {
+                $path = (string) $path;
+                if ($r['switch_n'] !== 0 || $r['archive_path'] !== $key || !str_starts_with($path, $old . '/')) {
+                    continue;
+                }
+                $paths[] = $path;
+                if ($this->isStubAt($path) && $this->linkFree($path)) {
+                    $removed[$path] = (string) file_get_contents($root . '/' . $path);
+                    $this->removeFile($root, $path);
+                    if (file_exists($root . '/' . $path) || is_link($root . '/' . $path)) {
+                        throw new \RuntimeException($path . ' could not be taken away');
+                    }
+                }
+            }
+            $hidden = [];
+            foreach ($this->moved?->hidden() ?? [] as $path => $r) {
+                if ($r['switch_n'] === 0 && $r['archive_path'] === $key && str_starts_with((string) $path, $old . '/')) {
+                    $hidden[] = (string) $path;
+                }
+            }
+            $this->removeEmptyFolder($old);
+            $this->editions->inTransaction(function () use ($paths, $hidden, $old, $key): void {
+                $this->moved?->forget($paths);
+                $this->moved?->forgetHidden($hidden);
+                $this->failAt('rename-drop');
+                if (!$this->editions->dropFolderRename($old, $key)) {
+                    throw new \RuntimeException('the old folder ' . $old . ' is not sent on');
+                }
+            });
+        } catch (\Throwable $e) {
+            error_log('wge: taking away the pages sending ' . $old . '/ on to ' . $key . '/ failed: ' . $e->getMessage());
+            // The pages taken away, back where nothing is (the rows were not changed: the transaction is the last).
+            $errors = [];
+            foreach ($removed as $path => $bytes) {
+                $file = $root . '/' . $path;
+                try {
+                    if (!file_exists($file) && !is_link($file)) {
+                        MovedPages::write($file, $bytes);
+                    }
+                    if (!is_file($file) || hash_file('sha256', $file) !== hash('sha256', $bytes)) {
+                        throw new \RuntimeException('another file is there');
+                    }
+                } catch (\Throwable $back) {
+                    $errors[] = $path . ' is not back: ' . $back->getMessage();
+                }
+            }
+            return [500, ['ok' => false, 'reason' => 'rename-failed', 'message' => '転送を削除できませんでした: ' . $e->getMessage(), 'recovered' => $errors === [], 'errors' => $errors]];
+        }
+        $left = $this->linkFree($old) ? $this->leftIn($root . '/' . $old) : [];
+        return [200, ['ok' => true, 'dropped' => $old, 'removed' => count($removed)] + ($left === [] ? [] : ['leftInFolder' => $left])];
     }
 
     /**

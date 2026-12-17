@@ -1041,6 +1041,59 @@ test('a rename refused, what happened when no answer came, and what it says once
   assert.equal(renameDone(e, { label: '2025 年度', id: '2025', redirect: false }), '「2026 年度」の表示名を「2025 年度」に、アドレスに使う名前を「2026」から「2025」に変更しました。古いアドレスは転送しません。');
 });
 
+// ------------------------------------------------------------ renaming a public folder (edition-rename.md §4.4)
+
+test('the public folder: which ones have one, its form as the server checks it, and the old folders listed', async () => {
+  const { publicFolderOf, publicFolderProblem, readEditions } = await import('./editions-core.mjs');
+  assert.equal(publicFolderOf({ id: '2026', state: 'live' }), null, 'the live one at the site\'s top: none');
+  assert.equal(publicFolderOf({ id: '2027', state: 'preparing' }), null, 'one being prepared: none');
+  assert.equal(publicFolderOf({ id: '2025', state: 'past', archivePath: 'archive/2025' }), 'archive/2025');
+  assert.equal(publicFolderOf({ id: '2027', state: 'live', folder: 'f27' }), 'f27');
+  assert.equal(publicFolderOf({ id: '2027', state: 'past', archivePath: 'f27', folder: 'f27' }), 'f27');
+  const past = { id: '2025', state: 'past', archivePath: '2025' };
+  const own = { id: '2027', state: 'live', folder: 'f27' };
+  assert.equal(publicFolderProblem('archive/2025', past), null, 'a past one at the root\'s way: two names');
+  assert.equal(publicFolderProblem('archive/2025', own), publicFolderProblem('a/b', own), 'one in its own folder: one name only');
+  assert.match(publicFolderProblem('archive/2025', own), /1 つ/);
+  for (const bad of ['', 'Bad', 'media', 'blog/x', '_wge', 'a/b/c']) assert.notEqual(publicFolderProblem(bad, past), null, bad);
+  for (const bad of ['', '-x', 'x-', 'xn--a', 'media', 'blog']) assert.notEqual(publicFolderProblem(bad, own), null, bad);
+  const data = { wge: 1, ok: true, editions: [{ id: '2025', label: '2025', state: 'past', archivePath: 'y2025', folderRenamedFrom: ['2025', 'archive/2024', 'Bad/', 4] }, { id: '2026', label: '2026', state: 'live', folderRenamedFrom: [] }] };
+  const [one, two] = readEditions(data);
+  assert.deepEqual(one.folderRenamedFrom, ['2025', 'archive/2024'], 'those in the form of a folder');
+  assert.equal('folderRenamedFrom' in two, false, 'none: not said, as before');
+});
+
+test('the rename with its public folder: what is sent, its look read, and what it says once done', async () => {
+  const { changeLines, folderRedirectNote, readFolderLook, renameBody, renameChanges, renameDone, renameOutcome, renameProblemLines, renameRefusal } = await import('./editions-core.mjs');
+  const e = { id: '2025', label: '2025 年度', state: 'past', archivePath: '2025', visibility: 'public' };
+  const t = { label: '2025 年度', id: '2025', redirect: true, folder: 'y2025', folderRedirect: false, confirm: ' 2025 年度 ' };
+  assert.equal(renameChanges(e, { ...t, folder: '2025' }), false, 'the folder it is in: no change');
+  assert.equal(renameChanges(e, t), true);
+  assert.equal(renameChanges({ id: '2026', label: '2026', state: 'live' }, { label: '2026', id: '2026', folder: 'x' }), false, 'one without a public folder: its field never changes anything');
+  assert.deepEqual(renameBody(e, t, true), { folder: 'y2025', folderRedirect: false, dryRun: true }, 'its look: no name tag typed');
+  assert.deepEqual(renameBody(e, t), { folder: 'y2025', folderRedirect: false, confirm: '2025 年度' }, 'the rename: the name tag typed');
+  assert.deepEqual(renameBody(e, { label: 'x', id: '2024', redirect: false }), { label: 'x', id: '2024', redirect: false }, 'without the field: as stage A sent it');
+  assert.deepEqual(changeLines([{ kind: 'site', from: 'https://fest.example/2025/', to: 'https://fest.example/y2025/' }]), ['公開サイト: https://fest.example/2025/ → https://fest.example/y2025/']);
+  const look = readFolderLook({ from: '2025', to: 'y2025', same: false, private: false, redirect: true, ready: true, stubs: { count: 2, sample: [{ path: '2025/index.html', to: 'y2025/' }, { path: 3 }] }, moved: 1, top: false, notes: ['Search Console に送ったサイトマップは…', 4], left: ['hand.txt'] });
+  assert.deepEqual(look.stubs, { count: 2, sample: [{ path: '2025/index.html', to: 'y2025/' }] });
+  assert.deepEqual(look.notes, ['Search Console に送ったサイトマップは…']);
+  assert.equal(look.moved, 1);
+  assert.equal(readFolderLook(undefined), null);
+  assert.deepEqual(renameProblemLines([{ reason: 'folder-taken', message: 'news/ はほかのエディションが使っています' }, { reason: 'x' }]), ['news/ はほかのエディションが使っています。']);
+  assert.match(folderRedirectNote(true), /案内するページを置きます/);
+  assert.match(folderRedirectNote(false, 'https://fest.example/2025/'), /古いアドレス（https:\/\/fest\.example\/2025\/…）はリンク切れになります。検索エンジンや外のサイトからのリンクも開けなくなります/);
+  assert.equal(renameRefusal({ ok: false, reason: 'confirm-needed' }).field, 'confirm');
+  assert.equal(renameRefusal({ ok: false, reason: 'folder-none', message: '「2026」はサイトのトップにあるため、公開フォルダがありません' }).field, 'folder');
+  assert.match(renameRefusal({ ok: false, reason: 'edition-time-limit', message: '… --edition-rename 2025 --folder <フォルダ名> を実行してください' }).text, /--edition-rename 2025 --folder/);
+  assert.match(renameRefusal({ ok: false, reason: 'not-ready' }).text, /事前チェック/);
+  const list = (editions, switching = false) => ({ editions, switching });
+  assert.equal(renameOutcome(list([{ ...e, archivePath: 'y2025' }]), t), 'done');
+  assert.equal(renameOutcome(list([e]), t), 'not-done', 'its folder as it was: not done');
+  assert.equal(renameDone(e, t), '「2025 年度」の公開フォルダ名を「2025」から「y2025」に変更しました。公開サイトの古いアドレスはリンク切れになります。');
+  assert.equal(renameDone(e, { ...t, folderRedirect: true }), '「2025 年度」の公開フォルダ名を「2025」から「y2025」に変更しました。公開サイトの古いアドレスは、新しいアドレスへ案内します。');
+  assert.equal(renameDone({ ...e, visibility: 'private' }, t), '「2025 年度」の公開フォルダ名を「2025」から「y2025」に変更しました。非公開のため、ファイルは移動していません。');
+});
+
 test('the next one\'s address name may be changed after on a server on its own: its note, and the refusals of making one', async () => {
   const { NEW_ID_NOTE, PROVISIONAL_NOTE } = await import('./editions-core.mjs');
   assert.match(NEW_ID_NOTE, /あとから「名前を変更」で変えられます/);

@@ -814,6 +814,45 @@ if ($editionsKept && $rootFolder !== null && $rootLive !== null) {
     $reservedAtRoot = $editions->archiveFirsts($rootLive['id']);
     $rootOuter = ['depth' => 1, 'first' => $reservedAtRoot, 'urls' => $editions->outerUrls($rootLive)];
 }
+// Where the site at the root was opened above, as the ledger said then (edition-rename.md §9.6): the live
+// edition's data folder, how it is shown, its own folder, where it is written and seen, whether at an
+// address of its own, and the other editions' folders its pages keep off and link out to. A write takes
+// the shared lock only after (below): an operation that moved the live one meanwhile (its folder renamed,
+// the move to folders or its undo, a switch, how it is shown) let go of its lock before, and the site
+// opened above would write where the live one no longer is. $rootPlace reads the same from the ledger
+// as it is, under that lock: any difference refuses the write (409 edition-switching), as cron and
+// --rebuild end. Null: no ledger.
+$rootPlace = static function (?Editions $ledger): ?array {
+    if ($ledger === null || !$ledger->exist()) {
+        return null;
+    }
+    $live = $ledger->live();
+    if ($live === null) {
+        return ['live' => null];
+    }
+    $folder = $ledger->folderOf($live);
+    $apart = Editions::isPrivate($live) || $folder !== null;
+    return ['dir' => $live['dir'], 'visibility' => Editions::visibilityOf($live), 'folder' => $folder,
+        'siteDir' => $apart ? $ledger->siteDirOf($live) : null, 'siteUrl' => $apart ? $ledger->siteUrlOf($live) : null,
+        'away' => !Editions::isPrivate($live) && $folder !== null && $ledger->hostUrlOf($folder) !== null,
+        'reserved' => $ledger->archiveFirsts($folder === null ? null : $live['id']), 'urls' => $folder === null ? null : $ledger->outerUrls($live)];
+};
+$rootOpened = !$editionsKept ? null : ($rootLive === null ? ['live' => null] : ['dir' => $rootLive['dir'], 'visibility' => Editions::visibilityOf($rootLive), 'folder' => $rootFolder,
+    'siteDir' => $rootPrivate !== null || $rootFolder !== null ? $rootSiteDir : null, 'siteUrl' => $rootPrivate !== null || $rootFolder !== null ? $rootSiteUrl : null,
+    'away' => $rootAway, 'reserved' => $reservedAtRoot, 'urls' => $rootOuter['urls'] ?? null]);
+// For the tests only (WGE_TEST_WRITE_HOLD, never on a rental server): a write, and cron and --rebuild, wait
+// here before they take the shared lock while that file is there (saying so in <file>.held): as one begun
+// before an operation that moved the live edition meanwhile (edition-rename.md §9.6).
+$holdForTest = static function () use ($home): void {
+    $file = $home === null ? (string) getenv('WGE_TEST_WRITE_HOLD') : '';
+    if ($file === '' || !is_file($file)) {
+        return;
+    }
+    @touch($file . '.held');
+    for ($i = 0; $i < 300 && is_file($file); $i++) {
+        usleep(50_000);
+    }
+};
 $open = static function () use ($packages, $siteData, $rootSiteDir, $rootSiteUrl, $siteDb, $format, $siteOperator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $reservedAtRoot, $editionsKept, $movedPages, $rootLive, $rootPrivate, $rootFolder, $rootOuter, $rootAway, $siteUrl): array|string {
     $screen = SiteAdmin::readScreen($siteData . '/' . SiteAdmin::FILE);
     // Made private, it is said to be an edition (no 404 page, old address nor form at the root, which
@@ -827,6 +866,26 @@ if (is_string($opened)) {
     return $refuse($opened);
 }
 ['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
+// A ping publishes the pages whose time has come where cron does not run (Api::catchUp), and writes pages
+// again: a write, though a request that only reads (edition-rename.md §9.7). Only under the editions'
+// lock, shared, taken without waiting, and while the live one is where the site was opened ($rootPlace);
+// else nothing now (the next ping, or cron). Held to its end. Where no ledger is kept: as before (no
+// lock file made).
+if ($editionsKept) {
+    $api->guardCatchUp(static function () use ($editions, $rootPlace, $rootOpened): ?\Closure {
+        $lock = $editions->lockShared();
+        if ($lock === null) {
+            return null;
+        }
+        if ($rootPlace($editions) !== $rootOpened) {
+            $editions->unlock($lock);
+            return null;
+        }
+        return static function () use ($editions, $lock): void {
+            $editions->unlock($lock);
+        };
+    });
+}
 // The first edition's settings as an edition's are read (Editions::SETTINGS, by the environment's
 // name): the site's as served, the operator's over the screen's.
 $editionEnv = static function (string $name) use ($operator, $data): string {
@@ -854,7 +913,34 @@ $settingsOf = static function (array $row, string $dir) use ($operator): \Closur
 // database and settings, so its 404 page, old addresses and contact forms are written there.
 // One kept in its own folder (editions.md §14.3) is opened the same way, written there: its addresses
 // from the root stay in it, but those to the other editions' folders, and it writes as a live one.
-$openAtRoot = static function (array $row) use ($editions, $databaseOf, $settingsOf, $packages, $site, $siteUrl, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox, $skip, $rawHtml, $movedPages): array|string {
+// The same for an edition's Api (/e/<id>/api/ping, §9.7): where it is written and what it keeps off and
+// links out to, as the row it was opened with says; read again (by its data folder, which no rename moves)
+// under the lock.
+$editionPlace = static fn (array $row): array => ['state' => $row['state'], 'visibility' => Editions::visibilityOf($row), 'folder' => $editions->folderOf($row), 'archive' => $row['archive_path'] ?? null,
+    'siteDir' => $editions->siteDirOf($row), 'siteUrl' => $editions->siteUrlOf($row), 'reserved' => $editions->archiveFirsts($row['id']), 'urls' => $editions->outerUrls($row)];
+$guardEdition = static function (array $opened) use ($editions, $editionPlace): \Closure {
+    $was = $editionPlace($opened);
+    return static function () use ($editions, $editionPlace, $opened, $was): ?\Closure {
+        $lock = $editions->lockShared();
+        if ($lock === null) {
+            return null;
+        }
+        $now = null;
+        foreach ($editions->all() as $row) {
+            if ($row['dir'] === $opened['dir']) {
+                $now = $row;
+            }
+        }
+        if ($now === null || $editionPlace($now) !== $was) {
+            $editions->unlock($lock);
+            return null;
+        }
+        return static function () use ($editions, $lock): void {
+            $editions->unlock($lock);
+        };
+    };
+};
+$openAtRoot = static function (array $row) use ($editions, $databaseOf, $settingsOf, $packages, $site, $siteUrl, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox, $skip, $rawHtml, $movedPages, $guardEdition): array|string {
     $folder = $editions->folderOf($row);
     $dirOut = $folder === null ? $site : $editions->siteDirOf($row);
     $urlOut = $folder === null ? $siteUrl : $editions->siteUrlOf($row);
@@ -879,17 +965,21 @@ $openAtRoot = static function (array $row) use ($editions, $databaseOf, $setting
     if (is_string($o)) {
         return $o;
     }
+    $o['api']->guardCatchUp($guardEdition($row));
     return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $dirOut, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups, 'forms' => $o['forms']];
 };
-$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $rootPrivate, $rootLive, $rootFolder, $rootSiteDir, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
+$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $rootPrivate, $rootLive, $rootFolder, $rootSiteDir, $reservedAtRoot, $rootOuter, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox, $guardEdition): array|string {
     // The live one is written at the root (§2.4): the one this request serves there is the site opened
     // above; another (the switch's new live one, the first again by its undo) is opened as it is.
     // Kept in its own folder, it is opened there as it is at the root (standalone-editions.md §0.5).
     if ($row['state'] === 'live' && !Editions::isPrivate($row)) {
         // (Not where this request opened it private: shown again, it is opened at the root anew.)
         // Nor where it is now shown otherwise than this request opened it (noindex or not), nor
-        // where it is now kept elsewhere (moved to its folder, or back to the root).
-        if ($rootPrivate === null && $editions->folderOf($row) === $rootFolder && Editions::noindexOf($row) === ($rootLive !== null && Editions::noindexOf($rootLive)) && ($rootRow === null ? Editions::isFirst($row) : $row['dir'] === $rootRow['dir'])) {
+        // where it is now kept elsewhere (moved to its folder, or back to the root), nor where the
+        // other editions' folders it keeps its pages from and links out to are no longer those it was
+        // opened with (a public folder renamed in this request, edition-rename.md §4.2).
+        if ($rootPrivate === null && $editions->folderOf($row) === $rootFolder && Editions::noindexOf($row) === ($rootLive !== null && Editions::noindexOf($rootLive)) && ($rootRow === null ? Editions::isFirst($row) : $row['dir'] === $rootRow['dir'])
+            && $editions->archiveFirsts($rootFolder === null ? null : $row['id']) === $reservedAtRoot && ($rootOuter === null || $editions->outerUrls($row) === $rootOuter['urls'])) {
             return ['api' => $api, 'db' => $siteDb, 'siteDir' => $rootSiteDir, 'theme' => $design->live() === null ? $theme : $design->theme(), 'copySamples' => $opened['copySamples'], 'backups' => $backups, 'forms' => $forms];
         }
         return $openAtRoot($row);
@@ -930,6 +1020,7 @@ $openEdition = static function (array $row) use ($editions, $api, $siteDb, $site
     if (is_string($o)) {
         return $o;
     }
+    $o['api']->guardCatchUp($guardEdition($row));
     return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $siteDir, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups];
 };
 $editionCopy = $editions === null ? null : new \WebGenEngine\Server\EditionCopy($editions, $openEdition, $format);
@@ -957,11 +1048,12 @@ $visibility = !$editionsKept ? null : new \WebGenEngine\Server\EditionVisibility
 // An edition's name tag and id (edition-rename.md §3): nothing of the published site moves; its old id
 // may go on sending to the new one. The addresses said to change are the editor's (WGE_ORIGIN, the folder).
 // A private one's pages name its way of viewing (/view/<id>/): written again, under the rename's lock,
-// with its new id (the review of #367).
+// with its new id (the review of #367). And its public folder (§4): its published files written again in
+// the new one, as the switch writes them.
 $renamer = !$editionsKept ? null : new \WebGenEngine\Server\EditionRename($editions, $origins === null ? null : $origins[0] . $base, static function (array $row) use ($openEdition): int|string {
     $edition = $openEdition($row);
     return is_string($edition) ? $edition : count($edition['api']->rebuildSite());
-});
+}, $switcher);
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
@@ -1158,8 +1250,10 @@ if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo
 }
 // An edition renamed from the command line (edition-rename.md §3.6): its id (--to) and its name tag
 // (--label), its old id sent on to the new one unless --no-redirect; --dry-run says what would change.
-// The report as JSON, recorded as the screen's way under #command-line.
-//   --edition-rename <id> [--to <new id>] [--label <name tag>] [--no-redirect] [--dry-run]
+// Its public folder too (--folder, §4): its old folder's pages send on to the new one unless
+// --no-redirect; the operator runs it, no name tag to type. Where the screen's request may be cut short
+// (§4.1). The report as JSON, recorded as the screen's way under #command-line.
+//   --edition-rename <id> [--to <new id>] [--label <name tag>] [--folder <public folder>] [--no-redirect] [--dry-run]
 if ($cli && ($args[0] ?? '') === '--edition-rename') {
     if ($renamer === null || !$editionsKept) {
         $refuse('this server keeps no editions');
@@ -1170,19 +1264,32 @@ if ($cli && ($args[0] ?? '') === '--edition-rename') {
     for ($i = 2; $i < count($args) && !$usage; $i++) {
         if (in_array($args[$i], ['--no-redirect', '--dry-run'], true) && !isset($flags[$args[$i]])) {
             $flags[$args[$i]] = true;
-        } elseif (in_array($args[$i], ['--to', '--label'], true) && !isset($options[$args[$i]]) && ($args[$i + 1] ?? '') !== '') {
+        } elseif (in_array($args[$i], ['--to', '--label', '--folder'], true) && !isset($options[$args[$i]]) && ($args[$i + 1] ?? '') !== '') {
             $options[$args[$i]] = $args[++$i];
         } else {
             $usage = true;
         }
     }
     if ($usage || $options === []) {
-        $refuse('usage: php index.php --edition-rename <id> [--to <new id>] [--label <name tag>] [--no-redirect] [--dry-run] (--to or --label, or both)');
+        $refuse('usage: php index.php --edition-rename <id> [--to <new id>] [--label <name tag>] [--folder <public folder>] [--no-redirect] [--dry-run] (--to, --label or --folder, or more of them)');
     }
     $dry = isset($flags['--dry-run']);
     $input = (isset($options['--to']) ? ['id' => $options['--to']] : []) + (isset($options['--label']) ? ['label' => $options['--label']] : [])
-        + ['redirect' => !isset($flags['--no-redirect'])] + ($dry ? ['dryRun' => true] : []);
-    [$status, $reply] = $renamer->rename($args[1], $input);
+        + ['redirect' => !isset($flags['--no-redirect'])]
+        + (isset($options['--folder']) ? ['folder' => $options['--folder'], 'folderRedirect' => !isset($flags['--no-redirect'])] : []) + ($dry ? ['dryRun' => true] : []);
+    // Its public folder moved: no folder keeps a block of WebGenEngine's meanwhile, the root written again after (§0.7).
+    $moving = Standalone::movesFolder($input);
+    if ($moving) {
+        $folderBlocks(null);
+    }
+    [$status, $reply] = $renamer->rename($args[1], $input, null, true);
+    if ($moving && $status === 200 && ($reply['ok'] ?? false) === true && ($reply['changed'] ?? false) === true) {
+        if (($why = $afterSwitch()) !== null) {
+            $reply['rootNotWritten'] = $why;
+        }
+    } elseif ($moving) {
+        $folderBlocks($api);
+    }
     if (!$dry) {
         file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/editions/' . $args[1] . '/rename', 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
     }
@@ -1216,9 +1323,22 @@ if ($cli && $editionsKept && ($args[0] ?? '') === '--rebuild') {
 }
 // While a switch runs, cron and --rebuild do not write (it holds the lock, editions.md §9); while they
 // write, none starts: they hold the same lock, shared, to their end (until the process ends).
-if ($cli && $editionsKept && in_array($args[0] ?? '', ['--cron', '--rebuild'], true) && $editions->lockShared() === null) {
-    fwrite(STDERR, "wge: a switch of editions is running; try again when it has ended\n");
-    exit($args[0] === '--cron' ? 0 : 1);
+if ($cli && $editionsKept && in_array($args[0] ?? '', ['--cron', '--rebuild'], true)) {
+    $holdForTest();
+}
+// (The lock kept in a variable: a handle let go at once would let the lock go with it.)
+$cliWriting = null;
+if ($cli && $editionsKept && in_array($args[0] ?? '', ['--cron', '--rebuild'], true)) {
+    $cliWriting = $editions->lockShared();
+    if ($cliWriting === null) {
+        fwrite(STDERR, "wge: a switch of editions is running; try again when it has ended\n");
+        exit($args[0] === '--cron' ? 0 : 1);
+    }
+    // The live one moved since this began (§9.6): nothing written where it no longer is.
+    if ($rootPlace($editions) !== $rootOpened) {
+        fwrite(STDERR, "wge: the live edition moved while this began (a switch, a move to folders or a rename of its folder); try again\n");
+        exit($args[0] === '--cron' ? 0 : 1);
+    }
 }
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
@@ -1518,7 +1638,23 @@ $editionsWays = static function (string $method, string $path, string $body, arr
             if (function_exists('set_time_limit')) {
                 @set_time_limit(0);
             }
-            return $renamer->rename($m[1], json_decode($body, true), $key);
+            $input = json_decode($body, true);
+            if (!Standalone::movesFolder($input)) {
+                return $renamer->rename($m[1], $input, $key);
+            }
+            // Its public folder renamed too (§4.2): the published files move; no folder keeps a block of
+            // WebGenEngine's meanwhile (standalone-editions.md §0.7), and after it the root is written
+            // again as the live one has it now. The key is checked by the rename, under its lock (§9.5).
+            $folderBlocks(null);
+            [$status, $reply] = $renamer->rename($m[1], $input, $key);
+            if ($status === 200 && ($reply['ok'] ?? false) === true && ($reply['changed'] ?? false) === true) {
+                if (($why = $afterSwitch()) !== null) {
+                    $reply['rootNotWritten'] = $why;
+                }
+            } else {
+                $folderBlocks($api);
+            }
+            return [$status, $reply];
         }
         // How it is shown (editions.md §5.1): its files move, so it runs to its end as a switch does.
         // The live one changed, the root is written again as it is shown now (standalone-editions.md §3).
@@ -1724,7 +1860,14 @@ $editionsWriting = null;
 // The editions' own ways are not held: making one waits for nothing, and the switch takes the lock
 // itself, for itself alone.
 if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|rename|settings/restore|theme/restore|types/restore)|/undo-switch|/folders|/top)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
+    $holdForTest();
     $editionsWriting = $editions->lockShared();
+    // The live one moved since this request began (§9.6): what was opened above writes where it no
+    // longer is. Refused as while a switch runs; nothing done.
+    if ($editionsWriting !== null && $rootPlace($editions) !== $rootOpened) {
+        $editions->unlock($editionsWriting);
+        $editionsWriting = null;
+    }
     if ($editionsWriting === null) {
         http_response_code(409);
         header('Content-Type: application/json; charset=utf-8');
@@ -1743,6 +1886,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/' . Stand
     if (function_exists('set_time_limit')) {
         @set_time_limit(0);
     }
+}
+// (The tests' hold for a request that only reads, a ping among them: §9.7.)
+if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+    $holdForTest();
 }
 [$status, $replyHeaders, $out] = $standalone->handle(
     $_SERVER['REQUEST_METHOD'] ?? 'GET',

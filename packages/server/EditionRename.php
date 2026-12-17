@@ -5,6 +5,12 @@
 // (archive_path, edition_folders.folder), which a rename does not touch (stage B, §4). The old id may go
 // on sending to the new one (edition_renames) or be let go at once (its addresses then lead nowhere).
 // Under the server's lock, held alone, as a switch's; its look first (dryRun) takes no lock.
+//
+// Stage B (§4): with folder, the public folder of a past one at the root's way (its archive path) or of
+// one in its own folder is renamed too, its published files written again there as a switch writes
+// them (EditionSwitch::renameFolderNow): who one is confirmed again and the time limit are Standalone's,
+// its name tag typed (confirm) the screen's; the old folder's pages may send on to the new one
+// (folderRedirect, by default) until 転送を削除 (dropFolderRedirect).
 
 declare(strict_types=1);
 
@@ -12,8 +18,10 @@ namespace WebGenEngine\Server;
 
 final class EditionRename
 {
-    /** The keys of the body (§3.1); stage B's folder is not one of them yet. */
+    /** The keys of the body (§3.1). */
     private const KEYS = ['label', 'id', 'redirect', 'dryRun', 'dropRedirect'];
+    /** Stage B's (§4.1), where public folders may be renamed (a switch is given). */
+    private const FOLDER_KEYS = ['folder', 'folderRedirect', 'confirm', 'dropFolderRedirect'];
 
     public function __construct(
         private readonly Editions $editions,
@@ -31,29 +39,34 @@ final class EditionRename
          * @var (\Closure(array): (int|string))|null
          */
         private readonly ?\Closure $rewrite = null,
+        /** What writes the public folders (stage B, §4.2); null: none renamed here (its keys refused, as before). */
+        private readonly ?EditionSwitch $folders = null,
     ) {
     }
 
     /**
      * POST /api/editions/{id}/rename and --edition-rename (§3.1): body {label?, id?, redirect?, dryRun?}
-     * or {dropRedirect}. [status, body] as the API answers. $key: what the screen was given with the
+     * or {dropRedirect}; with a switch (§4.1), folder?, folderRedirect? and confirm? too, or
+     * {dropFolderRedirect}. [status, body] as the API answers. $key: what the screen was given with the
      * edition it showed (the list's row, X-WGE-Edition-Key; edition-rename.md §3.4, §8.2): another
      * edition with the id now is refused (409 edition-changed), checked under the lock (its look: as it
-     * reads). Null (the command line): as before.
+     * reads), its public folder's rename and 転送を削除 too (§9.5). Null (the command line): as before.
+     * $byOperator: the command line's (no name tag to type).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function rename(string $id, mixed $input, ?string $key = null): array
+    public function rename(string $id, mixed $input, ?string $key = null, bool $byOperator = false): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
+        $names = $this->folders === null ? self::KEYS : array_merge(self::KEYS, self::FOLDER_KEYS);
         foreach (array_keys($input) as $name) {
-            if (!in_array($name, self::KEYS, true)) {
-                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $name . ' は使えない項目です（使えるのは label・id・redirect・dryRun・dropRedirect）']];
+            if (!in_array($name, $names, true)) {
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $name . ' は使えない項目です（使えるのは ' . implode('・', $names) . '）']];
             }
         }
-        foreach (['redirect', 'dryRun'] as $flag) {
+        foreach (['redirect', 'dryRun', 'folderRedirect'] as $flag) {
             if (!is_bool($input[$flag] ?? false)) {
                 return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $flag . ' は true か false です']];
             }
@@ -71,9 +84,26 @@ final class EditionRename
             }
             return $this->locked($id, $key, fn (array $row): array => $this->drop($row, $input['dropRedirect']));
         }
-        if (!array_key_exists('label', $input) && !array_key_exists('id', $input)) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => '変更する表示名（label）かアドレスに使う名前（id）を送ります']];
+        // 転送を削除 of an old public folder (§4.3): that one alone, never with a rename.
+        if (array_key_exists('dropFolderRedirect', $input)) {
+            if (count($input) !== 1 || !Editions::validArchivePath($input['dropFolderRedirect'])) {
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'dropFolderRedirect は、転送を削除する古い公開フォルダ名だけを送ります']];
+            }
+            return $this->locked($id, $key, fn (array $row): array => $this->dropFolder($row, $input['dropFolderRedirect']));
         }
+        if (!array_key_exists('label', $input) && !array_key_exists('id', $input) && !array_key_exists('folder', $input)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $this->folders === null
+                ? '変更する表示名（label）かアドレスに使う名前（id）を送ります'
+                : '変更する表示名（label）・アドレスに使う名前（id）・公開フォルダ名（folder）のどれかを送ります']];
+        }
+        $folder = $input['folder'] ?? null;
+        if (array_key_exists('folder', $input) && !is_string($folder)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'folder は文字列です']];
+        }
+        if (!is_string($input['confirm'] ?? '')) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'confirm は文字列です']];
+        }
+        $folderRedirect = $input['folderRedirect'] ?? true;
         $label = $input['label'] ?? null;
         if ($label !== null && !Editions::validLabel($label)) {
             return [422, ['ok' => false, 'reason' => 'edition-label', 'message' => '表示名は 1 行で、' . Editions::MAX_LABEL . ' 文字までにしてください']];
@@ -94,9 +124,28 @@ final class EditionRename
                 return Editions::changedRefusal();
             }
             $to ??= $row['id'];
-            return [200, ['ok' => true, 'dryRun' => true, 'changes' => $this->changes($row, $to), 'problems' => $this->problems($row, $to), 'redirect' => $redirect]];
+            $look = ['ok' => true, 'dryRun' => true, 'changes' => $this->changes($row, $to), 'problems' => $this->problems($row, $to), 'redirect' => $redirect];
+            if ($folder === null) {
+                return [200, $look];
+            }
+            // Its public folder too (§4.4): what changes, the pages put, what to do after, what stands in the way.
+            [$status, $plan] = $this->folders->renameFolderPlan($row, $folder, $folderRedirect);
+            if ($status !== 200) {
+                return [$status, $plan['report']];
+            }
+            $report = $plan['report'];
+            unset($report['ok']);
+            $look['changes'] = array_merge($look['changes'], self::siteChange($report));
+            $look['problems'] = array_merge($look['problems'], $report['problems']);
+            return [200, $look + ['folderRedirect' => $folderRedirect, 'folder' => $report, 'ready' => $look['problems'] === [] && ($report['ready'] || $report['same'])]];
         }
-        return $this->locked($id, $key, fn (array $row): array => $this->renameLocked($row, $label === null ? $row['label'] : trim($label), $to ?? $row['id'], $redirect));
+        return $this->locked($id, $key, fn (array $row): array => $this->renameLocked($row, $label === null ? $row['label'] : trim($label), $to ?? $row['id'], $redirect, $folder, $folderRedirect, $input['confirm'] ?? null, $byOperator));
+    }
+
+    /** The address of the site a public folder's look says changes (§4.4), as changes says the others: kind site. @return list<array{kind: string, from: string, to: string}> */
+    private static function siteChange(array $report): array
+    {
+        return ($report['same'] ?? true) || !is_string($report['url']['to'] ?? null) ? [] : [['kind' => 'site', 'from' => (string) $report['url']['from'], 'to' => (string) $report['url']['to']]];
     }
 
     /**
@@ -126,12 +175,22 @@ final class EditionRename
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */
-    private function renameLocked(array $row, string $label, string $to, bool $redirect): array
+    private function renameLocked(array $row, string $label, string $to, bool $redirect, ?string $folder = null, bool $folderRedirect = true, ?string $confirm = null, bool $byOperator = false): array
     {
         $problems = $this->problems($row, $to);
         if ($problems !== []) {
             $first = $problems[0];
             return [409, ['ok' => false] + $first];
+        }
+        if ($folder !== null) {
+            // Its public folder (§4.2), looked at again under the lock: nothing is done unless it is ready.
+            [$status, $plan] = $this->folders->renameFolderPlan($row, $folder, $folderRedirect);
+            if ($status !== 200) {
+                return [$status, $plan['report']];
+            }
+            if (!$plan['report']['same']) {
+                return $this->folderLocked($row, $label, $to, $redirect, $plan, $confirm, $byOperator);
+            }
         }
         $changes = $this->changes($row, $to);
         if ($label === $row['label'] && $to === $row['id']) {
@@ -144,21 +203,73 @@ final class EditionRename
             return [500, ['ok' => false, 'reason' => 'storage', 'message' => '名前を変更できませんでした（何も変更していません）: ' . Db::errorShown($e)]];
         }
         $now = $this->editions->find($to);
-        // A private one's pages name its way of viewing: written again with the new id, still under the
-        // lock (as a change of how it is shown writes them). The rename stands whatever becomes of it.
-        $written = [];
-        if ($to !== $row['id'] && Editions::isPrivate($now) && $this->rewrite !== null) {
-            try {
-                $done = ($this->rewrite)($now);
-            } catch (\Throwable $e) {
-                $done = Db::errorShown($e);
-            }
-            $written = is_int($done) ? ['rewrote' => $done] : ['notRewritten' => $done, 'message' => '名前は変更しましたが、非公開のページを書き直せませんでした（ページの中の「関係者に見せる」のアドレスが古いままです）。もう一度公開するか、サーバー管理者に連絡してください: ' . $done];
-            if (!is_int($done)) {
-                error_log('wge: the private edition ' . $to . ' was renamed, its pages not written again: ' . $done);
-            }
-        }
+        $written = $this->rewritePrivate($row, $now);
         return [200, ['ok' => true, 'changed' => true, 'changes' => $changes, 'redirect' => $to !== $row['id'] && $redirect, 'edition' => $this->editions->describedOne($now), 'editions' => $this->editions->described(), 'renamedFrom' => $this->editions->renamedFrom($to)] + $written];
+    }
+
+    /**
+     * A private one's pages name its way of viewing: written again with its new id, still under the lock
+     * (as a change of how it is shown writes them), after the rename and its public folder's (stage B's,
+     * which moves no file of a private one). The rename stands whatever becomes of it: what to say of it.
+     *
+     * @return array<string, mixed>
+     */
+    private function rewritePrivate(array $row, array $now): array
+    {
+        if ($now['id'] === $row['id'] || !Editions::isPrivate($now) || $this->rewrite === null) {
+            return [];
+        }
+        try {
+            $done = ($this->rewrite)($now);
+        } catch (\Throwable $e) {
+            $done = Db::errorShown($e);
+        }
+        if (!is_int($done)) {
+            error_log('wge: the private edition ' . $now['id'] . ' was renamed, its pages not written again: ' . $done);
+        }
+        return is_int($done) ? ['rewrote' => $done] : ['notRewritten' => $done, 'message' => '名前は変更しましたが、非公開のページを書き直せませんでした（ページの中の「関係者に見せる」のアドレスが古いままです）。もう一度公開するか、サーバー管理者に連絡してください: ' . $done];
+    }
+
+    /**
+     * The rename with its public folder (§4.2): the folder's look ready, the name tag typed (but on the
+     * command line), then the files written in the new folder and the ledger in one transaction, its id
+     * and name tag with them.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function folderLocked(array $row, string $label, string $to, bool $redirect, array $plan, ?string $confirm, bool $byOperator): array
+    {
+        $report = $plan['report'];
+        if (!$report['ready']) {
+            unset($report['ok']);
+            return [409, ['ok' => false, 'reason' => 'not-ready'] + $report];
+        }
+        if (!$byOperator && $confirm !== $row['label']) {
+            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '公開サイトのアドレスが変わります。確認のため、confirm にエディションの表示名（' . $row['label'] . '）を入力してください']];
+        }
+        $changes = array_merge($this->changes($row, $to), self::siteChange($report));
+        [$status, $done] = $this->folders->renameFolderNow($plan, fn (\Closure $also) => $this->editions->recordRename($row['id'], $to, $label, $redirect, static fn () => $also($to)));
+        if ($status !== 200) {
+            return [$status, $done];
+        }
+        $now = $this->editions->find($to);
+        // Its id changed with it, a private one's pages are written again as a rename alone writes them,
+        // still under the same lock, once its folder is renamed (it moved none of a private one's files).
+        $written = $this->rewritePrivate($row, $now);
+        return [200, ['ok' => true, 'changed' => true, 'changes' => $changes, 'redirect' => $to !== $row['id'] && $redirect, 'folderRedirect' => $report['redirect'],
+            'edition' => $this->editions->describedOne($now), 'editions' => $this->editions->described(), 'renamedFrom' => $this->editions->renamedFrom($to),
+            'folderRenamedFrom' => $this->editions->folderRenamedFrom(Editions::stubKeyOf($now))] + $done + $written];
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    private function dropFolder(array $row, string $old): array
+    {
+        [$status, $reply] = $this->folders->dropFolderRedirect($row, $old);
+        if ($status !== 200) {
+            return [$status, $reply];
+        }
+        $now = $this->editions->find($row['id']);
+        return [200, $reply + ['edition' => $this->editions->describedOne($now), 'editions' => $this->editions->described(), 'folderRenamedFrom' => $this->editions->folderRenamedFrom(Editions::stubKeyOf($now))]];
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */
