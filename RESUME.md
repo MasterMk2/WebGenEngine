@@ -1246,11 +1246,15 @@ API の下請けの推定使用額：直近 30 日 $180.43（月 $200 の枠、�
   - このため v0.4.1 は自動では当たらない。手で置く（`updates/inbox/`）のは、外部に接続できず v0.5.0 をまだ見ていないサーバーだけ。一度 v0.5.0 を見たサイトに置くと、`seen` より古いので `older` で断られる（Updates.php の目録の受け取り）。v0.4.1 の本文にそう書いた
   - ログアウトの直し（#361）を全サイトに届けるのが v0.5.0 になったので、v0.5.0 にも `--security` を付けた（知らせが「セキュリティの修正を含みます。」の強調になるだけ。自動で当たるかには効かない）。付けない版も `~/wge-release/v0.5.0-0e3f762-nosec` に残した
 - v0.5.0 の資産：0e3f762 から作って署名し、検証した（WSL の `~/wge-release/v0.5.0-0e3f762/out`、`security: true`）。走査の当たりは v0.4.0 と同じ 3 件
-- 本文：スクラッチパッドの `notes-v0.4.1.md`・`notes-v0.5.0.md`（公開したらリリースのページが正本）
+- **公開した（2026-12-17、利用者の承認「お願いします」のあと、main の 0e3f762 の CI が通ったのを確かめてから）**
+  - v0.4.1：題「WebGenEngine v0.4.1」、タグは d081a91（`release/0.4`）、`--latest=false`、`security: true`
+  - v0.5.0：題「WebGenEngine v0.5.0」、タグは 0e3f762（main）、最新、`security: true`
+  - 公開したものを取り直して照らした：6 資産と `releases/latest/download/wge-update.json` のハッシュが作ったものと一致し、API の latest は v0.5.0。本文はリリースのページが正本
+  - 資産は WSL から Windows 側へ写してから `gh release create` に添えた（写したもののハッシュも先に照らした）
 - v0.4.1 の受け皿：v0.4.0（00e2196）から作ったブランチ `release/0.4`。#370 を取り込んだ d081a91 から作って署名し、検証した（WSL の `~/wge-release/v0.4.1-d081a91/out`）。走査の当たりは v0.4.0 と同じ 3 件（配布元のアドレスの `MasterMk2`、注釈の `/home/<account>/…`）
   - `verify-release.php` は `php:8.3-apache` に `ZipArchive` が無く、zip の段で止まる。zip の中は `scan_release.py` で見る（台本はスクラッチパッドの `build-release.sh`・`scan-release.sh`）
 - 直したもの（#371・#373 と、版を 0.5.0 にする #374 は取り込み済み）
   - #371：本人確認の窓を根の API へ送る（`rootApiOf`）。レビューの中（前から）：外部アカウントは「エディション」の画面でパスワードの窓になっていた → `/account` の `account.external` で提供元へ、戻り先の一覧に `editions.html`。レビューの低：基点が `e/<名前>` で終わる置き方を `Standalone::base` で断る（既存の設置は更新で編集画面が止まる。v0.5.0 の本文で知らせる）
   - #372：マニュアルを v0.5.0 に合わせた（取り込み済み）
   - #373：区画を外すのを各操作の錠の中へ（`$beforeFiles`・`$withBlocksOut`）、`stubsReplaced` は取り消しを `folder-renamed` で、`visibility_written` は名前の変更を `private-left` で断る。独立レビューは中以上なし。残した低 2 件（書き戻しが錠の外）は edition-rename.md §9.8
-- 片付けの残り：レビュー担当の作業コピー `wge-worktrees/WebGenEngine-review-373`（試しの 2 行が未コミット）、確かめ用の `WebGenEngine-v040-check`（`release/v0.4.1-20261217` のブランチ。stash に #361 の当て試しが 1 つ）、ローカルのブランチ `fix/v0.4.1-20261217`（push していない当て直し前のもの）、マニュアルの担当の `packages/server/data/manual-editions/`
+- 片付けの残り：レビュー担当の作業コピー `wge-worktrees/WebGenEngine-review-373`（試しの 2 行が未コミット）、確かめ用の `WebGenEngine-v040-check`（`release/v0.4.1-20261217` のブランチ。stash に #361 の当て試しが 1 つ）、ローカルのブランチ `fix/v0.4.1-20261217`（push していない当て直し前のもの）と `docs/resume-20261217b`（この記録の main に当て直す前のもの）、マニュアルの担当の `packages/server/data/manual-editions/`
