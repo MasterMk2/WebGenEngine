@@ -121,10 +121,10 @@ export async function openFind(nav) {
     return;
   }
   back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const { ping, answered, screens } = nav();
+  const { ping, answered, screens, at = null } = nav();
   pingNow = ping;
   listedNow = null;
-  all = candidates(ping, answered, screens);
+  all = candidates(ping, answered, screens, null, at);
   pagesNote = words('common.find.loading');
   field.value = '';
   draw();
@@ -138,7 +138,7 @@ export async function openFind(nav) {
     listed = null;
   }
   const ok = listed?.wge === 1 && listed.ok === true;
-  all = candidates(ping, answered, screens, ok ? listed : null);
+  all = candidates(ping, answered, screens, ok ? listed : null, at);
   listedNow = ok ? listed : null;
   pagesNote = ok ? '' : words('common.find.unread');
   // What is typed meanwhile stays, and so does the first row's choice.
