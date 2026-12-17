@@ -65,6 +65,14 @@ final class EditionSwitch
          * "copy:<k>" (the k-th copy writes half the file, then fails).
          */
         private readonly ?string $failIo = null,
+        /**
+         * What a private edition left where it was served, given its row: [WGE's, others']
+         * (EditionVisibility::leftPublic). Its public folder is not renamed while WGE's are there
+         * (edition-rename.md §9.8). Null (a front, which renames none): none looked for.
+         *
+         * @var (\Closure(array): array{0: list<string>, 1: list<string>})|null
+         */
+        private readonly ?\Closure $leftPublic = null,
     ) {
     }
 
@@ -94,11 +102,13 @@ final class EditionSwitch
      * The switch (editions.md §9): 200 when done, 409 when it is not ready (with the report) or
      * another switch runs, 404 for an edition that is not there, 500 when it failed (the files were
      * put back and the ledger left as it was; the backups are named). $key as preview()'s, checked
-     * under the server's lock.
+     * under the server's lock. $beforeFiles: called under that lock once nothing refuses it, just
+     * before its first file (edition-rename.md §9.8: the entry takes WebGenEngine's block out of every
+     * folder then); never for one refused. Null (a front): nothing.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function run(string $id, mixed $input, ?string $key = null): array
+    public function run(string $id, mixed $input, ?string $key = null, ?\Closure $beforeFiles = null): array
     {
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
@@ -114,6 +124,9 @@ final class EditionSwitch
             }
             if (!$plan['report']['ready']) {
                 return [409, ['ok' => false, 'reason' => 'not-ready'] + $plan['report']];
+            }
+            if ($beforeFiles !== null) {
+                $beforeFiles();
             }
             if (($plan['kind'] ?? null) === 'folder-switch') {
                 return $this->folderSwitchNow($plan);
@@ -660,11 +673,11 @@ final class EditionSwitch
      * Takes the last switch back (editions.md §9): the past one live again at the root, the one
      * made live prepared again, the posts back (those that came from the prepared one stay there),
      * the past one's folder taken away (only what the switch wrote and copied). $dryRun only says
-     * what it would do.
+     * what it would do. $beforeFiles as run()'s.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function undo(bool $dryRun): array
+    public function undo(bool $dryRun, ?\Closure $beforeFiles = null): array
     {
         $lock = $dryRun ? null : $this->editions->lock(Editions::LOCK_WAIT_MS);
         if (!$dryRun && $lock === null) {
@@ -679,10 +692,10 @@ final class EditionSwitch
             // version does not know is never taken back as a switch.
             $kind = is_array($last['record']) ? ($last['record']['kind'] ?? null) : null;
             if ($kind === 'folders') {
-                return $this->undoFolders($last, $dryRun);
+                return $this->undoFolders($last, $dryRun, $beforeFiles);
             }
             if ($kind === 'folder-switch') {
-                return $this->undoFolderSwitch($last, $dryRun);
+                return $this->undoFolderSwitch($last, $dryRun, $beforeFiles);
             }
             if ($kind !== null) {
                 return [409, ['ok' => false, 'reason' => 'switch-unknown', 'message' => 'この操作は、この版の WebGenEngine では取り消せません']];
@@ -713,6 +726,8 @@ final class EditionSwitch
             if (($renamed = $this->renamedInto($from, $last['archive_path'])) !== null) {
                 $problems[] = $renamed;
             }
+            // The pages it wrote over, put back: never sending to a public folder renamed since (§9.8).
+            array_push($problems, ...$this->replacedAway($record));
             // Back: the posts that came from the past one, and those written after the switch; those
             // that came from the prepared one (kept) and those deleted at the switch stay.
             $kept = array_values(array_filter($record['kept'] ?? [], 'is_string'));
@@ -758,6 +773,9 @@ final class EditionSwitch
             }
             if ($problems !== []) {
                 return [409, ['ok' => false, 'reason' => 'not-ready'] + $report];
+            }
+            if ($beforeFiles !== null) {
+                $beforeFiles();
             }
             return $this->undoNow($last, $from, $to, $a, $b, $back);
         } finally {
@@ -1014,11 +1032,12 @@ final class EditionSwitch
      * reader on to the folder (§14.6). With dryRun only the look (200 with the report). Else, under the
      * server's lock: 200 when done, 409 when it is not ready (with the report) or busy, 422 without the
      * live one's name tag in confirm (the site's top changes; the operator on the command line is not
-     * asked: $byOperator), 500 when it failed (put back as it was; the backup is named).
+     * asked: $byOperator), 500 when it failed (put back as it was; the backup is named). $beforeFiles
+     * as run()'s.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function folders(mixed $input, bool $byOperator = false): array
+    public function folders(mixed $input, bool $byOperator = false, ?\Closure $beforeFiles = null): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -1041,6 +1060,9 @@ final class EditionSwitch
             }
             if (!$byOperator && ($input['confirm'] ?? null) !== $plan['live']['label']) {
                 return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => 'サイトのトップが転送に変わります。確認のため、confirm に公開中のエディションの表示名（' . $plan['live']['label'] . '）を入力してください']];
+            }
+            if ($beforeFiles !== null) {
+                $beforeFiles();
             }
             return $this->foldersNow($plan);
         } finally {
@@ -1470,11 +1492,12 @@ final class EditionSwitch
      * Takes the move to folders $last back (editions.md §14.4): the root's pictures back from the
      * folder, the pages put and the page at the top taken off, the live one written at the root again,
      * the files retired back, and what the move wrote and copied in the folder taken away (the folder
-     * with it when nothing else is left). $dryRun only says what it would do. Under the caller's lock.
+     * with it when nothing else is left). $dryRun only says what it would do. Under the caller's lock;
+     * $beforeFiles as run()'s.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    private function undoFolders(array $last, bool $dryRun): array
+    private function undoFolders(array $last, bool $dryRun, ?\Closure $beforeFiles = null): array
     {
         $record = $last['record'];
         $folder = is_string($record['folder'] ?? null) ? $record['folder'] : $last['archive_path'];
@@ -1494,6 +1517,8 @@ final class EditionSwitch
         if (($renamed = $this->renamedInto($live, $folder)) !== null) {
             $problems[] = $renamed;
         }
+        // A page a switch had put at the top, put back: never sending to a public folder renamed since (§9.8).
+        array_push($problems, ...$this->replacedAway($record));
         $topRow = $this->top?->row();
         if ($this->top === null || $topRow === null || $topRow['id'] !== $live['id'] || !$this->top->isRecorded($root)) {
             $problems[] = ['reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの転送のページが、フォルダへ移したときから変わっています（WebGenEngine 以外で書き換えられたファイルは上書きしません）'];
@@ -1538,6 +1563,9 @@ final class EditionSwitch
         }
         if ($problems !== []) {
             return [409, ['ok' => false, 'reason' => 'not-ready'] + $report];
+        }
+        if ($beforeFiles !== null) {
+            $beforeFiles();
         }
         return $this->undoFoldersNow($last, $live, $a, $folder, $ledger, $blogPaths, $store);
     }
@@ -2077,11 +2105,12 @@ final class EditionSwitch
      * back where it sent before (only while it sends to the one made live, as it was put; to the words
      * of a stopped site when that one is private now), its folder taken away, the states back. No post
      * moves; those deleted at the switch stay deleted. The one that was live is not touched: its folder
-     * is as it is, and so is how it is shown. $dryRun only says what it would do. Under the caller's lock.
+     * is as it is, and so is how it is shown. $dryRun only says what it would do. Under the caller's lock;
+     * $beforeFiles as run()'s.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    private function undoFolderSwitch(array $last, bool $dryRun): array
+    private function undoFolderSwitch(array $last, bool $dryRun, ?\Closure $beforeFiles = null): array
     {
         $record = $last['record'];
         $folder = $record['folder'] ?? null;
@@ -2136,6 +2165,9 @@ final class EditionSwitch
         }
         if ($problems !== []) {
             return [409, ['ok' => false, 'reason' => 'not-ready'] + $report];
+        }
+        if ($beforeFiles !== null) {
+            $beforeFiles();
         }
         return $this->undoFolderSwitchNow($last, $from, $to, $a, $b, $folder, $prepared, $previewDir, $ledger, $blogPaths);
     }
@@ -2470,9 +2502,19 @@ final class EditionSwitch
         $hidden = count(array_filter($this->moved?->hidden() ?? [], static fn (array $r): bool => $r['archive_path'] === $old));
         $topRow = $this->top?->row();
         $top = $own && !$private && $topRow !== null && $topRow['id'] === $row['id'] && $topRow['kind'] === 'redirect' && $this->top->mayRewrite($root);
+        // A private one's files are in its data. What it had written where it was served and left there
+        // (EditionVisibility::leftPublic: the bytes recorded as it was made private, its pictures as in its
+        // data) is swept from where it is served only, its public folder as named now: renamed, it would stay
+        // in the old folder for good. Swept first (§9.8).
+        $swept = $private && $this->leftPublic !== null ? array_values(array_map('strval', ($this->leftPublic)($row)[0])) : [];
+        if ($swept !== []) {
+            $problems[] = ['reason' => 'private-left', 'path' => $old . '/' . $swept[0], 'message' => '「' . $row['label'] . '」を非公開にする前に公開していたフォルダ（' . $old . '/）に、WebGenEngine が作成したファイルが ' . count($swept) . ' 個残っています（'
+                . implode('、', array_slice($swept, 0, 5)) . (count($swept) > 5 ? ' ほか' : '') . '）。公開フォルダ名を変更すると削除できなくなるため、先に「公開範囲」の「残ったファイルを削除」で削除してください'];
+            $report['problems'] = $problems;
+        }
         // What is left in the old folder: what is there but WGE's (the operator's, by hand).
-        $wge = array_flip(array_merge(array_map('strval', array_keys($ledger)), $blogPaths, array_keys($copied)));
-        $left = $private ? [] : array_values(array_filter($this->leftIn($oldDir), static fn (string $p): bool => !isset($wge[$p]) && $p !== '.htaccess'));
+        $wge = array_flip(array_merge(array_map('strval', array_keys($ledger)), $blogPaths, array_keys($copied), $swept));
+        $left = array_values(array_filter($this->leftIn($oldDir), static fn (string $p): bool => !isset($wge[$p]) && $p !== '.htaccess'));
         $base = $own ? $this->editions->hostUrlOf($to) : null;
         $name = $this->stubName($row, $own);
         $notes = [];
@@ -2494,8 +2536,11 @@ final class EditionSwitch
         if ($top) {
             $notes[] = 'サイトのトップの転送先を ' . ($base ?? $to . '/') . ' に変更します';
         }
+        // The last switch taken back no more: it named it, or a page it wrote over (put back by its undo)
+        // sends to its folder (§9.8).
         $last = $this->editions->lastSwitch();
-        if ($last !== null && $last['undone_at'] === null && in_array($row['id'], [$last['from'], $last['to']], true)) {
+        $replaced = $last === null || !is_array($last['record']) || !is_array($last['record']['stubsReplaced'] ?? null) ? [] : array_column(array_filter($last['record']['stubsReplaced'], 'is_array'), 'archive_path');
+        if ($last !== null && $last['undone_at'] === null && (in_array($row['id'], [$last['from'], $last['to']], true) || in_array($old, $replaced, true))) {
             $notes[] = '名前を変えると、直前の切り替えは取り消せなくなります';
         }
         if ($left !== []) {
@@ -2630,6 +2675,44 @@ final class EditionSwitch
         $olds = $folder === null ? [] : $this->editions->folderRenamedFrom($folder);
         return $olds === [] ? null : ['reason' => 'folder-renamed', 'id' => $row['id'], 'path' => $folder,
             'message' => '「' . $row['label'] . '」の公開フォルダ（' . $folder . '/）へ、古いアドレス（' . implode('/、', $olds) . '/）から転送しています。取り消すとこのフォルダが無くなるため、先に「名前を変更」で古いアドレスからの転送を削除してください'];
+    }
+
+    /**
+     * The problems folder-renamed of the pages a switch (or the move to folders) wrote over, which taking
+     * it back puts back as they were (its record's stubsReplaced, edition-rename.md §9.8): those sending to
+     * a public folder no edition has now, its name changed since (sending on or not). Put back, each would
+     * send to that old folder (or nowhere), its row naming a folder no edition has, which no later rename,
+     * hiding nor showing follows. The record is never written again (§9.4): the name is given back first.
+     * One per folder, path the first page; none where no public folder was renamed.
+     *
+     * @return list<array<string, string>>
+     */
+    private function replacedAway(mixed $record): array
+    {
+        $rows = array_filter(is_array($record) && is_array($record['stubsReplaced'] ?? null) ? $record['stubsReplaced'] : [], static fn (mixed $r): bool => is_array($r) && is_string($r['path'] ?? null) && is_string($r['archive_path'] ?? null));
+        if ($rows === []) {
+            return [];
+        }
+        $all = $this->editions->all();
+        $keys = array_values(array_filter(array_map(static fn (array $row): ?string => Editions::stubKeyOf($row), $all)));
+        $away = [];
+        foreach ($rows as $r) {
+            if (!in_array($r['archive_path'], $keys, true)) {
+                $away[$r['archive_path']][] = $r['path'];
+            }
+        }
+        $renames = $this->editions->folderRenames();
+        $out = [];
+        foreach ($away as $folder => $paths) {
+            $folder = (string) $folder;
+            // Still sending on to the folder it has now: that edition named.
+            $now = $renames[$folder] ?? null;
+            $by = $now === null ? [] : array_values(array_filter($all, static fn (array $row): bool => Editions::stubKeyOf($row) === $now));
+            $out[] = ['reason' => 'folder-renamed', 'path' => $paths[0],
+                'message' => '取り消すと元に戻る案内ページ（' . implode('、', array_slice($paths, 0, 3)) . (count($paths) > 3 ? ' ほか' : '') . '）は、公開フォルダ ' . $folder . '/ へ案内するものです。' . $folder . '/ は名前の変更で、今はどのエディションの公開フォルダでもありません'
+                    . ($by === [] ? '' : '（「' . $by[0]['label'] . '」の今の公開フォルダは ' . $now . '/）') . '。取り消すには、先に「名前を変更」で、' . ($by === [] ? 'そのエディション' : '「' . $by[0]['label'] . '」') . 'の公開フォルダ名を ' . $folder . ' に戻してください'];
+        }
+        return $out;
     }
 
     /** The empty folders under $path from the site's root taken away, $path too, and its first folder when it is left empty (a past one's of two names). */

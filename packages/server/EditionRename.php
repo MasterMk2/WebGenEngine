@@ -51,11 +51,13 @@ final class EditionRename
      * edition it showed (the list's row, X-WGE-Edition-Key; edition-rename.md §3.4, §8.2): another
      * edition with the id now is refused (409 edition-changed), checked under the lock (its look: as it
      * reads), its public folder's rename and 転送を削除 too (§9.5). Null (the command line): as before.
-     * $byOperator: the command line's (no name tag to type).
+     * $byOperator: the command line's (no name tag to type). $beforeFiles: called under the lock once
+     * nothing refuses its public folder's rename, just before its files are written (§9.8: the entry
+     * takes WebGenEngine's block out of every folder then); never for one refused, nor without folder.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function rename(string $id, mixed $input, ?string $key = null, bool $byOperator = false): array
+    public function rename(string $id, mixed $input, ?string $key = null, bool $byOperator = false, ?\Closure $beforeFiles = null): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -139,7 +141,7 @@ final class EditionRename
             $look['problems'] = array_merge($look['problems'], $report['problems']);
             return [200, $look + ['folderRedirect' => $folderRedirect, 'folder' => $report, 'ready' => $look['problems'] === [] && ($report['ready'] || $report['same'])]];
         }
-        return $this->locked($id, $key, fn (array $row): array => $this->renameLocked($row, $label === null ? $row['label'] : trim($label), $to ?? $row['id'], $redirect, $folder, $folderRedirect, $input['confirm'] ?? null, $byOperator));
+        return $this->locked($id, $key, fn (array $row): array => $this->renameLocked($row, $label === null ? $row['label'] : trim($label), $to ?? $row['id'], $redirect, $folder, $folderRedirect, $input['confirm'] ?? null, $byOperator, $beforeFiles));
     }
 
     /** The address of the site a public folder's look says changes (§4.4), as changes says the others: kind site. @return list<array{kind: string, from: string, to: string}> */
@@ -175,7 +177,7 @@ final class EditionRename
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */
-    private function renameLocked(array $row, string $label, string $to, bool $redirect, ?string $folder = null, bool $folderRedirect = true, ?string $confirm = null, bool $byOperator = false): array
+    private function renameLocked(array $row, string $label, string $to, bool $redirect, ?string $folder = null, bool $folderRedirect = true, ?string $confirm = null, bool $byOperator = false, ?\Closure $beforeFiles = null): array
     {
         $problems = $this->problems($row, $to);
         if ($problems !== []) {
@@ -189,7 +191,7 @@ final class EditionRename
                 return [$status, $plan['report']];
             }
             if (!$plan['report']['same']) {
-                return $this->folderLocked($row, $label, $to, $redirect, $plan, $confirm, $byOperator);
+                return $this->folderLocked($row, $label, $to, $redirect, $plan, $confirm, $byOperator, $beforeFiles);
             }
         }
         $changes = $this->changes($row, $to);
@@ -237,7 +239,7 @@ final class EditionRename
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    private function folderLocked(array $row, string $label, string $to, bool $redirect, array $plan, ?string $confirm, bool $byOperator): array
+    private function folderLocked(array $row, string $label, string $to, bool $redirect, array $plan, ?string $confirm, bool $byOperator, ?\Closure $beforeFiles = null): array
     {
         $report = $plan['report'];
         if (!$report['ready']) {
@@ -246,6 +248,9 @@ final class EditionRename
         }
         if (!$byOperator && $confirm !== $row['label']) {
             return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '公開サイトのアドレスが変わります。確認のため、confirm にエディションの表示名（' . $row['label'] . '）を入力してください']];
+        }
+        if ($beforeFiles !== null) {
+            $beforeFiles();
         }
         $changes = array_merge($this->changes($row, $to), self::siteChange($report));
         [$status, $done] = $this->folders->renameFolderNow($plan, fn (\Closure $also) => $this->editions->recordRename($row['id'], $to, $label, $redirect, static fn () => $also($to)));

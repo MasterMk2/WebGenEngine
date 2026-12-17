@@ -66,10 +66,13 @@ final class EditionVisibility
      * off where it was served the files WGE left there (those with the bytes WGE wrote; §5.1). $key:
      * what the screen was given with the edition it showed (edition-rename.md §3.4): another edition with
      * the id now is refused (409 edition-changed), checked under the lock; null (a front): as before.
+     * $beforeFiles: called under that lock once nothing refuses it, just before its files are written
+     * (edition-rename.md §9.8: the entry takes WebGenEngine's block out of every folder then); never
+     * for one refused, nor where it is shown as asked already. Null (a front): nothing.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function change(string $id, mixed $input, ?string $key = null): array
+    public function change(string $id, mixed $input, ?string $key = null, ?\Closure $beforeFiles = null): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -105,14 +108,14 @@ final class EditionVisibility
             if (Editions::changed($key, $row)) {
                 return Editions::changedRefusal();
             }
-            return $this->changeLocked($row, $to, $input);
+            return $this->changeLocked($row, $to, $input, $beforeFiles);
         } finally {
             $this->editions->unlock($lock);
         }
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */
-    private function changeLocked(array $row, string $to, array $input): array
+    private function changeLocked(array $row, string $to, array $input, ?\Closure $beforeFiles = null): array
     {
         $before = Editions::visibilityOf($row);
         $keep = Editions::visibilityToKeep($row['state'], $to);
@@ -157,6 +160,9 @@ final class EditionVisibility
             return [409, ['ok' => false, 'reason' => 'edition-unserved', 'message' => $a]];
         }
         if ($before !== 'private' && $to !== 'private') {
+            if ($beforeFiles !== null) {
+                $beforeFiles();
+            }
             return $this->inPlace($row, $new, $to);
         }
         // What is moved is known by the ledger of files: a site of pages only.
@@ -193,6 +199,9 @@ final class EditionVisibility
                 return [409, ['ok' => false, 'reason' => 'edition-unserved', 'message' => $checked]];
             }
             $words = StoppedPages::pageFor($checked);
+        }
+        if ($beforeFiles !== null) {
+            $beforeFiles();
         }
         return $this->moveTo($row, $new, $to, $a, (string) $newDir, $words);
     }
