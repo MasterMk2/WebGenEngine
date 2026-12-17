@@ -1186,3 +1186,50 @@ API の下請けの推定使用額：直近 30 日 $180.43（月 $200 の枠、�
   - 同じ PR で直したもの：CLI の使い方の文の開発用のパス（→ `php index.php`）、「ひな形の仮の文」（→「仮の文」。用語表）（#360）
   - マニュアルは v0.4.0 の動きを書いたまま、「次のバージョンでは…」を添えた（ブランチ `docs/manual-followups-20261216`）。次のリリースのあと、v0.4.0 の注意（1・3・4・12・13・14 章）を新しい版の書き方に直す
 - README の「配布する版（リリース）はまだありません」は、このブランチで直した（Releases とマニュアルへの案内に替えた）
+
+## 単独の形のエディション：既定のエディション・道の欠け・名前の変更（2026-12-17。PR #363・#365〜#368）
+
+利用者の依頼は 3 つ。どれも単独の形だけが対象で、前段の形の答えは変えていない。
+
+- 不具合を直す
+- 最初のサイトを、直下に置いていても既定で最初のエディションにする
+- アドレスに使う名前を後から変えられるようにする。転送するか、リンク切れを承知で切り替えるかを選べるようにする
+
+持ち主の判断は推奨で決め、設計書に「推奨で決定」と書いた。
+
+- #365 既定のエディション（standalone-editions.md §0.8）
+  - 台帳が無いとき、`GET /api/editions` は仮の `current` を返す（`provisional: true`。`editions: []` は前と同じ）
+  - 名前はサイトの時間帯の西暦と「{year} 年度」（en は「{year}」）
+  - 最初のエディションを作るときに `first` を省くと、この名前を使う
+- #366 公開中のエディションの道（`/e/<id>/`）の欠けを直した
+  - `here` の判定を直した
+  - 公開の後処理（`blockMode`・`blockSecurity`・`formPages`）は、公開中で非公開でなく、同じ API のときだけ根の値を使う
+  - presence の 500 を直した（`/e/` の下では 404 `not-in-edition`）
+  - 画面の「確認用サイト」の文を直した
+- #363・#367・#368 名前の変更（設計は edition-rename.md）
+  - 段 A（#367）：id と表示名を変える（`POST /api/editions/<id>/rename`）
+    - 古い id は `edition_renames` で 302 か 409 `edition-renamed` にする
+    - 書き込みは `X-WGE-Edition-Key` で照合し、ずれていれば 409 `edition-changed`
+  - 段 B（#368）：公開フォルダ名を変える
+    - 切り替えの手順に rename-* の段を足し、`folder_renames` で転送する
+    - 取り消しは `folder-renamed`
+    - 見直しで直したこと（§9.6・§9.7）
+      - 根の置き場所を錠の中で比べ直す（409 `edition-switching`）
+      - ping の予約公開を錠で守る（`Api::guardCatchUp`）
+      - 画像のリンクの扱いを前の動きに戻した
+      - 非公開のエディションの確かめに `siteUrl` を足した
+- 確かめたこと
+  - 関係する試験を php:8.3-apache で 1 本ずつ流し、失敗は 0
+    - test-edition-rename-folder 141・test-edition-rename 159・test-standalone-editions 285
+    - そのほか editions・edition-folders・switch・edition-visibility・edition-hosts・standalone・operations・test・security（段 B の cc10732 の時点。担当の報告）
+  - CI は各 PR で通過してからマージした（#368 は 12 段）
+  - 段 B は独立レビューを 3 回通した（中 2 件・低 3 件を直した。最後は情報 4 件で、1 件を直し 3 件を記録）
+  - レビュー担当の PoC 7 本で、再現しないことを確かめた
+- 残り（設計書に記録）
+  - `folderBlocks(null)` が錠より前に走る
+  - `stubsReplaced`・`visibility_written` が古い道のまま
+  - `/e/<id>/editor/editions.html` で本人確認の窓が 404 になる（前からの不具合）
+  - マニュアルの画像の撮り直し
+- 利用者に届けるにはリリースが要る。v0.4.0 のエディションの道でログアウトが効かない件（#361 で直した）を含め、パッチ版を出すかは持ち主の判断（公開は承認が要る）
+- 片付けの残り：作業コピー `wge-worktrees/WebGenEngine-{default-first-edition,edition-rename-a,edition-rename-b}` とローカルのブランチ。中に開発用サーバー（`run-dev-standalone.sh`）が作ったデータ（`packages/server/data/standalone-*`、合わせて約 3.5MB）が残っているので、消すには利用者の了承が要る
+- 起きたこと：#368 の CI で 8 段が Docker Hub の 429（取得の制限）で落ちた。コードとは関係なく、`gh run rerun --failed` で通った
