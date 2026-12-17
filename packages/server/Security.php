@@ -224,8 +224,12 @@ final class Security
     {
         $now = ($this->now)();
         $latest = $this->integrity->latestForList();
-        if (!self::fresh($latest, $now)) {
-            $this->checkAfter();
+        if (!self::fresh($latest, $now) && !$this->checkAfter()) {
+            // Its try could not be marked (the data folder not writable, the disk or the quota full): nor
+            // could the check's result be kept, and the one kept would be answered hour after hour. Checked
+            // in the request, as before: what it finds is counted, and the result not kept is said (the
+            // review of #385/#386, high 1).
+            return $this->integrity->recent(self::SUMMARY_FRESH_MS, 'summary');
         }
         // Counted from the first try not ended (since): a try again an hour on does not bring the old result back for ten minutes.
         $tries = $this->integrity->tries();
@@ -248,27 +252,37 @@ final class Security
 
     /**
      * The summary's check, once the answer is out (§4.5.1): not while another check is under way or
-     * was tried within the hour and did not end (the mark, Integrity::triedWithin; asked now and again
-     * when it runs, as is the hour of the one kept), with its time limit (SUMMARY_LIMIT_MS: past it,
-     * what it found so far is kept with what the one before found where it did not reach, and its try
-     * left marked, as cron's, §13.2). What stops it is said in the server's log.
+     * was tried within the hour and did not end (the mark, Integrity::triedWithin). Its try is marked
+     * now, before the answer: false when that cannot be written (then nothing is left for after). The
+     * work checks only while the last try is still this one (none begun since: cron's, the screen's)
+     * and the one kept not of the hour, under the summary's lock (one at a time across workers:
+     * Integrity::summaryLocked), with its time limit (SUMMARY_LIMIT_MS: past it, what it found so far
+     * is kept with what the one before found where it did not reach, unless it found nothing new, and
+     * its try left marked, as cron's, §13.2). What stops it is said in the server's log.
      */
-    private function checkAfter(): void
+    private function checkAfter(): bool
     {
         if ($this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
-            return;
+            return true;
+        }
+        $marked = $this->integrity->markTry('summary');
+        if ($marked === null) {
+            return false;
         }
         $integrity = $this->integrity;
-        $this->outbox->add(function () use ($integrity): void {
+        $this->outbox->add(function () use ($integrity, $marked): void {
             try {
-                if ($integrity->triedWithin(self::CHECK_RETRY_MS) || self::fresh($integrity->latestForList(), ($this->now)())) {
-                    return;
-                }
-                $integrity->check('summary', $this->summaryLimitMs);
+                $integrity->summaryLocked(function () use ($integrity, $marked): void {
+                    if (($integrity->tries()['last'] ?? null) !== $marked || self::fresh($integrity->latestForList(), ($this->now)())) {
+                        return;
+                    }
+                    $integrity->check('summary', $this->summaryLimitMs);
+                });
             } catch (\Throwable $e) {
                 error_log('wge: security: ' . $e->getMessage());
             }
         }, (int) ceil($this->summaryLimitMs / 1000) + 10);
+        return true;
     }
 
     /**

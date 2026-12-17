@@ -7854,8 +7854,9 @@ final class Rewrites
         if (!$trial && !($update && $q['version'] === $this->version) && ($s['writtenBy'] !== $this->version || $update)) {
             return true;
         }
-        // step(): what is left, but an update's on trial.
-        return $q !== null && !($trial && $update) && ($q['left'] !== [] || $q['stuck'] !== []);
+        // step(): a queue, but an update's on trial. One with nothing left in it too: the step ends it (an
+        // update's version then noted as the one that wrote the pages; the review of #385/#386, low 1).
+        return $q !== null && !($trial && $update);
     }
 
     public function requestStep(Api $api): ?array

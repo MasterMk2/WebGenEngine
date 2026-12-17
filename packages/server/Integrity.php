@@ -34,6 +34,11 @@ final class Integrity
      * check ended any way at all (an error, a time-out, a kill) leaves it.
      */
     public const TRIES_FILE = 'integrity-tries.json';
+    /**
+     * The lock of the summary's checks after the answer, in the data folder (security-status.md §4.5.1;
+     * the review of #385/#386, low 4): one at a time across the server's workers.
+     */
+    public const SUMMARY_LOCK = 'integrity-summary.lock';
     /** How long since the last check completed before checks being tried and failing is told of (§13.1). */
     public const FAILING_MS = 2 * 86_400_000;
     /** A time further ahead of now than this is from a clock set back since (§13.1): not taken. */
@@ -803,8 +808,33 @@ final class Integrity
         if ($signed === false || ($signed !== true && $this->programPrefix() !== '')) {
             array_unshift($findings, $this->finding('home', $listRel, 'list-broken', 'signature'));
         }
+        if ($late && $by === 'summary' && $before !== null && ($before['list'] ?? null) === $listHash && !self::foundNew($before, $findings)) {
+            // The summary's check stopped by its time limit having found nothing the one kept (of this list)
+            // had not: that one stays (§4.5.1; the review of #385/#386, middle 1). Written, it would put a
+            // completed check back to "incomplete" on a site whose check takes longer than the summary's
+            // limit but ends within cron's: the files' alarm bad an hour after cron's check each day, and
+            // good again at the next (the e-mail each time). Its try is left marked, as when it is written.
+            return ['state' => 'unfinished', 'reason' => 'time', 'kept' => false, 'unkept' => 'partial', 'findings' => $findings];
+        }
         $kept = $this->keep($by, $before, $listHash, $list['made'], $known, $findings, $late);
         return $late ? ['state' => 'unfinished', 'reason' => 'time'] + $kept : $kept;
+    }
+
+    /** Whether $findings hold one that the check kept ($before) did not (by id), where it stopped ("incomplete", "time") aside. */
+    private static function foundNew(array $before, array $findings): bool
+    {
+        $was = [];
+        foreach ($before['findings'] ?? [] as $f) {
+            if (is_array($f) && is_string($f['id'] ?? null)) {
+                $was[$f['id']] = true;
+            }
+        }
+        foreach ($findings as $f) {
+            if (!isset($was[$f['id']]) && !($f['kind'] === 'incomplete' && ($f['what'] ?? null) === 'time')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -901,13 +931,48 @@ final class Integrity
     }
 
     /**
+     * The summary's try marked before its check is left for after the answer (Security::summary,
+     * security-status.md §4.5.1): the time marked, or null when the mark cannot be written (the data
+     * folder not writable, the disk or the quota full). Then the check's result could not be kept either,
+     * and the summary checks in the request, as before (the review of #385/#386, high 1).
+     */
+    public function markTry(string $by): ?int
+    {
+        return $this->trying($by);
+    }
+
+    /**
+     * $run under the summary's lock (SUMMARY_LOCK, never waited for): null, $run not run, while another
+     * holds it. Where the lock cannot be opened, $run is run (the mark still keeps the checks apart).
+     */
+    public function summaryLocked(\Closure $run): mixed
+    {
+        $file = $this->data . '/' . self::SUMMARY_LOCK;
+        $handle = is_link($file) ? false : @fopen($file, 'c');
+        if ($handle === false) {
+            return $run();
+        }
+        if (!flock($handle, LOCK_EX | LOCK_NB)) {
+            fclose($handle);
+            return null;
+        }
+        try {
+            return $run();
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    /**
      * A check begun (TRIES_FILE): the first try's time kept, unless it is dated over FAILING_AHEAD_MS
      * ahead (a clock set back since: counted again from now). Nothing when it cannot be written: then
      * the result cannot be either, and cron's runs tell of a last check grown old (Security::alarms).
      * The summary's ($by "summary", §4.5.1) keeps the last try that was not its own ("other"), and
-     * writes it; any other's leaves it out (it is its own "last").
+     * writes it; any other's leaves it out (it is its own "last"). The time marked, or null when it
+     * cannot be written.
      */
-    private function trying(string $by): void
+    private function trying(string $by): ?int
     {
         $now = ($this->now)();
         $tries = $this->tries();
@@ -916,7 +981,7 @@ final class Integrity
         if ($by === 'summary') {
             $mark['other'] = $tries['other'] ?? null;
         }
-        self::writeFile($this->data . '/' . self::TRIES_FILE, self::json($mark) . "\n");
+        return self::writeFile($this->data . '/' . self::TRIES_FILE, self::json($mark) . "\n") ? $now : null;
     }
 
     /**

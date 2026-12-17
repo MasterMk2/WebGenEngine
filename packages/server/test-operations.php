@@ -1453,6 +1453,42 @@ if ($rwHas) {
     $call($oldApi, 'GET', '/api/ping');
     check(!is_file("{$oldDir}/data/" . Rewrites::FILE) ? false : ($oldRw->writtenBy() === '0.7.0' && str_contains((string) file_get_contents("{$oldDir}/site/index.html"), 'トップ')),
         'pages published and no rewrite.json (a site of before): written again, as ever');
+    // With the entry's outbox (operations.md §1.2.1, #386): the same, once the ping's answer is out. A site of
+    // before (no rewrite.json): nothing written while the ping answers, the work left for after it, and the
+    // pings' work ends with the version noted. An update's queue with nothing left in it (no unit this version
+    // reads: put there by hand, or of a shape this version does not make) is ended there too, as before
+    // (Rewrites::requestDue says yes; the review of #385/#386, low 1).
+    $obDir = $tmp . '/rewrite-outbox';
+    @mkdir("{$obDir}/data", 0775, true);
+    $obDb = PageStore::openDatabase('sqlite::memory:');
+    $obFile = "{$obDir}/data/" . Rewrites::FILE;
+    $obRw = new Rewrites($obFile, $now, requestUnits: 3, version: '0.7.0');
+    $obOut = new Outbox();
+    $obApi = new Api(...['db' => $obDb, 'siteDir' => "{$obDir}/site", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/',
+        'site' => new Site('合成の祭', $schema), 'cron' => new Cron($obDb, "{$obDir}/data", $now), 'rewrites' => $obRw, 'outbox' => $obOut]);
+    $call($obApi, 'POST', '/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    $call($obApi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    $obOut->run();
+    @unlink($obFile);
+    file_put_contents("{$obDir}/site/index.html", $rwOld);
+    [$status] = $call($obApi, 'GET', '/api/ping');
+    $obQueued = $obOut->count();
+    $obUntouched = file_get_contents("{$obDir}/site/index.html") === $rwOld && $obRw->writtenBy() !== '0.7.0';
+    $obOut->run();
+    $obPings = 1;
+    while ($obRw->writtenBy() !== '0.7.0' && $obPings < 20) {
+        $call($obApi, 'GET', '/api/ping');
+        $obOut->run();
+        $obPings++;
+    }
+    check($status === 200 && $obQueued === 1 && $obUntouched && $obRw->writtenBy() === '0.7.0' && $obRw->pending() === null && str_contains((string) file_get_contents("{$obDir}/site/index.html"), 'トップ'),
+        'with an outbox, a site of before: nothing written while the ping answers, written after it, the version noted: ' . json_encode([$obQueued, $obUntouched, $obPings, $obRw->writtenBy()]));
+    file_put_contents($obFile, json_encode(['v' => 1, 'writtenBy' => '0.6.0', 'queue' => ['why' => 'update', 'version' => '0.7.0', 'since' => 1, 'written' => 0, 'pages' => 0, 'left' => ['nosuch unit'], 'stuck' => [], 'failed' => []]]));
+    $call($obApi, 'GET', '/api/ping');
+    $obQueued = $obOut->count();
+    $obOut->run();
+    check($obQueued === 1 && $obRw->writtenBy() === '0.7.0' && $obRw->pending() === null,
+        'with an outbox, an update\'s queue with nothing readable left: the ping\'s work ends it, the version noted: ' . json_encode([$obQueued, $obRw->writtenBy(), $obRw->pending()]));
     // A step's time where the installer found the server's max_execution_time short (installer.md §16,
     // site.md §3.2): two thirds of it at most; without a record it can read, the fixed seconds.
     $rwLimits = "{$rwDir}/limits";
