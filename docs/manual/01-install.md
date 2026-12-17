@@ -68,7 +68,7 @@ WebGenEngine は、次の 3 つの場所を使います。
 
 ## 1. インストーラーを入手する
 
-1. ブラウザで、WebGenEngine のリリースのページ（https://github.com/MasterMk2/WebGenEngine/releases ）を開きます。
+1. ブラウザで、WebGenEngine のリリースのページ（<https://github.com/MasterMk2/WebGenEngine/releases>）を開きます。
 2. いちばん新しいリリース（「Latest」と付いたもの）の「Assets」から、`wge-install.php` をダウンロードします。
 
 同じ場所にある `wge-update-<バージョン>.zip` と `wge-update.json` は、更新のためのファイルです。設置には使いません。

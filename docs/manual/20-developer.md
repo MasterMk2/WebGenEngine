@@ -42,6 +42,7 @@ JS と PHP の実装が同じ結果を返すことは、共通テストデータ
 | PHP | 8.3 以上。拡張 `mbstring`・`pdo_sqlite` | サーバーの試験、共通テストデータ（PHP）、`tools/` の PHP の道具 |
 | PHP の拡張（試験をすべて回すとき） | `dom`・`xmlreader`・`openssl`・`sodium`・`curl` | WordPress のインポート、メール、パスキー、更新の試験。`build-update.php` の署名にも `sodium` が要ります |
 | Docker | `php:8.3-apache` などのイメージ | ログインつきの開発用サーバー、複数の PHP の版での試験、Apache の試験 |
+| Python | 3 と Playwright（Chromium つき）。マニュアルの PDF には `markdown-it-py` も | マニュアルの PDF（`build-manual-pdf.py`）、移行用プラグインの試験 |
 
 Docker を使うスクリプトは、どれも `--pull never` でイメージを動かします。足りないイメージは取りに行かずにエラーになるので、先に `docker pull php:8.3-apache` のように取得しておきます。
 
@@ -271,6 +272,25 @@ node tools/build-wp-exporter.mjs
 - プラグインの版は、`wge-exporter.php` の見出しの `Version:`、定数 `WGE_EXPORTER_VERSION`、`readme.txt` の `Stable tag:` の 3 か所で同じでなければ作りません。
 - `packages/wp-exporter/assets/classic-measure.js` は、`packages/editor/classic-measure.mjs` とバイト単位で同じでなければ作りません。エディタの側を直したら、同じ内容をコピーします。
 - 使い方は [12-wordpress.md](12-wordpress.md)、仕組みは [classic-theme-import.md](../design/classic-theme-import.md) にあります。
+
+### マニュアルの PDF
+
+```sh
+python -B -P tools/build-manual-pdf.py
+```
+
+このマニュアル（`docs/manual`）を、読む人ごとに 2 冊の PDF にして `dist/manual/` に書きます。版は README の「対象の版」です。出力先のフォルダは引数で変えられます。
+
+| ファイル | 中身 |
+|---|---|
+| `WebGenEngine-manual-operators-<版>.pdf` | 運営者向け：README と 01〜14 章 |
+| `WebGenEngine-manual-developers-<版>.pdf` | 開発者向け：README と 20〜23 章 |
+
+- どちらも表紙・README（目次と用語）・各章の順です。ページ数を抑えるため文字を小さめに組み、章は前の章に続けて始めます。見出しはしおりになり、ページ番号が付きます。
+- 同じ冊の中のリンクは、PDF の中で飛べるようにします。もう 1 冊の章や、`docs/design` などマニュアルの外のファイルへのリンクは、GitHub のページへのリンクにします。画像は PDF の中に埋め込みます。
+- 無いファイル・見出し・画像へのリンクがあると、PDF を作らずに止まります。
+- `pip install markdown-it-py playwright` と `python -m playwright install chromium` で準備します。別の Chromium を使うときは、移行用プラグインの試験と同じく `WGE_TEST_CHROMIUM` にその実行ファイルを指定します。
+- 文字は Windows のフォント（游ゴシック・Consolas）で組みます。ほかの OS では、ブラウザの既定のフォントになります。
 
 ## そのほかの道具
 
