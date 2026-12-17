@@ -2,7 +2,7 @@
 // docs/design/wp-import.md §12.9): kept as the server keeps it, refused as it refuses it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { oneAtATime, SEO_TITLE_MAX, seoAfterSave, seoChanges, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { oneAtATime, SEO_TITLE_MAX, seoAfterSave, seoAsked, seoChanges, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 
 test('one line, trimmed, as the server keeps it', () => {
   assert.equal(seoTitleValue('  合成の祭について \n| 合成の祭\t'), '合成の祭について | 合成の祭');
@@ -130,6 +130,22 @@ test('seoState: read as the page was given, and only what changed sent', () => {
   const state = seoState({ seoTitle: '前から', noindex: true });
   assert.deepEqual(state.body({ seoTitle: '前から', noindex: true }).changes, {});
   assert.deepEqual(state.body({ seoTitle: '前から', noindex: false }).changes, { noindex: false });
+});
+
+// The request to publish (review.mjs's window, review-core's askSearchNote) says the two as the right
+// panel's fields have them: the fields are kept while a block's settings take the panel, and each save's
+// answer has set them; the page's names as the editor read them are not what the server keeps after a save.
+test('seoAsked: the two the request to publish tells, as the fields have them after the last save', () => {
+  const asRead = { seoTitle: '', noindex: false };
+  const state = seoState(asRead);
+  // "Not shown in search engines" ticked and the title typed, then saved: the server keeps both.
+  const sent = { seoTitle: ' 合成の祭について ', noindex: true };
+  const fields = state.saved({ seoTitle: '合成の祭について', noindex: true }, state.body(sent), sent);
+  assert.deepEqual(seoAsked(fields), { seoTitle: '合成の祭について', noindex: true });
+  assert.notDeepEqual(seoAsked(fields), seoAsked(asRead));
+  // As the server keeps the title: one line, trimmed; none set is empty and false.
+  assert.deepEqual(seoAsked({ seoTitle: '  合成\n| 合成の祭 ', noindex: false }), { seoTitle: '合成 | 合成の祭', noindex: false });
+  assert.deepEqual(seoAsked({ seoTitle: '', noindex: false }), { seoTitle: '', noindex: false });
 });
 
 test('oneAtATime: each job starts after the one before it ends, failed or not, in the order given', async () => {
