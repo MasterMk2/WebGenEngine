@@ -972,6 +972,11 @@ check(count($byPath('/api/pages/nopage/load')) === 3, 'a change refused before s
 // Where the editor is: an origin, and a folder on it.
 check(Standalone::base('/cms/') === '/cms' && Standalone::base('cms') === '/cms' && Standalone::base('/') === '' && Standalone::base('') === '' && Standalone::base('/a/b.c/') === '/a/b.c', 'a folder is read as /name');
 check(Standalone::base('/a/../b') === null && Standalone::base('/c m/') === null && Standalone::base('/./') === null && Standalone::base('/%2e/') === null, 'dot segments, spaces and escapes are no folder');
+// A folder ending as an edition's way (e/<id>): its own pages would be taken for an edition's, and the
+// root's ways (who one is, with the password) asked above it (edition-rename.md §9.4).
+check(Standalone::base('/e/cms/') === null && Standalone::base('/site/e/2027') === null && Standalone::base('e/a-b') === null && Standalone::base('/e') === '/e'
+    && Standalone::base('/e/cms/x') === '/e/cms/x' && Standalone::base('/E/cms') === '/E/cms' && Standalone::base('/e/Cms') === '/e/Cms' && Standalone::editorAt('https://cms.example/e/cms/') === null,
+    'a folder ending in e/<an edition\'s id> is no folder');
 check(Standalone::editorAt('https://Example.com/cms/') === ['https://example.com', '/cms'] && Standalone::editorAt('https://cms.example.com/') === ['https://cms.example.com', ''] && Standalone::editorAt('https://cms.example.com') === ['https://cms.example.com', ''], 'the editor\'s address gives its origin and folder');
 check(Standalone::editorAt('http://example.com/cms/') === null && Standalone::editorAt('https://example.com/cms/?a=1') === null && Standalone::editorAt('') === null, 'not over http elsewhere than this machine, nor with a query');
 check(Standalone::originOf('https://Example.com:443/blog/') === 'https://example.com' && Standalone::originOf('http://example.com:8080') === 'http://example.com:8080' && Standalone::originOf('example.com') === null, 'the origin of an address');

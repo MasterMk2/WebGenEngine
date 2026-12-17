@@ -8,7 +8,7 @@ import { keepLang, langOf, words, wordsLang, wordsParts } from './words.mjs';
 
 export const ROLE_NAMES = { admin: words('session.role.admin'), editor: words('session.role.editor'), writer: words('session.role.writer') };
 // Where the sign-in page may go after: the editor's own pages only, never another site.
-const PAGES = /^(?:index|home|posts|account|operations|inquiries|rules|design|settings|theme|types|terms|media|security|import|source|redirects|plugin-ui)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
+const PAGES = /^(?:index|home|posts|account|operations|inquiries|rules|design|settings|theme|types|terms|media|security|import|source|redirects|plugin-ui|editions)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
 // The screen's language goes with every request, for the server's words (admin-english.md §4.3).
 const lang = { 'x-wge-lang': wordsLang() };
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...lang };

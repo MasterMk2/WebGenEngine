@@ -49,6 +49,9 @@ let here = editionIn(location.pathname);
 // The person's language: the name the site at the root takes by default is said in it (standalone-editions.md §0.8).
 const langHeader = { 'x-wge-lang': wordsLang() };
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader };
+// Come back from confirming who one is at another provider (external-login.md §7): what came of it, as
+// the pages that show the account say it (this one shows none).
+if (location.hash.startsWith('#reauth=')) import('./external.mjs').then((m) => m.showReauthResult()).catch(() => {});
 
 // The server's answer, or a refusal in the same form: "no-answer" when none came (answerOf). A server
 // on its own asks who one is again before a switch and its undo (standalone.md §10.6): asked, and the

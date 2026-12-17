@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { rootApiOf } from './edition-core.mjs';
 import { confirmWho } from './reauth.mjs';
+import { nextPage } from './session.mjs';
 
 test('the root\'s API from a page: its own at the root, the root\'s from an edition\'s', () => {
   assert.equal(rootApiOf('/editor/editions.html'), '../api', 'at the root: as before');
@@ -56,6 +57,39 @@ test('the window asks the root\'s API from an edition\'s page, and from the root
     delete globalThis.fetch;
     delete globalThis.location;
   }
+});
+
+test('an account of another provider on a page that never showed it (editions.html) confirms at its provider', async () => {
+  const made = [];
+  globalThis.document = { createElement: () => { const el = new El(); made.push(el); return el; }, body: { append() {} } };
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    const body = String(url).endsWith('/account/reauth/external')
+      ? { wge: 1, ok: true, url: 'https://idp.example/authorize' }
+      : { wge: 1, ok: true, account: { name: 'kan', role: 'admin', can: ['admin'], external: true }, secondFactor: { on: false } };
+    return { status: 200, json: async () => body };
+  };
+  let assigned = null;
+  try {
+    const pathname = '/e/2027/editor/editions.html';
+    globalThis.location = { pathname, href: `https://cms.example${pathname}`, hash: '', assign: (to) => { assigned = to; } };
+    confirmWho({ ok: false, reason: 'reauth' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const form = made.find((el) => el.listeners.submit);
+    assert.ok(form, 'the window is shown');
+    await form.fire('submit');
+    assert.deepEqual(asked, ['/api/account', '/api/account/reauth/external'], 'no password asked: the provider\'s way, at the root\'s API');
+    assert.equal(assigned, 'https://idp.example/authorize');
+  } finally {
+    delete globalThis.document;
+    delete globalThis.fetch;
+    delete globalThis.location;
+  }
+});
+
+test('the editions\' screen is a page a sign-in at the provider comes back to', () => {
+  assert.equal(nextPage('#next=editions.html'), 'editions.html');
 });
 
 test('an account of another provider confirms at the root\'s API too', () => {

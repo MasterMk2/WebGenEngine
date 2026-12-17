@@ -23,6 +23,9 @@ export async function confirmWho(refusal) {
   // Another provider's account confirms who it is there (external-login.md §7): this page is left.
   if (currentAccount()?.external === true) return (await import('./external.mjs')).reauthAtProvider(atRoot, said);
   const own = await atRoot('/account');
+  // A page that never showed the account (the editions' screen) learns it here: never a password asked of
+  // one who has none.
+  if (own.ok === true && own.account?.external === true) return (await import('./external.mjs')).reauthAtProvider(atRoot, said);
   const withCode = own.ok === true && own.secondFactor?.on === true;
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
