@@ -2540,7 +2540,11 @@ final class EditionSwitch
         // sends to its folder (§9.8).
         $last = $this->editions->lastSwitch();
         $replaced = $last === null || !is_array($last['record']) || !is_array($last['record']['stubsReplaced'] ?? null) ? [] : array_column(array_filter($last['record']['stubsReplaced'], 'is_array'), 'archive_path');
-        if ($last !== null && $last['undone_at'] === null && (in_array($row['id'], [$last['from'], $last['to']], true) || in_array($old, $replaced, true))) {
+        // (Named by it, back to its old name it is still refused while a redirect from the name now is
+        // there, as one going back makes by default: only a page it wrote over is said to be undone again.)
+        if ($last !== null && $last['undone_at'] === null && in_array($row['id'], [$last['from'], $last['to']], true)) {
+            $notes[] = '名前を変えると、直前の切り替えは取り消せなくなります';
+        } elseif ($last !== null && $last['undone_at'] === null && in_array($old, $replaced, true)) {
             $notes[] = '名前を変えると、直前の切り替えは取り消せなくなります（元の名前に戻せば、また取り消せます）';
         }
         if ($left !== []) {
