@@ -261,7 +261,7 @@ final class Security
     private function cronCompletes(?array $latest, array $tries, int $now): bool
     {
         return $latest !== null && $tries['other'] === null && $tries['late'] !== null
-            && ($tries['late'] === $tries['last'] || $now - $tries['last'] < self::RUN_STOPPED_MS) && Integrity::completedAt($latest) === $latest['at']
+            && ($tries['late'] === $tries['last'] || ($tries['last'] <= $now && $now - $tries['last'] < self::RUN_STOPPED_MS)) && Integrity::completedAt($latest) === $latest['at']
             && $latest['at'] <= $now && $now - $latest['at'] < self::CRON_EVERY_MS + self::CHECK_RETRY_MS
             && $this->cron->status()['state'] === 'ok';
     }

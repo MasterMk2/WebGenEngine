@@ -3232,6 +3232,22 @@ foreach ([$mTries, json_encode(['late' => null] + $mMark), json_encode(['late' =
     $mNext[] = $mRun->summary()['alerts'];
     $clock = $mAt;
 }
+// While the summary's check runs (begun some seconds after its try was marked), another summary: no alert.
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
+$mAt = $clock;
+$clock += Security::CHECK_RETRY_MS;
+$mRan();
+$gSeen = null;
+$gFiles = new Integrity($mHome, $mPublic, $mData, null, $now, signed: static function () use (&$gSeen, $mRun): ?bool {
+    $gSeen = $mRun->summary()['alerts'];
+    return null;
+});
+$gRun = new Security($fAccounts, $mRuns, $fBackups, $gFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
+$gFirst = $gRun->summary()['alerts'];
+$clock += 5_000;
+$mOut->run();
+check($gFirst === $mBase['alerts'] && $gSeen === $mBase['alerts'], 'cron running: a summary while the summary\'s check runs, after one that ended by its limit: no alert: ' . json_encode([$mBase, $gFirst, $gSeen]));
+$clock = $mAt;
 $mDb->exec('DELETE FROM cron_runs');
 $mRan();
 file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);

@@ -944,6 +944,8 @@ final class Integrity
      */
     public function markTry(string $by): ?int
     {
+        // (One marked before and never checked after is not this one.)
+        $this->marked = null;
         return $this->marked = $this->trying($by);
     }
 
