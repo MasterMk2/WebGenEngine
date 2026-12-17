@@ -2288,7 +2288,7 @@ final class Integrity
     {
         $text = self::readSmall($this->home . '/' . $prefix . 'before.json', self::READ_TEXT);
         $before = $text === null ? null : json_decode($text, true);
-        $dir = is_array($before) && is_string($before['dir'] ?? null) && $before['dir'] !== '' ? realpath($before['dir']) : false;
+        $dir = is_array($before) && is_string($before['dir'] ?? null) && $before['dir'] !== '' && !str_contains($before['dir'], "\0") ? realpath($before['dir']) : false;
         $home = realpath($this->home);
         if ($dir === false || $home === false || dirname($dir) !== $home . '/' . self::VERSIONS || preg_match(self::VERSION_FOLDER, basename($dir)) !== 1 || !is_dir($dir)) {
             return null;
@@ -2320,7 +2320,8 @@ final class Integrity
     public static function beforeProblem(string $text, string $kit, string $index, \Closure $listOf, array $indexes = []): ?string
     {
         $before = json_decode($text, true);
-        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null)) {
+        // A NUL byte in "dir" is no folder's (realpath() throws on one: the review of #377, low 2).
+        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null) || str_contains($before['dir'], "\0")) {
             return 'form';
         }
         $content = str_replace("\r\n", "\n", $before['index']);
@@ -2360,7 +2361,7 @@ final class Integrity
     public static function namesGone(string $text, string $kit, string $index, array $indexes): bool
     {
         $before = json_decode($text, true);
-        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null)) {
+        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null) || str_contains($before['dir'], "\0")) {
             return false;
         }
         $content = str_replace("\r\n", "\n", $before['index']);

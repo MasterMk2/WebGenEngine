@@ -1699,7 +1699,16 @@ check(preg_grep('/before\.json/', $seen) === [], 'part 17: the before.json of th
 $seen = cronFound($public, $data);
 check(preg_grep('/before\.json/', $seen) === [], 'part 17: nor in cron\'s own check: ' . json_encode($seen));
 // What is still found: anything but the folder taken away, named in its "dir" and its one line alike,
-// with an index.php WebGenEngine's kits have had.
+// with an index.php WebGenEngine's kits have had; and anything put since where that folder was (the
+// review of #377, low 1). A dir with a NUL byte, which realpath() throws on, is found too, never a
+// check stopped (low 2).
+$foundOr = static function () use ($fx, &$home, &$public, &$data): array {
+    try {
+        return found($fx, $home, $public, $data);
+    } catch (\Throwable $e) {
+        return ['threw: ' . get_class($e) . ': ' . $e->getMessage()];
+    }
+};
 $beforeFile = "{$second}/before.json";
 $asWritten = (string) file_get_contents($beforeFile);
 $before = json_decode($asWritten, true);
@@ -1712,18 +1721,34 @@ $forged = [
     'its dir and its line a folder of versions/ not named as a version\'s' => ['dir' => "{$kitReal}/versions/old", 'index' => $lineOf($before['index'], "{$kitReal}/versions/old")] + $before,
     'its dir a folder there (WebGenEngine\'s), its line the one taken away' => ['dir' => $kitReal] + $before,
     'its dir and its line the folder taken away, the rest a web shell' => ['index' => $lineOf("<?php\n\$home = '';\necho 'WEBSHELL gone', PHP_EOL;\n", $gone)] + $before,
+    'its dir with a NUL byte' => ['dir' => "{$kitReal}/versions\0/" . basename($gone)] + $before,
 ];
 check(!file_exists($gone) && basename($gone) === basename($first) && str_contains($before['index'], basename($gone)), 'part 17: the version kept to go back to names, in its dir and its line, the folder taken away: ' . $gone);
+// The folder "elsewhere" there: refused for not being one of versions/, not for a folder missing above it.
+mkdir("{$kitReal}/elsewhere");
 foreach ($forged as $what => $one) {
     file_put_contents($beforeFile, json_encode($one, JSON_UNESCAPED_SLASHES));
-    $seen = found($fx, $home, $public, $data);
+    $seen = $foundOr();
     check(in_array($beforeFound, $seen, true), "part 17: still found, a before.json {$what}: " . json_encode($seen));
 }
+rmdir("{$kitReal}/elsewhere");
 file_put_contents($beforeFile, $asWritten);
+foreach (['an empty folder' => static fn () => mkdir($gone), 'a file' => static fn () => file_put_contents($gone, 'x'), 'a link to nowhere' => static fn () => symlink("{$kitReal}/nowhere", $gone)] as $what => $put) {
+    $put();
+    $seen = $foundOr();
+    Updates::removeTree($gone);
+    check(in_array($beforeFound, $seen, true) && !file_exists($gone) && !is_link($gone), "part 17: still found, {$what} put where the folder taken away was: " . json_encode($seen));
+}
 check(preg_grep('/before\.json/', found($fx, $home, $public, $data)) === [], 'part 17: put back as written: no finding again');
 // Each of those for its own reason: none is a folder taken away by Integrity::namesGone, the one written is.
 $indexesOf40 = Integrity::indexesOf(json_decode((string) file_get_contents("{$second}/checksums.json"), true));
-$takenGone = array_keys(array_filter($forged, static fn (array $one): bool => Integrity::namesGone(json_encode($one, JSON_UNESCAPED_SLASHES), $home, "{$public}/index.php", $indexesOf40)));
+$takenGone = array_keys(array_filter($forged, static function (array $one) use ($home, $public, $indexesOf40): bool {
+    try {
+        return Integrity::namesGone(json_encode($one, JSON_UNESCAPED_SLASHES), $home, "{$public}/index.php", $indexesOf40);
+    } catch (\Throwable) {
+        return true;
+    }
+}));
 check($indexesOf40 !== [] && Integrity::namesGone($asWritten, $home, "{$public}/index.php", $indexesOf40) && !Integrity::namesGone($asWritten, $home, "{$public}/index.php", []) && $takenGone === [],
     'part 17: namesGone: the before.json as written (not without the indexes), none of those changed: ' . json_encode($takenGone));
 // Going back from the version running still works. Once there, the next cron takes the version left
@@ -1744,6 +1769,40 @@ $seen = found($fx, $home, $public, $data);
 [$code, $said] = entry($public, ['--rollback']);
 check(in_array($beforeFound, $seen, true) && $code === 1 && str_contains($said, 'previous-changed') && !str_contains((string) file_get_contents("{$public}/index.php"), 'WEBSHELL'),
     "part 17: the version running's before.json naming the folder taken away with a web shell: found, refused as changed ({$code}: {$said}): " . json_encode($seen));
+// As written, with an empty folder put where the folder taken away was: refused as changed (low 1).
+file_put_contents($beforeFile, $asWritten);
+mkdir($gone);
+[$code, $said] = entry($public, ['--rollback']);
+rmdir($gone);
+check($code === 1 && str_contains($said, 'previous-changed') && programOf($public) === $second, "part 17: the version running, an empty folder where the folder taken away was: refused as changed ({$code}: {$said})");
+// Its dir with a NUL byte: found, --rollback refused as changed, cron and the screen's status not
+// stopped by realpath() (low 2: the check, the status, the rollback and cron's tidying all read it).
+file_put_contents($beforeFile, json_encode($forged['its dir with a NUL byte'], JSON_UNESCAPED_SLASHES));
+$seen = $foundOr();
+[$code, $said] = entry($public, ['--rollback']);
+[$cronCode, $cronSaid] = entry($public, ['--cron']);
+try {
+    $status = updatesFor($fx, $home, $public, $data)->status();
+    $statusSaid = $status['previous'] === null ? 'none to go back to' : json_encode($status['previous']);
+} catch (\Throwable $e) {
+    $status = null;
+    $statusSaid = 'threw: ' . $e->getMessage();
+}
+check(in_array($beforeFound, $seen, true) && $code === 1 && str_contains($said, 'previous-changed') && $cronCode === 0 && !str_contains($cronSaid, 'null bytes') && is_array($status) && $status['previous'] === null && programOf($public) === $second,
+    "part 17: the version running's before.json, its dir with a NUL byte: found, refused as changed, cron and the status as ever ({$code}: {$said}; cron {$cronCode}: {$cronSaid}; status: {$statusSaid}): " . json_encode($seen));
+file_put_contents($beforeFile, $asWritten);
+// The state's trial (the data folder's state.json, anyone's who can write there) with a NUL byte in its
+// dir: no trial folder, never the state unread.
+[, $home, $public, $data] = freshKit($fx, 'nul-state');
+put("{$data}/updates/state.json", json_encode(['v' => 1, 'trial' => ['version' => '0.1.1', 'dir' => "{$home}/versions\0/0.1.1-0a1b2c3d", 'since' => 1]]));
+try {
+    $status = updatesFor($fx, $home, $public, $data)->status();
+    $statusSaid = json_encode($status['trial']);
+} catch (\Throwable $e) {
+    $status = null;
+    $statusSaid = 'threw: ' . $e->getMessage();
+}
+check(is_array($status) && $status['trial'] === null, "part 17: a trial in the state whose dir has a NUL byte: the status as ever, no trial ({$statusSaid})");
 
 // ------------------------------------------------- part 16: on MySQL or MariaDB (CI's mysql jobs; mysql.md §6.3)
 // A kit whose settings.php names the server (a prefix of its own), updated through its own entry as
