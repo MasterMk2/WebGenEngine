@@ -3,7 +3,7 @@
 // once what putting it back would do, then put it back as drafts. The server decides who may
 // (admins) and what each file does; this page shows its answers (source-core.mjs has the words).
 
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { exportRefusal, failedWords, fileRefusal, filenameOf, groupItems, importable, itemLabel, itemNote, mediaNote, resultLine, sizeLabel, skippedNote, sourcesTooLarge, summaryLine, zipRefusal } from './source-core.mjs';
 import { applyWords, words, wordsLang } from './words.mjs';
 
@@ -22,7 +22,7 @@ function status(id, text, kind = '') {
 
 const of = () => document.querySelector('input[name="of"]:checked')?.value ?? 'draft';
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === true) showAccount(ping.account);

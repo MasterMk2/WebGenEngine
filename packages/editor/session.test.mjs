@@ -187,3 +187,60 @@ test('the second step advised where it is optional and not set up: a link to it 
   // On the account page its section says it: none in the toolbar.
   assert.equal(nudgeIn({ ...writer, secondFactor: 'suggested' }, '/editor/account.html'), null);
 });
+
+test('the page\'s first ping is asked once for every reader, the later ones anew (#386, editor-ux.md §4.1.4)', async () => {
+  const asked = [];
+  const was = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    asked.push([url, init?.headers?.['x-wge-lang'] ?? null]);
+    return { status: 200, ok: true, json: async () => ({ wge: 1, ok: true, n: asked.length, account: { name: 'a' } }) };
+  };
+  try {
+    const { firstPing } = await import('./first-ping.mjs');
+    const [a, b, c] = await Promise.all([session.firstCall(), session.firstPingOf(), firstPing()]);
+    assert.equal(asked.length, 1, 'one request for the three readers');
+    assert.equal(asked[0][0], '../api/ping');
+    assert.ok(typeof asked[0][1] === 'string' && asked[0][1] !== '', 'the screen\'s language goes with it, as call() sends it');
+    assert.equal(a.n, 1);
+    assert.equal(b.n, 1);
+    assert.equal(c.data.n, 1);
+    // Each reader its own copy: one changing what it was given does not change another's.
+    a.account.name = 'changed';
+    assert.equal((await session.firstCall()).account.name, 'a');
+    assert.equal(asked.length, 1, 'read again from the page\'s first: still one request');
+    // Every later reading (signing in again, after a save) is a new request.
+    const later = await session.call('/ping');
+    assert.equal(later.n, 2);
+    assert.equal(asked.length, 2);
+  } finally {
+    globalThis.fetch = was;
+  }
+});
+
+test('the first ping refused or not answered: each reader makes of it what it made of its own (#386)', async () => {
+  const { apiAnswerOf, isFirstPing } = await import('./first-ping.mjs');
+  const login = { wge: 1, ok: false, reason: 'unauthenticated', login: true };
+  const enroll = { wge: 1, ok: false, reason: 'enroll', enroll: true, account: { name: 'a' } };
+  const cases = [
+    // [raw, call('/ping')'s, pingOf()'s, the navigation's]
+    [{ status: 401, data: login }, login, login, login],
+    [{ status: 403, data: enroll }, enroll, enroll, enroll],
+    [{ status: 502, data: undefined }, { ok: false, reason: 'blocked', status: 502 }, 'server', null],
+    [{ status: 404, data: undefined }, { ok: false, reason: 'blocked', status: 404 }, null, null],
+    [{ status: 200, data: { message: 'a WAF page in JSON' } }, { ok: false, reason: 'blocked', status: 200 }, { message: 'a WAF page in JSON' }, null],
+    [null, { ok: false, reason: 'network' }, null, null],
+  ];
+  for (const [raw, called, pinged, nav] of cases) {
+    assert.deepEqual(session.callOfFirst(raw), called, JSON.stringify(raw));
+    const p = session.pingOfFirst(raw);
+    if (pinged === 'server') assert.equal(p.reason, 'server');
+    else assert.deepEqual(p, pinged, JSON.stringify(raw));
+    assert.deepEqual(apiAnswerOf(raw), nav, JSON.stringify(raw));
+  }
+  assert.equal(loginNeeded(session.callOfFirst(cases[0][0])), true);
+  assert.equal(enrollNeeded(session.callOfFirst(cases[1][0])), true);
+  // The root's ping read by the editions' pages (edition-page.mjs): the first one where it is the same address.
+  assert.equal(isFirstPing('/api/ping', 'http://h/editor/theme.html'), true);
+  assert.equal(isFirstPing('/api/ping', 'http://h/e/x/editor/theme.html'), false);
+  assert.equal(isFirstPing('../api/ping', 'http://h/e/x/editor/theme.html'), true);
+});

@@ -3,7 +3,7 @@
 // already, and draws nothing when nothing could be read (the rest of the home is home.mjs's).
 
 import { INBOX_ROWS, inboxKindWord, inboxOf } from './home-inbox-core.mjs';
-import { call } from './session.mjs';
+import { call, firstCall } from './session.mjs';
 import { editionPageOf } from './edition-core.mjs';
 import { roleOf, siteWaysOf } from './nav-core.mjs';
 import { words } from './words.mjs';
@@ -32,7 +32,7 @@ function draw(box, list, more, { shown, more: left }) {
 async function start() {
   const status = document.getElementById('status');
   if (status === null) return;
-  const ping = await call('/ping');
+  const ping = await firstCall();
   if (ping?.wge !== 1 || ping.ok === false) return;
   const role = roleOf(ping.account);
   const publishes = RANK[role] >= RANK.publish;

@@ -351,12 +351,16 @@ export function summaryWords(levels) {
 
 /**
  * The mark on the other screens' toolbars, or null when it is not shown there. `summary` null: the
- * server could not say (an error, no answer): shown everywhere, as something to look at.
+ * server could not say (an error, no answer): shown everywhere, as something to look at. `checking`
+ * (the files' check under way, none kept yet): said where the mark always shows (the navigation).
  */
 export function markWords(summary, hub) {
   // The navigation's words (admin-english.md, stage 0): the rest of this file's are moved in stage 3.
   if (summary === null) return words('nav.security.unknown');
   if (summary.alerts > 0) return words('nav.security.alerts', { count: summary.alerts });
+  // WebGenEngine's own files not checked yet for the list there now (security-status.md §4.5.1): never
+  // shown as if nothing were to do; where the mark shows only for something to do, nothing.
+  if (summary.checking === true) return hub ? words('nav.security.checking') : null;
   return hub ? words('nav.item.security') : null;
 }
 

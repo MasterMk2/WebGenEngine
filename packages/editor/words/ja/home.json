@@ -14,6 +14,7 @@
   "home.security": "セキュリティ",
   "home.security.open": "セキュリティの状態を確認",
   "home.security.error": "セキュリティの状態を確認できませんでした。",
+  "home.security.checking": "本体ファイルを確認しています。しばらくしてから開き直すと結果が表示されます。",
   "home.loading": "読み込んでいます…",
   "home.list-failed": "ページの一覧を読み込めませんでした。再読み込みしてください。",
   "home.offline": "サーバーに接続できません。しばらくしてから開き直してください。",

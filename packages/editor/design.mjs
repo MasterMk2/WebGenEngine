@@ -6,7 +6,7 @@ import { createFonts, stylesheets } from '../source/js/fonts.mjs';
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { compareSlots, choiceWords, draftDiffers, fontLinks, fontsLoaded, FONTS_FAILED, goneIds, KIND_WORDS, publishedWords, SAMPLE, sampleStylesheet, SLOT_WORDS, themeFontWords, withChoice } from './design-core.mjs';
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
 
 applyWords();
@@ -382,7 +382,7 @@ for (const s of ['body', 'heading']) {
 $('publish').addEventListener('click', publish);
 $('sample-page').addEventListener('change', () => showPage($('sample-page').value));
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {

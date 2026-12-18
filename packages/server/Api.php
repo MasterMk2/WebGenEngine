@@ -3869,13 +3869,70 @@ final class Api
     // §3.3): after a new version (out of its trial), and what a post's publishing left. And it takes the
     // day's backup (Backups::whenOpened: bounded for a request, never two at once, looked for at most
     // once an hour; operations.md §3.2). Where cron runs, none of these: cron does them.
+    // With the entry's outbox, all of it once the answer is out (operations.md §1.2.1, #386): the ping
+    // answers at once, and only when there is something to do is anything left for after it (else the
+    // answer as it always was: left for after, it is sent whole and not compressed, Outbox::closing).
+    // Cron's state is looked at again then, and the guard (the editions' lock, the site still where it
+    // was opened, edition-rename.md §9.7) is asked then, not now, and held to the work's end. Without
+    // an outbox (the tests, behind a front, router.php), before the answer, as before.
     private function catchUp(): void
     {
-        if ($this->cron !== null && Cron::stateOf($this->db, $this->nowMs()) === 'ok') {
+        if ($this->cronRuns()) {
             return;
         }
-        // Where it is guarded (a server on its own that keeps editions, edition-rename.md §9.7): only while
-        // the guard lets it, to its end; else nothing now (the next ping, or cron).
+        if ($this->outbox === null) {
+            $this->catchUpGuarded();
+            return;
+        }
+        try {
+            $due = $this->catchUpDue();
+        } catch (\Throwable $e) {
+            // (Not known now: left for after, where each part says what stopped it.)
+            $due = true;
+            error_log('wge: catching up on opening the editor: ' . Db::errorShown($e));
+        }
+        if (!$due) {
+            return;
+        }
+        $this->outbox->add(function (): void {
+            try {
+                if (!$this->cronRuns()) {
+                    $this->catchUpGuarded();
+                }
+            } catch (\Throwable $e) {
+                error_log('wge: catching up on opening the editor: ' . Db::errorShown($e));
+            }
+        }, self::CATCH_UP_SECONDS);
+    }
+
+    /**
+     * The seconds the catching up may take after the answer (Outbox::limit): the rewrite's (at most
+     * Rewrites::REQUEST_SECONDS), the backup's (Backups::OPEN_BUDGET_MS), and a few pages published
+     * (publishDue(5)) and the guard's look, with room.
+     */
+    private const CATCH_UP_SECONDS = 20;
+
+    /** Whether cron runs (its last run recent), so that the editor leaves its work to it. */
+    private function cronRuns(): bool
+    {
+        return $this->cron !== null && Cron::stateOf($this->db, $this->nowMs()) === 'ok';
+    }
+
+    /**
+     * Whether catchUpNow() has anything to do: a page whose time has come, pages to write again, the
+     * day's backup to look at. Read only (Schedules::hasDue, Rewrites::requestDue, Backups::openedDue).
+     */
+    private function catchUpDue(): bool
+    {
+        return ($this->schedules !== null && $this->schedules->hasDue($this->nowMs()))
+            || ($this->rewrites !== null && $this->rewrites->requestDue())
+            || ($this->backups !== null && $this->backups->openedDue());
+    }
+
+    // Where it is guarded (a server on its own that keeps editions, edition-rename.md §9.7): only while
+    // the guard lets it, to its end; else nothing now (the next ping, or cron).
+    private function catchUpGuarded(): void
+    {
         $release = null;
         if ($this->catchUpGuard !== null) {
             $release = ($this->catchUpGuard)();
@@ -3913,24 +3970,14 @@ final class Api
         }
         if ($this->backups !== null) {
             // Never in the editor's way: said in the server's log (never the database's own words, which
-            // may name its user and host); tried again an hour on. With the entry's outbox, once the
-            // answer is out, and only when there is something to do (else the answer as it always was).
-            $backups = $this->backups;
-            $work = static function () use ($backups): void {
-                try {
-                    $backups->whenOpened();
-                } catch (\Throwable $e) {
-                    error_log('wge: the day\'s backup, on opening the editor: ' . Db::errorShown($e));
-                }
-            };
+            // may name its user and host); tried again an hour on. Only when there is something to do.
+            // (With the entry's outbox, this is already after the answer: catchUp.)
             try {
-                $due = $backups->openedDue();
+                if ($this->backups->openedDue()) {
+                    $this->backups->whenOpened();
+                }
             } catch (\Throwable $e) {
-                $due = false;
                 error_log('wge: the day\'s backup, on opening the editor: ' . Db::errorShown($e));
-            }
-            if ($due) {
-                $this->outbox === null ? $work() : $this->outbox->add($work);
             }
         }
     }
@@ -7780,6 +7827,29 @@ final class Rewrites
         }
         $report = $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), $this->cronSeconds());
         return $report === null ? [] : ['rewrite' => $report];
+    }
+
+    /**
+     * Whether requestStep() may have pages to write (or the version to note): read from the file alone,
+     * nothing written, nothing started. What a ping asks before it leaves the writing for after its
+     * answer (Api::catchUp, operations.md §1.2.1); may say yes where the step then finds nothing.
+     */
+    public function requestDue(): bool
+    {
+        if ($this->version === null) {
+            return false;
+        }
+        $s = $this->read();
+        $q = $s['queue'];
+        $update = $q !== null && $q['why'] === 'update';
+        $trial = $this->onTrial !== null && ($this->onTrial)();
+        // begin(): a full rewrite to start (or the version to note) where the version running did not write the pages.
+        if (!$trial && !($update && $q['version'] === $this->version) && ($s['writtenBy'] !== $this->version || $update)) {
+            return true;
+        }
+        // step(): a queue, but an update's on trial. One with nothing left in it too: the step ends it (an
+        // update's version then noted as the one that wrote the pages; the review of #385/#386, low 1).
+        return $q !== null && !($trial && $update);
     }
 
     /**

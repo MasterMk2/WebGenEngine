@@ -25,5 +25,6 @@
   "nav.list.pages": "Pages",
   "nav.list.both": "Posts & pages",
   "nav.security.unknown": "Security (cannot be checked)",
+  "nav.security.checking": "Security (checking)",
   "nav.security.alerts": "Security ({count} to fix)"
 }

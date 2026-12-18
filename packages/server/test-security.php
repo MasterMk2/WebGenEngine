@@ -36,6 +36,7 @@ require __DIR__ . '/test-passkey-authenticator.php';
 // The e-mail to the admins (§13); the tables as the catalog has them, for the entry's database.
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/Notices.php';
+require __DIR__ . '/Outbox.php';
 require_once __DIR__ . '/Schema.php';
 
 use WebGenEngine\Server\Accounts;
@@ -49,6 +50,7 @@ use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\Notices;
+use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Schema;
@@ -1092,7 +1094,23 @@ foreach ($http_response_header ?? [] as $line) {
     }
 }
 $pinged = @file_get_contents('http://127.0.0.1:8925/api/ping', false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 10, 'header' => "Cookie: {$cookie}\r\n"]]));
+// The summary through the entry (§4.5.1, #385; the review of #385/#386, low 3): the entry gives Security its
+// outbox, so that with no check kept the summary answers at once with "checking", and checks once the answer
+// is out; the next summary counts what it found (the script dropped there).
+@unlink("{$kitData}/integrity.json");
+@unlink("{$kitData}/" . Integrity::TRIES_FILE);
+$summaryOf = static fn (): ?array => json_decode((string) @file_get_contents('http://127.0.0.1:8925/api/security/summary', false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 30, 'header' => "Cookie: {$cookie}\r\n"]])), true);
+$kSummary = $summaryOf();
+$kSummary2 = null;
+for ($i = 0; $i < 50 && !is_file("{$kitData}/integrity.json"); $i++) {
+    usleep(100_000);
+}
+$kSummary2 = $summaryOf();
+$kKept = json_decode((string) @file_get_contents("{$kitData}/integrity.json"), true);
 $stop();
+check(($kSummary['checking'] ?? null) === true && is_array($kSummary2) && !isset($kSummary2['checking']) && ($kSummary2['alerts'] ?? 0) > ($kSummary['alerts'] ?? 0) && ($kKept['by'] ?? null) === 'summary'
+    && in_array('packages/server/dropped.php', array_column($kKept['findings'] ?? [], 'path'), true),
+    'through the entry: the summary answers "checking" at once, checks after its answer, and the next one counts the script found: ' . json_encode([$kSummary, $kSummary2, $kKept['by'] ?? null]));
 $noted = json_decode((string) @file_get_contents("{$kitData}/rewrite.json"), true);
 check($added === 0 && $cookie !== '' && (json_decode((string) $pinged, true)['ok'] ?? null) === true && is_string($noted['writtenBy'] ?? null) && $noted['writtenBy'] !== '0.0.1'
     && preg_match('/^\d+\.\d+\.\d+$/D', $noted['writtenBy']) === 1 && array_key_exists('queue', $noted) && $noted['queue'] === null,
@@ -1151,6 +1169,36 @@ if ($do === 'lines') {
         exit(9);
     });
     $in->check('child');
+} elseif ($do === 'summary-after') {
+    // part 19: the summary with the entry's outbox (its work run after it), and the next summary.
+    require "{$server}/Outbox.php";
+    $db = new PDO('sqlite::memory:');
+    $out = new WebGenEngine\Server\Outbox();
+    $s = new Security(new WebGenEngine\Server\Accounts($db), new WebGenEngine\Server\Cron($db, $data), new WebGenEngine\Server\Backups($db, $data, $data . '/site'), $in, [], null, null, Security::CHECK_LIMIT_MS, $out);
+    $first = $s->summary();
+    $queued = $out->count();
+    $out->run();
+    echo json_encode(['first' => $first, 'queued' => $queued, 'next' => $s->summary(), 'tries' => is_file($data . '/' . Integrity::TRIES_FILE)], $flags), "\n";
+} elseif ($do === 'summary-unkept') {
+    // part 19: cron runs; the summary an hour after the check kept, its work after it, and the next one 11 minutes on.
+    require "{$server}/Outbox.php";
+    $clock = json_decode((string) file_get_contents($data . '/' . Integrity::STATE_FILE), true)['at'] + 60_000;
+    $now = static function () use (&$clock): int {
+        return $clock;
+    };
+    $in = new Integrity($home, $public, $data, null, $now);
+    $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $db->exec('CREATE TABLE cron_runs (started_at INTEGER NOT NULL, finished_at INTEGER, sapi TEXT NOT NULL, php TEXT NOT NULL, php_version TEXT NOT NULL, report TEXT NOT NULL)');
+    $out = new WebGenEngine\Server\Outbox();
+    $s = new Security(new WebGenEngine\Server\Accounts($db), new WebGenEngine\Server\Cron($db, $data, $now), new WebGenEngine\Server\Backups($db, $data, $data . '/site'), $in, [], $now, null, Security::CHECK_LIMIT_MS, $out);
+    $said = [];
+    foreach ([0, 60, 11] as $minutes) {
+        $clock += $minutes * 60_000;
+        $db->exec("INSERT INTO cron_runs VALUES ({$clock}, {$clock}, 'cli', 'php', '8.3', '{}')");
+        $said[] = $s->summary();
+        $out->run();
+    }
+    echo json_encode(['said' => $said, 'tries' => $in->tries() !== null, 'by' => $in->latest()['by'] ?? null], $flags), "\n";
 } elseif (str_starts_with($do, 'quarantine=')) {
     $path = substr($do, 11);
     foreach ($in->check('child')['findings'] as $f) {
@@ -1172,10 +1220,14 @@ if ($do === 'lines') {
 }
 PHP);
 /** The child's [exit code, what it printed (decoded), what it said on stderr]; as "nobody" when asked and run as root. */
-$child = static function (array $kit, string $do = 'check', ?string $site = null, bool $unprivileged = false, int $seconds = 20) use ($tmp): array {
+$child = static function (array $kit, string $do = 'check', ?string $site = null, bool $unprivileged = false, int $seconds = 20, ?int $blocks = null) use ($tmp): array {
     $cmd = ['timeout', (string) $seconds, PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'display_errors=stderr', "{$tmp}/child.php", __DIR__, $kit[0], $kit[1] ?? '-', $kit[2], $site ?? '-', $do];
     if ($unprivileged && function_exists('posix_geteuid') && posix_geteuid() === 0) {
         $cmd = ['su', '-s', '/bin/sh', 'nobody', '-c', implode(' ', array_map('escapeshellarg', $cmd))];
+    }
+    if ($blocks !== null) {
+        // No file written past so many blocks (512 or 1024 bytes, by the shell): the write fails, as with the disk or the quota full.
+        $cmd = ['/bin/sh', '-c', 'trap "" XFSZ; ulimit -f "$1"; shift; exec "$@"', 'sh', (string) $blocks, ...$cmd];
     }
     $p = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', ['PATH' => (string) getenv('PATH')]);
     fclose($pipes[0]);
@@ -2942,6 +2994,346 @@ check($pIn('home:versions/1.1.0-0000000a/') === [] && !in_array('home:versions/1
     'the version gone back to read, though ten folders are named before it: ' . json_encode($pFound));
 check(in_array('home::incomplete', $pFound, true) && $pIn('home:versions/0.0.9-00000000') === ['home:versions/0.0.9-00000000:incomplete'],
     'a version folder not read: told of once, not each file in it: ' . json_encode($pIn('home:versions/0.0.9-00000000')));
+
+// ------------------------------------------------- part 19: the summary answered at once, its check once the answer is out (§4.5.1, #385)
+// With the entry's outbox, GET /api/security/summary never checks before it answers: it answers with the
+// check kept for the list there now, and leaves a new one (with a time limit) for after the answer when
+// that one is older than the hour, there is none, or it is another list's; never "nothing to do" while there
+// is none for the list there now ("checking"). One check at a time and not again within the hour after one
+// that did not end (the mark); a check of the summary's stopped by its time limit never puts cron's off,
+// keeps what the one before found, and leaves cronUnfinished as it was. Without an outbox, as before.
+[$aHome, $aPublic, $aData] = $fresh('summary-after');
+$aSlow = 0;
+$aChecks = 0;
+// A check made slow (its signature looked at after the files): the request must not wait for it.
+$aFiles = new Integrity($aHome, $aPublic, $aData, null, $now, signed: static function () use (&$aSlow, &$aChecks): ?bool {
+    $aChecks++;
+    if ($aSlow > 0) {
+        usleep($aSlow);
+    }
+    return null;
+});
+$aOut = new Outbox();
+$aSecurity = new Security($fAccounts, $fCron, $fBackups, $aFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $aOut, 1_000);
+$aTimed = static function (\Closure $f): array {
+    $began = microtime(true);
+    $r = $f();
+    return [$r, microtime(true) - $began];
+};
+$aSlow = 2_000_000;
+[$aWas, $aWasTook] = $aTimed(static fn (): array => (new Security($fAccounts, $fCron, $fBackups, $aFiles, $setup, $now))->summary());
+check($aWasTook >= 2 && !isset($aWas['checking']) && $aChecks === 1, sprintf('without an outbox, as before: the summary checks before it answers (%.1f s)', $aWasTook));
+unlink("{$aData}/" . Integrity::STATE_FILE);
+$aChecks = 0;
+[$aFirst, $aTook] = $aTimed(static fn (): array => $aSecurity->summary());
+$aQueued = $aOut->count();
+check($aTook < 1 && ($aFirst['checking'] ?? null) === true && $aChecks === 0 && $aQueued === 1 && !is_file("{$aData}/" . Integrity::STATE_FILE),
+    sprintf('never checked: answered at once (%.2f s) with "checking", the check left for after the answer: ', $aTook) . json_encode([$aFirst, $aQueued]));
+$aOut->run();
+$aKept = $aFiles->latest();
+check($aChecks === 1 && ($aKept['by'] ?? null) === 'summary' && $aOut->count() === 0, 'once the answer is out: checked once, kept as the summary\'s');
+$aSlow = 0;
+[$aNext, $aTook] = $aTimed(static fn (): array => $aSecurity->summary());
+check(!isset($aNext['checking']) && $aOut->count() === 0 && $aNext['alerts'] === $aFirst['alerts'], 'within the hour: the check kept, nothing left for after: ' . json_encode($aNext));
+// A script put there: within the hour not seen yet; past it, the summary answers with the one kept and checks after.
+put("{$aHome}/later.php", '<?php');
+$clock += 61 * 60_000;
+$aStale = $aSecurity->summary();
+$aQueued = $aOut->count();
+$aOut->run();
+$aFound = $aSecurity->summary();
+check($aStale['alerts'] === $aNext['alerts'] && !isset($aStale['checking']) && $aQueued === 1 && $aFound['alerts'] === $aNext['alerts'] + 1 && $aOut->count() === 0,
+    'past the hour: answered with the check kept, the new one after the answer finds the script, seen at the next summary: ' . json_encode([$aStale, $aQueued, $aFound]));
+// Two summaries before either's work runs: checked once (the first's try marked before its answer: the second leaves nothing for after).
+$clock += 61 * 60_000;
+$aChecks = 0;
+$aSecurity->summary();
+$aSecurity->summary();
+$aQueued = $aOut->count();
+$aOut->run();
+check($aQueued === 1 && $aChecks === 1, 'two summaries at once: one check (the second sees the first\'s try): ' . json_encode([$aQueued, $aChecks]));
+// Another list (an update's): the check kept is not counted, "checking", and checked after.
+$aList = json_decode((string) file_get_contents("{$aHome}/" . Integrity::LIST_FILE), true);
+$aListText = (string) file_get_contents("{$aHome}/" . Integrity::LIST_FILE);
+file_put_contents("{$aHome}/" . Integrity::LIST_FILE, Integrity::listJson(['made' => '2026-12-18T00:00:00Z'] + $aList));
+$aOther = $aSecurity->summary();
+$aQueued = $aOut->count();
+$aOut->run();
+check(($aOther['checking'] ?? null) === true && $aOther['alerts'] === $aFound['alerts'] - 1 && $aQueued === 1 && !isset($aSecurity->summary()['checking']),
+    'the list changed: the files not counted ("checking"), checked after the answer: ' . json_encode($aOther));
+// A check under way (begun a minute ago, its mark there): nothing more left for after.
+$clock += 61 * 60_000;
+file_put_contents("{$aData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - 60_000, 'last' => $clock - 60_000]));
+$aUnder = $aSecurity->summary();
+check($aOut->count() === 0 && !isset($aUnder['checking']) && $aUnder['alerts'] === $aFound['alerts'], 'a check under way: nothing left for after, the one kept answered: ' . json_encode($aUnder));
+// It never ended (begun after the one kept, RUN_STOPPED_MS ago): the files' item an alert, as a check stopped in the request was; tried again an hour after it.
+$clock += Security::RUN_STOPPED_MS;
+$aStopped = $aSecurity->summary();
+check($aStopped['alerts'] === $aFound['alerts'] && $aOut->count() === 0, 'a check begun after the one kept and never ended: counted as an alert (the script\'s alert in it): ' . json_encode($aStopped));
+unlink("{$aHome}/later.php");
+$aClean = new Security($fAccounts, $fCron, $fBackups, $aFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $aOut, 1_000);
+$clock += Security::CHECK_RETRY_MS;
+$aAgain = $aClean->summary();
+$aQueued = $aOut->count();
+$aOut->run();
+check($aQueued === 1 && $aAgain['alerts'] === $aFound['alerts'] && $aClean->summary()['alerts'] === $aFound['alerts'] - 1 && !is_file("{$aData}/" . Integrity::TRIES_FILE),
+    'an hour after that try: checked again after the answer, the mark gone: ' . json_encode([$aAgain, $aQueued]));
+// The summary's check past its time limit (a listed file made huge, a list made before the sizes): what it found so far kept, with
+// what the one before found where it did not reach (a script in the WebGenEngine folder), its try left marked as the summary's
+// ("other" none), the last completed kept; cron's check is not put off by it, and cronUnfinished stays as cron left it.
+put("{$aHome}/stranger.php", '<?php');
+$clock += 61 * 60_000;
+$aOut->run();
+$aClean->summary();
+$aOut->run();
+$aBeforeLate = $aFiles->latest();
+check(in_array('home:stranger.php:unknown', $sFound($aBeforeLate ?? []), true) || in_array('home:stranger.php:script', array_map(static fn (array $f): string => "{$f['scope']}:{$f['path']}:" . ($f['what'] ?? $f['kind']), $aBeforeLate['findings'] ?? []), true),
+    'the stranger found by a check completed: ' . json_encode($sFound($aBeforeLate ?? [])));
+file_put_contents("{$aHome}/" . Integrity::LIST_FILE, Integrity::listJson(array_diff_key(json_decode($aListText, true), ['sizes' => 1])));
+$aBig = fopen("{$aHome}/packages/server/Api.php", 'c');
+ftruncate($aBig, 64_000_000_000);
+fclose($aBig);
+// A day on (cron owes its daily check), the summary's try first.
+$clock += Security::CRON_EVERY_MS + 60_000;
+$aLateAsked = $aClean->summary();
+$began = microtime(true);
+$aOut->run();
+$aLateTook = microtime(true) - $began;
+$aLate = $aFiles->latest() ?? [];
+$aMark = json_decode((string) @file_get_contents("{$aData}/" . Integrity::TRIES_FILE), true);
+check(($aLateAsked['checking'] ?? null) === true && $aLateTook < 15 && ($aLate['unfinished'] ?? null) === 'time' && ($aLate['by'] ?? null) === 'summary' && in_array('home::incomplete', $sFound($aLate), true)
+    && in_array('home:stranger.php', array_map(static fn (array $f): string => "{$f['scope']}:{$f['path']}", $aLate['findings'] ?? []), true) && !array_key_exists('cronUnfinished', $aLate)
+    && is_array($aMark) && array_key_exists('other', $aMark) && $aMark['other'] === null,
+    sprintf('the summary\'s check past its limit (%.1f s): unfinished, the stranger the check before found kept, its try marked as the summary\'s: ', $aLateTook) . json_encode([$sFound($aLate), $aMark]));
+$aLateSummary = $aClean->summary();
+check($aLateSummary['alerts'] >= 1 && !isset($aLateSummary['checking']) && $aOut->count() === 0, 'the summary then: the unfinished check counted (an alert), not tried again within the hour: ' . json_encode($aLateSummary));
+$aCron = new Security($fAccounts, $fCron, $fBackups, $aFiles, $setup, $now, null, 1_000);
+$clock += 5 * 60_000;
+$aStep = $aCron->cronStep();
+$aAfterCron = $aFiles->latest() ?? [];
+check(($aStep['integrity']['unfinished'] ?? null) === 'time' && is_int($aAfterCron['cronUnfinished'] ?? null),
+    'cron\'s check five minutes on: not put off by the summary\'s try (it checks, and stops at its own limit), cronUnfinished noted: ' . json_encode($aStep));
+$aCron2 = new Security($fAccounts, $fCron, $fBackups, $aFiles, $setup, $now, null, 1_000);
+$clock += 5 * 60_000;
+check($aCron2->cronStep() === [], 'cron five minutes after its own try stopped: put off the hour, as before (§13.1)');
+$clock += Security::CHECK_RETRY_MS;
+$aClean->summary();
+$aOut->run();
+$aAfterSummary = $aFiles->latest() ?? [];
+// (It found nothing cron's had not: cron's stays kept, the review of #385/#386, middle 1. Before, the summary's was kept.)
+check(($aAfterSummary['by'] ?? null) === 'cron' && ($aAfterSummary['cronUnfinished'] ?? null) === $aAfterCron['cronUnfinished'] && Integrity::completedAt($aAfterSummary) === Integrity::completedAt($aBeforeLate),
+    'the summary\'s next check (stopped again, nothing new): cron\'s kept, cronUnfinished and the last completed as they were: ' . json_encode(array_intersect_key($aAfterSummary, ['by' => 1, 'cronUnfinished' => 1, 'completed' => 1])));
+// A list that cannot be read (over what is read of it, 8 MB): as before, the list broken said at once (an alert), never
+// "checking" again and again (the check after the answer would end at once each time, and the next summary queue another).
+[$bHome, $bPublic, $bData] = $fresh('summary-broken');
+$bFiles = new Integrity($bHome, $bPublic, $bData, null, $now);
+$bFiles->check('screen');
+$bSec = new Security($fAccounts, $fCron, $fBackups, $bFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $aOut, 1_000);
+$bOk = $bSec->summary();
+file_put_contents("{$bHome}/" . Integrity::LIST_FILE, str_repeat(' ', 8_000_001));
+$bBroken = $bSec->summary();
+check(!isset($bBroken['checking']) && $bBroken['alerts'] === $bOk['alerts'] + 1 && $aOut->count() === 0 && in_array('list-broken', array_column($bFiles->latest()['findings'] ?? [], 'kind'), true),
+    'a list too large to read: the list broken counted at once (an alert), nothing left for after: ' . json_encode([$bOk, $bBroken]));
+// Checks that never end, tried again each hour: the item stays an alert in the ten minutes after each try (counted from the first try).
+[$cHome, $cPublic, $cData] = $fresh('summary-stopped');
+$cFiles = new Integrity($cHome, $cPublic, $cData, null, $now);
+$cFiles->check('screen');
+$cSec = new Security($fAccounts, $fCron, $fBackups, $cFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $aOut, 1_000);
+$cOk = $cSec->summary();
+$clock += 2 * Security::CHECK_RETRY_MS;
+file_put_contents("{$cData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::CHECK_RETRY_MS, 'last' => $clock - 60_000]));
+$cRetried = $cSec->summary();
+check($cRetried['alerts'] === $cOk['alerts'] + 1 && $aOut->count() === 0, 'tried again a minute ago after a try an hour ago that never ended: still an alert (not the old "ok" for ten minutes): ' . json_encode([$cOk, $cRetried]));
+// No list (a front, php -S, a kit without one): answered as before, nothing left for after, never "checking".
+[$nHome, $nPublic, $nData] = $fresh('summary-nolist');
+unlink("{$nHome}/" . Integrity::LIST_FILE);
+$nSummary = (new Security($fAccounts, $fCron, $fBackups, new Integrity($nHome, $nPublic, $nData, null, $now), $setup, $now, null, Security::CHECK_LIMIT_MS, $aOut))->summary();
+check(!isset($nSummary['checking']) && $aOut->count() === 0 && !is_file("{$nData}/" . Integrity::STATE_FILE), 'no list: as before, nothing left for after, not "checking": ' . json_encode($nSummary));
+// A data folder that cannot be written (its permissions changed, the disk or the quota full; the review of
+// #385/#386, high 1): the summary's try cannot be marked, so neither could the check's result be kept. The
+// summary then checks in the request, as before: the script put there is counted, and the result not kept is
+// said (an alert), never the old result's "nothing to do" hour after hour. Run as "nobody" (root writes
+// anywhere), on the real clock: the check kept, on the tests' clock, is days old there.
+// (What the summary answers with the folder writable, nothing put there, first: the check kept put back after it.)
+$wKit = $fresh('summary-unwritable');
+(new Integrity($wKit[0], $wKit[1], $wKit[2], null, $now))->check('screen');
+$wKept = (string) file_get_contents("{$wKit[2]}/" . Integrity::STATE_FILE);
+$readable("{$tmp}/review/summary-unwritable");
+[$wCode, $wClean, $wErr] = $child($wKit, 'summary-after', null, true);
+file_put_contents("{$wKit[2]}/" . Integrity::STATE_FILE, $wKept);
+@unlink("{$wKit[2]}/" . Integrity::TRIES_FILE);
+put("{$wKit[0]}/packages/server/evil.php", '<?php');
+chmod("{$wKit[0]}/packages/server/evil.php", 0644);
+chmod($wKit[2], 0555);
+[$wCode2, $wEvil, $wErr2] = $child($wKit, 'summary-after', null, true);
+chmod($wKit[2], 0775);
+check($wCode === 0 && $wCode2 === 0 && is_array($wClean) && is_array($wEvil) && ($wClean['queued'] ?? null) === 1 && ($wEvil['first']['alerts'] ?? 0) === ($wClean['first']['alerts'] ?? 0) + 1
+    && ($wEvil['next']['alerts'] ?? 0) === ($wClean['first']['alerts'] ?? 0) + 1 && ($wEvil['queued'] ?? null) === 0 && ($wEvil['tries'] ?? null) === false,
+    'the data folder not writable: the summary checks in the request, the script counted at once (not the old result): ' . json_encode([$wClean, $wEvil, $wErr, $wErr2]));
+// A site whose check takes longer than the summary's limit but ends within cron's (the review of #385/#386,
+// middle 1; scaled: a listed file made large, the summary's limit 1 s): cron's daily check completes; the
+// summary's an hour on stops at its limit having found nothing the completed one had not, and the completed one
+// stays kept (the e-mail's alarm for the files is not turned bad, and good again at the next day's cron, each
+// day), its try left marked. What it found that the one kept had not (the public folder's index.php changed,
+// looked at before the WebGenEngine folder's files) is kept and told at once, as before.
+[$mHome, $mPublic, $mData] = $fresh('summary-slow');
+$mList = json_decode((string) file_get_contents("{$mHome}/" . Integrity::LIST_FILE), true);
+unset($mList['sizes']);
+$mBig = "{$mHome}/packages/server/Api.php";
+$mHandle = fopen($mBig, 'c');
+ftruncate($mHandle, 1_500_000_000);
+fclose($mHandle);
+$mList['home']['packages/server/Api.php'] = hash_file('sha256', $mBig);
+file_put_contents("{$mHome}/" . Integrity::LIST_FILE, Integrity::listJson($mList));
+$mFiles = new Integrity($mHome, $mPublic, $mData, null, $now);
+$mOut = new Outbox();
+$mCron = new Security($fAccounts, $fCron, $fBackups, $mFiles, $setup, $now);
+$mSum = new Security($fAccounts, $fCron, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
+$mStep = $mCron->cronStep();
+$mGood = $mCron->alarms()['files'] ?? null;
+$mKept = $mFiles->latest();
+$clock += 61 * 60_000;
+$mSum->summary();
+$mQueued = $mOut->count();
+$mOut->run();
+$mMark = json_decode((string) @file_get_contents("{$mData}/" . Integrity::TRIES_FILE), true);
+check(isset($mStep['integrity']['findings']) && !isset($mStep['integrity']['unfinished']) && ($mGood['bad'] ?? null) === false && $mQueued === 1
+    && ($mCron->alarms()['files'] ?? null) === $mGood && $mFiles->latest() === $mKept && is_array($mMark) && array_key_exists('other', $mMark),
+    'the summary\'s check past its limit, nothing new: cron\'s completed check stays kept, the files\' alarm not turned bad, its try marked: ' . json_encode([$mStep, $mGood, $mCron->alarms()['files'] ?? null, $mFiles->latest()['by'] ?? null, $mMark]));
+// The mark itself, ten minutes on: the try not ended counted (an alert, §4.5.1), until a check completes.
+$mOk = $mSum->summary();
+$clock += Security::RUN_STOPPED_MS;
+$mStopped = $mSum->summary();
+check($mStopped['alerts'] === $mOk['alerts'] + 1 && $mOut->count() === 0, 'the mark ten minutes after the summary\'s try stopped: an alert, nothing left for after: ' . json_encode([$mOk, $mStopped]));
+// With cron running, its own check completed within the day stands for the summary's that did not end: no
+// alert each day on such a site. Not once cron stops, a try of cron's own did not end, or the day has passed.
+$mDb = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$mRuns = new Cron($mDb, $mData, $now);
+$mDb->exec('CREATE TABLE cron_runs (started_at INTEGER NOT NULL, finished_at INTEGER, sapi TEXT NOT NULL, php TEXT NOT NULL, php_version TEXT NOT NULL, report TEXT NOT NULL)');
+$mRan = static function () use ($mDb, &$clock): void {
+    $mDb->exec("INSERT INTO cron_runs VALUES ({$clock}, {$clock}, 'cli', 'php', '8.3', '{}')");
+};
+$mRan();
+$mRun = new Security($fAccounts, $mRuns, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
+$mTries = (string) file_get_contents("{$mData}/" . Integrity::TRIES_FILE);
+$mBase = $mRun->summary();
+// The same try, not known to have ended by its limit (killed on its way, its result not kept).
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['late' => null] + json_decode($mTries, true)));
+$mKilled = $mRun->summary();
+// The next one, under way after one that ended by its limit: no alert; after one that did not: an alert
+// still (nor where one before that had ended so).
+$mNext = [];
+$mMark = json_decode($mTries, true);
+foreach ([$mTries, json_encode(['late' => null] + $mMark), json_encode(['late' => $mMark['last'] - Security::CHECK_RETRY_MS] + $mMark)] as $mText) {
+    file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mText);
+    $mAt = $clock;
+    $clock += Security::CHECK_RETRY_MS;
+    $mRan();
+    $mNext[] = $mRun->summary()['alerts'];
+    $clock += 60_000;
+    $mNext[] = $mRun->summary()['alerts'];
+    $mOut->run();
+    $clock += Security::RUN_STOPPED_MS;
+    $mRan();
+    $mNext[] = $mRun->summary()['alerts'];
+    $clock = $mAt;
+}
+// While the summary's check runs (begun some seconds after its try was marked), another summary: no alert.
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
+$mAt = $clock;
+$clock += Security::CHECK_RETRY_MS;
+$mRan();
+$gSeen = null;
+$gFiles = new Integrity($mHome, $mPublic, $mData, null, $now, signed: static function () use (&$gSeen, $mRun): ?bool {
+    $gSeen = $mRun->summary()['alerts'];
+    return null;
+});
+$gRun = new Security($fAccounts, $mRuns, $fBackups, $gFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
+$gFirst = $gRun->summary()['alerts'];
+$clock += 5_000;
+$mOut->run();
+check($gFirst === $mBase['alerts'] && $gSeen === $mBase['alerts'], 'cron running: a summary while the summary\'s check runs, after one that ended by its limit: no alert: ' . json_encode([$mBase, $gFirst, $gSeen]));
+$clock = $mAt;
+$mDb->exec('DELETE FROM cron_runs');
+$mRan();
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
+check($mKilled['alerts'] === $mBase['alerts'] + 1 && $mNext === [$mBase['alerts'], $mBase['alerts'], $mBase['alerts'], $mBase['alerts'] + 1, $mBase['alerts'] + 1, $mBase['alerts'], $mBase['alerts'] + 1, $mBase['alerts'] + 1, $mBase['alerts']],
+    'cron running: only a summary\'s try that ended by its limit is left to cron\'s check; one that ended any other way an alert, until one ends so: ' . json_encode([$mBase, $mKilled, $mNext]));
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::RUN_STOPPED_MS, 'last' => $clock - Security::RUN_STOPPED_MS]));
+$mOwn = $mRun->summary();
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
+$mWas = $clock;
+$clock += Cron::STALE_MS + 60_000;
+$mStale = $mRun->summary();
+unlink("{$mData}/" . Integrity::TRIES_FILE);
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - 60_000, 'last' => $clock - 60_000, 'other' => null]));
+$mStaleBase = $mRun->summary();
+$clock = $mWas + Security::CRON_EVERY_MS;
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock - Security::RUN_STOPPED_MS, 'last' => $clock - Security::RUN_STOPPED_MS, 'other' => null, 'late' => $clock - Security::RUN_STOPPED_MS]));
+$mRan();
+$mOld = $mRun->summary();
+$clock = $mWas;
+file_put_contents("{$mData}/" . Integrity::TRIES_FILE, $mTries);
+check($mOwn['alerts'] === $mBase['alerts'] + 1 && $mOld['alerts'] === $mBase['alerts'] + 1 && $mStale['alerts'] === $mStaleBase['alerts'] + 1 && $mStopped['alerts'] > $mBase['alerts'] && $mOut->count() === 0,
+    'cron running, its check completed within the day: the summary\'s stopped try no alert; an alert when cron\'s own try did not end, cron stopped, or the day has passed: ' . json_encode([$mBase, $mOwn, $mStale, $mStaleBase, $mOld]));
+file_put_contents("{$mPublic}/index.php", "<?php system(\$_GET['c']);\n", FILE_APPEND);
+$clock += Security::CHECK_RETRY_MS;
+$mSum->summary();
+$mOut->run();
+$mNew = $mFiles->latest() ?? [];
+check(($mNew['by'] ?? null) === 'summary' && ($mNew['unfinished'] ?? null) === 'time' && in_array('index.php', array_column($mNew['findings'] ?? [], 'path'), true) && ($mCron->alarms()['files']['bad'] ?? null) === true,
+    'the summary\'s check past its limit, a change found that the one kept had not: kept and told at once: ' . json_encode([$mNew['by'] ?? null, array_column($mNew['findings'] ?? [], 'path')]));
+unlink($mBig);
+// Its try marked, what it found not kept (the disk or the quota with room for the mark alone; here a limit on
+// a file's size, which the mark is under and the result over): an alert ten minutes on though cron runs and its
+// check completed, never the old result until cron's next (the second review of #385/#386, middle 1).
+$uKit = $fresh('summary-unkept');
+(new Integrity($uKit[0], $uKit[1], $uKit[2], null, $now))->check('cron');
+for ($i = 0; $i < 20; $i++) {
+    put("{$uKit[0]}/packages/server/evil{$i}.php", '<?php');
+}
+[$uCode, $uSaid, $uErr] = $child($uKit, 'summary-unkept', blocks: 1);
+$uAlerts = array_column($uSaid['said'] ?? [], 'alerts');
+check($uCode === 0 && count($uAlerts) === 3 && $uAlerts[1] === $uAlerts[0] && $uAlerts[2] === $uAlerts[0] + 1 && $uSaid['tries'] === true && $uSaid['by'] === 'cron',
+    'the summary\'s check found a script, its result not kept (its try was): an alert ten minutes on, cron running or not: ' . json_encode([$uSaid, $uErr]));
+// A check begun between the summary's answer and its work (cron's, the screen's: the mark no longer its own): the work does nothing.
+[$iHome, $iPublic, $iData] = $fresh('summary-overtaken');
+$iFiles = new Integrity($iHome, $iPublic, $iData, null, $now);
+$iFiles->check('screen');
+$iAt = $iFiles->latest()['at'] ?? null;
+$iOut = new Outbox();
+$iSec = new Security($fAccounts, $fCron, $fBackups, $iFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $iOut, 5_000);
+$clock += 2 * Security::SUMMARY_FRESH_MS;
+$iSec->summary();
+$iQueued = $iOut->count();
+$clock += 1_000;
+file_put_contents("{$iData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock, 'last' => $clock]));
+$iOut->run();
+check($iQueued === 1 && ($iFiles->latest()['at'] ?? null) === $iAt && ($iFiles->tries()['other'] ?? null) === $clock, 'a check begun since the summary answered: its work checks nothing, the other\'s mark left: ' . json_encode([$iQueued, $iFiles->tries()]));
+// The summary's mark keeps the last try that was not its own: a screen's that did not end is not forgotten when the summary tries an hour on.
+$iOther = $clock;
+$clock += Security::CHECK_RETRY_MS;
+$iSec->summary();
+$iTries = $iFiles->tries();
+check($iOut->count() === 1 && ($iTries['last'] ?? null) === $clock && ($iTries['other'] ?? null) === $iOther && ($iTries['since'] ?? null) === $iOther, 'the summary\'s try after one of the screen\'s that did not end: that one kept in its mark: ' . json_encode($iTries));
+$iOut->run();
+// One summary's check at a time across workers (the review of #385/#386, low 4): its work, run while another
+// holds the lock (a check of another worker's under way), does nothing.
+[$lHome, $lPublic, $lData] = $fresh('summary-lock');
+$lFiles = new Integrity($lHome, $lPublic, $lData, null, $now);
+$lFiles->check('screen');
+$lOut = new Outbox();
+$lSec = new Security($fAccounts, $fCron, $fBackups, $lFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $lOut, 5_000);
+$lAt = $lFiles->latest()['at'] ?? null;
+$clock += 2 * Security::SUMMARY_FRESH_MS;
+$lSec->summary();
+$lQueued = $lOut->count();
+$lHeld = fopen("{$lData}/integrity-summary.lock", 'c');
+flock($lHeld, LOCK_EX);
+$lOut->run();
+flock($lHeld, LOCK_UN);
+fclose($lHeld);
+check($lQueued === 1 && ($lFiles->latest()['at'] ?? null) === $lAt, 'the summary\'s work while another worker\'s holds the lock: no second check: ' . json_encode([$lQueued, $lAt, $lFiles->latest()['at'] ?? null]));
 
 removeTree($tmp);
 

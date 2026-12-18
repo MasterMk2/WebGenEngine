@@ -4,7 +4,7 @@
 // export are only ever shown as text.
 
 import { h, status, text } from './admin-dom.mjs';
-import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { FILTERS, filterRows, originOf, shownLine, stateOf, summaryLines, targetOf } from './redirects-core.mjs';
 import { applyWords, words } from './words.mjs';
 
@@ -36,7 +36,7 @@ $('more').addEventListener('click', () => {
   $('list').children[first]?.querySelector('button, a')?.focus();
 });
 
-const ping = await call('/ping');
+const ping = await firstCall();
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === true) {

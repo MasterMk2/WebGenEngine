@@ -13,6 +13,7 @@
 import { status, text } from './admin-dom.mjs';
 import { STATE_WORDS, editable, keyHeaders } from './edition-core.mjs';
 import { answerOf, editionAbout, manageRefusal, readList, serverRoot } from './editions-core.mjs';
+import { firstPing, isFirstPing } from './first-ping.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 export const root = serverRoot(location.pathname) ?? '../';
@@ -50,6 +51,15 @@ export const call = (path, body) => ask(`${root}api${single ? path.replace(EDITI
 /** An edition's own way (<root>/e/<id>/api…), read only; the site's own, on its own. */
 export const callEdition = (id, path) => (single ? call(path) : ask(`${root}e/${id}/api${path}`));
 
+// The page's first ping (first-ping.mjs) as ask() makes an answer (a copy each time).
+const firstAnswer = () => firstPing().then((raw) => answerOf(raw?.status ?? 0, raw?.data === undefined || raw?.data === null ? null : structuredClone(raw.data)));
+
+/**
+ * callEdition(id, '/ping') as the page loads: the page's first ping where it is the same address (a
+ * site on its own, the root's editor; first-ping.mjs, editor-ux.md §4.1.4), else asked.
+ */
+export const pingEdition = (id) => (isFirstPing(single ? `${root}api/ping` : `${root}e/${id}/api/ping`) ? firstAnswer() : callEdition(id, '/ping'));
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -79,7 +89,10 @@ export async function settle(check, onRunning) {
  * behind a front (the editions, as before). Signed out, or the second step not set up: there first.
  */
 async function thisSite(line, what) {
-  const ping = await ask(`${root}api/ping`);
+  // The page's first ping where it is the same address (the root's editor), asked once with the
+  // navigation's (first-ping.mjs, editor-ux.md §4.1.4); an edition's editor asks the root's apart.
+  const url = `${root}api/ping`;
+  const ping = isFirstPing(url) ? await firstAnswer() : await ask(url);
   if (loginNeeded(ping)) await goToLogin();
   if (enrollNeeded(ping)) await goToEnroll();
   const account = ping?.account;

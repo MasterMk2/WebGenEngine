@@ -1132,7 +1132,8 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
     'mysql' => $database !== null,
     // The keys of theme.json and site.json this version does not use (a later version's, updates.md §11).
     'unused' => $opened['unused'],
-], db: $db);
+// The summary's check once the answer is out (security-status.md §4.5.1); the command line has none.
+], db: $db, outbox: $outbox);
 // The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
 // the answer is out (§22); and the security status's to the admins (security-status.md §13), which
 // cron sends too, at once. Cron's environment may not say where the editor is: then no address.
@@ -1942,7 +1943,7 @@ if ($waiting) {
 // (the browser stopped, a server's time limit).
 if ($waiting && $out instanceof \Closure) {
     if (function_exists('set_time_limit')) {
-        @set_time_limit(Outbox::seconds($smtp));
+        @set_time_limit($outbox->limit($smtp));
     }
     $outbox->run();
     $waiting = false;
@@ -1965,10 +1966,11 @@ if ($out instanceof \Closure) {
     echo $out;
 }
 if ($waiting) {
-    // The answer ended (PHP-FPM, LiteSpeed, or flushed), the time to send counted afresh, then sent.
+    // The answer ended (PHP-FPM, LiteSpeed, or flushed), the time to send counted afresh (with the longer
+    // work's: a ping's catching up, the summary's check; operations.md §1.2.1), then sent.
     Outbox::endAnswer();
     if (function_exists('set_time_limit')) {
-        @set_time_limit(Outbox::seconds($smtp));
+        @set_time_limit($outbox->limit($smtp));
     }
     $outbox->run();
 }

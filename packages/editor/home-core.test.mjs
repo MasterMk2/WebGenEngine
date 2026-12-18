@@ -97,6 +97,9 @@ test('the security summary in plain words', () => {
   assert.deepEqual(securityWords({ wge: 1, ok: true, alerts: 2, notices: 1 }), { text: '対応が必要な項目が 2 件あります。確認をおすすめする項目も 1 件あります。', kind: 'alert' });
   assert.deepEqual(securityWords({ wge: 1, ok: true, alerts: 0, notices: 3 }), { text: '対応が必要な項目はありません。確認をおすすめする項目が 3 件あります。', kind: 'notice' });
   assert.deepEqual(securityWords({ wge: 1, ok: true, alerts: 0, notices: 0 }), { text: '問題は見つかりませんでした。', kind: 'ok' });
+  // The files not checked yet for the list there now (security-status.md §4.5.1, #385): never "no issues".
+  assert.deepEqual(securityWords({ wge: 1, ok: true, alerts: 0, notices: 0, checking: true }), { text: '本体ファイルを確認しています。しばらくしてから開き直すと結果が表示されます。', kind: 'notice' });
+  assert.equal(securityWords({ wge: 1, ok: true, alerts: 1, notices: 0, checking: true }).kind, 'alert', 'something to do elsewhere: said first');
   assert.equal(securityWords(null).kind, 'error');
   assert.equal(securityWords({ wge: 1, ok: false, reason: 'server' }).kind, 'error');
   assert.equal(securityWords({ wge: 1, ok: false, reason: 'forbidden' }), null, 'not this person\'s');

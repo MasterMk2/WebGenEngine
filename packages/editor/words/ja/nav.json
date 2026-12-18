@@ -25,5 +25,6 @@
   "nav.list.pages": "ページ一覧",
   "nav.list.both": "記事・ページ一覧",
   "nav.security.unknown": "セキュリティ（確認できません）",
+  "nav.security.checking": "セキュリティ（確認中）",
   "nav.security.alerts": "セキュリティ（要対応 {count}）"
 }
