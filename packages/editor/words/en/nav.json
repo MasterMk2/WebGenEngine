@@ -37,5 +37,21 @@
   "nav.tab.settings-basic": "General",
   "nav.security.unknown": "Security (cannot be checked)",
   "nav.security.checking": "Security (checking)",
-  "nav.security.alerts": "Security ({count} to fix)"
+  "nav.security.alerts": "Security ({count} to fix)",
+  "nav.edition.label": "Edition being edited: ",
+  "nav.edition.title": "{label} ({state})",
+  "nav.edition.separator": ", ",
+  "nav.edition.choose": "Switch the edition to edit",
+  "nav.edition.menu": "Edition to edit",
+  "nav.edition.live": "Live",
+  "nav.edition.preparing": "Preparing",
+  "nav.edition.past": "Past",
+  "nav.edition.stopped": "Stopped",
+  "nav.edition.private": "Private",
+  "nav.edition.read-only": "Read only",
+  "nav.edition.current": " (editing)",
+  "nav.edition.loading": "Loading…",
+  "nav.edition.failed": "Could not load the editions.",
+  "nav.edition.manage": "Manage editions",
+  "nav.edition.open-live": "Open the live edition"
 }

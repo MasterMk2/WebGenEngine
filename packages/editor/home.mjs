@@ -7,7 +7,7 @@
 import { createActions, draftsOf, editorHref, firstSteps, HOME_WORDS, itemsOf, recentOf, rowKind, savedWords, securityWords } from './home-core.mjs';
 import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { showOperations } from './operations-ui.mjs';
-import { editionLine, editionOf, editionPageOf, pinnedHref, standaloneOf } from './edition-core.mjs';
+import { editionLine, editionOf, editionPageOf, lineShown, pinnedHref, standaloneOf } from './edition-core.mjs';
 import { placeOf, roleOf, rootScreensOf } from './nav-core.mjs';
 import { navReady, securitySummary } from './admin-nav.mjs';
 import { applyWords, words } from './words.mjs';
@@ -109,7 +109,8 @@ if (ping.ok === false) {
     location.replace(pinned);
     await new Promise(() => {});
   }
-  if (edition !== null) {
+  // The edition's name is beside the site's (edition-menu.mjs); the line, where it says more.
+  if (lineShown(edition)) {
     $('edition-bar').textContent = editionLine(edition, standaloneOf(ping));
     $('edition-bar').hidden = false;
   }
