@@ -248,6 +248,21 @@ if (TestDb::onMysql()) {
     [$status] = $http('POST', '/api/pages/top/presence', ['tab' => str_repeat('a', 22)]);
     [$status2, $body2] = $http('GET', '/api/presence', null, 'kaki');
     check($status === 200 && $status2 === 200 && ($body2['pages']['top'] ?? null) === ['chief'], 'the live one\'s page beaten at the root is listed there: ' . $status . ' ' . $status2 . ' ' . json_encode($body2, JSON_UNESCAPED_UNICODE));
+    // Another process holds the write lock of the people's database (the data folder's) a moment
+    // (300 ms): a beat at the root waits for it and is answered, as every write (operations.md §8.2).
+    // Here the pages are in that database too: without the read closed first, a 500 at once. After
+    // the switch (below) the pages are in the live one's own file, and the beat waited before too.
+    $beatLocked = static function (string $page, string $when) use ($http, $data): void {
+        $child = proc_open([PHP_BINARY, '-r', '$p = new PDO($argv[1]); $p->exec("BEGIN IMMEDIATE"); echo "ready\n"; usleep((int) $argv[2] * 1000); $p->exec("COMMIT");', '--', 'sqlite:' . $data . '/wge.sqlite', '300'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $ready = trim((string) fgets($pipes[1]));
+        [$status, $body] = $http('POST', "/api/pages/{$page}/presence", ['tab' => str_repeat('a', 22)]);
+        $childErr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($child);
+        check($ready === 'ready' && $childErr === '' && $status === 200 && ($body['ok'] ?? null) === true, "{$when}: a beat waits for another's write lock held a moment, and is answered: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE) . $childErr);
+    };
+    $beatLocked('top', 'the first edition live');
 
     // ------------------------------------------------ /e/<id>/: the edition's own pages
     [$status, $body] = $http('GET', '/e/2027/api/ping');
@@ -415,6 +430,7 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('POST', '/api/pages/news/presence', ['tab' => str_repeat('c', 22)]);
     [$status2, $body2] = $http('GET', '/api/presence');
     check($status === 200 && $status2 === 200, 'who is editing what, after the switch: ' . $status . ' ' . $status2 . ' ' . json_encode([$body, $body2]));
+    $beatLocked('news', 'after the switch');
 
     // The root's own: the contact form, the 404 page and the redirects (standalone-editions.md §2.4).
     [$status, $body] = $http('POST', '/api/pages/entry/load', ['initialSource' => $formPage]);
