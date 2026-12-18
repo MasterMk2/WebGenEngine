@@ -405,6 +405,8 @@ final class Notices
             $q = $this->db->prepare('SELECT bad, told, tried FROM security_notices WHERE topic = ?');
             $q->execute([$topic]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
+            // Closed before the writes below: else they fail at once under another's lock (operations.md §8.2).
+            $q->closeCursor();
             $was = $row === false ? null : ['bad' => (int) $row['bad'] === 1, 'told' => (int) $row['told'] === 1, 'tried' => (int) $row['tried']];
             $bad = $alarm['bad'];
             if ($was === null) {

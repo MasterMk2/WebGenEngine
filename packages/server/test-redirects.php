@@ -621,6 +621,30 @@ check(in_array(Redirects::TABLE, Backups::KEPT, true) && !in_array(Redirects::TA
 check((SiteSource::TABLES[Redirects::TABLE] ?? null) === 'left', 'not the site\'s source');
 check(in_array(['GET', '#^/api/redirects$#D', 'admin'], Standalone::ROUTES, true) && in_array(['POST', '#^/api/redirects/delete$#D', 'admin'], Standalone::ROUTES, true), 'their ways, admins only');
 
+// ------------------------------------------------- part 9: another's write lock (operations.md §8.2)
+
+// An old address kept already, taken again as moved: written once another process lets go of its write
+// lock, not refused at once for the read of the row left open on the same connection.
+if (TestDb::sqliteOnly('redirects under another write lock')) {
+    $lockFile = $tmp . '/busy.sqlite';
+    $ldb = TestDb::open('sqlite:' . $lockFile);
+    $ldb->exec('PRAGMA busy_timeout = 2000');
+    $lRedirects = new Redirects($ldb);
+    $lRedirects->add([['from' => '/old-busy/', 'kind' => 'page', 'id' => 'first']], 'import', null, 1);
+    $held = TestDb::holdLock($lockFile, 300);
+    $t0 = hrtime(true) / 1e9;
+    try {
+        $lAdded = $lRedirects->add([['from' => '/old-busy/', 'kind' => 'page', 'id' => 'second']], 'moved', null, 2);
+    } catch (\PDOException $e) {
+        $lAdded = $e->getMessage();
+    }
+    $lTook = hrtime(true) / 1e9 - $t0;
+    $childErr = TestDb::endLock($held);
+    $lRow = $ldb->query("SELECT to_id, origin FROM redirects WHERE from_path = '/old-busy/'")->fetch(PDO::FETCH_NUM);
+    check($childErr === '' && $lAdded === ['added' => 1, 'existing' => 0, 'full' => 0] && $lRow === ['second', 'moved'] && $lTook >= 0.15, sprintf('an old address taken again as moved waits for another\'s write lock (%.2f s): %s', $lTook, json_encode([$lAdded, $lRow, $childErr])));
+    $lRedirects = $ldb = null;
+}
+
 $api = $db = $redirects = $importer = $accounts = null;
 removeTree($tmp);
 

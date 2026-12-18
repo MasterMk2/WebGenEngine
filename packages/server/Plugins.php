@@ -296,6 +296,8 @@ final class Plugins
             $q = $this->db->prepare('SELECT result FROM plugin_styles WHERE hash = ? AND at >= ?');
             $q->execute([$key, $now - self::STYLES_KEPT]);
             $kept = json_decode((string) $q->fetchColumn(), true);
+            // Closed before the write below: else it fails at once under another's lock (operations.md §8.2).
+            $q->closeCursor();
         } catch (\PDOException) {
             $kept = null;
         }

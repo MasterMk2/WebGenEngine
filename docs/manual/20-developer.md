@@ -150,7 +150,7 @@ sh packages/source/php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 
 `test-docker.sh` は、サーバーの試験の多くを Docker の `php:8.3-apache` と `php:8.5-cli-alpine` で続けて回します（イメージは引数で変えられます）。`run-docker.sh` は共通テストデータ（PHP）を、渡したイメージで回します。
 
-> **注意**：`test-docker.sh` は、CI で回している試験のうち `test-standalone-editions.php`・`test-words.php`・`test-plugin-tools.php`・`test-preview-links.php`・`test-publish-together.php`・`test-year-check.php`・`test-db-upgrade.php` を含みません。これらは個別に回します。`test-db-upgrade.php` は、前の版のツリーを環境変数 `WGE_UPGRADE_FROM` で渡したときに動きます（CI は `packages/server/fixtures/upgrade-from.txt` のコミットを `git archive` で取り出しています）。
+> **注意**：`test-docker.sh` は、CI で回している試験のうち `test-standalone-editions.php`・`test-words.php`・`test-plugin-tools.php`・`test-preview-links.php`・`test-busy-writes.php`・`test-publish-together.php`・`test-year-check.php`・`test-db-upgrade.php` を含みません。これらは個別に回します。`test-db-upgrade.php` は、前の版のツリーを環境変数 `WGE_UPGRADE_FROM` で渡したときに動きます（CI は `packages/server/fixtures/upgrade-from.txt` のコミットを `git archive` で取り出しています）。
 
 ### Apache とインストーラー
 
