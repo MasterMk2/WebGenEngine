@@ -235,5 +235,18 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 
 - MySQL・MariaDB の上での `test-mcp.php`（CI の mysql の組に足した。手元では SQLite だけ）。PHP 8.5
 - Apache の下（CGI・FastCGI で `Authorization` が届かないこと、`REDIRECT_HTTP_AUTHORIZATION` が入る設定。`headersFrom` の単体の確かめだけ）
-- 本物の MCP のクライアント（Claude Code の `claude mcp add --transport http`、claude.ai のカスタムコネクタ、`mcp-remote`）でつなぐこと。仕様（2025-11-25 の Streamable HTTP）は主担当が読んで確かめた範囲で実装した
+- 本物の MCP のクライアント（Claude Code の `claude mcp add --transport http`、claude.ai のカスタムコネクタ、`mcp-remote`）でつなぐこと。仕様（2025-11-25 の Streamable HTTP）は主担当が読んで確かめた範囲で実装した → 公式の SDK のクライアントでは §10.2 で確かめた
 - 同時の要求（20 個の数えの錠、使った時刻の書き込みが錠を待たないこと）は、1 つの処理の中で順に呼ぶ試験だけ
+
+### 10.2 本物のクライアントと画面（2026-12-18、主担当）
+
+開発用のサーバー（`run-dev-standalone.sh`、`php:8.3-apache` の組み込みサーバー、サイトの形）に、MCP の公式の TypeScript SDK（`@modelcontextprotocol/sdk` 1.32.3）の `Client` と `StreamableHTTPClientTransport` でつないだ。台本は手元だけ（リポジトリに入れていない）。21 項目がすべて通った：
+
+- 画面と同じ道でログイン → 本人確認の前の発行は 403 `reauth` → 本人確認 → `edit` と `publish` のキーを 1 つずつ発行。一覧は 2 件で、どちらのキーの文字も含まない。`endpoint` は `http://127.0.0.1:8771/api/mcp`
+- `Authorization: Bearer` の `edit` のキーで `connect`（SDK が `initialize` と版の交渉を行う。`serverInfo` は `WebGenEngine` と `0.6.0`）。道具は 17 個で、公開の道具は無い
+- `site_info`、`source_guide`（12957 文字）、`create_page`（版 0）、同じ id の `create_page` は `exists`、`get_page`、`save_draft`（版 1）、`<heading>` を含むソースは 422 `E_UNKNOWN_COMPONENT`（2 行 3 列とパーサーの言葉）、古い `baseRevision` は 409 `conflict`、`request_review`、`edit` のキーの `publish_page` は -32602（一覧に無い道具）
+- `X-API-Key` の `publish` のキーで `publish_page`、`unpublish_page`
+- 違うキーは `connect` の時点で 401（JSON-RPC の誤り -32001 と言葉）
+- 変更の記録の行に `actor: admin` と、キーごとに `via: mcp:<id>`（下書き・依頼は `edit` のキー、公開・取り消しは `publish` のキー）
+
+画面は Python の Playwright（一時のプロファイル、headless の Chromium）で同じサーバーを開いた（ブラウザの言語が英語なので英語の画面）：アカウントの画面に区画が出る、キーの一覧、発行 → 本人確認の窓 → キーを 1 回だけ出す窓（キー・接続先・`claude mcp add` のコマンド・コネクタの値）、幅 1280 と 375 で横のはみ出し 0、ページのエラー 0。日本語の画面、外のアカウントの本人確認、claude.ai のコネクタからの接続（インターネットから開けるサーバーが要る）は確かめていない
