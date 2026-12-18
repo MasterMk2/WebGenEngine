@@ -1352,7 +1352,7 @@ final class Accounts
     }
 
     /** Whether $e says only that another connection held the lock: SQLite's BUSY (5) or LOCKED (6), MySQL's 1205 or 1213. */
-    private static function lockedOut(\PDOException $e, string $driver): bool
+    public static function lockedOut(\PDOException $e, string $driver): bool
     {
         $code = is_int($e->errorInfo[1] ?? null) ? $e->errorInfo[1] : 0;
         return $driver === 'mysql' ? in_array($code, [1205, 1213], true) : in_array($code & 0xFF, [5, 6], true);

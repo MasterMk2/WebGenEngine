@@ -1877,7 +1877,7 @@ final class Standalone
      * true} when it closes). Answers the others who have the page open, by name (each once), and
      * whether one has it open in another tab too. Never another's session or tab. The server's clock
      * only: a beat counts for PRESENCE_MS, and one more than that ahead of the clock is a wrong
-     * clock's (let go). A page that is not there: 404.
+     * clock's (let go). A page that is not there: 404; its read stopped by another's lock: thrown (500).
      */
     private function presenceBeat(string $page, string $body, string $token, string $name): array
     {
@@ -1893,7 +1893,13 @@ final class Standalone
             // Closed before the writes below: with the read still open, SQLite answers "locked" at
             // once while another holds the write lock, instead of waiting (operations.md §8.2).
             $pages->closeCursor();
-        } catch (\PDOException) {
+        } catch (\PDOException $e) {
+            // Another's lock is not "no such page": a 404 would stop the tab's beats until it is
+            // opened again (presence-core.mjs presenceStep); thrown, it is a 500, as any write's,
+            // and the next beat comes back (operations.md §8.2).
+            if (Accounts::lockedOut($e, (string) $this->db->getAttribute(\PDO::ATTR_DRIVER_NAME))) {
+                throw $e;
+            }
             $there = false;
         }
         if (!$there) {
