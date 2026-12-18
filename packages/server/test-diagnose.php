@@ -162,6 +162,12 @@ $images = mysqlRows($page, '画像');
 check(isset($images['GD'], $images['Imagick']) && array_filter($images, static fn (array $r): bool => $r[0] !== 'info') === []
     && str_contains($images['GD'][2], 'サーバーで画像を処理しないため、無くても困らない') && ($images['GD'][1] === 'なし') === !function_exists('gd_info'),
     'the rows of GD and Imagick are information only (' . (function_exists('gd_info') ? 'with GD' : 'without GD') . '): ' . json_encode($images, JSON_UNESCAPED_UNICODE));
+// The SQLite file is tried in SQLite's default journal, as the product keeps it (operations.md §8.3):
+// no WAL is tried, and its lack is no warning.
+$sqlite = mysqlRows($page, 'データベース')['SQLite のファイル'] ?? null;
+check(is_array($sqlite) && $sqlite[0] === 'ok' && str_contains($sqlite[1], 'ジャーナル方式: delete') && $sqlite[2] === ''
+    && !str_contains($source, 'journal_mode=WAL') && !str_contains($source, 'WAL が使えない'),
+    'the SQLite file is read and written in the default journal, with no try of WAL: ' . json_encode($sqlite, JSON_UNESCAPED_UNICODE));
 // The limits of time and memory, as measured by wge_measure_limits (the installer keeps the same
 // measure, installer.md §16): the time limit read before set_time_limit is tried, then 60 s made.
 $limits = mysqlRows($page, 'PHP の設定');
