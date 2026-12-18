@@ -492,7 +492,7 @@ WGE_DATA/backups/
 - 試験：`test-busy-writes.php`（新しい。`Api.php` の 7 つ）、`test-redirects.php`、`test-mail.php`、`test-security.php`（3 つ）、`test-plugin-tools.php`。どれも SQLite だけで、別のプロセスが `BEGIN IMMEDIATE` を 300 ms 持つ間の操作が「150 ms 以上待ってから通る」を見る。錠を持つ部品は `TestDb::holdLock`／`endLock`（`test-db-open.php`）。13 か所とも、直す前に落ち、直した後に通った
 - 入口から届かせられなかったもの：`dropStub` は、呼び出し元（転送の削除、公開の後の `syncRedirects`）がどれも手前で書いて錠を待つので、試験の錠はそこで離れてしまう。起きるのは、ほかのプロセスがちょうどその間に錠を取ったときだけ。`ReflectionMethod` で直に呼んで確かめた。`Redirects`・`Notices`・`Integrity`・`Plugins` の 6 つは、クラスの公開の関数を直に呼んだ（HTTP や cron の入口からではない）
 - `Notices::securityAlarms` は、知らせを送る道（`mail_notices` への `BEGIN IMMEDIATE`）も同じ開いた文の下にあった。同じ直しで閉じるが、その道だけを狙った試験は無い
-- MySQL：`closeCursor()` は `PDOStatement` のまま受ける（`MysqlStatement` は上書きしていない）。手元では MySQL で動かしていない。CI の mysql の仕事の試験が 15 か所の行のどれを通るかは、確かめていない（`test-mail.php`・`test-security.php`・`test-plugin-tools.php` は mysql の仕事に入っていないが、`test-update.php` の cron や `test-standalone.php` から届く行もありうる。読んだだけ）。錠の節はどれも SQLite だけ
+- MySQL：`closeCursor()` は `PDOStatement` のまま受ける（`MysqlStatement` は上書きしていない）。手元では MySQL で動かしていない。CI の mysql の仕事の試験がこれらの行のどれを通るかは、確かめていない（`test-mail.php`・`test-security.php`・`test-plugin-tools.php` は mysql の仕事に入っていないが、`test-update.php` の cron や `test-standalone.php` から届く行もありうる。読んだだけ）。錠の節はどれも SQLite だけ
 - 時間は `hrtime` で測る（壁時計が戻ると「待たなかった」と誤って落ちうる、というレビューの指摘。手元の WSL で壁時計が約 2 秒先へ（進む向きに）飛ぶ回が観測された。進む向きの飛びでは落ちない）
 
 **読み落としを探した結果（2026-12-18）。** 新しい「同じ形」は見つからなかった。
