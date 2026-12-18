@@ -26,6 +26,8 @@ require __DIR__ . '/AccessKeys.php';
 require __DIR__ . '/Mcp.php';
 // An admin taking someone's passkeys off ends their sessions, and their keys (part 7).
 require __DIR__ . '/Passkeys.php';
+// --db-import --replace (part 9).
+require __DIR__ . '/Backups.php';
 
 use WebGenEngine\Server\AccessKeys;
 use WebGenEngine\Server\Accounts;
@@ -135,10 +137,17 @@ $toolNames = static function (string $key) use ($call): array {
     sort($names);
     return $names;
 };
+// A session of $user's that has just confirmed who it is (opened as a passkey's, both steps passed), for
+// keys made directly: issue() reads it again in its write lock (part 9).
+$confirmed = static function (string $user) use ($accounts, $db, &$clock): string {
+    $token = $accounts->openVerified($user)['token'] ?? throw new \RuntimeException('no session for ' . $user);
+    $db->prepare('UPDATE session_info SET confirmed_at = ? WHERE token_hash = ?')->execute([$clock, hash('sha256', $token)]);
+    return $token;
+};
 // A key made directly (who one is confirmed is the way's to ask: part 2), for the parts after.
-$keyOf = static function (string $user, string $scope, int $days = 90, string $label = 'agent') use ($keys, $accounts): string {
+$keyOf = static function (string $user, string $scope, int $days = 90, string $label = 'agent') use ($keys, $accounts, $confirmed): string {
     $can = Accounts::ROLES[array_column($accounts->users(), 'role', 'name')[$user]];
-    $made = $keys->issue($user, $can, $label, $scope, $days);
+    $made = $keys->issue($user, $can, $label, $scope, $days, $confirmed($user));
     return $made['secret'] ?? throw new \RuntimeException('no key: ' . json_encode($made));
 };
 $lines = static fn (): array => is_file($audit) ? array_map(static fn (string $l): array => json_decode($l, true), file($audit, FILE_IGNORE_NEW_LINES)) : [];
@@ -191,6 +200,8 @@ $row = $db->query("SELECT * FROM access_keys WHERE user = 'writer'")->fetch(PDO:
 check(is_array($row) && $row['key_hash'] === hash('sha256', $writerKey) && !in_array($writerKey, array_map('strval', $row), true) && !str_contains(json_encode($db->query('SELECT * FROM access_keys')->fetchAll(PDO::FETCH_ASSOC)), substr($writerKey, 4)), 'only its SHA-256 is kept, never the key');
 $line = $lines()[$before] ?? [];
 check(count($lines()) === $before + 1 && $line['actor'] === 'writer' && $line['path'] === '/api/account/access-keys' && $line['status'] === 200, 'making one is in the record of changes, under its owner');
+// (The review's low 3: which key, of what scope, for how long.)
+check(($line['key'] ?? null) === $made['key']['id'] && ($line['scope'] ?? null) === 'edit' && ($line['days'] ?? null) === 90, 'its line says which key, its scope and its days: ' . json_encode($line));
 [$status, , $body] = $req('GET', '/api/account/access-keys', null, 'writer');
 $listed = json_encode($body);
 check($status === 200 && count($body['keys']) === 1 && $body['keys'][0] === $made['key'] && !str_contains($listed, substr($writerKey, 4)) && !str_contains($listed, $row['key_hash']) && !str_contains($listed, 'secret'), 'the list shows it as made, never the key nor its hash');
@@ -220,7 +231,8 @@ $soon = $keyOf('other', 'read', 30, 'soon gone');
 $clock += 30 * 86_400_000;
 $login('other');
 [, , $body] = $req('GET', '/api/account/access-keys', null, 'other');
-check($body['keys'] === [] && (int) $db->query("SELECT COUNT(*) FROM access_keys WHERE user = 'other'")->fetchColumn() === 0, 'past its end: not listed, its row taken away');
+// (Its row is taken away by the next key made, in its write lock: the list only reads. Part 9.)
+check($body['keys'] === [], 'past its end: not listed');
 $clock -= 30 * 86_400_000;
 foreach (['admin', 'editor', 'writer', 'other'] as $name) {
     $login($name);
@@ -584,12 +596,12 @@ check($status === 401 && !is_file($resetFile), 'the operator\'s file taking thei
 $k = $keyOf('other', 'edit', 90, 'before the second step');
 $begun = $accounts->beginSecondFactor('other');
 $code = Accounts::totp((string) Accounts::base32Decode($begun['secret']), intdiv(intdiv($clock, 1000), Accounts::TOTP_PERIOD));
-$confirmed = $accounts->confirmSecondFactor('other', $pw['other'], $code);
-check(($confirmed['ok'] ?? false) === true && !$works($k), 'setting the second step up: the keys made without it end: ' . json_encode(array_diff_key($confirmed, ['token' => 1, 'codes' => 1])));
+$secondSet = $accounts->confirmSecondFactor('other', $pw['other'], $code);
+check(($secondSet['ok'] ?? false) === true && !$works($k), 'setting the second step up: the keys made without it end: ' . json_encode(array_diff_key($secondSet, ['token' => 1, 'codes' => 1])));
 // Another provider's account whose role was taken away there: its sessions end, and its keys (its role here stays).
 $opened = $accounts->openExternal('https://id.example', ['sub' => 'agent-owner', 'name' => '外の人', 'role' => 'editor']);
 $externalName = $opened['account']['name'];
-$external = $keys->issue($externalName, Accounts::ROLES['editor'], 'external', 'publish', 30)['secret'];
+$external = $keys->issue($externalName, Accounts::ROLES['editor'], 'external', 'publish', 30, $confirmed($externalName))['secret'];
 $before = $works($external);
 $accounts->endExternal('https://id.example', 'agent-owner');
 check($before && !$works($external), 'another provider\'s account whose role was taken away there: its keys end with its sessions');
@@ -600,10 +612,118 @@ check(!$works($k), 'resetSecondFactor alone (the command line\'s): the keys end'
 
 // ------------------------------------------------- part 8: the tables (mcp.md §7)
 
-$backups =(string) file_get_contents(__DIR__ . '/Backups.php');
+$backups = (string) file_get_contents(__DIR__ . '/Backups.php');
 check(preg_match("/NOT_COPIED = \[[^\]]*'access_keys'/", $backups) === 1 && preg_match("/KEPT = \[[^\]]*'access_keys'/", $backups) === 1 && preg_match("/EXPORT_SKIPPED = \[[^\]]*'access_keys'/", $backups) === 1 && preg_match("/RESTORED = \[[^\]]*'access_keys'/", $backups) === 0, 'not copied, kept as it is by a restore, not written out by --db-export');
 check(str_contains((string) file_get_contents(__DIR__ . '/Schema.php'), "'access_keys' => ["), 'in MySQL\'s catalog');
 check($cookiesSet === [], 'no answer of the way in set a cookie: ' . json_encode($cookiesSet));
+
+// ------------------------------------------------- part 9: the review's findings (2026-12-18)
+
+// Medium 1: a key asked for while another request ends the person's sessions and keys. The way's checks
+// (its session, who one is confirmed) were passed before; what came between ended them. issue() reads them
+// again in its write lock and makes nothing (as the four processes of the review's race-real.php found it,
+// which one process cannot make: here the request between is run before the write).
+$can = Accounts::ROLES['editor'];
+$raced = static fn (string $token): array => $keys->issue('editor', $can, 'raced', 'publish', 365, $token);
+$t = $confirmed('editor');
+$accounts->setPassword('editor', 'editor-password-2');
+$pw['editor'] = 'editor-password-2';
+$made = $raced($t);
+check(($made['ok'] ?? null) === false && ($made['reason'] ?? null) === 'unauthenticated' && $keys->list('editor') === [], 'a new password set meanwhile (its sessions and keys ended): no key made, unauthenticated: ' . json_encode($made));
+$t = $confirmed('editor');
+$accounts->setDisabled('editor', true);
+$accounts->setDisabled('editor', false);
+$made = $raced($t);
+check(($made['ok'] ?? null) === false && ($made['reason'] ?? null) === 'unauthenticated' && $keys->list('editor') === [], 'disabled meanwhile, and enabled again: no key made');
+$t = $confirmed('editor');
+$db->exec("UPDATE users SET disabled = 1 WHERE name = 'editor'");
+$made = $raced($t);
+$db->exec("UPDATE users SET disabled = 0 WHERE name = 'editor'");
+check(($made['ok'] ?? null) === false && ($made['reason'] ?? null) === 'unauthenticated' && $keys->list('editor') === [], 'its person disabled (read in the lock, the session\'s row there still): no key made');
+$t = $confirmed('editor');
+$clock += Accounts::REAUTH_MS;
+$made = $raced($t);
+$clock -= Accounts::REAUTH_MS;
+check(($made['ok'] ?? null) === false && ($made['reason'] ?? null) === 'reauth' && $keys->list('editor') === [], 'who one is confirmed ten minutes before or more: reauth, no key made');
+$made = $keys->issue('writer', Accounts::ROLES['writer'], 'not theirs', 'edit', 90, $confirmed('editor'));
+$madeNoToken = $keys->issue('editor', $can, 'no session', 'edit', 90, '');
+check(($made['reason'] ?? null) === 'unauthenticated' && ($madeNoToken['reason'] ?? null) === 'unauthenticated' && $keys->list('writer') === [], 'another\'s session, or none: no key made');
+$made = $raced($confirmed('editor'));
+check(($made['ok'] ?? null) === true, 'a session standing and confirmed: made');
+// Low 2: the list only reads: never waits for another's write lock (nor takes away the rows past their end:
+// the next key made does, in its lock).
+$lkFile = $tmp . '/lock.sqlite';
+$lkDb = TestDb::open('sqlite:' . $lkFile);
+$lkDb->exec('PRAGMA busy_timeout = ' . \WebGenEngine\Server\Db::BUSY_MS);
+$lkOther = TestDb::open('sqlite:' . $lkFile);
+$lkOther->exec('PRAGMA busy_timeout = ' . \WebGenEngine\Server\Db::BUSY_MS);
+$lkAccounts = new Accounts($lkDb, $now, hashOptions: ['cost' => 4]);
+$lkAccounts->addUser('locker', 'editor', 'locker-password-1');
+$lkKeys = new AccessKeys($lkDb, $lkAccounts, $now);
+$lkToken = $lkAccounts->openVerified('locker')['token'];
+$lkDb->prepare('UPDATE session_info SET confirmed_at = ? WHERE token_hash = ?')->execute([$clock, hash('sha256', $lkToken)]);
+$lkKeys->issue('locker', $can, 'soon past', 'read', 30, $lkToken);
+$clock += 30 * 86_400_000;
+$lkOther->exec('BEGIN IMMEDIATE');
+$lkError = null;
+$lkListed = null;
+$lkStart = hrtime(true);
+try {
+    $lkListed = $lkKeys->list('locker');
+} catch (\PDOException $e) {
+    $lkError = $e->getMessage();
+}
+$lkTook = (hrtime(true) - $lkStart) / 1e6;
+$lkOther->exec('COMMIT');
+check($lkError === null && $lkListed === [] && $lkTook < 1000, "the list under another's write lock: answered at once ({$lkTook} ms), the key past its end not in it: " . json_encode($lkError));
+check((int) $lkDb->query('SELECT COUNT(*) FROM access_keys')->fetchColumn() === 1, 'its row left there by the list');
+$lkToken = $lkAccounts->openVerified('locker')['token'];
+$lkDb->prepare('UPDATE session_info SET confirmed_at = ? WHERE token_hash = ?')->execute([$clock, hash('sha256', $lkToken)]);
+$lkKeys->issue('locker', $can, 'new', 'read', 30, $lkToken);
+check(array_column($lkDb->query('SELECT label FROM access_keys')->fetchAll(PDO::FETCH_ASSOC), 'label') === ['new'], 'the next key made takes it away');
+$clock -= 30 * 86_400_000;
+$lkDb = $lkOther = $lkAccounts = $lkKeys = null;
+// Low 4: --db-import --replace replaces the people: the keys made before it go (the sessions as before).
+$bkDb = TestDb::open('sqlite::memory:');
+$bkAccounts = new Accounts($bkDb, $now, hashOptions: ['cost' => 4]);
+$bkAccounts->addUser('alice', 'editor', 'alice-password-1');
+$bkKeys = new AccessKeys($bkDb, $bkAccounts, $now);
+mkdir($tmp . '/data', 0700, true);
+$bkOut = \WebGenEngine\Server\Backups::export($bkDb, $tmp . '/data/out', $tmp . '/site', null, $tmp . '/data');
+$bkToken = $bkAccounts->openVerified('alice')['token'];
+$bkDb->prepare('UPDATE session_info SET confirmed_at = ? WHERE token_hash = ?')->execute([$clock, hash('sha256', $bkToken)]);
+$bkKey = $bkKeys->issue('alice', $can, 'made before the import', 'publish', 365, $bkToken)['secret'] ?? '';
+$bkIn = \WebGenEngine\Server\Backups::import($bkDb, (string) ($bkOut['folder'] ?? ''), true);
+check(($bkOut['ok'] ?? false) && ($bkIn['ok'] ?? false) && $bkKey !== '' && $bkKeys->verify($bkKey) === null && (int) $bkDb->query('SELECT COUNT(*) FROM access_keys')->fetchColumn() === 0, 'after --db-import --replace, a key made before it is gone: ' . json_encode([$bkOut['reason'] ?? null, $bkIn['reason'] ?? null]));
+$bkDb = $bkAccounts = $bkKeys = null;
+// Low 5: a name that shows as nothing: spaces of any kind trimmed, invisible characters (format, Cf) refused.
+foreach (["\u{3000}" => 'an ideographic space alone', "\u{00A0}" => 'a no-break space alone', "\u{200B}" => 'a zero-width space', "a\u{200D}b" => 'a zero-width joiner inside', "\u{FEFF}" => 'a byte order mark', "a\u{00AD}b" => 'a soft hyphen', "\u{2060}" => 'a word joiner'] as $name => $what) {
+    check(!AccessKeys::labelOk($name), "a name of {$what}: refused");
+}
+check(AccessKeys::labelOk("\u{3000}合成\u{3000}") && AccessKeys::labelOk("合成\u{3000}の鍵") && AccessKeys::labelOk('Claude Code'), 'spaces around are trimmed, a space inside is a space');
+// (Her password as it is now: $login and $reauth hold the first ones.)
+$req('POST', '/api/login', ['name' => 'writer', 'password' => $pw['writer']], 'writer');
+$req('POST', '/api/account/reauth', ['password' => $pw['writer']], 'writer');
+[$status, , $body] = $req('POST', '/api/account/access-keys', ['label' => "\u{3000}\u{00A0}", 'scope' => 'edit', 'days' => 30], 'writer');
+[$status2, , $body2] = $req('POST', '/api/account/access-keys', ['label' => "\u{3000}合成の鍵\u{00A0}", 'scope' => 'edit', 'days' => 30], 'writer');
+check($status === 400 && $body['reason'] === 'invalid-label' && $status2 === 200 && $body2['key']['label'] === '合成の鍵', 'through the way: blank refused; a name kept without the spaces around it: ' . json_encode([$body, $body2['key'] ?? null], JSON_UNESCAPED_UNICODE));
+// Low 6: Authorization without "Bearer" is a key only where it looks like one (wge_…).
+check(Mcp::keyOf(['authorization' => 'Bearer', 'x-api-key' => 'wge_y']) === ['wge_y', false] && Mcp::keyOf(['authorization' => 'Bearer ', 'x-api-key' => 'wge_y']) === ['wge_y', false] && Mcp::keyOf(['authorization' => 'sometoken', 'x-api-key' => 'wge_y']) === ['wge_y', false] && Mcp::keyOf(['authorization' => 'sometoken']) === [null, false] && Mcp::keyOf(['authorization' => 'wge_x']) === ['wge_x', false], 'a value alone in Authorization is a key only as wge_…; "Bearer" with nothing, no key');
+// Information a: a key reaches only the ways the tools ask, whatever its scope (more than one guard).
+$asKey = new ReflectionMethod($sa, 'asKey');
+$adminKey = $keys->verify($adminPublish);
+$beyond = [];
+foreach ([['GET', '/api/presence'], ['GET', '/api/year-check/2026'], ['GET', '/api/pages/about/raw-html'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/inquiries'], ['POST', '/api/pages/about/preview-links'], ['POST', '/api/pages/about/reject'], ['GET', '/api/users'], ['POST', '/api/account/access-keys']] as [$method, $path]) {
+    [$status, $json] = $asKey->invoke($sa, $adminKey['account'], $adminKey['key'], $host, $method, $path, $method === 'POST' ? [] : null);
+    if ($status !== 403 || (json_decode($json, true)['reason'] ?? null) !== 'forbidden') {
+        $beyond[] = "{$method} {$path} ({$status})";
+    }
+}
+[$status] = $asKey->invoke($sa, $adminKey['account'], $adminKey['key'], $host, 'GET', '/api/pages', null);
+check($beyond === [] && $status === 200, 'an admin\'s publish key reaches only the tools\' ways (403 elsewhere, ' . json_encode($beyond) . ')');
+// Information b: site_info says nothing of the owner's second step.
+[$err, $out] = $tool($keyOf('editor', 'read'), 'site_info');
+check($err === false && is_array($out['account'] ?? null) && !array_key_exists('secondFactor', $out['account']), 'site_info: no word of the owner\'s second step: ' . json_encode($out['account'] ?? null));
 
 $db = null;
 $sa = null;

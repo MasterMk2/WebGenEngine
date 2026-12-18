@@ -80,6 +80,14 @@ test('a name is checked before it is sent: not empty, 40 characters at most, no 
   // As the server refuses them (AccessKeys::labelOk): a C1 control, a direction mark, a line separator.
   for (const code of [0x85, 0x200e, 0x202e, 0x2067, 0x2028, 0x2029]) assert.match(labelProblem(`a${String.fromCodePoint(code)}b`), /^名前に使えない文字/, code.toString(16));
   assert.equal(labelProblem('Claude（会社）・テスト'), '');
+  // A name that shows as nothing (the review's low 5): spaces of any kind around are trimmed, so one of
+  // them alone is empty; invisible characters (format, Cf: zero-width, joiners, the soft hyphen) refused.
+  assert.equal(labelProblem('\u3000'), '名前を入力してください。');
+  assert.equal(labelProblem('\u00a0\u3000'), '名前を入力してください。');
+  for (const code of [0x200b, 0x200d, 0xfeff, 0x00ad, 0x2060]) assert.match(labelProblem(`a${String.fromCodePoint(code)}b`), /^名前に使えない文字/, code.toString(16));
+  assert.match(labelProblem('\u200b'), /^名前に使えない文字/, 'a zero-width space alone');
+  assert.equal(labelProblem('\u3000合成の鍵\u00a0'), '');
+  assert.equal(labelProblem('合成\u3000の鍵'), '', 'a space inside is a space');
 });
 
 test('the settings shown with a new key: Claude Code\'s command and the header\'s value, the key whole in each', () => {

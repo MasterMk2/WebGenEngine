@@ -689,6 +689,30 @@ final class Accounts
         return $this->checkOwnPassword($name, $password, $current);
     }
 
+    /**
+     * Why the session of $token may not make a long held right for $name now, or null: it is no
+     * session of $name's, over, or its person disabled ("unauthenticated", as session() refuses it), or
+     * who it is was not confirmed within REAUTH_MS ("reauth", as identityConfirmed()). Read only, for a
+     * caller inside its write lock (AccessKeys::issue, mcp.md §3.1): what ends the sessions (a new
+     * password, disabled, the second step) takes that lock too, so nothing ends them between this read
+     * and the caller's write. The checks of the request before it (the gate, reauth) were outside it.
+     */
+    public function standing(string $name, string $token): ?string
+    {
+        if (preg_match(self::TOKEN, $token) !== 1) {
+            return 'unauthenticated';
+        }
+        $hash = hash('sha256', $token);
+        $row = $this->row('SELECT s.token_hash, s.user, s.created_at, s.seen_at, u.disabled, i.second, i.confirmed_at, f.secret IS NOT NULL AS has_second FROM sessions s JOIN users u ON u.name = s.user LEFT JOIN session_info i ON i.token_hash = s.token_hash LEFT JOIN second_factors f ON f.user = s.user WHERE s.token_hash = ?', [$hash]);
+        $now = ($this->now)();
+        if ($row === null || !hash_equals((string) $row['token_hash'], $hash) || $row['user'] !== $name || (int) $row['disabled'] === 1
+            || ((int) $row['has_second'] === 1 && (int) ($row['second'] ?? 0) !== 1)
+            || $now - (int) $row['seen_at'] >= $this->idleMs || $now - (int) $row['created_at'] >= $this->lifetimeMs) {
+            return 'unauthenticated';
+        }
+        return $row['confirmed_at'] !== null && $now - (int) $row['confirmed_at'] < self::REAUTH_MS ? null : 'reauth';
+    }
+
     /** Whether the session with this token confirmed who it is within REAUTH_MS. */
     public function identityConfirmed(string $token): bool
     {

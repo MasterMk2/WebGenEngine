@@ -1216,9 +1216,15 @@ final class Backups
             }
             $source = self::filesSource($folder . '/' . self::TABLES, $manifest);
             $counts = [];
-            self::withoutForeignKeys($db, static function () use ($db, $source, $tables, &$counts): void {
+            self::withoutForeignKeys($db, static function () use ($db, $source, $tables, $replace, &$counts): void {
                 foreach ($tables as $table) {
                     $counts[$table] = self::fillTable($db, $source, $table, true);
+                }
+                // The people replaced: the access keys of AI agents made here before go with them (an
+                // export never holds them, EXPORT_SKIPPED; mcp.md §7, the review's low 4). The sessions
+                // stay as they were.
+                if ($replace && self::hasTable($db, 'access_keys')) {
+                    $db->exec('DELETE FROM ' . self::quote('access_keys'));
                 }
             });
             return ['ok' => true, 'tables' => $counts];

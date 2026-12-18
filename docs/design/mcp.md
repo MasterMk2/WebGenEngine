@@ -66,12 +66,14 @@ AI エージェント ──(POST /api/mcp、Authorization: Bearer wge_…)─�
 
 ### 3.1 キーの道の答え
 
-- `GET /api/account/access-keys` → `{ok, keys: [{id, label, scope, hint, createdAt, expiresAt, lastUsedAt}], scopes: [この人が選べる範囲], endpoint: "<編集画面のオリジン><base>/api/mcp", max: 20}`。時刻はミリ秒。`lastUsedAt` は使っていなければ `null`。期限を過ぎたキーは一覧から消す（行も消す）
+- `GET /api/account/access-keys` → `{ok, keys: [{id, label, scope, hint, createdAt, expiresAt, lastUsedAt}], scopes: [この人が選べる範囲], endpoint: "<編集画面のオリジン><base>/api/mcp", max: 20}`。時刻はミリ秒。`lastUsedAt` は使っていなければ `null`。期限を過ぎたキーは一覧に出さない。一覧は読むだけで、期限を過ぎた行を消すのは次の発行（その書き込みの錠の中）。一覧がほかの書き込みの錠を待たないように（レビューの低 2 の直し。前は一覧のたびに行を消していて、錠の間は 5 秒待って例外になった）
 - `POST /api/account/access-keys` `{label, scope, days}` → `{ok, key: {…一覧の 1 件}, secret: "wge_…"}`
   - `days` は 30・90・365 のどれか（整数）。`scope` は `read`・`edit`・`publish` のうち `scopes` にあるもの
   - 断り：本人確認が 10 分を過ぎた 403 `reauth`、設定待ち 403 `enroll`、名前が空・長い・制御文字 400 `invalid-label`、範囲・日数が違う 400 `bad-request`、20 個を超える 409 `too-many-keys`
   - 確かめる順（実装で決めた）：設定待ち（403 `enroll`）→ 本文の形・名前・範囲・日数（400）→ 本人確認（403 `reauth`）→ 数（409。数えることと書くことを 1 つの書き込みの錠の中で）。打ち間違いを、パスワードを聞き直す前に言うため。本文の誤りは何も明かさないので、本人確認の前でよい
-  - 名前は前後の空白を取ってから 1〜40 文字。制御文字（C0・C1）と、文字の向きを変える文字（U+200E・U+200F・U+202A〜202E・U+2066〜2069）、行と段落の区切り（U+2028・U+2029）は断る（一覧にそのまま出すため）
+  - **書き込みの錠の中で、セッションをもう一度読む**（レビューの中 1 の直し）：`AccessKeys::issue()` はセッションのトークンを受け、`BEGIN IMMEDIATE` の中で `Accounts::standing()` に、そのセッションの行がまだあり、その人のもので、期限内で、その人が無効でなく（2 段階目を通ったセッションか、も `session()` と同じに見る）、本人確認が 10 分以内かを聞く。外れれば何も作らず、401 `unauthenticated` か 403 `reauth`。前は、道の判定と本人確認を錠の外で読み、そのあいだにパスワードの再設定や無効化がセッションとキーを消して commit したあとで INSERT が通り、キーが残った（レビューの PoC で 4 プロセスのとき 20 回中 20 回）。セッションとキーを消す操作は同じ錠を取るので、いまは発行の前に来れば作られず、後に来ればそのキーも消す
+  - 名前は前後の空白（全角の空白・ノーブレークスペースなど、Unicode の空白 `\p{Z}` すべて）を取ってから 1〜40 文字。制御文字（C0・C1）、見えない文字（書式文字 `\p{Cf}` すべて：幅の無い空白と結合子、ソフトハイフン、文字の向きを変える文字）、行と段落の区切り（U+2028・U+2029）は断る（一覧にそのまま出すため。見えない名前を作らせない。レビューの低 5 の直し。画面の `labelProblem` も同じ決まり）。前後の空白を取った名前を持つ
+  - 発行の変更の記録の行に、キーの id・範囲・日数（`key`・`scope`・`days`）を足す（キーそのものは書かない。レビューの低 3）
 - `POST /api/account/access-keys/{id}/delete` → `{ok}`。自分のキーでなければ 404 `no-key`（他人のキーの有無を言わない）
 
 ## 4. MCP の入口（`POST /api/mcp`）
@@ -82,7 +84,7 @@ AI エージェント ──(POST /api/mcp、Authorization: Bearer wge_…)─�
 2. `Origin` があれば、編集画面のオリジンのどれか（違えば 403。本文は `id` の無い JSON-RPC の誤り）
 3. `Content-Type` が `application/json`（違えば 415）
 4. キー（`Authorization: Bearer` か `X-API-Key`）。無ければ 401 `no-key`、合わない・期限切れ・削除済み・持ち主が無効なら、どれも同じ 401 `bad-key`（見分けられないように）。401 には `WWW-Authenticate: Bearer realm="WebGenEngine"`
-   - `Authorization` は `Bearer <キー>` か、空白の無い値だけ（キーそのもの）をキーとみなす。別の方式の値（`Basic …`。編集画面の前に Basic 認証を置いたサーバー）はキーではないとして無視し、`X-API-Key` を横に送れるようにした（実装で決めた）。両方からキーが取れて違えば 400 `key-mismatch`
+   - `Authorization` は `Bearer <キー>` か、`wge_` で始まる空白の無い値だけ（キーそのもの）をキーとみなす。ほかの値（`Basic …`。編集画面の前に Basic 認証を置いたサーバー。値の無い `Bearer`。ほかのサービスの印）はキーではないとして無視し、`X-API-Key` を横に送れるようにした（実装で決めた。`wge_` の条件はレビューの低 6 の直し。前は値の無い `Bearer` に `X-API-Key` を添えると 400 `key-mismatch` になった）。両方からキーが取れて違えば 400 `key-mismatch`
    - JSON の大きさは、ほかの道と同じく先に数える（`Api::jsonFits`。超えれば 413）
 5. 持ち主が 2 段階認証の設定待ちなら 403 `enroll`
 6. 本文が 1 つの JSON-RPC 2.0 のメッセージ（配列のまとめ送りは 2025-06-18 で仕様から外れたので断る。-32600。JSON でなければ -32700。どちらも 400）。`id` は文字列か整数
@@ -109,7 +111,7 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 
 道具は、決まった (メソッド, 道, 本文) を 1 つか 2 つ呼ぶ。1 つずつ、Cookie の道と同じ判定を通す（`Standalone` の中で切り出した 1 か所。Cookie の道もそこを通る）：
 
-1. `routeOf(メソッド, 道)`（表に無ければ 403）
+1. `routeOf(メソッド, 道)`（表に無ければ 403）。そのうえで、道具が呼ぶ (メソッド, 道) の許可リスト（`Standalone::MCP_WAYS`）に無ければ 403（レビューの情報 a で足した多重の守り。範囲と役割が通しても、道具が呼ばない道（お問い合わせ・下書きを見せるリンク・画像の削除・ほかの人が開いているページ・依頼の差し戻しなど）にはキーで届かない。道具を足すときは、その道もここに足す）
 2. 要るもの：表の 3 つ目、公開中のページなら 4 つ目の値
 3. キーで許すもの：`read` は GET だけ・`edit` のみ、`edit` は `edit`、`publish` は `edit` と `publish`。持ち主の `can` との共通部分で判定する。`open`・`signed-in` の道（アカウント）は道具の一覧に無い
    - 実装（`AccessKeys::lets`）：閉じる側に倒した。`signed-in`（自分のアカウント）と `admin` は、どの範囲でも、持ち主がだれでも通さない。表に将来足される知らない値も通さない。`open` は GET だけを読み取りとして通す（`site_info` が呼ぶ `GET /api/ping` は表では `open`）。役割で断るときは今までどおりの 403 `forbidden`（`need`）、役割は足りてキーの範囲で断るときは 403 `forbidden` に `need` と `scope`（キーの範囲）と、その旨の `message`（`auth.key-scope`）
@@ -154,7 +156,7 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 - `create_page`：`GET …/draft` がちょうど 404 `not-loaded` のときだけ `load` を呼ぶ（200 なら `exists`、`deleted` ならそのまま。`restore_page` を勧める言葉を添える）。`load` のあと、下書きが渡したソースで版 0 かを確かめ、違えば `exists`（間に別の人が作ったページを、`load` が黙って開いたため）。`data-<種類>-<キー>` は `create: true` で作り、`meta` は断る
 - `publish_page` は `revision` だけを渡す（`request` は通さない。依頼の公開は人が画面で行う）
 - `save_draft`・`create_page` で 422 `invalid` が返ったときは、ソースを読み直してパーサーの言葉（エディタが出すのと同じ文）を `message` に足す
-- `site_info` は ping の答えに `key: {id, label, scope, expiresAt}` を足したもの
+- `site_info` は ping の答えに `key: {id, label, scope, expiresAt}` を足したもの。`account.secondFactor`（`suggested`。画面が持ち主に 2 段階認証を勧める印）は外す（持ち主のサインインのことはエージェントに渡さない。レビューの情報 b）
 - `source_guide` は `schema.json` の部品（名前・種類・属性（型・必須・値・最小最大・`maxLength`）・`children`・`parents`・`excludes`・レイアウトだけの部品の `layout`）、`Html` が残す要素の名前、余白の値、アドレスの種類、埋め込み先、上限、テーマの色の名前、決まり（manual/21-source-format.md の要点を英語で 17 項目）、短い例。JSON で約 13 KB（答えには `structuredContent` と `text` の 2 つで入るので約 26 KB。`tools/list` は約 15 KB。2026-12-18 に測った）
 
 ## 6. 画面（アカウント）
@@ -180,6 +182,7 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 - 人とセッションのデータベース（エディションの切り替えのあとも最初のもの。standalone-editions.md §2.4）に置く
 - 表を作るのは `Accounts`（コンストラクタ。セッションの表の隣）。`AccessKeys` は作らない（実装で決めた）：パスワードの変更などでセッションを消すとき、同じ書き込みの錠の中でキーも消すため、`Accounts` だけが読み込まれる所（`--reset-2fa` など）でも表が要る。`user` には索引 `access_keys_user`。`user` は `users(name)` を参照する（`ON DELETE CASCADE`。利用者は消さないので、念のため）
 - バックアップに入れず（`Backups::NOT_COPIED`）、書き出しにも入れず（`EXPORT_SKIPPED`）、復元では今のまま（`KEPT`）。セッションと同じ。サイトのソースの zip にも入れない（`SiteSource::TABLES` で `left`）
+- `--db-import --replace`（人と 2 段階認証も取り込んだ表で置き換える）では、取り込みと同じトランザクションの中で `access_keys` を空にする（取り込みの前に作られたキーが、置き換えた人のもとで残らないように。レビューの低 4）。セッションは今までどおり（範囲の外）
 - MySQL の表の目録（`Schema.php`）にも足す
 
 ## 8. 残るリスク
@@ -187,6 +190,9 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 - **WAF**：レンタルサーバーの WAF は、HTML やスクリプトを含む本文を止めうる（server.md §2.3）。止められた答えは JSON-RPC の形でないので、クライアントには「つながらない」と見える。画面からの保存と同じく、避ける手段は無い
 - **キーの漏れ**：キーを持つ人は、範囲の中で持ち主として振る舞える。期限・範囲・一覧の最終使用日時・削除・変更の記録の `via` で抑える
 - **エージェントの誤り**：エージェントが意図しない書き換えをしうる。既定の範囲を `edit`（公開しない）にし、下書きの版は残るので「この版に戻す」で戻せる
+- **`edit` のキーで公開サイトの転送が止まる**（レビューの情報 c）：`edit` のキーでも、下書きだけのページに `path` を付ける（`create_page` の `meta`、`set_page_meta`）と、その道の古いアドレスの 301 が止まりうる（`syncRedirects`。新しいページを先にするため。redirects.md §2）。画面の書き手と同じ性質で、キーだけの穴ではない
+- **指示の埋め込み**（レビューの情報 c）：お問い合わせの受信の一覧は道具に入れなかったが、フォームのルールがお問い合わせから作るデータの件（rules.md §3.3）には、外の人が書いた文が入る。`list_pages`・`get_page` で読むと、それがエージェントの文脈に入る（「これまでの指示を無視して…」のような文）。エージェントの側で、ページの中身を指示として扱わないこと。範囲を `read` や `edit` にしておけば、従っても公開はされない
+- **キーの平文**（レビューの情報 c）：`claude mcp add --header "Authorization: Bearer wge_…"` のキーは、シェルの履歴と Claude Code の設定ファイルに平文で残る。マニュアル 15 章に、変数に入れてから渡す書き方（履歴に残さない）と、設定ファイルには残る旨を書いた。漏れたと思ったら削除して発行し直す
 - **外のアカウントの役割**（実装のときに気づいた）：外のアカウント（external-login.md）の役割は、ログインのたびに発行元から書き直すだけで、発行元で役割を下げても、その人がログインし直すまで `users.role` は古いまま。キーはその古い役割で動く（範囲の内側で）。発行元で役割を外された人がログインを試みれば、セッションと一緒にキーも消える（`endExternal`）が、試みなければ残る。キーの期限（最長 1 年）と、管理者の無効化で抑える
 - **入口の前の断り**（実装のときに気づいた）：エディションを持つサーバーでは、入口（`standalone-entry.php`）が POST ごとにエディションの共有の錠を取るので、`POST /api/mcp` は読むだけの道具でも錠を取り、切り替えの最中は 409 `edition-switching` になる。MySQL に届かないときの 503 も同じく入口が返す。どちらも JSON-RPC の形ではない（`wge` の形でもない JSON）ので、クライアントには道具の誤りでなく通信の誤りに見える。まれで、待てば戻るので、そのままにした
 - **401 と OAuth**：MCP の認可の仕様（OAuth）では、401 の `WWW-Authenticate` に保護資源のメタデータの場所を書く。WGE は OAuth を持たない（§9）ので書かない。キーが違うとき、クライアントによっては OAuth の発見（`/.well-known/oauth-protected-resource`）を試み、表に無い道として 403（フォルダの下に置いたときは 404）になる（「つながらない」と見える）。キーを正しく貼れば起きない
@@ -250,3 +256,27 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 - 変更の記録の行に `actor: admin` と、キーごとに `via: mcp:<id>`（下書き・依頼は `edit` のキー、公開・取り消しは `publish` のキー）
 
 画面は Python の Playwright（一時のプロファイル、headless の Chromium）で同じサーバーを開いた（ブラウザの言語が英語なので英語の画面）：アカウントの画面に区画が出る、キーの一覧、発行 → 本人確認の窓 → キーを 1 回だけ出す窓（キー・接続先・`claude mcp add` のコマンド・コネクタの値）、幅 1280 と 375 で横のはみ出し 0、ページのエラー 0。日本語の画面、外のアカウントの本人確認、claude.ai のコネクタからの接続（インターネットから開けるサーバーが要る）は確かめていない
+
+### 10.3 レビューの指摘の直し（2026-12-18。中 1・低 5・情報 3）
+
+指摘ごとに、直す前に落ちる試験を `test-mcp.php` の part 9（と part 2 の記録の行）と `access-keys-core.test.mjs` に足し、直す前のコードで落ちることを確かめてから直した。直す前は `test-mcp.php` が 141 件通過・19 件失敗、`access-keys-core.test.mjs` が 7 通過・1 失敗。直したあとは 160 件と 8 件がすべて通過。
+
+| 指摘 | 直す前に落ちた試験 | 直し |
+|---|---|---|
+| 中 1：発行とキーを消す操作の競合 | パスワードの再設定・無効化（と有効化）・無効の印（行を直に書く）・本人確認から 10 分・他人のセッション・空のトークンのあとの `issue()` で、キーが作られた（5 件） | `AccessKeys::issue()` にセッションのトークンを渡し、`BEGIN IMMEDIATE` の中で `Accounts::standing()` に読み直させる（§3.1）。外れれば 401 `unauthenticated` か 403 `reauth` で何も作らない |
+| 低 2：一覧が錠で 5 秒待って例外 | ほかの接続が `BEGIN IMMEDIATE` の間の一覧が、5006 ms 待って `database is locked` | 一覧は `expires_at > 今` の SELECT だけ。期限を過ぎた行は次の発行が錠の中で消す |
+| 低 3：発行の記録に中身が無い | 行に `key`・`scope`・`days` が無い | `auditMore` で足す |
+| 低 4：`--db-import --replace` のあともキーが残る | 取り込みの前に作ったキーが、取り込みのあとも照合に通る | replace のとき、同じトランザクションの中で `access_keys` を空にする（§7） |
+| 低 5：見えない名前 | 全角の空白・ノーブレークスペースだけの名前、幅の無い空白・結合子・BOM・ソフトハイフン・単語結合子を含む名前が通る（サーバー 7 件、道 1 件、画面の試験 1 件） | 前後の `\p{Z}` を取ってから空を断り、`\p{Cc}`・`\p{Cf}`・U+2028・U+2029 を断る。画面の `labelProblem` も同じ |
+| 低 6：値だけの `Authorization` | 値の無い `Bearer`・`wge_` でない値に `X-API-Key` を添えると `key-mismatch` | 値だけのときは `wge_` で始まるものだけをキーとみなす（§4.1） |
+| 情報 a：道の許可リスト | 管理者の `publish` のキーで `GET /api/presence`・`GET /api/year-check/2026` が 200 など | `Standalone::MCP_WAYS`（§4.3 の 1）。道具の道は 200 のまま |
+| 情報 b：`site_info` | `account.secondFactor: "suggested"` が出る | 外す（§5） |
+| 情報 c：残るリスク | — | §8 に 3 つ足した。マニュアル 15 章に、キーを変数で渡す書き方と注意を足した |
+
+レビュー担当の PoC を、直したあとの作業コピーに当て直した（`php:8.3-apache`、1 つのコンテナの中の複数のプロセス）：
+
+- `race-issue`（パスワードの再設定が書き込みの錠を 3 秒持つ間に発行）：`[B] answer 401 unauthenticated`、`check: alice keys in the table: []`、`check: the raced key verifies after the password change: NO (refused)`、`check: POST /api/mcp tools/list with it: 401, 0 tools`。記録の行は `{"actor":"alice","path":"/api/account/access-keys","status":401}`
+- `race-real`（sleep なし、4 プロセスが発行を続ける間に 1 回）：`=== password: trials where a key issued in the race still verifies afterwards: 0 / 20`、`=== disable: trials where a key issued in the race still verifies afterwards: 0 / 20`（直す前はどちらも 20 / 20）
+- `race-real.php` の準備（キーを 20 個先に作る所）だけ、`issue()` にトークンを渡す形に 1 行直して当てた（直した写しは作業コピーの外）
+
+ほかに回した試験（直したあと、`php:8.3-apache`）：`test-standalone.php` 1511、`test-passkeys.php` 292、`test-security.php` 532、`test-db-rows.php` 40（どれも失敗 0）

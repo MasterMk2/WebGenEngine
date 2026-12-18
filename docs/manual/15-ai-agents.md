@@ -100,6 +100,7 @@ claude mcp add --transport http wge https://cms.example.com/api/mcp --header "Au
 - `wge` は、Claude Code の中での接続先の名前です。複数のサイトをつなぐときは、`wge-shop` のように名前を変えます
 - このままでは、コマンドを実行したフォルダ（プロジェクト）でだけ使えます。どのフォルダでも使うときは、`--transport` の前に `--scope user` を付けます
 - `--scope project` は使わないでください。キーがプロジェクトの `.mcp.json` に書かれ、Git などでほかの人に共有されるおそれがあります
+- `--header` に書いたキーは、シェルの履歴と Claude Code の設定ファイルに、そのままの文字で残ります。履歴に残さないときは、キーを打ち込んで変数に入れてから渡します（bash・zsh は `read -rs WGE_KEY`、PowerShell 7 は `$WGE_KEY = Read-Host -MaskInput 'キー'` のあと、`--header "Authorization: Bearer $WGE_KEY"`）。設定ファイルには残るので、パソコンを人と共有しないでください
 - つながったかは、`claude mcp list` か、Claude Code の中の `/mcp` で確かめます。外すときは `claude mcp remove wge` を実行します
 
 ### claude.ai・Claude Desktop で使う

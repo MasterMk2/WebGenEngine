@@ -279,6 +279,20 @@ final class Standalone
     ];
 
     /**
+     * The ways an AI agent's tools ask (Mcp::tools(), mcp.md §5), and no other (asKey): a key reaches
+     * these alone, whatever its scope and its owner's role, so that a way of the table its scope would
+     * let through but no tool asks (a form's messages, a link that shows a draft, an image deleted,
+     * who else has a page open) is never a key's, nor one added to the table later until a tool asks it
+     * and is put here (the review's information a; one guard more beside the table's and the scope's).
+     * [method, the path after the editor's folder]; a page's id as PAGE.
+     */
+    private const MCP_WAYS = [
+        ['GET', '#^/api/(?:ping|pages|deleted-pages|media|terms|schedules|reviews|unpublished)$#D'],
+        ['GET', '#^/api/pages/' . self::PAGE . '/(?:draft|versions(?:/\d{1,9})?)$#D'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft|meta|terms|request|withdraw|publish|undo-publish|schedule|unschedule|delete|restore)$#D'],
+    ];
+
+    /**
      * On every answer. PHP's answers are never kept by a cache in front (requirements R6); only the
      * editor's code, the same for everyone, is kept by the browser and asked again (EditorFiles,
      * standalone.md §7.2). None is
@@ -1028,9 +1042,14 @@ final class Standalone
      */
     private function asKey(array $account, array $key, string $host, string $method, string $path, ?array $input): array
     {
-        // Only a plain way of the table, as respond() asks of every request (Mcp builds them from ids it checked).
+        // Only a plain way of the table, as respond() asks of every request (Mcp builds them from ids it
+        // checked), and only one the tools ask (MCP_WAYS).
         $route = self::routeOf($method, $path);
-        if ($route === null || !in_array($method, ['GET', 'POST'], true) || preg_match('#^/api/[A-Za-z0-9._/-]*$#D', $path) !== 1 || str_contains($path, '..') || str_contains($path, '//')) {
+        $listed = false;
+        foreach (self::MCP_WAYS as [$wayMethod, $way]) {
+            $listed = $listed || ($wayMethod === $method && preg_match($way, $path) === 1);
+        }
+        if ($route === null || !$listed || preg_match('#^/api/[A-Za-z0-9._/-]*$#D', $path) !== 1 || str_contains($path, '..') || str_contains($path, '//')) {
             return [403, '{"ok":false,"reason":"forbidden"}'];
         }
         $lang = $this->accounts->langOf($account['name']);
@@ -1083,8 +1102,15 @@ final class Standalone
         if (!$this->accounts->identityConfirmed($token)) {
             return $this->failed('reauth', 403);
         }
-        $made = $this->accessKeys->issue($name, $account['can'], $input['label'], $input['scope'], $input['days']);
-        return $made['ok'] ? self::json(200, $made) : $this->failed($made['reason'], 400);
+        // The session and who one is are read again in the key's write lock (AccessKeys::issue): what
+        // ended them since (a new password, disabled) is never outlived by a key made after it.
+        $made = $this->accessKeys->issue($name, $account['can'], $input['label'], $input['scope'], $input['days'], $token);
+        if (!$made['ok']) {
+            return $this->failed($made['reason'], $made['reason'] === 'unauthenticated' ? 401 : 400);
+        }
+        // The record's line says which key, of what scope, for how long (never the key: the review's low 3).
+        $this->auditMore = ['key' => $made['key']['id'], 'scope' => $made['key']['scope'], 'days' => $input['days']];
+        return self::json(200, $made);
     }
 
     private function answer(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array

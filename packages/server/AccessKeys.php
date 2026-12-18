@@ -98,45 +98,56 @@ final class AccessKeys
     }
 
     /**
-     * A name of one line: UTF-8, 1–40 characters once its spaces around are trimmed, no control
-     * character, none of the characters that turn the writing's direction (the list shows it as text).
+     * A name of one line that shows as something (the list shows it as text): UTF-8, 1–40 characters once
+     * the spaces of any kind around it are trimmed (labelOf()), no control character (C0, C1), no
+     * invisible one (format, Cf: zero-width spaces and joiners, the soft hyphen, the marks that turn the
+     * writing's direction), no line or paragraph separator. A space inside is a space. The screen's
+     * labelProblem (access-keys-core.mjs) holds to the same rule.
      */
     public static function labelOk(mixed $label): bool
     {
         if (!is_string($label) || !mb_check_encoding($label, 'UTF-8')) {
             return false;
         }
-        $label = trim($label);
-        return $label !== '' && mb_strlen($label) <= self::MAX_LABEL && preg_match('/[\x00-\x1f\x7f]/', $label) !== 1
-            && preg_match('/[\x{0080}-\x{009F}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}]/u', $label) !== 1;
+        $label = self::labelOf($label);
+        return $label !== '' && mb_strlen($label) <= self::MAX_LABEL && preg_match('/[\p{Cc}\p{Cf}\x{2028}\x{2029}]/u', $label) !== 1;
+    }
+
+    /** A name as it is kept: without the spaces of any kind around it (an ideographic space, a no-break space…). */
+    private static function labelOf(string $label): string
+    {
+        return (string) preg_replace('/^[\p{Z}\s]+|[\p{Z}\s]+$/uD', '', $label);
     }
 
     /**
-     * $user's keys that have not ended, the newest first (those past their end are taken away first,
-     * anyone's: the table keeps none). Never a key nor its hash: only its first four characters after
-     * the prefix, to tell it by.
+     * $user's keys that have not ended, the newest first. Only read: those past their end are left out,
+     * their rows taken away by the next key made, in its write lock (a list never waits for another's
+     * write: the review's low 2). Never a key nor its hash: only its first four characters after the
+     * prefix, to tell it by.
      *
      * @return list<array{id: string, label: string, scope: string, hint: string, createdAt: int, expiresAt: int, lastUsedAt: int|null}>
      */
     public function list(string $user): array
     {
-        $now = ($this->now)();
-        $this->db->prepare('DELETE FROM access_keys WHERE expires_at <= ?')->execute([$now]);
-        $q = $this->db->prepare('SELECT id, label, scope, hint, created_at, expires_at, last_used_at FROM access_keys WHERE user = ? ORDER BY created_at DESC, id');
-        $q->execute([$user]);
+        $q = $this->db->prepare('SELECT id, label, scope, hint, created_at, expires_at, last_used_at FROM access_keys WHERE user = ? AND expires_at > ? ORDER BY created_at DESC, id');
+        $q->execute([$user, ($this->now)()]);
         return array_map(self::shown(...), $q->fetchAll(PDO::FETCH_ASSOC));
     }
 
     /**
-     * A new key of $user's: [ok, key (as the list shows it), secret (the key itself, shown this once)],
-     * or [ok: false, reason]: those of problemWith(), or "too-many-keys" (MAX already). The count and
-     * the write share the write lock, so keys made at once do not pass MAX. Who the person is was
-     * confirmed by the caller (Standalone: reauth within ten minutes; not enrolling).
+     * A new key of $user's, asked for with the session of $token: [ok, key (as the list shows it), secret
+     * (the key itself, shown this once)], or [ok: false, reason]: those of problemWith(), "too-many-keys"
+     * (MAX already), or the session's (Accounts::standing): "unauthenticated" (no longer $user's, over,
+     * its person disabled), "reauth" (who one is not confirmed within ten minutes). The session is read
+     * again in the write lock, with the count and the write: whatever ends someone's sessions and keys
+     * (a new password, disabled, the second step: Accounts, in the same lock) comes either before it, and
+     * no key is made, or after it, and takes this one away too. Read only before the lock (the caller's
+     * checks), a key asked for meanwhile outlived them (the review's medium 1).
      *
      * @param list<string> $can the person's (Accounts::ROLES), for the scopes they may choose
      * @return array{ok: true, key: array, secret: string}|array{ok: false, reason: string}
      */
-    public function issue(string $user, array $can, mixed $label, mixed $scope, mixed $days): array
+    public function issue(string $user, array $can, mixed $label, mixed $scope, mixed $days, string $token): array
     {
         $problem = self::problemWith($can, $label, $scope, $days);
         if ($problem !== null) {
@@ -144,10 +155,16 @@ final class AccessKeys
         }
         $secret = self::PREFIX . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $id = bin2hex(random_bytes(8));
-        $label = trim($label);
+        $label = self::labelOf($label);
         $this->db->exec('BEGIN IMMEDIATE');
         try {
+            $standing = $this->accounts->standing($user, $token);
+            if ($standing !== null) {
+                $this->db->exec('ROLLBACK');
+                return ['ok' => false, 'reason' => $standing];
+            }
             $now = ($this->now)();
+            // Those past their end go here, in the lock (the list only reads).
             $this->db->prepare('DELETE FROM access_keys WHERE expires_at <= ?')->execute([$now]);
             $q = $this->db->prepare('SELECT COUNT(*) FROM access_keys WHERE user = ?');
             $q->execute([$user]);

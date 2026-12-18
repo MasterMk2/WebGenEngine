@@ -18,9 +18,14 @@ export const DEFAULT_MAX = 20;
 export const SOON_DAYS = 7;
 
 const DAY_MS = 86_400_000;
-/** Not in a name (AccessKeys::labelOk): control characters, the direction marks, the line and paragraph separators. */
-const REFUSED = [[0x00, 0x1f], [0x7f, 0x9f], [0x200e, 0x200f], [0x202a, 0x202e], [0x2066, 0x2069], [0x2028, 0x2029]];
-const refused = (code) => REFUSED.some(([from, to]) => code >= from && code <= to);
+/**
+ * Not in a name (AccessKeys::labelOk): control characters (C0, C1), the invisible ones (format, Cf: zero-width
+ * spaces and joiners, the soft hyphen, the marks that turn the writing's direction), the line and paragraph
+ * separators.
+ */
+const REFUSED = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+/** The spaces of any kind around a name, trimmed as the server trims them (AccessKeys::labelOf). */
+const AROUND = /^[\p{Z}\s]+|[\p{Z}\s]+$/gu;
 const SCOPE_NAMES = {
   read: 'access-keys.scope.read',
   edit: 'access-keys.scope.edit',
@@ -105,15 +110,16 @@ export function limitNote(count, max) {
 }
 
 /**
- * What is wrong with a name before it is sent, or '': the server's rule (AccessKeys::labelOk: control
- * characters, the marks that turn the writing's direction, the line and paragraph separators), which
- * says it again.
+ * What is wrong with a name before it is sent, or '': the server's rule (AccessKeys::labelOk: the spaces
+ * of any kind around it trimmed, then not empty, 40 characters at most, no control, invisible, line or
+ * paragraph separator character), which says it again. A name of spaces or invisible characters alone
+ * would show as nothing in the list.
  */
 export function labelProblem(label) {
-  const text = String(label ?? '').trim();
+  const text = String(label ?? '').replace(AROUND, '');
   if (text === '') return words('access-keys.err.empty');
   if ([...text].length > LABEL_MAX) return words('access-keys.err.long', { max: LABEL_MAX });
-  if ([...text].some((c) => refused(c.codePointAt(0)))) return words('access-keys.err.control');
+  if (REFUSED.test(text)) return words('access-keys.err.control');
   return '';
 }
 

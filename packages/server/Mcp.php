@@ -172,9 +172,10 @@ final class Mcp
 
     /**
      * The key a request comes with: [key or null, whether two different ones were sent]. Authorization
-     * as "Bearer <key>", or the key alone (a connector's field given the value only); a value of another
-     * scheme ("Basic …", a password of a front in front of the editor) is no key, so that X-API-Key may go
-     * beside it. Both given and different: refused rather than one picked (mcp.md §2).
+     * as "Bearer <key>", or the key alone (a connector's field given the value only), taken as a key only
+     * where it looks like one (wge_…: the review's low 6); anything else there ("Basic …", a front's
+     * password; "Bearer" with nothing; a token of another's) is no key, so that X-API-Key may go beside it.
+     * Both given and different: refused rather than one picked (mcp.md §2).
      *
      * @param array<string, string> $headers
      * @return array{0: ?string, 1: bool}
@@ -185,7 +186,7 @@ final class Mcp
         $auth = trim($headers['authorization'] ?? '');
         if (preg_match('/^Bearer\s+(\S+)$/iD', $auth, $m) === 1) {
             $fromAuth = $m[1];
-        } elseif ($auth !== '' && preg_match('/^\S+$/D', $auth) === 1) {
+        } elseif (str_starts_with($auth, AccessKeys::PREFIX) && preg_match('/^\S+$/D', $auth) === 1) {
             $fromAuth = $auth;
         }
         $fromHeader = trim($headers['x-api-key'] ?? '');
@@ -315,10 +316,17 @@ final class Mcp
         return $out;
     }
 
-    /** site_info: ping's answer as the owner, with this key. */
+    /**
+     * site_info: ping's answer as the owner, with this key. Nothing of how the owner signs in: the
+     * screens' advice to set the second step up is the owner's to read, never an agent's (the review's
+     * information b).
+     */
     private function siteInfo(array $a): array
     {
         [$status, $said] = $this->request('GET', '/api/ping');
+        if (($said->account ?? null) instanceof \stdClass) {
+            unset($said->account->secondFactor);
+        }
         if ($status === 200) {
             $said->key = ['id' => $this->key['id'], 'label' => $this->key['label'], 'scope' => $this->key['scope'], 'expiresAt' => $this->key['expiresAt']];
         }
