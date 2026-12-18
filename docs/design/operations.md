@@ -465,7 +465,7 @@ WGE_DATA/backups/
 - ページの有無の読みが錠で失敗すると 404 になっていた（#392 のレビューで見つけた。2026-12-18 に直した。推奨で決定（2026-12-18））：`presenceBeat` は、ページの有無を読む文の `PDOException` をどれも「ページが無い」と読んで 404 を返していた。画面は 404 でそのタブの心拍を止める（`presenceStep` の「stop」。開き直すまで）。`catch` を外し、読みの誤りは受けずにそのまま投げる形にした。ほかの書き込みと同じく 500 になり、画面は帯をそのままにして次の心拍で戻る。404 は本当に無いページだけ。はじめは錠の誤りだけを投げ直したが、レビューで「錠でない実行時の誤り（入出力、壊れた DB）も『ページが無い』ではない」と指摘され、全部投げる形にそろえた
   - 確かめたこと：人の DB とページの DB を別のファイルにした形（版を切り替えた後と同じ）で、別のプロセスがページの DB だけを EXCLUSIVE で持つ。直す前は待ち時間（300 ms）を使ってから 404、直した後は同じ条件で `locked` が投げられる（錠の誤りだけを投げ直す形でも、`catch` を外した形でも）。錠が先に離れれば 200、離れた後の無いページは 404（`test-standalone.php` の「a beat's read of the page on another's lock」）。観測は `Standalone::handle` まで。本物の入口で 500 が返ること・画面の帯は動かしていない
   - 前の `catch` が守っていたもの：既存の試験はどれもこの `catch` を通らない（外しても `test-standalone.php`・`test-standalone-editions.php` は全部通った）。SQLite で表が無いときは `prepare()` で投げるので（観測）、ここには来ない。MySQL も、プリペアをサーバーで行うので表が無ければ `prepare()` で投げるはず（読んだ見立て）。来るのは実行時の誤り（錠、入出力、壊れた DB、MySQL の切れた接続など。読んだ見立て）で、「ページが無い」を意味するものは見つからなかった
-  - 投げた例外の記録：入口は例外を受けないので、PHP の未処理の例外として記録される（500）。その記録のスタックトレースには `presenceBeat` の引数が載り、セッションのトークンの先頭 15 文字と利用者名が出る（`zend.exception_ignore_args` が Off の既定のとき。レビューの情報。素の PHP で同じ形を投げて観測）。同じ関数の書き込みが錠で失敗したときと同じ記録で、前からある。先頭 15 文字ではセッションは取れない。トークンを受ける引数に `#[\SensitiveParameter]` を付ければ消えるが、今回は直していない
+  - 投げた例外の記録：入口は例外を受けないので、PHP の未処理の例外として記録される（500）。その記録のスタックトレースには `presenceBeat` と、それを呼ぶ `answer` の引数が載り、セッションのトークンの先頭 15 文字と利用者名が出る（`zend.exception_ignore_args` が Off のとき。php.ini が無いときの組み込みの既定は Off（`php:8.3-apache` で観測）。`php.ini-production` は On のはずで、そこから作ったサーバーでは載らない（確かめていない）。レビューの情報。素の PHP で同じ形を投げて観測）。同じ関数の書き込みが錠で失敗したときと同じ記録で、前からある。先頭 15 文字ではセッションは取れない。`presenceBeat` と `answer` の `$token` に `#[\SensitiveParameter]` を付ければ消えるが、今回は直していない
 
 #### 8.2.1 同じ形の 13 か所（2026-12-18 に直した）
 
@@ -492,14 +492,14 @@ WGE_DATA/backups/
 - 試験：`test-busy-writes.php`（新しい。`Api.php` の 7 つ）、`test-redirects.php`、`test-mail.php`、`test-security.php`（3 つ）、`test-plugin-tools.php`。どれも SQLite だけで、別のプロセスが `BEGIN IMMEDIATE` を 300 ms 持つ間の操作が「150 ms 以上待ってから通る」を見る。錠を持つ部品は `TestDb::holdLock`／`endLock`（`test-db-open.php`）。13 か所とも、直す前に落ち、直した後に通った
 - 入口から届かせられなかったもの：`dropStub` は、呼び出し元（転送の削除、公開の後の `syncRedirects`）がどれも手前で書いて錠を待つので、試験の錠はそこで離れてしまう。起きるのは、ほかのプロセスがちょうどその間に錠を取ったときだけ。`ReflectionMethod` で直に呼んで確かめた。`Redirects`・`Notices`・`Integrity`・`Plugins` の 6 つは、クラスの公開の関数を直に呼んだ（HTTP や cron の入口からではない）
 - `Notices::securityAlarms` は、知らせを送る道（`mail_notices` への `BEGIN IMMEDIATE`）も同じ開いた文の下にあった。同じ直しで閉じるが、その道だけを狙った試験は無い
-- MySQL：`closeCursor()` は `PDOStatement` のまま受ける（`MysqlStatement` は上書きしていない）。手元では MySQL で動かしていない。CI の mysql の仕事が通るのは `Api.php` と `Redirects` の行。`Notices`・`Integrity` の行は、mysql の仕事の試験が通らない見込み（`test-mail.php`・`test-security.php`・`test-plugin-tools.php` は mysql の仕事に入っていない。読んだだけ）。錠の節はどれも SQLite だけ
-- 時間は `hrtime` で測る（壁時計が戻ると「待たなかった」と誤って落ちうる、というレビューの指摘。手元の WSL で壁時計が約 2 秒前へ飛ぶ回が観測された。前への飛びでは落ちない）
+- MySQL：`closeCursor()` は `PDOStatement` のまま受ける（`MysqlStatement` は上書きしていない）。手元では MySQL で動かしていない。CI の mysql の仕事の試験が 15 か所の行のどれを通るかは、確かめていない（`test-mail.php`・`test-security.php`・`test-plugin-tools.php` は mysql の仕事に入っていないが、`test-update.php` の cron や `test-standalone.php` から届く行もありうる。読んだだけ）。錠の節はどれも SQLite だけ
+- 時間は `hrtime` で測る（壁時計が戻ると「待たなかった」と誤って落ちうる、というレビューの指摘。手元の WSL で壁時計が約 2 秒先へ（進む向きに）飛ぶ回が観測された。進む向きの飛びでは落ちない）
 
 **読み落としを探した結果（2026-12-18）。** 新しい「同じ形」は見つからなかった。
 
 - 動かして探した：製品の写しに見張りを入れ（SQLite の接続を PDO の子クラスにして、書く文の直前に、2 本目の接続で「この接続が読みの錠だけを持っているか」を確かめる）、`packages/server` の試験 43 本を回した（DELETE のジャーナル。直す前の main で）。開いた読みの根は、既知の 9 つだけだった（`Api.php` の 6 つ、`Notices`、`Integrity::noteNow`、`Plugins`）。既知の残り（`preview`、`Redirects::add` の `moved`、`servedWay`、`key`）は、試験がその条件を通らないので当たらなかった。見張りは、#392 の直しを外した心拍を捕まえ、試験の結果を変えなかった（`Db::open` が素の PDO を返すことを見る 1 件を除く）
 - 読んで探した：文を直接回す輪の中で書く形（`foreach`・`while`）、文を回しながら渡す生成器、プロパティに持った文は、どれも当たりが無かった。一時の文（`->query(...)->fetchColumn()`）は式の終わりで閉じ、`false` が返るまで読み切った文は閉じたのと同じに振る舞う（素の PDO の実験。どちらも 802 ms 待ってから失敗）
-- 限り：試験が通らない経路は、見張りには見えない。WAL で回る節、`tools/` の素の PDO、MySQL は見ていない。呼び手が文を開いたまま、何段か下の呼び先が書く形は、系統立てては追えていない（当たったのは `preview` → `rawKept` の 1 つ。レビューの読みでもう 1 つ：`Api.php` の `partImpact`（部品の影響の確認）は、部品の下書きを読んだ文を持ったまま、何段か下で `Plugins::resolve` → `keepCounts`・`checkedStyles` に届く。本物の入口は要求の初めに `resolve` を済ませるので、ここで書くのはまれ。書けなくても次の要求へ持ち越すだけ。`closeCursor()` を足した。**これは読んだだけで直した。落ちる試験は無い**）
+- 限り：試験が通らない経路は、見張りには見えない。WAL で回る節、`tools/` の素の PDO、MySQL は見ていない。呼び手が文を開いたまま、何段か下の呼び先が書く形は、系統立てては追えていない（当たったのは `preview` → `rawKept` の 1 つ。レビューの読みでもう 1 つ：`Api.php` の `partImpact`（部品の影響の確認）は、部品の下書きを読んだ文を持ったまま、何段か下で `Plugins::resolve` → `keepCounts` の書き込みに届く（スクリプトの数が変わったとき）。本物の入口は要求の初めに `resolve` を済ませるので、ここで書くのはまれ。書けなくても次の要求へ持ち越すだけ。`closeCursor()` を足した。**これは読んだだけで直した。落ちる試験は無い**）
 
 **見つけたが直していないこと（2026-12-18）。**
 
@@ -536,7 +536,7 @@ WGE_DATA/backups/
 | `Backups` の取り出し（`DOWNLOAD_COPY`、373〜378 行） | バックアップのファイルを `copy()` し、写しを `journal_mode = DELETE` にする | 要らない（元はバックアップの写しで、生きている DB ではない）。名前の型は `-wal`・`-shm` も見込み済み |
 | `Backups::restoreDatabase` | バックアップのファイルを開いて、行を SQL で今の DB へ戻す | 要らない |
 | `Updates`（更新の自己確認、459〜462・1548 行） | バックアップのフォルダの `wge.sqlite` のハッシュを取り、`copy()` する | 要らない（バックアップの写しは DELETE）。生きている DB に向けて使うなら、先に `PRAGMA wal_checkpoint(TRUNCATE)` が要る |
-| `Editions`（新しいエディション） | `Db::open($dir, null)` で新しいファイルを作る。`theme.json`・`types.json` だけを `copy()` | エディションの DB ごとに WAL にする（方式はファイルごと） |
+| `Editions`（新しいエディション） | `Db::open($dir, null, null)` で新しいファイルを作る。`theme.json`・`types.json` だけを `copy()` | エディションの DB ごとに WAL にする（方式はファイルごと） |
 | エディションのフォルダの名前替え（`EditionRename`）・入れ替え（`EditionSwitch`） | 入れ替えの `move()`・`setAside()` は、読んだ範囲では公開のフォルダのファイルとメディアを動かす。`EditionRename` がデータのフォルダ（`wge.sqlite` のある所）をどう動かすかは読んでいない | データのフォルダを動かすなら、動かす前に全接続を閉じてチェックポイントするか、`-wal`・`-shm` も一緒に動かす。要確認 |
 | `EditionCopy`・`SiteSource`（写し・書き出し） | SQL で読む。DB のファイルは写さない | 要らない |
 | `Integrity`（知らないファイルの見張り） | スクリプトと設定の名前だけを見るので、`-wal`・`-shm` は咎めない | 要らない |
