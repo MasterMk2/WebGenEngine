@@ -32,51 +32,45 @@ async function readList(url) {
 
 /**
  * Draws the edition after $after (an element of the toolbar) for the page's ping. `admin`: the person
- * manages the editions (the menu links to their screen; on a server on its own, the list is theirs
- * alone). `list()`: the page editor's list it came from (its back link's file), where choosing another
- * edition goes from there.
+ * manages the editions (the menu links to their screen). `list()`: the page editor's list it came from
+ * (its back link's file), where choosing another edition goes from there.
  */
 export function drawEditionMenu(ping, { after, admin = false, list = () => null } = {}) {
   const pinged = editionOf(ping);
   const root = serverRoot(location.pathname);
   if (pinged === null || root === null || !after?.parentNode || document.getElementById('edition-switch')) return;
   const standalone = standaloneOf(ping);
-  // The list: an admin's on a server on its own (standalone-editions.md §3); behind a front, every
-  // editor's (editions.md §6). Others choose none here; the root's editor goes to the live one.
-  const listed = !standalone || admin;
+  // The list: on a server on its own, the editions in brief, to all signed in (edition-switcher.md §4;
+  // the admins' list says much more, and looks at the folders); behind a front, its list, every
+  // editor's (editions.md §6).
+  const listUrl = standalone ? `${root}api/editions/brief` : `${root}api/editions`;
   const shownId = shownEditionId(location.pathname, location.hash) ?? pinged.id;
   // The edition shown: ping's, else (theme.html#e=<id> naming another) the list's once read.
   let shown = shownId === pinged.id ? pinged : null;
-  const onLive = shown !== null && shown.state === 'live';
-  const chooses = listed || !onLive;
 
   const box = el('span', 'edition-switcher');
-  const chip = el(chooses ? 'button' : 'span', 'edition-switch');
+  const chip = el('button', 'edition-switch');
   chip.id = 'edition-switch';
-  if (chooses) {
-    chip.type = 'button';
-    chip.setAttribute('popovertarget', 'edition-menu');
-  }
+  chip.type = 'button';
+  chip.setAttribute('popovertarget', 'edition-menu');
   const draw = () => {
     const label = el('span', 'sr-only', words('nav.edition.label'));
     if (shown === null) {
       // Not known yet: its address's name alone.
       chip.dataset.tone = 'unknown';
       chip.replaceChildren(label, el('span', 'edition-switch-name', shownId));
-      chip.title = chooses ? words('nav.edition.choose') : '';
+      chip.title = words('nav.edition.choose');
       return;
     }
     chip.dataset.tone = markOf(shown).tone;
     chip.replaceChildren(label, ...nameAndState(shown, 'edition-switch'));
     // No {…} in the navigation's words but a count (test.php: a plugin's screen may not take a menu
     // item's name with a bracket after it): the name and the state are joined as the marks are.
-    const says = [shown.label, stateWords(shown)].join(words('nav.edition.separator'));
-    chip.title = chooses ? `${says}\n${words('nav.edition.choose')}` : says;
+    chip.title = `${[shown.label, stateWords(shown)].join(words('nav.edition.separator'))}\n${words('nav.edition.choose')}`;
   };
   draw();
   box.append(chip);
   after.after(box);
-  if (!chooses) return;
 
   const menu = el('div', 'edition-menu');
   menu.id = 'edition-menu';
@@ -110,10 +104,11 @@ export function drawEditionMenu(ping, { after, admin = false, list = () => null 
     li.append(a);
     return li;
   };
-  // Without the list: the edition shown, and the live one's editor (the root's goes to it).
+  // The list not read (the server's answer did not come, or not in its form): the edition shown, and
+  // the live one's editor where it is another (the root's editor goes to it).
   const unlisted = () => {
     rows.replaceChildren(...(shown === null ? [] : [row(shown)]));
-    if (!onLive) {
+    if (shown?.state !== 'live') {
       const li = document.createElement('li');
       li.append(Object.assign(el('a', 'menu-item edition-menu-live', words('nav.edition.open-live')), { href: `${root}editor/home.html` }));
       rows.append(li);
@@ -122,7 +117,7 @@ export function drawEditionMenu(ping, { after, admin = false, list = () => null 
 
   let reading = null;
   const read = () => {
-    reading ??= readList(`${root}api/editions`).then((editions) => {
+    reading ??= readList(listUrl).then((editions) => {
       reading = null;
       const found = editions?.find((e) => e.id === shownId) ?? null;
       if (found !== null) {
@@ -143,12 +138,6 @@ export function drawEditionMenu(ping, { after, admin = false, list = () => null 
   };
   menu.addEventListener('toggle', async (event) => {
     if (event.newState !== 'open') return;
-    if (!listed) {
-      said.textContent = '';
-      unlisted();
-      place();
-      return;
-    }
     said.textContent = words('nav.edition.loading');
     rows.replaceChildren();
     place();
@@ -162,5 +151,5 @@ export function drawEditionMenu(ping, { after, admin = false, list = () => null 
     }
     place();
   });
-  if (shown === null && listed) read();
+  if (shown === null) read();
 }

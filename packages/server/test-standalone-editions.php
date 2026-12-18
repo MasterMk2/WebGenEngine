@@ -173,6 +173,8 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('GET', '/api/editions');
     check($status === 200 && ($body['editions'] ?? null) === [] && is_string($body['unavailable'] ?? null), 'on MySQL: none listed, and the screen told why');
     check(!array_key_exists('current', $body), 'nor the site at the root said as the first edition it would become (none may be made): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('GET', '/api/editions/brief', null, 'kaki');
+    check($status === 200 && ($body['editions'] ?? null) === [], 'on MySQL: none in brief either: ' . json_encode($body));
     [$status, $body] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027', 'first' => ['id' => '2026', 'label' => '2026']]);
     check($status === 409 && ($body['reason'] ?? null) === 'edition-sqlite-only', 'on MySQL: none made, 409 edition-sqlite-only: ' . json_encode($body));
     [$status, $body] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027']);
@@ -203,6 +205,9 @@ if (TestDb::onMysql()) {
     check(($body['current']['label'] ?? null) === $year, 'the browser\'s language, where the editor says none: ' . json_encode($body['current'] ?? null, JSON_UNESCAPED_UNICODE));
     [, $body] = $http('GET', '/api/editions', null, 'chief', ['X-WGE-Lang: ja', 'Accept-Language: en']);
     check(($body['current']['label'] ?? null) === "{$year} 年度", 'the editor\'s language first: ' . json_encode($body['current'] ?? null, JSON_UNESCAPED_UNICODE));
+    // In brief, to all signed in (edition-switcher.md §4): none, and the site at the root not said apart.
+    [$status, $body] = $http('GET', '/api/editions/brief', null, 'kaki');
+    check($status === 200 && ($body['ok'] ?? null) === true && ($body['editions'] ?? null) === [] && !array_key_exists('current', $body), 'in brief, to a writer: none yet: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     check($tablesOf($data) === $tablesBefore && !$ledger(), 'no table made by listing them');
     check($dataFiles() === $dataBefore && $filesOf($siteDir) === $siteBefore, 'nor any file written, in the data folder or the site\'s: ' . json_encode(array_keys(array_diff_assoc($dataFiles(), $dataBefore))));
     [$status, $body] = $http('GET', '/api/ping');
@@ -234,6 +239,16 @@ if (TestDb::onMysql()) {
     check(($settings['name'] ?? null) === '合成の祭', 'its settings the site\'s as served: ' . json_encode($settings, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/api/editions');
     check($status === 200 && array_column($body['editions'] ?? [], 'state', 'id') === ['2026' => 'live', '2027' => 'preparing'], 'both listed: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    // In brief, to all signed in (edition-switcher.md §4): their ids, names, states and how each is shown,
+    // the live one first; nothing else of the admins' list (no key, address, switch, nor its server's kind).
+    $brief = [['id' => '2026', 'label' => '2026年', 'state' => 'live', 'visibility' => 'public'], ['id' => '2027', 'label' => '2027年', 'state' => 'preparing', 'visibility' => 'noindex']];
+    foreach (['kaki', 'chief'] as $who) {
+        [$status, $body] = $http('GET', '/api/editions/brief', null, $who);
+        check($status === 200 && ($body['editions'] ?? null) === $brief && array_diff(array_keys($body), ['wge', 'ok', 'editions']) === [], "in brief, to {$who}: " . json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
+    [$status] = $http('GET', '/api/editions/brief', null, null);
+    [$status2] = $http('POST', '/api/editions/brief', [], 'kaki');
+    check($status === 401 && $status2 === 403, 'not before signing in (401), and no way to write it (not in the table: 403): ' . $status . ' ' . $status2);
     [$status, $body] = $http('GET', '/api/ping');
     // With what tells it from any other edition (edition-rename.md §3.4: its time made and its data folder's mark).
     check($status === 200 && array_diff_key($body['edition'] ?? [], ['key' => true]) === ['id' => '2026', 'label' => '2026年', 'state' => 'live'] && preg_match('/^[0-9]+-[0-9a-f]{12}$/D', (string) ($body['edition']['key'] ?? '')) === 1, 'ping at the root says the live one: ' . json_encode($body['edition'] ?? null, JSON_UNESCAPED_UNICODE));
@@ -308,7 +323,7 @@ if (TestDb::onMysql()) {
     check($status === 401, 'nor is an edition that is not there said to be missing before signing in');
 
     // Only an edition's own ways.
-    foreach ([['POST', '/e/2027/api/login'], ['GET', '/e/2027/api/users'], ['GET', '/e/2027/api/settings'], ['GET', '/e/2027/api/editions'], ['GET', '/e/2027/api/backups'], ['GET', '/e/2027/api/presence'], ['GET', '/e/2027/editor/plugin-ui/x/'], ['GET', '/e/2027/e/2027/api/ping']] as [$method, $path]) {
+    foreach ([['POST', '/e/2027/api/login'], ['GET', '/e/2027/api/users'], ['GET', '/e/2027/api/settings'], ['GET', '/e/2027/api/editions'], ['GET', '/e/2027/api/editions/brief'], ['GET', '/e/2027/api/backups'], ['GET', '/e/2027/api/presence'], ['GET', '/e/2027/editor/plugin-ui/x/'], ['GET', '/e/2027/e/2027/api/ping']] as [$method, $path]) {
         [$status] = $http($method, $path, $method === 'POST' ? [] : null);
         check($status === 404, "{$method} {$path}: not an edition's way (404): {$status}");
     }
@@ -522,6 +537,8 @@ if (TestDb::onMysql()) {
     [, $listed] = $http('GET', '/api/editions');
     $row = array_values(array_filter($listed['editions'] ?? [], static fn (array $e): bool => $e['id'] === '2027'))[0] ?? [];
     check(($row['visibility'] ?? null) === 'private' && array_key_exists('url', $row) && $row['url'] === null && ($row['viewUrl'] ?? null) === $origin . '/view/2027/', 'listed private, seen at /view/2027/: ' . json_encode($row, JSON_UNESCAPED_UNICODE));
+    [, $brief] = $http('GET', '/api/editions/brief', null, 'kaki');
+    check(array_values(array_filter($brief['editions'] ?? [], static fn (array $e): bool => $e['id'] === '2027')) === [['id' => '2027', 'label' => '2027年', 'state' => 'preparing', 'visibility' => 'private']], 'in brief, said private, without the way to view it: ' . json_encode($brief, JSON_UNESCAPED_UNICODE));
     [$status, $body, $headers] = $http('GET', '/view/2027/v/');
     check($status === 200 && str_contains((string) $body, '準備中のお知らせ'), 'an admin sees it: ' . $status);
     check(str_contains($headers['content-security-policy'] ?? '', "script-src 'none'") && str_contains($headers['content-security-policy'] ?? '', "form-action 'none'") && str_contains($headers['x-robots-tag'] ?? '', 'noindex'), 'no script runs there, no form is sent, and it is not indexed: ' . ($headers['content-security-policy'] ?? ''));
@@ -590,6 +607,11 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('GET', '/api/ping');
     check(($body['siteUrl'] ?? null) === 'https://fest.example/2026/' && ($body['edition']['id'] ?? null) === '2026', 'the site\'s screens are 2026\'s, seen in its folder: ' . json_encode([$body['siteUrl'] ?? null, $body['edition'] ?? null], JSON_UNESCAPED_UNICODE));
     $namesLive('2026', 'in its folder');
+    // In brief (edition-switcher.md §4): its folder said, to a writer too; nothing else added.
+    [$status, $body] = $http('GET', '/api/editions/brief', null, 'kaki');
+    $briefRow = array_values(array_filter($body['editions'] ?? [], static fn (array $e): bool => $e['id'] === '2026'))[0] ?? null;
+    check($status === 200 && $briefRow === ['id' => '2026', 'label' => '2026年', 'state' => 'live', 'visibility' => 'public', 'folder' => '2026']
+        && array_diff(array_keys($body), ['wge', 'ok', 'editions']) === [], 'in brief, its folder said: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/api/editions/2026/settings');
     check($status === 200 && ($body['atRoot'] ?? null) === true, 'its settings still those of the site\'s own screens');
 
