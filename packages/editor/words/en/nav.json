@@ -39,7 +39,6 @@
   "nav.security.checking": "Security (checking)",
   "nav.security.alerts": "Security ({count} to fix)",
   "nav.edition.label": "Edition being edited: ",
-  "nav.edition.title": "{label} ({state})",
   "nav.edition.separator": ", ",
   "nav.edition.choose": "Switch the edition to edit",
   "nav.edition.menu": "Edition to edit",

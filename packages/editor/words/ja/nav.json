@@ -39,7 +39,6 @@
   "nav.security.checking": "セキュリティ（確認中）",
   "nav.security.alerts": "セキュリティ（要対応 {count}）",
   "nav.edition.label": "編集中のエディション：",
-  "nav.edition.title": "{label}（{state}）",
   "nav.edition.separator": "・",
   "nav.edition.choose": "編集するエディションを切り替えます",
   "nav.edition.menu": "編集するエディション",

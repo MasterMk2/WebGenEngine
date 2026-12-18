@@ -68,7 +68,9 @@ export function drawEditionMenu(ping, { after, admin = false, list = () => null 
     }
     chip.dataset.tone = markOf(shown).tone;
     chip.replaceChildren(label, ...nameAndState(shown, 'edition-switch'));
-    const says = words('nav.edition.title', { label: shown.label, state: stateWords(shown) });
+    // No {…} in the navigation's words but a count (test.php: a plugin's screen may not take a menu
+    // item's name with a bracket after it): the name and the state are joined as the marks are.
+    const says = [shown.label, stateWords(shown)].join(words('nav.edition.separator'));
     chip.title = chooses ? `${says}\n${words('nav.edition.choose')}` : says;
   };
   draw();
