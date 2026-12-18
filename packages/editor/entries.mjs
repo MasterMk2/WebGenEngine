@@ -48,51 +48,185 @@ export function createEntries(types, deps) {
 
   // ---------------------------------------------------------------- the lists
 
-  // Each type's part of the list is made once. Drawing the lists again (after any change, and as
-  // they are read again) replaces its count and its things only: the form for a new thing is never
-  // made again, so what is being typed into it stays, and so does the keyboard's place in it.
+  // Type switcher tabs + active type panel (docs/design/admin-ia-redesign.md): only one data type's
+  // entries are listed at a time, with search, state filter and a create dialog so the list stays
+  // compact and immediately scannable.
+  const TYPE_KEY = 'wge-data-type';
   const sections = new Map();
+  let tabBar = null;
+  const tabButtons = new Map();
+  let activeTypeId = types[0]?.id ?? null;
+  let lastEntries = [];
+
+  function pickInitialType() {
+    const m = /^#t=([a-z][a-z0-9]{0,15})$/.exec(typeof location === 'object' ? String(location.hash ?? '') : '');
+    if (m && byId.has(m[1])) return m[1];
+    try {
+      const saved = typeof sessionStorage === 'object' ? sessionStorage.getItem(TYPE_KEY) : null;
+      if (saved && byId.has(saved)) return saved;
+    } catch {}
+    return types[0]?.id ?? null;
+  }
+
+  function setActiveType(typeId, pushHash = false) {
+    if (!byId.has(typeId)) return;
+    activeTypeId = typeId;
+    try {
+      if (typeof sessionStorage === 'object') sessionStorage.setItem(TYPE_KEY, typeId);
+    } catch {}
+    for (const [id, btn] of tabButtons) {
+      btn.setAttribute('aria-selected', String(id === activeTypeId));
+    }
+    for (const [id, ui] of sections) {
+      ui.section.hidden = id !== activeTypeId;
+    }
+    if (pushHash && typeof history === 'object' && typeof location === 'object') {
+      history.replaceState(null, '', `${location.pathname}${location.search}#t=${typeId}`);
+    }
+  }
+
+  function ensureTabs(box) {
+    if (tabBar || types.length <= 1) return;
+    tabBar = document.createElement('div');
+    tabBar.className = 'type-tabs';
+    tabBar.setAttribute('role', 'tablist');
+    tabBar.setAttribute('aria-label', words('entry.tabs.label'));
+    for (const type of types) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'type-tab';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-controls', `type-panel-${type.id}`);
+      btn.setAttribute('aria-selected', String(type.id === activeTypeId));
+      btn.addEventListener('click', () => setActiveType(type.id, true));
+      tabButtons.set(type.id, btn);
+      tabBar.append(btn);
+    }
+    box.append(tabBar);
+  }
 
   function renderLists(entries) {
+    lastEntries = entries;
     const box = $('types');
     box.hidden = false;
+    if (!activeTypeId || !byId.has(activeTypeId)) activeTypeId = pickInitialType();
+    ensureTabs(box);
     for (const type of types) {
       if (!sections.has(type.id)) {
         sections.set(type.id, typeSection(type));
         box.append(sections.get(type.id).section);
       }
-      fillSection(sections.get(type.id), type, entries.filter((e) => e.type === type.id));
+      const ofType = entries.filter((e) => e.type === type.id);
+      const tabBtn = tabButtons.get(type.id);
+      if (tabBtn) tabBtn.textContent = words('entry.list.heading', { type: type.label, count: ofType.length });
+      fillSection(sections.get(type.id), type, ofType);
     }
+    setActiveType(activeTypeId, false);
   }
 
   function typeSection(type) {
     const section = document.createElement('section');
     section.className = 'type-section';
+    section.id = `type-panel-${type.id}`;
     section.setAttribute('aria-labelledby', `type-${type.id}-title`);
+    if (types.length > 1) section.setAttribute('role', 'tabpanel');
+
+    const head = document.createElement('div');
+    head.className = 'screen-head';
     const heading = document.createElement('h2');
     heading.id = `type-${type.id}-title`;
+    const openAdd = document.createElement('button');
+    openAdd.type = 'button';
+    openAdd.className = 'primary';
+    openAdd.textContent = words('entry.new.open', { type: type.label });
+    head.append(heading, openAdd);
+
+    const controls = document.createElement('div');
+    controls.className = 'list-controls';
+    const searchWrap = document.createElement('div');
+    searchWrap.className = 'list-search';
+    const searchId = `search-${type.id}`;
+    const searchLabel = label(searchId, words('entry.search.label'));
+    searchLabel.className = 'sr-only';
+    const searchInput = input(searchId, 'search');
+    searchInput.placeholder = words('entry.search.placeholder', { type: type.label });
+    searchWrap.append(searchLabel, searchInput);
+
+    const stateWrap = document.createElement('div');
+    stateWrap.className = 'list-filter-group';
+    const stateId = `state-${type.id}`;
+    const stateSelect = document.createElement('select');
+    stateSelect.id = stateId;
+    for (const [val, key] of [['all', 'entry.filter.all'], ['published', 'entry.state.published'], ['draft', 'entry.state.draft']]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = words(key);
+      stateSelect.append(opt);
+    }
+    stateWrap.append(label(stateId, words('entry.filter.state')), stateSelect);
+
+    const countEl = document.createElement('span');
+    countEl.className = 'post-meta list-count';
+    countEl.setAttribute('aria-live', 'polite');
+    controls.append(searchWrap, stateWrap, countEl);
+
     const list = document.createElement('ul');
     list.className = 'post-list';
     const hint = document.createElement('p');
     hint.className = 'posts-hint';
     hint.textContent = words('entry.list.hint', { type: type.label });
-    const { form, showKey } = newForm(type);
-    section.append(heading, form, list, hint);
-    return { section, heading, list, showKey };
+
+    const { dialog, showKey, openDialog } = newDialog(type);
+    openAdd.addEventListener('click', openDialog);
+
+    const redraw = () => fillSection(ui, type, lastEntries.filter((e) => e.type === type.id));
+    searchInput.addEventListener('input', redraw);
+    stateSelect.addEventListener('change', redraw);
+
+    section.append(head, controls, list, hint, dialog);
+    const ui = { section, heading, list, showKey, searchInput, stateSelect, countEl };
+    return ui;
   }
 
-  function fillSection({ heading, list, showKey }, type, entries) {
-    // The names in use may have changed: the example and what is being typed are read again.
+  function foldQuery(s) {
+    return String(s ?? '').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  }
+
+  function fillSection({ heading, list, showKey, searchInput, stateSelect, countEl }, type, entries) {
     showKey();
     heading.textContent = words('entry.list.heading', { type: type.label, count: entries.length });
+    const q = foldQuery(searchInput.value).trim();
+    const st = stateSelect.value;
+    const terms = q ? q.split(/\s+/) : [];
+    const shown = entries.filter((e) => {
+      if (st === 'published' && !e.published) return false;
+      if (st === 'draft' && e.published) return false;
+      if (terms.length > 0) {
+        const hay = foldQuery(`${e.title ?? ''} ${e.key ?? ''}`);
+        for (const t of terms) if (!hay.includes(t)) return false;
+      }
+      return true;
+    });
+    const filtered = terms.length > 0 || st !== 'all';
+    countEl.textContent = entries.length > 0 ? words('entry.filter.count', { count: shown.length }) : '';
     list.replaceChildren();
-    if (entries.length === 0) {
+    if (shown.length === 0) {
       const li = document.createElement('li');
       li.className = 'empty';
-      li.textContent = words('entry.list.empty', { type: type.label, field: titleField(type).label });
+      if (entries.length === 0) {
+        li.textContent = words('entry.list.empty', { type: type.label, field: titleField(type).label });
+      } else if (filtered) {
+        li.append(words('entry.filter.none'), ' ', deps.rowButton(words('entry.filter.clear'), words('entry.filter.clear'), '', async () => {
+          searchInput.value = '';
+          stateSelect.value = 'all';
+          fillSection({ heading, list, showKey, searchInput, stateSelect, countEl }, type, entries);
+          searchInput.focus();
+        }));
+      }
       list.append(li);
+      return;
     }
-    for (const e of entries) list.append(entryRow(type, e));
+    for (const e of shown) list.append(entryRow(type, e));
   }
 
   function entryRow(type, e) {
@@ -127,33 +261,61 @@ export function createEntries(types, deps) {
 
   const titleField = (type) => type.fields.find((f) => f.name === type.title);
 
-  // A new thing: its title, and the name it is found by on the page (its anchor), or four hex digits.
-  // The line under the form says, as the name is typed, what it will be or what is wrong with it
-  // (data.md §5); its example is made from the type, so it fits every type of every site.
-  function newForm(type) {
-    const form = document.createElement('form');
-    form.className = 'new-post new-entry';
+  // Create dialog for a new entry of `type`.
+  function newDialog(type) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'create-dialog';
+    dialog.setAttribute('aria-labelledby', `new-${type.id}-heading`);
+    const formEl = document.createElement('form');
+    formEl.className = 'create-form';
+    formEl.setAttribute('novalidate', '');
     const tf = titleField(type);
-    const row = document.createElement('div');
-    row.className = 'new-post-row';
+    const titleHeading = document.createElement('h2');
+    titleHeading.id = `new-${type.id}-heading`;
+    titleHeading.textContent = words('entry.new.dialog-title', { type: type.label });
     const titleId = `new-${type.id}-title`;
     const keyId = `new-${type.id}-key`;
     const hintId = `new-${type.id}-hint`;
-    row.append(label(titleId, tf.label), input(titleId, 'text'), label(keyId, words('entry.new.key')));
+    const titleInput = input(titleId, 'text');
+    const fTitle = document.createElement('div');
+    fTitle.className = 'create-field';
+    fTitle.append(label(titleId, tf.label), titleInput);
+
     const keyInput = input(keyId, 'text');
     keyInput.spellcheck = false;
     keyInput.autocapitalize = 'off';
     keyInput.setAttribute('aria-describedby', hintId);
-    const add = document.createElement('button');
-    add.type = 'submit';
-    add.className = 'primary';
-    add.textContent = words('entry.new.add');
-    row.append(keyInput, add);
     const hint = document.createElement('p');
     hint.className = 'posts-hint address-check';
     hint.id = hintId;
     hint.setAttribute('aria-live', 'polite');
-    form.append(row, hint);
+    const fKey = document.createElement('div');
+    fKey.className = 'create-field';
+    fKey.append(label(keyId, words('entry.new.key')), keyInput, hint);
+
+    const dialogStatus = document.createElement('p');
+    dialogStatus.className = 'posts-status';
+    dialogStatus.setAttribute('role', 'status');
+    dialogStatus.setAttribute('aria-live', 'polite');
+
+    const add = document.createElement('button');
+    add.type = 'submit';
+    add.className = 'primary';
+    add.textContent = words('entry.new.add');
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = words('common.cancel');
+    cancel.addEventListener('click', () => {
+      if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+      else dialog.hidden = true;
+    });
+    const actions = document.createElement('div');
+    actions.className = 'create-actions';
+    actions.append(add, cancel);
+
+    formEl.append(titleHeading, fTitle, fKey, dialogStatus, actions);
+    dialog.append(formEl);
+
     const showKey = () => {
       const taken = deps.taken();
       const example = keyExample(type.id, taken);
@@ -167,54 +329,79 @@ export function createEntries(types, deps) {
     };
     keyInput.addEventListener('input', showKey);
     showKey();
-    form.addEventListener('submit', async (event) => {
+
+    const openDialog = () => {
+      dialogStatus.textContent = '';
+      dialogStatus.className = 'posts-status';
+      showKey();
+      if (typeof dialog.showModal === 'function') {
+        if (!dialog.open) dialog.showModal();
+      } else {
+        dialog.hidden = false;
+      }
+      titleInput.focus();
+    };
+
+    formEl.addEventListener('submit', async (event) => {
       event.preventDefault();
       add.disabled = true;
       try {
-        await create(type, $(titleId).value, keyInput.value, keyInput);
+        const ok = await create(type, titleInput.value, keyInput.value, keyInput, dialogStatus);
+        if (ok) {
+          titleInput.value = '';
+          keyInput.value = '';
+          if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+          else dialog.hidden = true;
+        }
       } finally {
         add.disabled = false;
         showKey();
       }
     });
-    return { form, showKey };
+    return { dialog, showKey, openDialog };
   }
 
-  async function create(type, titleText, keyText, keyInput) {
+  async function create(type, titleText, keyText, keyInput, errEl = null) {
+    const say = (msg) => {
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.className = 'posts-status error';
+      } else {
+        deps.status(msg, 'error');
+      }
+    };
     const title = String(titleText ?? '').trim();
     const tf = titleField(type);
     const read = readKey(type.id, keyText, deps.taken());
     const key = read.problem === null && read.key === null ? randomKey() : read.key;
     if (title === '') {
-      deps.status(words('entry.new.enter', { field: tf.label }), 'error');
-      return;
+      say(words('entry.new.enter', { field: tf.label }));
+      return false;
     }
     if (read.problem !== null) {
-      deps.status(words('entry.new.key-problem', { problem: read.problem }), 'error');
+      say(words('entry.new.key-problem', { problem: read.problem }));
       keyInput.focus();
-      return;
+      return false;
     }
     const id = entryId(type.id, key);
     const source = encode(type, { [type.title]: title });
     const problem = checkEntry(type, source);
     if (problem) {
-      deps.status(words('entry.new.too-long', { field: tf.label, max: tf.max }), 'error');
-      return;
+      say(words('entry.new.too-long', { field: tf.label, max: tf.max }));
+      return false;
     }
     if (deps.taken().has(id)) {
-      deps.status(words('entry.new.key-taken', { key }), 'error');
+      say(words('entry.new.key-taken', { key }));
       keyInput.focus();
-      return;
+      return false;
     }
     const res = await deps.call(`/pages/${id}/load`, { initialSource: source, create: true });
     if (!res.ok) {
-      deps.status(res.reason === 'exists' ? words('entry.new.key-taken', { key }) : deps.said(res, words('entry.new.failed')), 'error');
-      return;
+      say(res.reason === 'exists' ? words('entry.new.key-taken', { key }) : deps.said(res, words('entry.new.failed')));
+      return false;
     }
-    // Made: the form is kept across the lists' redrawing, so it is emptied here for the next one.
-    $(`new-${type.id}-title`).value = '';
-    keyInput.value = '';
     location.hash = `#e=${id}`;
+    return true;
   }
 
   // Deleting can be undone from the list of deleted things, so it asks nothing first.
@@ -306,6 +493,7 @@ export function createEntries(types, deps) {
   async function open(id) {
     const ticket = ++opening;
     const of = typeOf(id);
+    if (of) setActiveType(of.type.id, false);
     // A change of the last thing not saved yet goes to that thing first: another thing may be opened
     // from the address with no list between (close() does the same on the way to the list).
     await flushAll(ticket);
@@ -922,6 +1110,7 @@ export function createEntries(types, deps) {
       $('posts').hidden = false;
     },
     typeOf,
+    activeType: () => activeTypeId,
   };
 }
 

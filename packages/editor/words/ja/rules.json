@@ -2,7 +2,6 @@
   "rules.page.title": "フォームのルール – WebGenEngine",
   "rules.page.edit-title": "{what} – {title}",
   "rules.heading": "フォームのルール",
-  "rules.nav.back": "‹ お問い合わせに戻る",
   "rules.lead": "公開サイトのフォームが送信されたとき、条件に合えば、メールで通知したり、データの下書きを作成したりします。ルールは上から順に実行されます。",
   "rules.notify.hint": "ルールの「メールで通知」の条件に合った送信には、組み込みの通知の代わりに、ルールの件名で 1 通だけ送信します。宛先・1 時間の上限・内容を含めるかどうかは、お問い合わせの「通知の設定」に従います。{link}",
   "rules.notify.link": "通知の設定を開く",

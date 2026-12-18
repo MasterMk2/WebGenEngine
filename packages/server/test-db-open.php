@@ -169,6 +169,56 @@ final class TestDb
     }
 
     /**
+     * Another process holding a lock on SQLite's $file for $ms milliseconds, then letting it go:
+     * BEGIN $mode (IMMEDIATE or EXCLUSIVE: the write lock; SHARED: BEGIN and a read, a reader's
+     * lock), held from when this returns. For a check that a write waits for the lock (Db::BUSY_MS)
+     * rather than failing at once (operations.md §8.2). SQLite's own: call it inside sqliteOnly().
+     * Throws when the child is not holding it within 10 s. End it with endLock().
+     *
+     * @return array{proc: resource, pipes: array<int, resource>}
+     */
+    public static function holdLock(string $file, int $ms, string $mode = 'IMMEDIATE'): array
+    {
+        $begin = match ($mode) {
+            'IMMEDIATE', 'EXCLUSIVE' => '$p->exec("BEGIN ' . $mode . '");',
+            'SHARED' => '$p->exec("BEGIN"); $p->query("SELECT COUNT(*) FROM sqlite_master")->fetchAll();',
+            default => throw new InvalidArgumentException('not a lock to hold: ' . $mode),
+        };
+        // display_errors=stderr: the CLI's errors go to stdout by default, where endLock would not see them.
+        $code = '$p = new PDO($argv[1]); ' . $begin . ' echo "ready\n"; usleep((int) $argv[2] * 1000); $p->exec("COMMIT");';
+        $proc = proc_open([PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, '--', 'sqlite:' . $file, (string) $ms], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if ($proc === false) {
+            throw new RuntimeException('holdLock: the child did not start');
+        }
+        $held = ['proc' => $proc, 'pipes' => $pipes];
+        $read = [$pipes[1]];
+        $none = null;
+        $answered = stream_select($read, $none, $none, 10) === 1;
+        $ready = $answered ? trim((string) fgets($pipes[1])) : '';
+        if ($ready !== 'ready') {
+            proc_terminate($proc);
+            $err = self::endLock($held);
+            throw new RuntimeException("holdLock({$mode}): " . ($answered ? "not held ({$ready})" : 'no answer within 10 s, stopped') . " {$err}");
+        }
+        return $held;
+    }
+
+    /**
+     * Waits for holdLock()'s child to let go and end: what it said on stderr, with its exit code
+     * where it is not 0; '' when it held and let go as asked.
+     *
+     * @param array{proc: resource, pipes: array<int, resource>} $held
+     */
+    public static function endLock(array $held): string
+    {
+        $err = (string) stream_get_contents($held['pipes'][2]);
+        fclose($held['pipes'][1]);
+        fclose($held['pipes'][2]);
+        $exit = proc_close($held['proc']);
+        return $exit === 0 ? $err : trim($err . " (exit {$exit})");
+    }
+
+    /**
      * Whether to run a check of SQLite's own: always on SQLite; never on MySQL, where it is counted
      * as skipped, by $what, and told at the end.
      */

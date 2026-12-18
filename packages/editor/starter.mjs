@@ -60,8 +60,9 @@ export function starterPanel({ call, refresh, ping, taken }) {
   // Open and first in the list while the site is all but empty; closed after the common parts otherwise.
   function place(prominent) {
     const list = document.getElementById('posts');
-    if (prominent) list.insertBefore(panel, document.getElementById('new-post'));
-    else list.insertBefore(panel, document.getElementById('trash'));
+    const before = prominent ? (document.getElementById('list-controls') ?? document.getElementById('status')) : document.getElementById('trash');
+    if (before && before.parentNode === list) list.insertBefore(panel, before);
+    else list.append(panel);
     panel.classList.toggle('prominent', prominent);
     panel.open = prominent;
   }

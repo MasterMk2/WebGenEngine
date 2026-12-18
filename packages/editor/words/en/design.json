@@ -27,7 +27,6 @@
   "design.value.heading": "Heading font ({font})",
   "design.page-title": "Fonts – WebGenEngine",
   "design.title": "Fonts",
-  "design.back": "‹ Back to list",
   "design.lead": "Choose the site-wide fonts for body text and headings. Selections are saved as a draft, and clicking “Publish” applies them to all published pages. To change the font for a specific heading or paragraph, use the component's “Font” setting in the editor.",
   "design.loading": "Loading…",
   "design.choices.title": "Choose fonts",

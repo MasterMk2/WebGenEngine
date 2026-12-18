@@ -1,6 +1,7 @@
 {
   "account.title": "Account – WebGenEngine",
-  "account.list": "List",
+  "account.users.page-title": "Users – WebGenEngine",
+  "account.users.admin-only": "Only administrators can use this screen.",
   "account.name": "Account",
   "account.enroll-note": "This site requires two-step verification to sign in. Set up “Two-step verification” below to use the editor.",
   "account.outside": "On this server, sign-ins and users are managed outside WebGenEngine.",

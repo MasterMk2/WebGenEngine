@@ -187,7 +187,6 @@
   "source.import.status-done-note": "Imported. {note}",
   "source.page.title": "Export & import – WebGenEngine",
   "source.page.heading": "Export & import",
-  "source.page.back": "‹ Back to list",
   "source.page.loading": "Loading…",
   "source.page.export-heading": "Export",
   "source.page.export-hint": "Download the site’s source files (pages, shared parts, posts and data) as a zip file. Edit them in a text editor and put them back with “Import” below.",

@@ -17,6 +17,8 @@ require __DIR__ . '/Api.php';
 require __DIR__ . '/Plugins.php';
 require __DIR__ . '/FormRules.php';
 require __DIR__ . '/PluginFiles.php';
+// Another process's write lock (TestDb::holdLock).
+require __DIR__ . '/test-db-open.php';
 
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
@@ -1554,6 +1556,31 @@ check($exit === 2 && str_contains($err, 'is not a folder') && !str_contains($err
 [$exit, $out, $err] = toolOf('plugin-dev.php', "{$dev}/nothing", '--listen-unsafe=0.0.0.0');
 check($exit === 2 && str_contains($err, '警告') && str_contains($err, '0.0.0.0') && str_contains($err, 'is not a folder'), '--listen-unsafe is taken, with a warning first: ' . $err);
 removeTree($dev);
+
+// ------------------------------------------------- part 8: the styles kept, under another's write lock (operations.md §8.2)
+
+// A row of plugin_styles that does not read is worked out again and written once another process lets go
+// of its write lock: not given up at once for the read of the row left open on the same connection.
+if (TestDb::sqliteOnly('plugin styles under another write lock')) {
+    $sBase = sys_get_temp_dir() . '/wge-test-plugin-styles-busy-' . bin2hex(random_bytes(4));
+    mkdir($sBase . '/plugins/cafe', 0775, true);
+    file_put_contents($sBase . '/plugins/cafe/plugin.json', '{"version": 1, "id": "cafe", "name": "喫茶の色", "permissions": ["styles"], "styles": [{"file": "card.css"}]}');
+    file_put_contents($sBase . '/plugins/cafe/card.css', ".wge-button { border-radius: 999px }\n");
+    $sFile = $sBase . '/wge.sqlite';
+    $sDb = new PDO('sqlite:' . $sFile, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $sDb->exec('PRAGMA busy_timeout = 2000');
+    Plugins::open($sDb, $sBase . '/plugins', null, null, false, null, $format, true, true);
+    $sDb->exec("UPDATE plugin_styles SET result = 'not json'");
+    $held = TestDb::holdLock($sFile, 300);
+    $t0 = hrtime(true) / 1e9;
+    $sRow = array_column(Plugins::open($sDb, $sBase . '/plugins', null, null, false, null, $format, true, true)->resolve()['list'], null, 'id')['cafe'] ?? [];
+    $took = hrtime(true) / 1e9 - $t0;
+    $childErr = TestDb::endLock($held);
+    $sKept = $sDb->query('SELECT result FROM plugin_styles')->fetchAll(PDO::FETCH_COLUMN);
+    check($childErr === '' && ($sRow['state'] ?? null) === 'off' && count($sKept) === 1 && is_array(json_decode((string) $sKept[0], true)) && $took >= 0.15, sprintf('a kept answer that does not read is written again once another\'s write lock is let go (%.2f s): %s', $took, json_encode([$sRow['state'] ?? null, $sKept, $childErr], JSON_UNESCAPED_UNICODE)));
+    $sDb = null;
+    removeTree($sBase);
+}
 
 foreach ($failures as $f) {
     echo "FAIL: {$f}\n";

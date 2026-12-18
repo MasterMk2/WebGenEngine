@@ -53,6 +53,11 @@ final class Schema
         'operator_files' => [
             'CREATE TABLE IF NOT EXISTS operator_files ( name TEXT PRIMARY KEY, stamp TEXT NOT NULL, at INTEGER NOT NULL )',
         ],
+        // (The access keys of AccessKeys.php: made by Accounts, beside the sessions; docs/design/mcp.md §7.)
+        'access_keys' => [
+            "CREATE TABLE IF NOT EXISTS access_keys ( id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE, label TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('read', 'edit', 'publish')), key_hash TEXT NOT NULL UNIQUE, hint TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used_at INTEGER )",
+            'CREATE INDEX IF NOT EXISTS access_keys_user ON access_keys (user)',
+        ],
         // ExternalLogin.php
         'external_flows' => [
             "CREATE TABLE IF NOT EXISTS external_flows ( state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, purpose TEXT NOT NULL CHECK (purpose IN ('login', 'reauth')), session_hash TEXT, origin TEXT NOT NULL, base TEXT NOT NULL, next TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', device TEXT, created_at INTEGER NOT NULL )",

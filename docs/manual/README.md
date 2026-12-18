@@ -27,6 +27,7 @@ WGE は、PHP で動く CMS（ホームページを作って更新するため�
 | サイトを守る・続ける（管理者） | [11 バックアップ・定期実行・更新・セキュリティ](11-operations.md)、[14 困ったとき](14-troubleshooting.md) |
 | WordPress から引っ越す | [12 WordPress から移す](12-wordpress.md) |
 | 年ごとのサイト・独自のデータ・プラグインを使う | [13 エディション・データの種類・プラグイン・エクスポート](13-editions-data-plugins.md) |
+| AI エージェント（Claude Code、claude.ai など）にページを編集させる | [15 AI エージェントからの操作（MCP）](15-ai-agents.md) |
 | WGE を開発する・拡張する | [20 開発環境・構成・テスト・配布物の作り方](20-developer.md)、[21 ページのソースの書き方](21-source-format.md)、[22 プラグインの作り方](22-plugin-development.md)、[23 settings.php の設定項目](23-settings-php.md) |
 
 ## 目次
@@ -49,6 +50,7 @@ WGE は、PHP で動く CMS（ホームページを作って更新するため�
 | [12 WordPress から移す](12-wordpress.md) | 記事・ページ・画像のインポート、テーマの見た目、転送 |
 | [13 エディション・データの種類・プラグイン・エクスポート](13-editions-data-plugins.md) | 年ごとのサイト、独自のデータ、プラグイン、サイト一式の書き出し |
 | [14 困ったとき](14-troubleshooting.md) | ログインできない、画面が開けない、移設したい |
+| [15 AI エージェントからの操作（MCP）](15-ai-agents.md) | アクセスキーの発行と削除、Claude Code・claude.ai での設定、できること、困ったとき |
 
 ### 開発者向け
 

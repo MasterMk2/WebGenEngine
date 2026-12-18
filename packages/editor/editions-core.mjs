@@ -7,23 +7,16 @@
 // public, noindex or private (a live one private is stopped), what changing it does, the front's way
 // in to show a private one to members, and what is left where one was served.
 
-import { FOLDER, STATE_WORDS, editable } from './edition-core.mjs';
+import { FOLDER, STATE_WORDS, editable, serverRoot } from './edition-core.mjs';
 
-export { editable };
+// serverRoot: where the server's own ways are, from the editor's page (edition-core.mjs, which the
+// edition's menu in the toolbar reads too).
+export { editable, serverRoot };
 
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_LABEL = 60;
 /** What a copy may take besides the things (EditionCopy::WHAT), as the screen names them. */
 export const WHAT = ['pages', 'parts', 'look', 'design'];
-
-/**
- * Where the server's own ways are, from the editor's page: the folder above editor/, and above
- * e/<id>/ when the page is an edition's. Null when the page is not one of the editor's.
- */
-export function serverRoot(pathname) {
-  const m = /^(.*?\/)(?:e\/[a-z0-9][a-z0-9-]{0,31}\/)?editor\/[^/]*$/.exec(pathname);
-  return m === null ? null : m[1];
-}
 
 /** The edition the page was opened in (/e/<id>/editor/…), or null. */
 export function editionIn(pathname) {

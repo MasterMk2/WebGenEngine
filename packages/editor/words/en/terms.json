@@ -60,7 +60,6 @@
   "terms.doc-title": "Categories & tags – {blog}",
   "terms.page.title": "Categories & tags – WebGenEngine",
   "terms.page.heading": "Categories & tags",
-  "terms.page.back": "‹ Back to list",
   "terms.page.hint": "Group posts and publish category and tag archive pages on the site. Only those with at least one published post are shown on the site. To assign them to a post, use the right panel on the post’s edit screen when no block is selected.",
   "terms.page.read-only": "Only Editors and Administrators can add, edit and delete categories and tags. On this screen you can view the lists, and you can assign them to posts on the post’s edit screen.",
   "terms.page.categories": "Categories",

@@ -2,7 +2,6 @@
   "types.heading": "データの種類",
   "types.page.title": "データの種類 – WebGenEngine",
   "types.page.edition-title": "「{label}」のデータの種類",
-  "types.nav.back": "‹ エディション一覧に戻る",
   "types.lead": "出展・協賛など、サイトに一覧で表示するデータの種類を設定します。入力する項目と、ページでの表示方法を決めます。",
   "types.loading": "読み込んでいます…",
   "types.list.add": "＋ データの種類を追加",

@@ -186,6 +186,23 @@ final class Accounts
             stamp TEXT NOT NULL,
             at INTEGER NOT NULL
         )');
+        // The access keys people give their AI agents (AccessKeys.php, docs/design/mcp.md §7): only
+        // each key's SHA-256 is kept, as a session's token's. Made here, beside the sessions and never
+        // by AccessKeys alone, so that whatever ends someone's sessions here (a new password, disabled,
+        // the second step set up anew or taken off) ends their keys too, under the same write lock,
+        // whether or not anything else of the keys was ever loaded (the command line's --reset-2fa).
+        $db->exec("CREATE TABLE IF NOT EXISTS access_keys (
+            id TEXT PRIMARY KEY,
+            user TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE,
+            label TEXT NOT NULL,
+            scope TEXT NOT NULL CHECK (scope IN ('read', 'edit', 'publish')),
+            key_hash TEXT NOT NULL UNIQUE,
+            hint TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            last_used_at INTEGER
+        )");
+        $db->exec('CREATE INDEX IF NOT EXISTS access_keys_user ON access_keys (user)');
     }
 
     /** Where this request comes from (sourceOf()), for limits of other kinds (external-login.md §4). */
@@ -353,7 +370,8 @@ final class Accounts
         });
     }
 
-    // Disabling ends the person's sessions at once.
+    // Disabling ends the person's sessions at once, and their access keys (mcp.md §2): enabled again,
+    // they make new ones.
     public function setDisabled(string $name, bool $disabled): array
     {
         return $this->write(function () use ($name, $disabled): array {
@@ -367,12 +385,14 @@ final class Accounts
             $this->run('UPDATE users SET disabled = ? WHERE name = ?', [$disabled ? 1 : 0, $name]);
             if ($disabled) {
                 $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
+                $this->endKeys($name);
             }
             return ['ok' => true, 'user' => $this->user($name)];
         });
     }
 
-    // A new password set for someone (by an admin) ends all their sessions.
+    // A new password set for someone (by an admin, or their own through changePassword) ends all their
+    // sessions, and their access keys: one made by whoever had the account must not outlive it (mcp.md §2).
     public function setPassword(string $name, string $password): array
     {
         if (($problem = self::passwordProblem($password)) !== null) {
@@ -389,6 +409,7 @@ final class Accounts
             }
             $this->run('UPDATE users SET password_hash = ?, password_at = ? WHERE name = ?', [$hash, ($this->now)(), $name]);
             $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
+            $this->endKeys($name);
             return ['ok' => true];
         });
     }
@@ -531,7 +552,8 @@ final class Accounts
 
     /**
      * Every session of the account bound to $issuer and $sub ended (its role was taken away at the
-     * provider: external-login.md §10, 2). The name, or null when there is no such account.
+     * provider: external-login.md §10, 2), and its access keys: its role here is left as it was, which
+     * a key would go on using (mcp.md §2, the safe side). The name, or null when there is no such account.
      */
     public function endExternal(string $issuer, string $sub): ?string
     {
@@ -540,6 +562,7 @@ final class Accounts
             return null;
         }
         $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
+        $this->endKeys((string) $name);
         return (string) $name;
     }
 
@@ -664,6 +687,30 @@ final class Accounts
     public function checkOwn(string $name, string $password, ?string $current = null): array
     {
         return $this->checkOwnPassword($name, $password, $current);
+    }
+
+    /**
+     * Why the session of $token may not make a long held right for $name now, or null: it is no
+     * session of $name's, over, or its person disabled ("unauthenticated", as session() refuses it), or
+     * who it is was not confirmed within REAUTH_MS ("reauth", as identityConfirmed()). Read only, for a
+     * caller inside its write lock (AccessKeys::issue, mcp.md §3.1): what ends the sessions (a new
+     * password, disabled, the second step) takes that lock too, so nothing ends them between this read
+     * and the caller's write. The checks of the request before it (the gate, reauth) were outside it.
+     */
+    public function standing(string $name, string $token): ?string
+    {
+        if (preg_match(self::TOKEN, $token) !== 1) {
+            return 'unauthenticated';
+        }
+        $hash = hash('sha256', $token);
+        $row = $this->row('SELECT s.token_hash, s.user, s.created_at, s.seen_at, u.disabled, i.second, i.confirmed_at, f.secret IS NOT NULL AS has_second FROM sessions s JOIN users u ON u.name = s.user LEFT JOIN session_info i ON i.token_hash = s.token_hash LEFT JOIN second_factors f ON f.user = s.user WHERE s.token_hash = ?', [$hash]);
+        $now = ($this->now)();
+        if ($row === null || !hash_equals((string) $row['token_hash'], $hash) || $row['user'] !== $name || (int) $row['disabled'] === 1
+            || ((int) $row['has_second'] === 1 && (int) ($row['second'] ?? 0) !== 1)
+            || $now - (int) $row['seen_at'] >= $this->idleMs || $now - (int) $row['created_at'] >= $this->lifetimeMs) {
+            return 'unauthenticated';
+        }
+        return $row['confirmed_at'] !== null && $now - (int) $row['confirmed_at'] < self::REAUTH_MS ? null : 'reauth';
     }
 
     /** Whether the session with this token confirmed who it is within REAUTH_MS. */
@@ -831,6 +878,9 @@ final class Accounts
             $this->run('UPDATE second_factors SET secret = pending, confirmed_at = ?, last_step = ?, failures = 0, missed = 0, pending = NULL, pending_at = NULL WHERE user = ?', [($this->now)(), $step, $name]);
             $codes = $this->makeRecoveryCodes($name);
             $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
+            // And the access keys, made without it (or with the phone it moves from): one who had the
+            // password alone and made a key would otherwise keep it past the second step (mcp.md §2).
+            $this->endKeys($name);
             return ['ok' => true, 'codes' => $codes];
         });
         if (isset($done['refused'])) {
@@ -891,6 +941,9 @@ final class Accounts
             }
             $this->clearSecondFactor($name);
             $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
+            // Taken off for one who lost their phone (or by an admin who found the account taken): the
+            // keys go with the sessions, whoever made them (mcp.md §2).
+            $this->endKeys($name);
             return ['ok' => true];
         });
     }
@@ -1068,6 +1121,27 @@ final class Accounts
     {
         $this->run('DELETE FROM second_factors WHERE user = ?', [$name]);
         $this->run('DELETE FROM recovery_codes WHERE user = ?', [$name]);
+    }
+
+    /**
+     * Every access key of $name gone (mcp.md §2), where all their sessions end: here in the caller's
+     * write lock, beside the sessions; and by Passkeys where an admin takes someone's passkeys off
+     * (every session of theirs ended, passkey.md §2.8). Signing out and ending one's other sessions keep
+     * them (a key is no browser). AccessKeys::removeAll is the same, for the keys' own ways.
+     */
+    public function endKeys(string $name): void
+    {
+        $this->run('DELETE FROM access_keys WHERE user = ?', [$name]);
+    }
+
+    /**
+     * An access key's time of use (AccessKeys::verify, mcp.md §2): written as a session's is, given up
+     * when another holds the lock past TOUCH_WAIT_MS (writeUnlessBusy, standalone.md §4.2.1), so that an
+     * agent's saves do not each wait for the lock. Whether it was written.
+     */
+    public function keyUsed(string $id, int $at): bool
+    {
+        return $this->writeUnlessBusy('UPDATE access_keys SET last_used_at = ? WHERE id = ?', [$at, $id]);
     }
 
     // One's own password for changes to one's own second step, and a code of the one in use when
