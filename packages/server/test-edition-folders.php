@@ -86,6 +86,15 @@ $rm = static function (string $dir) use (&$rm): void {
     }
     @rmdir($dir);
 };
+// Registered before any section runs, so a fatal error in one still removes $tmp. $server is
+// bound by reference: null until the server below starts, and whichever one runs at the end.
+$server = null;
+register_shutdown_function(static function () use (&$server, $tmp, $rm): void {
+    if ($server !== null) {
+        proc_terminate($server);
+    }
+    $rm($tmp);
+});
 
 /** Every file under $dir, by path, with its SHA-256. */
 $snapshot = static function (string $dir): array {
@@ -287,6 +296,8 @@ if (TestDb::sqliteOnly('edition folders: writes that wait for another process\'s
     $waited = static fn (array $r): bool => $r[0] === null && $r[1] >= 150 && $r[2] === '';
     $said = static fn (array $r): string => json_encode(['threw' => $r[0], 'ms' => $r[1], 'other' => $r[2]], JSON_UNESCAPED_UNICODE);
     // After a failure: a write and a transaction on the same connection, both seen from another (none left open).
+    // One found open is rolled back before the answer, so it does not hold the lock and stall the
+    // next holdLock into a fatal error: the sections after still report.
     $free = static function (PDO $db, string $file): string {
         try {
             $db->exec('CREATE TABLE IF NOT EXISTS probe (n INTEGER NOT NULL)');
@@ -297,10 +308,19 @@ if (TestDb::sqliteOnly('edition folders: writes that wait for another process\'s
             $db->exec('COMMIT');
             $other = new PDO('sqlite:' . $file);
             $seen = (int) $other->query('SELECT COUNT(*) FROM probe')->fetchColumn();
-            return $seen === $n + 2 ? '' : "another connection sees {$seen} rows, not " . ($n + 2);
+            if ($seen === $n + 2) {
+                return '';
+            }
+            $wrong = "another connection sees {$seen} rows, not " . ($n + 2);
         } catch (\Throwable $e) {
-            return $e->getMessage();
+            $wrong = $e->getMessage();
         }
+        try {
+            $db->exec('ROLLBACK');
+        } catch (\Throwable) {
+            // None open.
+        }
+        return $wrong;
     };
     $stub = static function (string $path, string $bytes) use ($busyRoot): array {
         MovedPages::write($busyRoot . '/' . $path, $bytes);
@@ -481,12 +501,6 @@ if ($server === null) {
     fwrite(STDERR, "cannot start PHP's built-in server\n");
     exit(1);
 }
-register_shutdown_function(static function () use (&$server, $tmp, $rm): void {
-    if ($server !== null) {
-        proc_terminate($server);
-    }
-    $rm($tmp);
-});
 
 /** @return array{0: int, 1: array<string, mixed>|null, 2: string} */
 $request = static function (string $method, string $path, ?array $json = null) use ($key, $client, &$port): array {

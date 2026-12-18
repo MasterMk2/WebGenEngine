@@ -738,7 +738,9 @@ if (TestDb::sqliteOnly('the switch\'s writes wait for the lock')) {
         return (int) $q->fetchColumn();
     };
     // No transaction left open on $db: a write of its own and a new transaction go through there, and
-    // another connection, which does not wait, writes after them.
+    // another connection, which does not wait, writes after them. One found open is rolled back
+    // before the answer, so it does not hold the lock and stall the next holdLock into a fatal
+    // error: the sections after still report.
     $probe = 0;
     $closed = static function (PDO $db, string $file) use (&$probe): bool {
         try {
@@ -751,11 +753,18 @@ if (TestDb::sqliteOnly('the switch\'s writes wait for the lock')) {
             $other->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
             $other->exec('PRAGMA busy_timeout = 0');
             $other->exec('INSERT INTO busy_probe (n) VALUES (' . ++$probe . ')');
-            return (int) $other->query('SELECT COUNT(*) FROM busy_probe')->fetchColumn() === $probe;
+            if ((int) $other->query('SELECT COUNT(*) FROM busy_probe')->fetchColumn() === $probe) {
+                return true;
+            }
         } catch (Throwable $e) {
             fwrite(STDERR, 'busy_probe: ' . $e->getMessage() . "\n");
-            return false;
         }
+        try {
+            $db->exec('ROLLBACK');
+        } catch (Throwable) {
+            // None open.
+        }
+        return false;
     };
 
     $onlyA = array_values(array_diff($ids($a), $ids($b)));
@@ -856,7 +865,14 @@ if (TestDb::sqliteOnly('the switch\'s writes wait for the lock')) {
         check($out instanceof PDOException && str_contains($out->getMessage(), 'made to fail') && $ledgerOf() === $withBusy,
             "{$who}'s ledger that fails in the middle is as it was, with its own error: " . $said($out));
         check($closed($b, $bFile), "{$who}'s ledger that failed leaves no transaction open");
-        $run($on, 'setLedger', $b, $ledger);
+        // Back as it was, for the next; caught, so a throw here fails a check and the rest still report.
+        try {
+            $run($on, 'setLedger', $b, $ledger);
+            $out = null;
+        } catch (Throwable $e) {
+            $out = $e;
+        }
+        check($out === null && $ledgerOf() === $ledger, "{$who}'s ledger put back as it was: " . $said($out));
     }
     $b->exec('DROP TRIGGER busy_abort_ledger');
     $a = $b = null;

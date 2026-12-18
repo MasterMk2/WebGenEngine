@@ -55,15 +55,19 @@ function removeTree(string $dir): void
 
 /**
  * The calls of methods named $names in $code (a call after ->, ?-> or ::, never a declaration or a
- * comment), each as [the named function it is in, the method as listed, its line].
+ * comment), each as [the named function it is in, the method as listed, its line, its first argument
+ * when that is a string literal and nothing else (its contents), or null].
+ * Not counted: a method named by a variable ($db->$m()), call_user_func() and callables as arrays.
  *
  * @param list<string> $names
- * @return list<array{0: string, 1: string, 2: int}>
+ * @return list<array{0: string, 1: string, 2: int, 3: ?string}>
  */
 function methodCalls(string $code, array $names): array
 {
     $byLower = array_combine(array_map('strtolower', $names), $names);
     $tokens = array_values(array_filter(token_get_all($code), static fn ($t): bool => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+    // A name as written: T_STRING, or a reserved word used as one (list, print), told by the '(' after it.
+    $isName = static fn ($t): bool => is_array($t) && preg_match('/^[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*$/', $t[1]) === 1;
     $calls = [];
     // One entry per open brace: the name of the function it opens, or null.
     $open = [];
@@ -83,13 +87,17 @@ function methodCalls(string $code, array $names): array
         if ($t[0] === T_CURLY_OPEN || $t[0] === T_DOLLAR_OPEN_CURLY_BRACES) {
             $open[] = null;
         } elseif ($t[0] === T_FUNCTION) {
-            $next = $tokens[$i + 1] ?? null;
-            $next = $next === '&' ? ($tokens[$i + 2] ?? null) : $next;
-            $pending = is_array($next) && $next[0] === T_STRING ? $next[1] : null;
-        } elseif ($t[0] === T_STRING && isset($byLower[strtolower($t[1])]) && ($tokens[$i + 1] ?? null) === '('
+            // function &name(: the & is '&' before PHP 8.1, an array token (T_AMPERSAND_*) since.
+            $at = $i + 1;
+            $at += ($tokens[$at] ?? null) === '&' || (is_array($tokens[$at] ?? null) && $tokens[$at][1] === '&') ? 1 : 0;
+            $pending = $isName($tokens[$at] ?? null) && ($tokens[$at + 1] ?? null) === '(' ? $tokens[$at][1] : null;
+        } elseif ($isName($t) && isset($byLower[strtolower($t[1])]) && ($tokens[$i + 1] ?? null) === '('
             && is_array($tokens[$i - 1] ?? null) && in_array($tokens[$i - 1][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)) {
             $in = array_values(array_filter($open, static fn ($name): bool => $name !== null));
-            $calls[] = [$in === [] ? '(none)' : $in[count($in) - 1], $byLower[strtolower($t[1])], $t[2]];
+            $arg = $tokens[$i + 2] ?? null;
+            $literal = is_array($arg) && $arg[0] === T_CONSTANT_ENCAPSED_STRING && in_array($tokens[$i + 3] ?? null, [')', ','], true)
+                ? substr($arg[1], 1, -1) : null;
+            $calls[] = [$in === [] ? '(none)' : $in[count($in) - 1], $byLower[strtolower($t[1])], $t[2], $literal];
         }
     }
     return $calls;
@@ -158,6 +166,40 @@ foreach (array_keys($ends + $endsAllowed) as $key) {
     check($found === ($endsAllowed[$key] ?? 0), $found > ($endsAllowed[$key] ?? 0)
         ? "->{$method}() in {$rel}, {$fn}() (line " . implode(', ', $ends[$key]) . "): a transaction begun with exec('BEGIN IMMEDIATE') ends with exec('COMMIT') or exec('ROLLBACK'), and PDO does not know it is open on PHP 8.3 (operations.md §8.2.2)"
         : "->{$method}() in {$rel}, {$fn}(): {$found} found, " . ($endsAllowed[$key] ?? 0) . ' named here; the list follows the code');
+}
+
+// A function that runs exec('BEGIN IMMEDIATE') also runs exec('COMMIT') and exec('ROLLBACK'), so a
+// throw between them does not leave the lock held (operations.md §8.2.2). Counted: exec() whose first
+// argument is that string literal. Not counted: exec('BEGIN') (deferred), SQL built at run time.
+// Those that do not are named here, with what they lack, exactly.
+$pairedAllowed = [
+    // exec($ok ? 'COMMIT' : 'ROLLBACK'): its COMMIT is not a literal of its own; ROLLBACK in its catch.
+    'packages/server/Accounts.php write' => ['COMMIT'],
+    'packages/server/PageStore.php write' => ['COMMIT'],
+    'packages/server/PageStore.php decide' => ['COMMIT'],
+    'packages/server/Passkeys.php write' => ['COMMIT'],
+    'packages/server/Taxonomy.php locked' => ['COMMIT'],
+];
+$txn = [];
+foreach ($product as $f) {
+    $rel = substr($f, strlen($root) + 1);
+    foreach (methodCalls((string) file_get_contents($f), ['exec']) as [$fn, , $line, $sql]) {
+        $sql = $sql === null ? null : strtoupper((string) preg_replace('/\s+/', ' ', trim($sql)));
+        if (in_array($sql, ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'], true)) {
+            $txn["{$rel} {$fn}"][$sql][] = $line;
+        }
+    }
+}
+$txnBegins = array_filter($txn, static fn (array $seen): bool => isset($seen['BEGIN IMMEDIATE']));
+check($txnBegins !== [], "exec('BEGIN IMMEDIATE') is found in the product's code (operations.md §8.2.2)");
+foreach (array_keys($txnBegins + $pairedAllowed) as $key) {
+    [$rel, $fn] = explode(' ', $key);
+    $missing = array_values(array_diff(['COMMIT', 'ROLLBACK'], array_keys($txn[$key] ?? [])));
+    if (isset($pairedAllowed[$key])) {
+        check(isset($txnBegins[$key]) && $missing === $pairedAllowed[$key], "{$rel}, {$fn}(): named here as lacking exec('" . implode("'), exec('", $pairedAllowed[$key]) . "') after exec('BEGIN IMMEDIATE'), and lacks " . ($missing === [] ? 'nothing' : "exec('" . implode("'), exec('", $missing) . "')") . ' (operations.md §8.2.2); the list follows the code');
+        continue;
+    }
+    check($missing === [], "{$rel}, {$fn}() (line " . implode(', ', $txn[$key]['BEGIN IMMEDIATE']) . "): exec('BEGIN IMMEDIATE') without exec('" . implode("') or exec('", $missing) . "') in the same function (operations.md §8.2.2)");
 }
 
 if (TestDb::sqliteOnly('writes that wait for another process\'s write lock')) {
