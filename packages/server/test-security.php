@@ -885,6 +885,10 @@ $samples = [
     // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
     ['GET', '/api/unpublished'],
     ['GET', '/api/year-check/2026'],
+    // A page's draft read without making it, one's access keys, and the way in of AI agents (mcp.md §3):
+    // here without access keys, so 404, never kept by a cache all the same.
+    ['GET', '/api/pages/nopage/draft'], ['GET', '/api/account/access-keys'], ['POST', '/api/account/access-keys'], ['POST', '/api/account/access-keys/0123456789abcdef/delete'],
+    ['POST', '/api/mcp'], ['GET', '/api/mcp'], ['DELETE', '/api/mcp'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];

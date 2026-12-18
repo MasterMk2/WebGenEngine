@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja" data-words-groups="account account-mail">
+<html lang="ja" data-words-groups="account account-mail access-keys">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -168,6 +168,49 @@
     <p class="posts-status" id="sessions-status" role="status" aria-live="polite"></p>
   </section>
 
+  <!-- AI agents' way in without these screens (docs/design/mcp.md §6); access-keys.mjs shows it. -->
+  <section class="new-post account-section" id="access-keys" aria-labelledby="access-keys-title" hidden>
+    <h2 id="access-keys-title" data-words="access-keys.title">AI エージェントの接続（MCP）</h2>
+    <p class="posts-hint" data-words="access-keys.lead">AI エージェント（Claude Code、claude.ai のコネクタなど）が、管理画面を通さずにページや記事を読んだり、下書きを書いたりできるようにします。アクセスキーを持つ人はあなたとして操作できるため、信頼できるエージェントにだけ設定してください。</p>
+    <div class="access-key-field" id="access-key-endpoint-row" hidden>
+      <p class="access-key-name" data-words="access-keys.endpoint">接続先の URL</p>
+      <div class="ops-command-row">
+        <code class="ops-command" id="access-key-endpoint"></code>
+        <button type="button" data-copy="access-key-endpoint" aria-label="接続先の URL をコピー" data-words-aria-label="access-keys.copy-endpoint" data-words="access-keys.copy">コピー</button>
+      </div>
+      <p class="posts-status" id="access-key-endpoint-copied" role="status" aria-live="polite"></p>
+    </div>
+    <p class="second-factor-state" id="access-keys-state"></p>
+    <ul class="post-list" id="access-key-list" hidden></ul>
+    <form class="access-key-form" id="access-key-form" method="post" novalidate hidden>
+      <h3 data-words="access-keys.form.title">アクセスキーの発行</h3>
+      <label for="access-key-label" data-words="access-keys.form.label">名前（どのエージェントに渡すキーか分かるように）</label>
+      <input id="access-key-label" maxlength="40" autocomplete="off" spellcheck="false" aria-describedby="access-key-label-error">
+      <p class="notify-error" id="access-key-label-error"></p>
+      <fieldset class="access-key-scopes" aria-describedby="access-key-scope-hint">
+        <legend data-words="access-keys.form.scope">できること</legend>
+        <div class="kind-choices">
+          <label class="kind-choice" id="access-key-scope-read"><input type="radio" name="access-key-scope" value="read"> <span class="kind-text"><span class="kind-title" data-words="access-keys.scope.read">読み取りのみ</span><span class="posts-hint" data-words="access-keys.scope.read-hint">ページ・記事・画像などの一覧と内容を読むだけです。変更はしません。</span></span></label>
+          <label class="kind-choice" id="access-key-scope-edit"><input type="radio" name="access-key-scope" value="edit"> <span class="kind-text"><span class="kind-title" data-words="access-keys.scope.edit">下書きの編集まで</span><span class="posts-hint" data-words="access-keys.scope.edit-hint">読み取りに加えて、下書きの作成・保存と、公開の依頼ができます。公開はしません。</span></span></label>
+          <label class="kind-choice" id="access-key-scope-publish"><input type="radio" name="access-key-scope" value="publish"> <span class="kind-text"><span class="kind-title" data-words="access-keys.scope.publish">公開まで</span><span class="posts-hint" data-words="access-keys.scope.publish-hint">下書きの編集に加えて、公開・非公開にする・予約・削除ができます。エージェントの判断で、人の確認なしにサイトに公開されます。</span></span></label>
+        </div>
+        <p class="posts-hint" id="access-key-scope-hint" data-words="access-keys.form.scope-hint">あなたの役割でできる操作のうち、選んだ範囲だけができます。サイト設定・ユーザー・バックアップなどの管理者の操作は、どれを選んでもできません。</p>
+      </fieldset>
+      <label for="access-key-days" data-words="access-keys.form.days">有効期限</label>
+      <select id="access-key-days" aria-describedby="access-key-days-hint">
+        <option value="30" data-words="access-keys.days.30">30 日</option>
+        <option value="90" selected data-words="access-keys.days.90">90 日</option>
+        <option value="365" data-words="access-keys.days.365">1 年</option>
+      </select>
+      <p class="posts-hint" id="access-key-days-hint" data-words="access-keys.form.days-hint">期限を過ぎたキーは使えなくなり、一覧から削除されます。</p>
+      <div class="account-actions">
+        <button type="submit" class="primary" id="access-key-issue" aria-describedby="access-key-limit" data-words="access-keys.issue">アクセスキーを発行</button>
+      </div>
+      <p class="posts-hint" id="access-key-limit"></p>
+    </form>
+    <p class="posts-status" id="access-keys-status" role="status" aria-live="polite"></p>
+  </section>
+
   <!-- The language of the admin screens (docs/design/admin-english.md §4.1): auto (the browser's), Japanese or English. -->
   <section class="new-post account-section" id="language" aria-labelledby="language-title">
     <h2 id="language-title" data-words="common.lang.switch">表示する言語</h2>
@@ -237,6 +280,40 @@
     </details>
   </section>
 </main>
+<!-- A key just made, shown this once (docs/design/mcp.md §6): emptied when closed or when the page is left. -->
+<dialog class="signin-dialog access-key-dialog" id="access-key-shown" aria-labelledby="access-key-shown-title">
+  <h2 id="access-key-shown-title" data-words="access-keys.shown.title">アクセスキーを発行しました</h2>
+  <p id="access-key-shown-about"></p>
+  <p class="enroll-note" data-words="access-keys.shown.once">このキーは今しか表示されません。閉じる前に、AI エージェントに設定してください。</p>
+  <p class="access-key-name" data-words="access-keys.shown.key">アクセスキー</p>
+  <div class="ops-command-row">
+    <code class="ops-command" id="access-key-secret"></code>
+    <button type="button" data-copy="access-key-secret" aria-label="アクセスキーをコピー" data-words-aria-label="access-keys.copy-key" data-words="access-keys.copy">コピー</button>
+  </div>
+  <p class="access-key-name" data-words="access-keys.endpoint">接続先の URL</p>
+  <div class="ops-command-row">
+    <code class="ops-command" id="access-key-shown-endpoint"></code>
+    <button type="button" data-copy="access-key-shown-endpoint" aria-label="接続先の URL をコピー" data-words-aria-label="access-keys.copy-endpoint" data-words="access-keys.copy">コピー</button>
+  </div>
+  <h3 data-words="access-keys.shown.cc-title">Claude Code で使う</h3>
+  <p class="posts-hint" data-words="access-keys.shown.cc-how">ターミナルで次のコマンドを実行します。</p>
+  <div class="ops-command-row">
+    <code class="ops-command" id="access-key-command"></code>
+    <button type="button" data-copy="access-key-command" aria-label="コマンドをコピー" data-words-aria-label="access-keys.copy-command" data-words="access-keys.copy">コピー</button>
+  </div>
+  <h3 data-words="access-keys.shown.ai-title">claude.ai・Claude Desktop で使う</h3>
+  <p class="posts-hint" data-words="access-keys.shown.ai-how">コネクタの設定でカスタムコネクタを追加し、URL に接続先の URL を入力します。接続方法は「API key」を選んでキーを入力し、送るヘッダーに「Authorization: Bearer」を選びます。ヘッダー名と値を入力する形のときは、ヘッダー名に Authorization、値に次の文字列を入力します。</p>
+  <div class="ops-command-row">
+    <code class="ops-command" id="access-key-bearer"></code>
+    <button type="button" data-copy="access-key-bearer" aria-label="ヘッダーの値をコピー" data-words-aria-label="access-keys.copy-bearer" data-words="access-keys.copy">コピー</button>
+  </div>
+  <p class="posts-hint" data-words="access-keys.shown.x-api-key">つながらないときは、サーバーが Authorization のヘッダーを受け取れていないことがあります。ヘッダー名を X-API-Key にし、値にキーだけを入力してください（Claude Code では --header "X-API-Key: キー"）。</p>
+  <p class="posts-status" id="access-key-copied" role="status" aria-live="polite"></p>
+  <p class="posts-hint" data-words="access-keys.shown.lost">控え損ねたときは、このキーを削除して、新しいキーを発行してください。</p>
+  <div class="signin-buttons">
+    <button type="button" class="primary" id="access-key-shown-close" data-words="common.close">閉じる</button>
+  </div>
+</dialog>
 <!-- The backup codes as printed (standalone.md §10.4): filled only while the print dialog is open, then
      emptied; on screen it is never shown, and printing shows nothing else. -->
 <section class="recovery-sheet" id="recovery-sheet" aria-hidden="true"></section>

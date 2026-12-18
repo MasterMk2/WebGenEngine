@@ -38,7 +38,7 @@ const SIDES = {
  */
 const MOVED = {
   editor: [
-    'account-mail-core.mjs', 'account-mail.mjs', 'account.html', 'account.mjs', 'admin-nav.mjs',
+    'access-keys-core.mjs', 'access-keys.mjs', 'account-mail-core.mjs', 'account-mail.mjs', 'account.html', 'account.mjs', 'admin-nav.mjs',
     'align-core.mjs', 'data-core.mjs', 'data.html', 'data.mjs', 'design-core.mjs', 'design.html', 'design.mjs', 'edition-menu.mjs', 'editor.mjs',
     'entries.mjs', 'external-core.mjs', 'external.mjs', 'featured-core.mjs', 'featured-panel.mjs',
     'forms-core.mjs', 'home-core.mjs', 'home.html', 'home.mjs', 'http-store.mjs', 'index.html',

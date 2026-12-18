@@ -105,6 +105,13 @@ final class PageStore
         return $this->state($this->page());
     }
 
+    // What load() answers, read only: a page that is not there is PageNotLoaded and one in the bin
+    // PageDeleted, never made (GET …/draft, mcp.md §3: a read-only key must not make pages).
+    public function current(): array
+    {
+        return $this->state($this->page());
+    }
+
     public function saveDraft(string $source, int $baseRevision): array
     {
         return $this->write(function (array $page) use ($source, $baseRevision): array {

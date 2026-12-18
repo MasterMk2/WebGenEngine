@@ -37,9 +37,11 @@ final class Backups
      * security status (security-status.md §13), as mail_notices; and what the checker said of the
      * plugins' stylesheets (plugins.md §12.3), worked out again from the files when it is not there;
      * and the key of the marks of the plugins' screens' files (plugin-admin-ui.md §1.3), as the
-     * passkeys' key: a site put back or moved makes a new one, and the old marks are just no longer good.
+     * passkeys' key: a site put back or moved makes a new one, and the old marks are just no longer good;
+     * and the access keys of AI agents (docs/design/mcp.md §7), as the sessions: rights to sign in with,
+     * which a copy should not carry, nor a restore bring back once deleted.
      */
-    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'rule_runs', 'security_notices', 'page_presence', 'plugin_styles', 'external_flows', 'external_begins'];
+    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'rule_runs', 'security_notices', 'page_presence', 'plugin_styles', 'external_flows', 'external_begins', 'access_keys'];
     /**
      * Tables a restore puts back: the pages and what goes with them, and the site's design (its
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
@@ -85,12 +87,13 @@ final class Backups
      * (security-status.md §13: put back, the same turn would be told again), and what the checker said
      * of the plugins' stylesheets (plugins.md §12.3: of the files as they are now), and the Html contents
      * the admins trusted to go out as written (rendering.md §7.23.6: what they decided, as plugin_state;
-     * one taken back never comes back by a restore). Tables not made yet are
+     * one taken back never comes back by a restore), and the access keys of AI agents (mcp.md §7: how
+     * they sign in, as the sessions; one deleted stays deleted). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'edition_folders', 'edition_renames', 'folder_renames', 'top_page', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices', 'page_presence', 'plugin_styles', 'external_accounts', 'external_flows', 'external_begins', 'raw_html', 'account_prefs', 'preview_links'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'edition_folders', 'edition_renames', 'folder_renames', 'top_page', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices', 'page_presence', 'plugin_styles', 'external_accounts', 'external_flows', 'external_begins', 'raw_html', 'account_prefs', 'preview_links', 'access_keys'];
     /**
      * Tables a backup holds that a zip taken out never does (operations.md §3.3; the review of #229):
      * the people and how they sign in (the passwords' hashes, the second step's secrets, the recovery
@@ -125,11 +128,12 @@ final class Backups
      * Tables --db-export leaves out: those of the moment, which a move does not need (sessions and
      * their own, the attempts at signing in, the nonces and tickets, the passkeys' challenges and
      * their key, the browsers people signed in from, this server's own check of its files, what the
-     * checker said of the plugins' stylesheets). The
+     * checker said of the plugins' stylesheets), and the access keys of AI agents, as the sessions
+     * (mcp.md §7: made again after the move). The
      * people, their second step's secrets, recovery codes and passkeys are written: they sign in
      * after the move as before (docs/design/mysql.md §4.2).
      */
-    public const EXPORT_SKIPPED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'view_tickets', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'login_devices', 'integrity_state', 'page_presence', 'plugin_styles', 'external_flows', 'external_begins'];
+    public const EXPORT_SKIPPED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'view_tickets', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'login_devices', 'integrity_state', 'page_presence', 'plugin_styles', 'external_flows', 'external_begins', 'access_keys'];
     /**
      * The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the
      * audit log, keys); the forms' rules beside them (rules.md), copied and, as these, never put back.
@@ -1212,9 +1216,15 @@ final class Backups
             }
             $source = self::filesSource($folder . '/' . self::TABLES, $manifest);
             $counts = [];
-            self::withoutForeignKeys($db, static function () use ($db, $source, $tables, &$counts): void {
+            self::withoutForeignKeys($db, static function () use ($db, $source, $tables, $replace, &$counts): void {
                 foreach ($tables as $table) {
                     $counts[$table] = self::fillTable($db, $source, $table, true);
+                }
+                // The people replaced: the access keys of AI agents made here before go with them (an
+                // export never holds them, EXPORT_SKIPPED; mcp.md §7, the review's low 4). The sessions
+                // stay as they were.
+                if ($replace && self::hasTable($db, 'access_keys')) {
+                    $db->exec('DELETE FROM ' . self::quote('access_keys'));
                 }
             });
             return ['ok' => true, 'tables' => $counts];

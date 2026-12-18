@@ -542,6 +542,8 @@ $('look-choice').addEventListener('change', () => {
 await load();
 // One's e-mail notices (docs/design/mail.md §17): a module of their own, given this page's ways.
 if (!enrolling) import('./account-mail.mjs').then((m) => m.start({ me, send, weighty }));
+// AI agents' access keys (docs/design/mcp.md §6): the same, not while the second step must be set up first.
+if (!enrolling) import('./access-keys.mjs').then((m) => m.start({ send, weighty }));
 
 // ------------------------------------------------------------ one's password
 

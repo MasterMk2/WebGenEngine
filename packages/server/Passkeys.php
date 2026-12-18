@@ -526,6 +526,9 @@ final class Passkeys
         }
         $removed = $this->removeAll($name);
         $this->accounts->endOtherSessions($name, '');
+        // And their AI agents' access keys, as every session of theirs ends: one made by whoever added a
+        // passkey to the account must not outlive this clean-up (mcp.md §2).
+        $this->accounts->endKeys($name);
         return ['status' => 200, 'body' => ['ok' => true, 'removed' => $removed]];
     }
 
