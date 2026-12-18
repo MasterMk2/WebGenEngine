@@ -95,7 +95,7 @@ function methodCalls(string $code, array $names): array
     return $calls;
 }
 
-// A write transaction takes the write lock first, exec('BEGIN IMMEDIATE') (operations.md §8.2.1): one
+// A write transaction takes the write lock first, exec('BEGIN IMMEDIATE') (operations.md §8.2.2): one
 // begun by beginTransaction() that reads before it writes gets SQLITE_BUSY at once while another
 // holds the lock. So the product's beginTransaction() calls are those named here, by file and the
 // function they are in, and as many. Read from the code, on every database.
@@ -127,7 +127,7 @@ foreach (array_keys($begins + $beginAllowed) as $key) {
     $found = count($begins[$key] ?? []);
     [$rel, $fn] = explode(' ', $key);
     check($found === ($beginAllowed[$key] ?? 0), $found > ($beginAllowed[$key] ?? 0)
-        ? "beginTransaction() in {$rel}, {$fn}() (line " . implode(', ', $begins[$key]) . "): a write transaction begins with exec('BEGIN IMMEDIATE') (operations.md §8.2.1); one that only reads is named here, with why"
+        ? "beginTransaction() in {$rel}, {$fn}() (line " . implode(', ', $begins[$key]) . "): a write transaction begins with exec('BEGIN IMMEDIATE') (operations.md §8.2.2); one that only reads is named here, with why"
         : "beginTransaction() in {$rel}, {$fn}(): {$found} found, " . ($beginAllowed[$key] ?? 0) . ' named here; the list follows the code');
 }
 
@@ -156,7 +156,7 @@ foreach (array_keys($ends + $endsAllowed) as $key) {
     $found = count($ends[$key] ?? []);
     [$rel, $fn, $method] = explode(' ', $key);
     check($found === ($endsAllowed[$key] ?? 0), $found > ($endsAllowed[$key] ?? 0)
-        ? "->{$method}() in {$rel}, {$fn}() (line " . implode(', ', $ends[$key]) . "): a transaction begun with exec('BEGIN IMMEDIATE') ends with exec('COMMIT') or exec('ROLLBACK'), and PDO does not know it is open on PHP 8.3 (operations.md §8.2.1)"
+        ? "->{$method}() in {$rel}, {$fn}() (line " . implode(', ', $ends[$key]) . "): a transaction begun with exec('BEGIN IMMEDIATE') ends with exec('COMMIT') or exec('ROLLBACK'), and PDO does not know it is open on PHP 8.3 (operations.md §8.2.2)"
         : "->{$method}() in {$rel}, {$fn}(): {$found} found, " . ($endsAllowed[$key] ?? 0) . ' named here; the list follows the code');
 }
 

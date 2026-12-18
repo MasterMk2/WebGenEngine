@@ -129,7 +129,7 @@ final class MovedPages
         if (!$snapshot['made'] && !$this->exists()) {
             return;
         }
-        // The write lock first: make() reads when the table is there (operations.md §8.2.1).
+        // The write lock first: make() reads when the table is there (operations.md §8.2.2).
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->make();
@@ -253,7 +253,7 @@ final class MovedPages
         if ($rows === []) {
             return [];
         }
-        // The write lock first: recordHidden() reads when its table is there (operations.md §8.2.1).
+        // The write lock first: recordHidden() reads when its table is there (operations.md §8.2.2).
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->recordHidden($rows);
@@ -296,7 +296,7 @@ final class MovedPages
             return [[], []];
         }
         $hidden = $this->hidden();
-        // The write lock first: record() reads when the table is there (operations.md §8.2.1).
+        // The write lock first: record() reads when the table is there (operations.md §8.2.2).
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->record(array_map(static fn (string $p): array => ['path' => $p, 'archive_path' => $hidden[$p]['archive_path'], 'switch_n' => $hidden[$p]['switch_n'], 'sha256' => hash('sha256', $hidden[$p]['html'])], $put));
@@ -336,7 +336,7 @@ final class MovedPages
         if (!$snapshot['made'] && $this->hiddenSnapshot()['made'] === false) {
             return;
         }
-        // The write lock first: recordHidden() reads when its table is there (operations.md §8.2.1).
+        // The write lock first: recordHidden() reads when its table is there (operations.md §8.2.2).
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->recordHidden([]);

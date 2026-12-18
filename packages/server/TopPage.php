@@ -169,7 +169,7 @@ final class TopPage
         if (!$snapshot['made'] && !$this->exists()) {
             return;
         }
-        // The write lock first: make() reads when the table is there (operations.md §8.2.1).
+        // The write lock first: make() reads when the table is there (operations.md §8.2.2).
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->make();

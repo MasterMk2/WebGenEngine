@@ -119,7 +119,7 @@ final class StoppedPages
         if ($snapshot['rows'] === [] && !$this->exists()) {
             return;
         }
-        // The write lock first: clear() reads whether the table is there (operations.md §8.2.1).
+        // The write lock first: clear() reads whether the table is there (operations.md §8.2.2).
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->clear();

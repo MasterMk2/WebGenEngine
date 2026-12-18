@@ -513,10 +513,10 @@ WGE_DATA/backups/
 `beginTransaction()`（ふつうの `BEGIN`）で始めたトランザクションの中で先に読むと、読みのトランザクションが始まる。そこから書きに上がるとき、ほかの接続が書き込みの錠を持っていると、SQLite は待たずに `database is locked` を返す。文を閉じても直らない（§8.2.1 とは別の形）。
 
 - 素の PDO の実験（待ち時間 800 ms、相手が `BEGIN IMMEDIATE`、SQLite 3.46.1、DELETE・WAL とも）：`beginTransaction()` の直後に書けば 802 ms 待つ。先に `SELECT`（読み切っても）・`sqlite_master` の読み・`PRAGMA table_info`・**既にある表への `CREATE TABLE IF NOT EXISTS`**（索引も）のどれかがあると、0 ms で失敗
-- 直し：書くトランザクションは `exec('BEGIN IMMEDIATE')` で始める（先に書き込みの錠を取る。ほかの書き込みと同じく `Db::BUSY_MS` まで待つ）。このリポジトリのほかの書き込みのトランザクション（`Accounts`・`Api::inOneWrite`・`AccessKeys`・`Design` など）と同じ形。MySQL では `MysqlDb::exec` が `BEGIN IMMEDIATE`・`COMMIT`・`ROLLBACK` を `beginTransaction()`・`commit()`・`rollBack()` に読み替えるので、前と同じ動き（`MysqlDb::beginTransaction` はもともと先に錠を取る）
+- 直し：書くトランザクションは `exec('BEGIN IMMEDIATE')` で始める（先に書き込みの錠を取る。ほかの書き込みと同じく `Db::BUSY_MS` まで待つ）。このリポジトリのほかの書き込みのトランザクション（`Accounts`・`Api::inOneWrite`・`AccessKeys`・`Design` など）と同じ形。エディションは SQLite だけなので（standalone-editions.md §1.3。MySQL のサイトでは作れず 409）、替えた書き込みは MySQL では走らない。仮に走っても、`MysqlDb::exec` が `BEGIN IMMEDIATE`・`COMMIT`・`ROLLBACK` を `beginTransaction()`・`commit()`・`rollBack()` に読み替えるので、前と同じ動きになる（読んだだけ）
 - **4 つを一組で替えた**（始め・確定・取り消し・判定）。PHP 8.3 の PDO は `exec()` で始めたトランザクションを知らない（素の PDO で観測：8.3.36 では `inTransaction()` が false、`commit()`・`rollBack()` は「There is no active transaction」を投げる。8.5.13 では知っていて、どちらの呼び方も通る）。だから確定と取り消しも `exec('COMMIT')`・`exec('ROLLBACK')` にし、`inTransaction()` に頼っていた `catch`（`Editions::make`）は自分の変数で持つ。1 つでも残すと、8.3 でだけ取り消しが飛ばされてトランザクションが開いたまま残る（担当が一部だけ戻した変化体で観測：8.3 は落ち、8.5 は通る）
 - 始めは取り消す `try` の外（錠で失敗した `BEGIN IMMEDIATE` の後にトランザクションは無く、`ROLLBACK` は別の誤りを投げる）。`Editions::make` だけは、フォルダの片付けを担う大きな `try` の中に残し、変数で見分ける
-- 前から `inTransaction()` で守っていた 3 か所（`Editions::make`、`EditionSwitch::copyPosts`、`EditionCopy::apply`）は、取り消しの失敗を受ける形にした：エンジンが先に取り消していたとき（ディスクがいっぱい、MySQL のデッドロック）に、元の誤りが隠れない（推奨で決定（2026-12-18）。読んだ見立てで、その場面は起こしていない）。ほかの箇所は前から無条件の取り消しで、そのまま
+- 前から `inTransaction()` で守っていた 3 か所（`Editions::make`、`EditionSwitch::copyPosts`、`EditionCopy::apply`）は、取り消しの失敗を受ける形にした：エンジンが先に取り消していたとき（ディスクがいっぱい、入出力の誤り）に、元の誤りが隠れない（推奨で決定（2026-12-18）。読んだ見立てで、その場面は起こしていない）。ほかの箇所は前から無条件の取り消しで、そのまま
 - 替えた箇所（7 ファイルの書くトランザクション全部。最初の文が書きで、いまは当たらないものも、そろえて替えた。推奨で決定（2026-12-18）：あとで読みが先に足されても崩れない）：
 
 | 箇所 | 直す前の最初の文 | 直す前（観測。別のプロセスが錠を持つ） | 試験 |
@@ -527,17 +527,19 @@ WGE_DATA/backups/
 | `Editions::inTransaction`（公開フォルダの名前を替えた後の片付け） | 読み（渡すクロージャの中） | `locked`、0 ms | 待つ・取り消し・始めの失敗（クロージャは走らない） |
 | `Editions::forget`・`recordRename`・`recordUndo`・`recordFolderSwitchUndo` | 書き | 待って通る（前から） | 前後とも通る |
 | `EditionSwitch::copyPosts`・`deletePosts`（切り替えで記事を移す） | 読み（表の有無、`PRAGMA table_info`） | `locked`、0 秒 | 待つ・取り消し |
-| `EditionSwitch::dropPosts` | 条件つきで読み（消す記事が、移す記事でもあるとき） | その条件で `locked`、0 秒 | 待つ・取り消し |
-| `EditionSwitch::putRows`・`setLedger`、`EditionVisibility::setLedger` | 書き | `setLedger` の 2 つは待って通る（前から）。`putRows` は直す前を観測していない | 待つ・取り消し |
+| `EditionSwitch::dropPosts` | 条件つきで読み（まだ消していない最初の記事が、移す記事でもあるとき。そうでなければ最初は書き） | その条件で `locked`、0 秒 | 待つ・取り消し |
+| `EditionSwitch::putRows`・`setLedger`、`EditionVisibility::setLedger` | 書き | 待って通る（前から。`putRows` はレビュー担当が 8.3 で観測） | 待つ・取り消し |
 | `MovedPages::hide`・`show`・`restore`・`restoreHidden` | 読み（表があるとき） | `locked`、0 ms | 待つ・取り消し |
 | `StoppedPages::restore`、`TopPage::restore`（失敗の後に戻す道） | 読み | `locked`、0 ms | 待つ・取り消し |
 | `EditionCopy::apply` | 書き | 待って通る（前から） | 待つ・取り消し |
 
 - 試験：`test-editions.php`（`Editions` の 10 か所）、`test-switch.php`（`EditionSwitch`・`EditionVisibility`）、`test-edition-folders.php`（`MovedPages`・`StoppedPages`・`TopPage`・`EditionCopy::apply`）。SQLite だけ。別のプロセスが錠を 300 ms（`make` は 1000 ms）持つ間に呼び、「待ってから成り立つ」を、例外ではなく台帳や表の中身で見る。取り消しの試験は、途中で失敗させて「書いたものが残らない」「その後も同じ接続で書けて、新しいトランザクションを始められる」を見る。**PHP 8.3 と 8.5 の両方で回した**。入口（HTTP・コマンド）からではなく、クラスの関数を直に呼んでいる（private のものは `ReflectionMethod`）
 - 守り（`test-busy-writes.php` の頭。MySQL の仕事でも回る）：製品のコード（`packages/server` の試験以外と `tools`）にある `beginTransaction()` の呼び出しは、名前で許した所だけ（下の読みだけの 3 つと、`MysqlDb` 自身の 3 つ）。替えた 7 ファイルに `->commit()`・`->rollBack()`・`->inTransaction()` が残っていないことも見る（許すのは `EditionCopy::plan` の組と、`Editions::inTransaction` を呼ぶ 1 か所）。替えた関数を 1 つ `beginTransaction()` に戻す・`commit()` を 1 つ残す、のどちらでも落ちることを担当が写しの上で確かめた
-- **替えていないもの（読みだけのトランザクション）**：`EditionCopy::plan`（エディションのコピーの下見）、`SiteSource` の `collect`・`server`（サイトのソースの書き出しと点検）。一貫した読みのためのもので、`BEGIN IMMEDIATE` にすると、読む間ほかの書き込みを全部止めてしまう。`plan` の中からは `Api::forCopy` → `Plugins::resolve` → `keepCounts`（その中の `checkedStyles` も）の書き込みに届くことがある（スクリプトの数が変わったときだけ）。その書き込みは、ほかの接続が錠を持っていると待たずに失敗するが、どちらも例外を中で受け、書かれずに次の要求へ持ち越すだけ（読んだだけ）
+- **替えていないもの（読みだけのトランザクション）**：`EditionCopy::plan`（エディションのコピーの下見）、`SiteSource` の `collect`・`server`（サイトのソースの書き出しと点検）。一貫した読みのためのもので、`BEGIN IMMEDIATE` にすると、読む間ほかの書き込みを全部止めてしまう。この 3 つの中からは `Api::forCopy` → `Plugins::resolve` → `keepCounts`（その中の `checkedStyles` も）の書き込みに届くことがある（スクリプトの数が変わったときだけ）。その書き込みは、ほかの接続が錠を持っていると待たずに失敗するが、どちらも例外を中で受け、書かれずに次の要求へ持ち越すだけ（読んだだけ）
+- `Backups` の `exec('BEGIN')` の 2 つも替えていない：`writeTables` は読みだけ（ファイルへ書き出す）。`copyDatabase` が書くのは `ATTACH` した新しい写しのファイルで、ほかの接続は開かない（読んだだけ。レビュー担当の素の PDO の実験では、ほかのプロセスが main の錠を持つ間も、`ATTACH` 先への書き込みは待たずに通った）
 - 変わる挙動：錠が待ち時間の中に取れないとき、失敗する場所が「トランザクションの途中の書き」から「始め」に移る。`Editions::inTransaction` では、渡したクロージャが走らなくなる。何も書かない呼び出し（移す記事が無い `copyPosts`、戻す行が無い `putRows`）は、前と同じく錠を取らない（早く戻る）
-- 確かめていないこと：MySQL（手元では回していない。CI の mysql の仕事では `test-standalone-editions.php` が切り替えを通す。`test-editions.php`・`test-switch.php`・`test-edition-folders.php` は mysql の仕事に入っていない）、WAL、入口から届かせた再現、切り替えの最中にほかの書き込みが本当に重なる頻度
+- 確かめていないこと：MySQL（エディションが無いので、替えた書き込みは通らない。mysql の仕事で回るのは `test-busy-writes.php` の静的な守りだけ）、WAL、入口（HTTP・コマンド）から届かせた再現、切り替えの最中にほかの書き込みが本当に重なる頻度、エンジンが先に取り消す場面（起こしていない）
+- **見つけたが直していないこと（レビューの指摘。前からある）**：`Plugins::keepCounts` は自分で `exec('BEGIN IMMEDIATE')` で始めるのに、`catch` では `inTransaction()` が真のときだけ取り消す。PHP 8.3 ではそれが偽なので、錠を取った後の書き込みが失敗すると（読み取り専用の DB など）、トランザクションが開いたまま、その要求の終わりまで残る（素の PDO で形を観測。`keepCounts` そのものは落としていない）。その後の `Api::inOneWrite`・`Taxonomy::locked` は入れ子と読んで、残ったトランザクションの中で書く。起きるのは、スクリプトの数が変わった要求で、その書き込みが失敗したときだけ。直すなら、`Editions::make` と同じく自分の変数で持つ。今回替えたトランザクションの中からは `keepCounts` に届かない（読んだだけ）
 
 ### 8.3 WAL は既定では入れない（推奨で決定（2026-12-18））
 

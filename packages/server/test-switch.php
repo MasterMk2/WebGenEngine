@@ -691,7 +691,7 @@ check($code === 0 && !is_dir($fresh . '/site'), 'a second edition beside a site 
 [$code, $r, $err] = $cli(['--edition-switch', 'next', '--archive-path', 'old', '--dry-run'], $freshEnv);
 check($code === 0 && ($r['ok'] ?? null) === true && ($r['rootOther'] ?? null) === [] && !str_contains($err, 'Warning'), 'its look with no folder of the site: nothing in it, no warning: ' . substr($err, 0, 300));
 
-// The switch's writes to an edition's database wait for another's write lock (operations.md §8.2.1):
+// The switch's writes to an edition's database wait for another's write lock (operations.md §8.2.2):
 // each begins with BEGIN IMMEDIATE, so a read first (sqlite_master, a row) does not leave a read
 // transaction that fails at once when it comes to write. Called directly (a lock of 300 ms is not
 // to be timed through the front), on copies of two editions' databases, their tables there. A

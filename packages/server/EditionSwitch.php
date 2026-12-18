@@ -3242,7 +3242,7 @@ final class EditionSwitch
             return $out;
         }
         $deleted = $this->deletedIds($db);
-        // The write lock first: a read before a write here fails at once on another's lock (operations.md §8.2.1).
+        // The write lock first: a read before a write here fails at once on another's lock (operations.md §8.2.2).
         $db->exec('BEGIN IMMEDIATE');
         try {
             $mark = $db->prepare('INSERT INTO deleted_pages (id, at) VALUES (?, ?)');
@@ -3311,11 +3311,11 @@ final class EditionSwitch
         if ($ids === []) {
             return;
         }
-        // The write lock first: $to's tables are read before it is written (operations.md §8.2.1).
+        // The write lock first: $to's tables are read before it is written (operations.md §8.2.2).
         $to->exec('BEGIN IMMEDIATE');
         try {
             foreach (self::POST_TABLES as $table) {
-                if ($ids === [] || !self::hasTable($from, $table)) {
+                if (!self::hasTable($from, $table)) {
                     continue;
                 }
                 self::ensureTable($from, $to, $table);
@@ -3336,7 +3336,7 @@ final class EditionSwitch
             }
             $to->exec('COMMIT');
         } catch (\Throwable $e) {
-            // Where the engine has taken it back already (a full disk, MySQL's deadlock), there is
+            // Where the engine has taken it back already (a full disk, an error of the disk), there is
             // nothing to take back, and the error to tell is the first one.
             try {
                 $to->exec('ROLLBACK');
@@ -3351,7 +3351,7 @@ final class EditionSwitch
         if ($ids === []) {
             return;
         }
-        // The write lock first: each table is looked for before it is written (operations.md §8.2.1).
+        // The write lock first: each table is looked for before it is written (operations.md §8.2.2).
         $db->exec('BEGIN IMMEDIATE');
         try {
             foreach ($ids as $id) {

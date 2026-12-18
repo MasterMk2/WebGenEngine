@@ -421,7 +421,7 @@ foreach (['index.html', 'info/a.html'] as $page) {
 }
 check($snapshot($tmp . '/site') === $liveBefore, 'and the live site is still the same');
 
-// ------------------------------------------------- the ledger's writes wait for another's write lock (operations.md §8.2.1)
+// ------------------------------------------------- the ledger's writes wait for another's write lock (operations.md §8.2.2)
 
 // Each transaction takes the write lock first (BEGIN IMMEDIATE): one that read first (the table
 // there already, CREATE TABLE IF NOT EXISTS) would fail at once with "database is locked" while

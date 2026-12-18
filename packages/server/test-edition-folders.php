@@ -25,7 +25,7 @@ require __DIR__ . '/StoppedPages.php';
 require __DIR__ . '/TopPage.php';
 // Editions::checkSettings reads names and languages as a site does (the page at the top from an edition's settings).
 require __DIR__ . '/Site.php';
-// The writes that wait for another's write lock (operations.md §8.2.1): EditionCopy::apply on a database of pages.
+// The writes that wait for another's write lock (operations.md §8.2.2): EditionCopy::apply on a database of pages.
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/test-db-open.php';
@@ -256,7 +256,7 @@ try {
 }
 check($threw, 'a kind not known is never recorded');
 
-// ------------------------------------------------- writes that wait for another's write lock (operations.md §8.2.1)
+// ------------------------------------------------- writes that wait for another's write lock (operations.md §8.2.2)
 
 // Each takes the write lock first (BEGIN IMMEDIATE): a read first in a plain BEGIN (an existing
 // table's CREATE TABLE IF NOT EXISTS, a look in sqlite_master) made SQLite answer SQLITE_BUSY at

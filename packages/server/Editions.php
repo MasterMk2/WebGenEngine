@@ -1177,7 +1177,7 @@ final class Editions
                 }
                 $copier->apply($plan, $row, $copied);
             }
-            // The write lock first (operations.md §8.2.1): makeTable reads when the table is there, and a
+            // The write lock first (operations.md §8.2.2): makeTable reads when the table is there, and a
             // transaction that read first would not wait for another's write.
             $this->db->exec('BEGIN IMMEDIATE');
             $open = true;
@@ -1201,7 +1201,7 @@ final class Editions
             $open = false;
         } catch (\Throwable $e) {
             if ($open) {
-                // Where the engine has taken it back already (a full disk, MySQL's deadlock), there is
+                // Where the engine has taken it back already (a full disk, an error of the disk), there is
                 // nothing to take back; what was made is still cleared away below.
                 try {
                     $this->db->exec('ROLLBACK');

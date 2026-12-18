@@ -248,7 +248,7 @@ final class EditionCopy
         }
         $db = $edition['db'];
         $now = ($this->now)();
-        // The write lock first, as every write transaction takes it (operations.md §8.2.1).
+        // The write lock first, as every write transaction takes it (operations.md §8.2.2).
         $db->exec('BEGIN IMMEDIATE');
         try {
             $meta = $db->prepare('INSERT INTO page_meta (id, title, date, description, path, seo_title, noindex) VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -274,7 +274,7 @@ final class EditionCopy
             }
             $db->exec('COMMIT');
         } catch (\Throwable $e) {
-            // Where the engine has taken it back already (a full disk, MySQL's deadlock), there is
+            // Where the engine has taken it back already (a full disk, an error of the disk), there is
             // nothing to take back, and the error to tell is the first one.
             try {
                 $db->exec('ROLLBACK');
