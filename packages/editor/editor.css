@@ -741,6 +741,31 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 #mail-address-line, #mail-via, #mail-last { overflow-wrap: anywhere; }
 .mail-current { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .mail-current button { min-height: 32px; }
+/* AI agents' access keys (account.html, access-keys.mjs; mcp.md §6). The URL and the key in the boxes
+   of cron's command (.ops-command); the scopes as the site's kinds (.kind-choice). */
+.access-key-field { display: grid; gap: 4px; }
+.access-key-field[hidden] { display: none; }
+.access-key-name { font-weight: 600; }
+.access-key-field .posts-status:empty { display: none; }
+.access-key-head { flex: 1 1 18em; min-width: 0; display: grid; gap: 2px; }
+.access-key-head > span:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.access-key-hint { color: var(--muted); font: 13px/1.5 var(--mono); }
+#access-key-list li > .post-side { align-self: center; }
+.access-key-form { display: grid; gap: 6px; justify-items: start; padding-top: 12px; border-top: 1px solid var(--line); }
+.access-key-form h3 { margin: 0 0 4px; font-size: 15px; }
+.access-key-form #access-key-label, .access-key-form select { width: min(22em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; }
+.access-key-scopes { justify-self: stretch; display: grid; gap: 6px; max-width: 40em; margin: 4px 0; padding: 0; border: 0; min-width: 0; }
+.access-key-scopes legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.access-key-scopes .kind-choice[hidden] { display: none; }
+.access-key-form .account-actions { margin-top: 6px; }
+.access-key-form #access-key-limit:empty { display: none; }
+.access-key-dialog { width: min(42em, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
+/* Only while open: a closed dialog stays out of the page. */
+.access-key-dialog[open] { display: grid; gap: 8px; }
+.access-key-dialog h3 { margin: 8px 0 0; font-size: 14px; }
+.access-key-dialog p { margin: 0; overflow-wrap: anywhere; }
+.access-key-dialog .ops-command { flex-basis: 16em; }
+.access-key-dialog .posts-status:empty { display: none; }
 
 @media (max-width: 900px) {
   /* The preview with the settings under it scroll between the toolbar and the status line, which stay

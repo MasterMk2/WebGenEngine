@@ -127,6 +127,12 @@ final class EditorPlace
                 $headers += [$name => $server[$key]];
             }
         }
+        // Authorization, which CGI and FastCGI hand PHP only where a rewrite put it in the environment,
+        // and then under REDIRECT_ (an AI agent's access key, docs/design/mcp.md §2, §9). Only where it
+        // did not come otherwise.
+        if (!isset($headers['authorization']) && isset($server['REDIRECT_HTTP_AUTHORIZATION']) && is_string($server['REDIRECT_HTTP_AUTHORIZATION'])) {
+            $headers['authorization'] = $server['REDIRECT_HTTP_AUTHORIZATION'];
+        }
         return $headers;
     }
 }

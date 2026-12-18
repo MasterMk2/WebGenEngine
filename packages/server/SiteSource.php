@@ -144,6 +144,8 @@ final class SiteSource
         // The Html contents its admins trusted to go out as written (rendering.md §7.23.6): this site's
         // decisions, never carried to another by its source.
         'raw_html' => 'left',
+        // The access keys people gave their AI agents (mcp.md §7): how they sign in, as the sessions.
+        'access_keys' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */

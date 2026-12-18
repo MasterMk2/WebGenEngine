@@ -53,9 +53,9 @@ final class Plugins
      * review of #299, low 1).
      */
     public const SCREEN_NAMES = ['ホーム', '記事', '記事一覧', 'ページ', 'ページ一覧', 'データ', 'メディア', 'お問い合わせ', 'パーツ・レイアウト', 'テーマ・フォント', '色・スタイル', 'フォント', 'プラグイン', 'ユーザー', 'ユーザー管理', 'セキュリティ', 'サイト設定', 'システム・ツール', 'データの種類', 'エディション', 'アドレスの転送', 'バックアップと定期実行', 'エクスポート・インポート', 'WordPress からインポート',
-        'コンテンツ', 'デザイン', '管理・運用', '管理メニュー', 'アカウント', 'ログイン', 'セットアップ', '本人確認', 'フォームのルール', 'カテゴリー・タグ', 'プラグインの画面',
+        'コンテンツ', 'デザイン', '管理・運用', '管理メニュー', 'アカウント', 'ログイン', 'セットアップ', '本人確認', 'フォームのルール', 'カテゴリー・タグ', 'プラグインの画面', 'AI エージェントの接続（MCP）',
         'Home', 'Posts', 'Pages', 'Data', 'Media', 'Inquiries', 'Parts & layouts', 'Theme & fonts', 'Colors & style', 'Fonts', 'Plugins', 'Users', 'Security', 'Site settings', 'System & tools', 'Editions', 'Redirects', 'Backups & scheduled tasks', 'Export & import', 'Import from WordPress',
-        'Content', 'Design', 'Admin', 'Admin menu', 'Account', 'Sign in', 'Setup', 'Confirm it’s you', 'Plugin screen'];
+        'Content', 'Design', 'Admin', 'Admin menu', 'Account', 'Sign in', 'Setup', 'Confirm it’s you', 'Plugin screen', 'AI agent connections (MCP)'];
     /** Why a plugin with styles does not read where they are not written (behind a front, router.php; plugins.md §12.1). */
     private const NO_STYLES_HERE = 'この置き方では、スタイル（CSS）を持つプラグインは使えません';
     /** The styles of all the plugins read, at most (plugins.md §12.3): checking them takes a request's time. */

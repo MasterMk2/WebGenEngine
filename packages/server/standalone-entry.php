@@ -178,6 +178,7 @@ require_once __DIR__ . '/EditorPlace.php';
 require_once __DIR__ . '/StaticFiles.php';
 require_once __DIR__ . '/EditorFiles.php';
 
+use WebGenEngine\Server\AccessKeys;
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
@@ -384,6 +385,9 @@ require __DIR__ . '/Security.php';
 require __DIR__ . '/Media.php';
 // Signing in with a passkey (docs/design/passkey.md).
 require __DIR__ . '/Passkeys.php';
+// People's AI agents: their access keys and the way in over MCP (docs/design/mcp.md).
+require __DIR__ . '/AccessKeys.php';
+require __DIR__ . '/Mcp.php';
 // Signing in with another provider's account (external-login.md).
 require __DIR__ . '/ExternalLogin.php';
 // The site's source as a zip, taken out and put back as drafts (site-export.md).
@@ -1881,6 +1885,9 @@ $standalone = new Standalone(
     renamed: !$editionsKept ? null : static fn (string $id): ?string => $editions->find($id) === null ? $editions->renamedTo($id) : null,
     // The editor's code under /e/<id>/, as the fast way above gives it (standalone.md §7.2).
     editionCode: $editionCode,
+    // People's AI agents (mcp.md): their access keys, kept with the people and their sessions (the first
+    // database, after a switch of editions too), and the way in at <editor>/api/mcp.
+    accessKeys: new AccessKeys($db, $accounts),
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.

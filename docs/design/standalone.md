@@ -123,6 +123,10 @@
 | POST | `/api/login/external/begin` | だれでも（外のアカウントでログインを始める。2026-12-12、external-login.md §3） |
 | GET | `/api/login/external/callback?…` | だれでも（発行元からの戻り。クエリのある唯一の道で、平らな道の検査の前に分ける） |
 | POST | `/api/account/reauth/external` | ログインしていれば（外のアカウントだけ。発行元で本人確認し直す。external-login.md §7） |
+| GET | `/api/pages/{id}/draft` | `edit`（下書きと題名などを読むだけ。`load` と同じ答えで、無いページを作らない。2026-12-18、mcp.md §3） |
+| GET・POST | 自分のアクセスキー（GET `/api/account/access-keys`、POST `/api/account/access-keys`・`…/{16 桁}/delete`） | ログインしていれば（発行は 10 分以内の本人確認が要り、2 段階認証の設定待ちでは断る。削除は自分のキーだけ。2026-12-18、mcp.md §3.1） |
+| POST | `/api/mcp` | だれでも。AI エージェントの入口（MCP）。§4.8 の例外：`FORM_POST` と同じく表を引いたらすぐ分け、Cookie を読まず出さない。だれかはアクセスキーで決め、道具ごとの要求を、キーの持ち主として、ふつうの道と同じ判定（`Standalone::gated()`）に通す（2026-12-18、mcp.md §4） |
+| GET・DELETE | `/api/mcp` | だれでも（405。SSE とセッションを持たない。Cookie を読まず出さない。mcp.md §2） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -218,6 +222,8 @@
 
 server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道だけでなくすべての POST（ログイン・ログアウト・利用者の管理を含む）で入口が求める。さらに、ブラウザが付ける `Origin` があれば `WGE_ORIGIN` のどれかと一致すること、`Sec-Fetch-Site` があれば `same-origin` であることを求める（同じサイトの別のサブドメインからも断る）。`Host` も `WGE_ORIGIN` から決めた値だけを受け、`Api` にも同じ値を `hosts` として渡す。要求の `Host` は信じない
 
+**例外（2026-12-18）：AI エージェントの入口 `POST /api/mcp`**（mcp.md §4）。`X-WGE-Request` を求めず（MCP のクライアントは付けない）、Cookie を読まない・出さない。だれかはアクセスキーの見出しで決める（ブラウザは勝手に付けないので、よそのページからは送れない）。`Origin` があれば編集画面のオリジンだけ（違えば 403）、`application/json` だけ（違えば 415）。`Host` の照合はほかと同じ。道具が行う変更は、ふつうの道と同じ判定と記録（`via: mcp:<キーの id>`）を通る
+
 **例外（2026-12-02）：お問い合わせフォームの送り先 `POST /api/forms/{ページ}/{フォーム}`**（`Standalone::FORM_POST`。forms.md §3.2）。公開サイトのふつうの HTML のフォームが JS なしで送るので、`X-WGE-Request` と JSON を求めず、`application/x-www-form-urlencoded` だけを受ける。`Origin` は公開サイトか編集画面のオリジンであること（無ければ `Referer`、どちらも無ければ通す）。`Host` の照合はほかと同じ。この道は表を引いたらすぐに分けて答え、**Cookie を読まず、出さず、変更の記録にも残さない**。できるのは、公開中のフォームに宣言された欄を 1 件保存することだけ
 
 ### 4.9 変更の記録
@@ -229,6 +235,7 @@ server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道
 - 制限・CSRF・ログイン前で断ったものは残さない（だれでも記録を膨らませられないように）
 - 読み出し（GET）は残さない
 - 色・スタイル・データの種類・サイト設定を変更履歴の版に戻したときは、その行に戻した版の名前 `restored` を足す（下見 `dryRun` の行には足さない。2026-12-13、site-settings.md §6.2.5）
+- AI エージェントがアクセスキーで行った変更（道具の POST）は、キーの持ち主の名前で、行に `via: mcp:<キーの id>` を足す。入口の `POST /api/mcp` そのものは残さない（キーの照合で断ったものも。2026-12-18、mcp.md §2）
 
 ### 4.10 そのほか
 
