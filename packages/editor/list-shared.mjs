@@ -1,7 +1,7 @@
 // Shared list helpers for posts.html, pages.html, data.html and parts.html (docs/design/admin-ia-redesign.md).
 
 import { addressShown, dateLabel, today } from './posts-core.mjs';
-import { editionHeaders, editionLine, editionOf, pinnedHref, rememberEdition, standaloneOf } from './edition-core.mjs';
+import { editionHeaders, editionLine, editionOf, lineShown, pinnedHref, rememberEdition, standaloneOf } from './edition-core.mjs';
 import { editionGone, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { fold } from './find-core.mjs';
 import { words, wordsLang } from './words.mjs';
@@ -134,8 +134,9 @@ export async function bootScreen(call, statusEl) {
     location.replace(pinned);
     await new Promise(() => {});
   }
+  // The edition's name is beside the site's (edition-menu.mjs); the line, where it says more.
   const bar = document.getElementById('edition-bar');
-  if (edition !== null && bar) {
+  if (lineShown(edition) && bar) {
     bar.textContent = editionLine(edition, standaloneOf(ping));
     bar.hidden = false;
   }

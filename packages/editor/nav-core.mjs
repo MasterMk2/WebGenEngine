@@ -2,7 +2,7 @@
 // for whom, in which group and under which names, plus the sub-tabs shared across grouped screens.
 // The judgement alone, tested in node (nav-core.test.mjs); admin-nav.mjs draws it.
 
-import { editionOf } from './edition-core.mjs';
+import { EDITION_OWN_FILES, editionOf } from './edition-core.mjs';
 import { words } from './words.mjs';
 
 const CONTENT = words('nav.group.content');
@@ -111,12 +111,6 @@ function screenItems(screens) {
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((s) => ({ id: `plugin-ui-${s.id}`, href: `plugin-ui.html#id=${s.id}`, label: s.label, group, icon: 'screen' }));
 }
-
-/**
- * The screens an edition's editor (/e/<id>/editor/) has of its own: their ways are under /e/<id>/
- * (Standalone::IN_EDITION). Every other item is a screen of the site's, whose ways are at the root.
- */
-const EDITION_OWN_FILES = new Set(['home.html', 'posts.html', 'terms.html', 'pages.html', 'data.html', 'parts.html', 'media.html', 'design.html']);
 
 /**
  * Where the site's own screens are for the page at `at` (edition-core.mjs editionPageOf: null at the

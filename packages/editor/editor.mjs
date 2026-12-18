@@ -13,8 +13,9 @@ import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrc
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { currentAccount, editionGone, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, pingOf, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
-import { editionHeaders, editionLine, editionOf, editionPageOf, pinnedHref, standaloneOf } from './edition-core.mjs';
-import { siteWaysOf } from './nav-core.mjs';
+import { editionHeaders, editionLine, editionOf, editionPageOf, lineShown, pinnedHref, standaloneOf } from './edition-core.mjs';
+import { drawEditionMenu } from './edition-menu.mjs';
+import { roleOf, siteWaysOf } from './nav-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
 import { choicesFromText, fieldAttrShown, fieldAttrWords, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, thanksChoices, withOwnNames } from './forms-core.mjs';
@@ -5548,7 +5549,10 @@ if (pinned !== null) {
   location.replace(pinned);
   await new Promise(() => {});
 }
-if (edition !== null) {
+// The edition beside the back link, with the menu to choose another (edition-switcher.md); the line
+// under the toolbar where it says more: what publishing does in it.
+drawEditionMenu(ping, { after: $('posts-link'), admin: roleOf(ping?.account) === 'admin', list: () => $('posts-link').getAttribute('href') });
+if (lineShown(edition)) {
   $('edition-bar').textContent = editionLine(edition, standaloneOf(ping));
   $('edition-bar').hidden = false;
 }

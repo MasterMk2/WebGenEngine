@@ -37,5 +37,20 @@
   "nav.tab.settings-basic": "基本設定",
   "nav.security.unknown": "セキュリティ（確認できません）",
   "nav.security.checking": "セキュリティ（確認中）",
-  "nav.security.alerts": "セキュリティ（要対応 {count}）"
+  "nav.security.alerts": "セキュリティ（要対応 {count}）",
+  "nav.edition.label": "編集中のエディション：",
+  "nav.edition.separator": "・",
+  "nav.edition.choose": "編集するエディションを切り替えます",
+  "nav.edition.menu": "編集するエディション",
+  "nav.edition.live": "公開中",
+  "nav.edition.preparing": "準備中",
+  "nav.edition.past": "過去",
+  "nav.edition.stopped": "停止中",
+  "nav.edition.private": "非公開",
+  "nav.edition.read-only": "閲覧のみ",
+  "nav.edition.current": "（編集中）",
+  "nav.edition.loading": "読み込んでいます…",
+  "nav.edition.failed": "エディションの一覧を読み込めませんでした。",
+  "nav.edition.manage": "エディションを管理",
+  "nav.edition.open-live": "公開中のエディションを開く"
 }
