@@ -160,7 +160,7 @@ function renderList() {
     const actions = document.createElement('p');
     actions.className = 'edition-actions';
     const editor = text('a', '', editable(e) ? '編集画面を開く' : '編集画面で見る');
-    editor.href = atRootHere(e) ? `${root}editor/posts.html` : `${root}e/${e.id}/editor/posts.html`;
+    editor.href = atRootHere(e) ? `${root}editor/home.html` : `${root}e/${e.id}/editor/home.html`;
     actions.append(editor);
     // Its theme and data types (theme.html, types.html; §8.5: beside this page, the edition named after
     // #, since one whose files are wrong cannot serve its own editor) and the fonts, chosen on the design
@@ -1932,7 +1932,7 @@ form.addEventListener('submit', async (event) => {
   const res = await call('/editions', createBody(c), { key: fromKey(c) });
   const made = () => {
     const openIt = text('a', '', '編集画面を開く');
-    openIt.href = `${root}e/${c.id}/editor/posts.html`;
+    openIt.href = `${root}e/${c.id}/editor/home.html`;
     $('new-label').value = '';
     $('new-id').value = '';
     return openIt;

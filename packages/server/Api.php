@@ -3191,6 +3191,11 @@ final class Api
             if ($action === 'raw-html' && $versionId === null && $entry === null && $this->rawHtmlFor($pageId)) {
                 return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId)]);
             }
+            // What load answers for a page that is there, read only (mcp.md §3): one not there is 404
+            // not-loaded, never made, so that a key that may only read never makes a page.
+            if ($action === 'draft' && $versionId === null) {
+                return self::reply(200, ['ok' => true] + $store->current() + ['meta' => $this->loadedMeta($pageId, $entry, $isPart)]);
+            }
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
         if ($method !== 'POST' || $versionId !== null) {
@@ -3288,13 +3293,7 @@ final class Api
                         $this->syncRedirects();
                     }
                 }
-                // A site's page opened without its title yet (the top page, opened directly) gets the
-                // fields filled as it is written now, so its title and path can be set in the editor.
-                $kept = $this->metaOf($pageId);
-                if ($kept === null && $this->site !== null && !$isPart && !$this->isPost($pageId)) {
-                    $kept = ['title' => self::TITLES[$pageId] ?? $pageId, 'date' => '', 'description' => '', 'path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
-                }
-                return self::reply(200, ['ok' => true] + $state + ['meta' => $kept]);
+                return self::reply(200, ['ok' => true] + $state + ['meta' => $this->pageMeta($pageId, $isPart)]);
             case 'draft':
                 $source = $input['source'] ?? null;
                 $base = $input['baseRevision'] ?? null;
@@ -3509,6 +3508,34 @@ final class Api
                 return self::reply(200, $result);
         }
         return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
+    }
+
+    /**
+     * The names load answers with for a page that is there, and GET …/draft the same (mcp.md §3): none
+     * for a thing of a data type (its title is one of its fields: loadEntry), a part people made its
+     * name and slots (loadPart), any other page its title and the rest (pageMeta).
+     */
+    private function loadedMeta(string $pageId, ?array $entry, bool $isPart): ?array
+    {
+        if ($entry !== null) {
+            return null;
+        }
+        if ($this->isUserPart($pageId)) {
+            return $this->partMetaOf($pageId);
+        }
+        return $this->pageMeta($pageId, $isPart);
+    }
+
+    // A page's names as load answers them. A site's page opened without its title yet (the top page,
+    // opened directly) gets the fields filled as it is written now, so its title and path can be set
+    // in the editor.
+    private function pageMeta(string $pageId, bool $isPart): ?array
+    {
+        $kept = $this->metaOf($pageId);
+        if ($kept === null && $this->site !== null && !$isPart && !$this->isPost($pageId)) {
+            $kept = ['title' => self::TITLES[$pageId] ?? $pageId, 'date' => '', 'description' => '', 'path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
+        }
+        return $kept;
     }
 
     // A thing is made with "create": true (its id must be new, deleted ones too) or opened as it is.

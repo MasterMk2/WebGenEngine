@@ -178,6 +178,7 @@ require_once __DIR__ . '/EditorPlace.php';
 require_once __DIR__ . '/StaticFiles.php';
 require_once __DIR__ . '/EditorFiles.php';
 
+use WebGenEngine\Server\AccessKeys;
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
@@ -384,6 +385,9 @@ require __DIR__ . '/Security.php';
 require __DIR__ . '/Media.php';
 // Signing in with a passkey (docs/design/passkey.md).
 require __DIR__ . '/Passkeys.php';
+// People's AI agents: their access keys and the way in over MCP (docs/design/mcp.md).
+require __DIR__ . '/AccessKeys.php';
+require __DIR__ . '/Mcp.php';
 // Signing in with another provider's account (external-login.md).
 require __DIR__ . '/ExternalLogin.php';
 // The site's source as a zip, taken out and put back as drafts (site-export.md).
@@ -1639,6 +1643,12 @@ $pluginFiles = $plugins === null ? null : new PluginFiles($api, $plugins, $forma
 // The editions' own ways (standalone-editions.md §2.3, §3): what Standalone's 'editions' answers. Each
 // edition is said with its key from the row it is said from ($editions' keysSaid).
 $editionsWays = static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $editionAdmin, $visibility, $currentSite, $renamer, $holdForTest, $withBlocksOut, $switchDone, $folderRenamed): ?array {
+    // The editions in brief, to all signed in (Standalone::ROUTES; edition-switcher.md §4): read without
+    // the lock, no table made (all() reads none without the ledger; an older edition_visibility gains its
+    // columns as at every start, live() reading all() before this). MySQL and MariaDB keep none: none listed.
+    if ($path === '/api/editions/brief') {
+        return $method === 'GET' ? [200, ['ok' => true, 'editions' => $editions === null ? [] : Editions::brief($editions->all())]] : null;
+    }
     // (The tests' hold, WGE_TEST_WRITE_HOLD: a change asked before another moved the live one, the
     // site opened above as it was then; edition-rename.md §9.8.)
     if ($method === 'POST' && $editions !== null) {
@@ -1881,6 +1891,9 @@ $standalone = new Standalone(
     renamed: !$editionsKept ? null : static fn (string $id): ?string => $editions->find($id) === null ? $editions->renamedTo($id) : null,
     // The editor's code under /e/<id>/, as the fast way above gives it (standalone.md §7.2).
     editionCode: $editionCode,
+    // People's AI agents (mcp.md): their access keys, kept with the people and their sessions (the first
+    // database, after a switch of editions too), and the way in at <editor>/api/mcp.
+    accessKeys: new AccessKeys($db, $accounts),
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.

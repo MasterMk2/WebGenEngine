@@ -650,6 +650,21 @@ final class Editions
     }
 
     /**
+     * The editions in brief, as all who are signed in on a server on its own are told them, to choose the
+     * one to edit (GET /api/editions/brief, edition-switcher.md §4): what ping says of each, how it is
+     * shown, and its folder where it is kept in one (whether a past one may be edited, §14.3). Nothing
+     * else of the admins' list: no key, address, ticket's way, old ids or folders, nor switch.
+     *
+     * @param list<array<string, mixed>> $rows all()'s
+     * @return list<array{id: string, label: string, state: string, visibility: string, folder?: string}>
+     */
+    public static function brief(array $rows): array
+    {
+        return array_map(static fn (array $row): array => self::said($row) + ['visibility' => self::visibilityOf($row)]
+            + (is_string($row['folder'] ?? null) ? ['folder' => $row['folder']] : []), $rows);
+    }
+
+    /**
      * What GET /api/editions says of each: when it was made, when a switch or its undo last changed its
      * state (editions.md §6), and how it is shown (§5.1). A private one has no url: it is seen only
      * with a ticket, at viewUrl.

@@ -46,8 +46,8 @@ test('when it was saved, in the browser\'s time', () => {
 
 test('the ways to make one: one filled button, the list\'s form', () => {
   assert.deepEqual(createActions(blog(writer)), [{ href: 'posts.html#new', label: '記事を作成', primary: true }]);
-  assert.deepEqual(createActions(site(writer)), [{ href: 'posts.html#new', label: 'ページを作成', primary: true }]);
-  assert.deepEqual(createActions(both(editor)).map((a) => [a.label, a.primary, a.href]), [['記事を作成', true, 'posts.html#new'], ['ページを作成', false, 'posts.html#new-page']]);
+  assert.deepEqual(createActions(site(writer)), [{ href: 'pages.html#new', label: 'ページを作成', primary: true }]);
+  assert.deepEqual(createActions(both(editor)).map((a) => [a.label, a.primary, a.href]), [['記事を作成', true, 'posts.html#new'], ['ページを作成', false, 'pages.html#new']]);
   assert.equal(editorHref('top'), 'index.html#p=top');
 });
 

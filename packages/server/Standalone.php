@@ -91,6 +91,9 @@ final class Standalone
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft)$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/meta$#D', 'edit', 'publish'],
         ['GET', '#^/api/pages/' . self::PAGE . '/versions(?:/\d{1,9})?$#D', 'edit'],
+        // A page's draft and names, as load answers them, read only: one not there is never made, so
+        // that an AI agent's key that may only read makes nothing (mcp.md §3).
+        ['GET', '#^/api/pages/' . self::PAGE . '/draft$#D', 'edit'],
         // Who else has a page open (editor-ux.md §6.1): the editor's beat, and the list's marks; to all
         // who may open pages (every page is open to "edit").
         ['POST', self::PRESENCE, 'edit'],
@@ -133,6 +136,10 @@ final class Standalone
         // first and taking the last one back (§2.3; the switch and its undo ask who one is again). An
         // edition's settings come with the stage after; until then not here.
         ['GET', '#^/api/editions$#D', 'admin'],
+        // The editions in brief (ids, names, states, how each is shown), to all signed in: the toolbar's
+        // menu to choose the one to edit (edition-switcher.md §4). Each may be opened under /e/<id>/ by all
+        // signed in already (standalone-editions.md §0.1); nothing else of the admins' list (Editions::brief).
+        ['GET', '#^/api/editions/brief$#D', 'edit'],
         ['POST', '#^/api/editions$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/switch(?:/preview)?$#D', 'admin'],
         ['POST', '#^/api/editions/undo-switch$#D', 'admin'],
@@ -212,6 +219,19 @@ final class Standalone
         ['POST', '#^/api/account/reauth$#D', 'signed-in'],
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
         ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
+        // One's own access keys for AI agents (AccessKeys, mcp.md §3.1): listed, made (who one is
+        // confirmed again within ten minutes, as §10.6; not while the second step waits to be set up)
+        // and deleted, one's own only. A key's id is AccessKeys::ID written out (the table is read
+        // without AccessKeys.php).
+        ['GET', '#^/api/account/access-keys$#D', 'signed-in'],
+        ['POST', '#^/api/account/access-keys(?:/[0-9a-f]{16}/delete)?$#D', 'signed-in'],
+        // An AI agent's way in (Mcp.php, mcp.md §4): open, as the forms' is, since the access key it
+        // comes with, never a cookie, says who it is; each of its tools' requests is then gated by its
+        // own row here, as the key's owner within the key's scope (asKey). No stream and no session:
+        // GET and DELETE are answered 405, as the protocol allows.
+        ['POST', '#^/api/mcp$#D', 'open'],
+        ['GET', '#^/api/mcp$#D', 'open'],
+        ['DELETE', '#^/api/mcp$#D', 'open'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
         // Taking a WordPress export in (WpImport, wp-import.md §6): many pages made from someone else's file, so admins only.
         ['GET', '#^/api/import(?:/runs/[0-9]{1,9})?$#D', 'admin'],
@@ -260,6 +280,20 @@ final class Standalone
         // switching to a version and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/updates$#D', 'admin'],
         ['POST', '#^/api/updates/(?:check|apply|rollback|keep)$#D', 'admin'],
+    ];
+
+    /**
+     * The ways an AI agent's tools ask (Mcp::tools(), mcp.md §5), and no other (asKey): a key reaches
+     * these alone, whatever its scope and its owner's role, so that a way of the table its scope would
+     * let through but no tool asks (a form's messages, a link that shows a draft, an image deleted,
+     * who else has a page open) is never a key's, nor one added to the table later until a tool asks it
+     * and is put here (the review's information a; one guard more beside the table's and the scope's).
+     * [method, the path after the editor's folder]; a page's id as PAGE.
+     */
+    private const MCP_WAYS = [
+        ['GET', '#^/api/(?:ping|pages|deleted-pages|media|terms|schedules|reviews|unpublished)$#D'],
+        ['GET', '#^/api/pages/' . self::PAGE . '/(?:draft|versions(?:/\d{1,9})?)$#D'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft|meta|terms|request|withdraw|publish|undo-publish|schedule|unschedule|delete|restore)$#D'],
     ];
 
     /**
@@ -340,10 +374,16 @@ final class Standalone
         'external-account' => 'auth.external-account',
         'not-external' => 'auth.not-external',
         'provider' => 'auth.provider',
+        // One's access keys (mcp.md §3.1): none of that id of one's own (another's is never said to be
+        // there), too many, a name that cannot be one; and a key whose scope a tool's way is beyond (§4.3).
+        'no-key' => 'auth.no-key',
+        'too-many-keys' => 'auth.too-many-keys',
+        'invalid-label' => 'auth.invalid-label',
+        'key-scope' => 'auth.key-scope',
     ];
-    /** The values the words of MESSAGES put in. */
-    private const MESSAGE_VALUES = ['passphrase-short' => ['min' => self::MIN_PASSPHRASE]];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403, 'external-account' => 409, 'not-external' => 409, 'provider' => 502];
+    /** The values the words of MESSAGES put in (AccessKeys::MAX and MAX_LABEL written out: the table of words is read without AccessKeys.php). */
+    private const MESSAGE_VALUES = ['passphrase-short' => ['min' => self::MIN_PASSPHRASE], 'too-many-keys' => ['max' => 20], 'invalid-label' => ['length' => 40]];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403, 'external-account' => 409, 'not-external' => 409, 'provider' => 502, 'no-key' => 404, 'too-many-keys' => 409, 'invalid-label' => 400];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
@@ -570,6 +610,11 @@ final class Standalone
          * Null: where there are editions ($edition).
          */
         ?bool $editionCode = null,
+        /**
+         * The access keys people give their AI agents, in the people's database (mcp.md): their ways
+         * under /api/account/access-keys and the way in at /api/mcp (Mcp.php). Null: those answer 404.
+         */
+        private readonly ?AccessKeys $accessKeys = null,
     ) {
         $this->editionCode = $editionCode ?? $edition !== null;
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
@@ -859,6 +904,13 @@ final class Standalone
             return $this->forms === null ? $this->refused($target, 403, 'forbidden')
                 : [303, ['Location' => $this->forms->receive($m[1], $m[2], $body, $headers), 'Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, ''];
         }
+        // An AI agent's way in (mcp.md §4), every method of it: as the forms', before the editor's own
+        // checks (its header and JSON, fromHere) and before any cookie is read. Who it is comes with its
+        // access key alone: a cookie is never read nor set there, so that a browser's session never
+        // stands for an agent, nor a page elsewhere for the session (§2: CSRF).
+        if ($target === '/api/mcp') {
+            return $this->mcp($method, $body, $headers);
+        }
         // A change must come from the editor's own pages (server.md §2.2, standalone.md §4).
         if ($method === 'POST' && !$this->fromHere($headers)) {
             return $this->refused($target, 403, 'forbidden');
@@ -874,39 +926,10 @@ final class Standalone
         // One that is over is still forgotten (below).
         $quiet = $beat || ($method === 'GET' && ($target === '/api/presence' || preg_match('#^/(?:editor|source)/#', $target) === 1));
         $account = $token === null ? null : $this->accounts->session($token, !$quiet);
-        $need = isset($route[3]) && $this->isLive($target) ? $route[3] : $route[2];
-        if ($method === 'POST' && $account !== null && !$beat) {
-            $this->actor = $account['name'];
-        }
-        // Another provider's account passed that provider's second step instead (external-login.md §6.1).
-        $this->enroll = $account !== null && $this->mustEnroll($account);
-        if ($need !== 'open' && $account === null) {
-            $reply = $this->refused($target, 401, 'unauthenticated');
-        } elseif ($this->enroll && $need !== 'open' && $need !== 'signed-in') {
-            // Signed in with the password only, where the second step is required: nothing but setting it up.
-            $reply = self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true] + $this->messageFor('enroll'));
-        } elseif ($need !== 'open' && $need !== 'signed-in' && !in_array($need, $account['can'], true)) {
-            $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need] + $this->messageFor($need));
-        } else {
-            try {
-                $reply = $this->answer($method, $target, $body, $headers, $token, $account);
-            } catch (BodyTooLarge) {
-                // A body input() does not decode (it would take far more than its bytes): as the save API says one.
-                $reply = $this->failed('too-large', 413);
-            }
-        }
+        $reply = $this->gated($method, $target, $body, $headers, $route, $token, $account, !$beat);
         // A session that is over is forgotten by the browser too.
         if ($token !== null && $account === null && !isset($reply[1]['Set-Cookie'])) {
             $reply[1]['Set-Cookie'] = $this->cookieFor('');
-        }
-        if ($method === 'POST' && $this->actor !== null) {
-            // A change a plugin's screen asked for (plugin-admin-ui.md §2.3): the editor's code says so, and
-            // the record says it. A mark, not a guard: any code of the editor's origin could send it. A
-            // plugin's id only (Plugins::ID); anything else is not written.
-            if (preg_match('/^plugin:(' . Plugins::ID . ')$/D', $headers['x-wge-via'] ?? '', $via) === 1) {
-                $this->auditMore = ($this->auditMore ?? []) + ['via' => 'plugin:' . $via[1]];
-            }
-            $this->record($this->actor, $target, $reply[0]);
         }
         // The saves that write every published page again (the entry lifts the time limit for them):
         // where it could not be lifted and is short, the answer says the rewrite may stop halfway on a
@@ -918,6 +941,180 @@ final class Standalone
             }
         }
         return $reply;
+    }
+
+    /**
+     * The one gate past the table (mcp.md §4.3): what the way's row needs (a published page's, its
+     * fourth value), the second step to set up first, the role, then answer() and its after-work, and
+     * the record of changes. The editor's requests come here with their session (respond()), an AI
+     * agent's tools' with its access key's owner and the key ($key, asKey()), so that a tool's request
+     * is answered and refused exactly as the same request from the editor would be, and a key adds
+     * nothing: what it passes is both its scope's (AccessKeys::lets) and the owner's role's.
+     *
+     * @param array<string, string> $headers lower-case names
+     * @param array{0: string, 1: string, 2: string, 3?: string} $route the row of ROUTES
+     * @param bool $recorded whether a POST is written to the record of changes (not the editor's beat)
+     * @param array{id: string, scope: string}|null $key the access key the request came with; null: a session's
+     * @return array{0: int, 1: array<string, string>, 2: string|\Closure(): void}
+     */
+    private function gated(string $method, string $target, string $body, array $headers, array $route, ?string $token, ?array $account, bool $recorded, ?array $key = null): array
+    {
+        $need = isset($route[3]) && $this->isLive($target) ? $route[3] : $route[2];
+        if ($method === 'POST' && $account !== null && $recorded) {
+            $this->actor = $account['name'];
+        }
+        // Another provider's account passed that provider's second step instead (external-login.md §6.1).
+        $this->enroll = $account !== null && $this->mustEnroll($account);
+        if ($need !== 'open' && $account === null) {
+            $reply = $this->refused($target, 401, 'unauthenticated');
+        } elseif ($this->enroll && $need !== 'open' && $need !== 'signed-in') {
+            // Signed in with the password only, where the second step is required: nothing but setting it up.
+            $reply = self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true] + $this->messageFor('enroll'));
+        } elseif ($need !== 'open' && $need !== 'signed-in' && !in_array($need, $account['can'], true)) {
+            $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need] + $this->messageFor($need));
+        } elseif ($key !== null && !AccessKeys::lets($key['scope'], $method, $need)) {
+            // The owner may, the key may not (its scope; one's account and the admins' ways never by a key).
+            $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need, 'scope' => $key['scope']] + $this->messageFor('key-scope'));
+        } else {
+            try {
+                $reply = $this->answer($method, $target, $body, $headers, $token, $account);
+            } catch (BodyTooLarge) {
+                // A body input() does not decode (it would take far more than its bytes): as the save API says one.
+                $reply = $this->failed('too-large', 413);
+            }
+        }
+        if ($method === 'POST' && $this->actor !== null) {
+            if ($key !== null) {
+                // A change an AI agent made with an access key (mcp.md §2): whose key it was is the actor,
+                // which key the record says, so that what one did is told from its owner's own.
+                $this->auditMore = ($this->auditMore ?? []) + ['via' => 'mcp:' . $key['id']];
+            } elseif (preg_match('/^plugin:(' . Plugins::ID . ')$/D', $headers['x-wge-via'] ?? '', $via) === 1) {
+                // A change a plugin's screen asked for (plugin-admin-ui.md §2.3): the editor's code says so, and
+                // the record says it. A mark, not a guard: any code of the editor's origin could send it. A
+                // plugin's id only (Plugins::ID); anything else is not written.
+                $this->auditMore = ($this->auditMore ?? []) + ['via' => 'plugin:' . $via[1]];
+            }
+            $this->record($this->actor, $target, $reply[0]);
+        }
+        return $reply;
+    }
+
+    /**
+     * POST /api/mcp (Mcp.php, mcp.md §4), and its GET and DELETE: 405 (no stream, no session). Its
+     * answers carry this server's headers (no-store, never framed) and never a cookie; JSON-RPC's own,
+     * never the save API's form ("wge").
+     *
+     * @param array<string, string> $headers lower-case names
+     * @return array{0: int, 1: array<string, string>, 2: string}
+     */
+    private function mcp(string $method, string $body, array $headers): array
+    {
+        if ($method !== 'POST') {
+            return [405, ['Allow' => 'POST', 'Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, ''];
+        }
+        if ($this->accessKeys === null) {
+            return [404, ['Content-Type' => 'application/json; charset=utf-8'] + self::HEADERS, '{"jsonrpc":"2.0","error":{"code":-32000,"message":"not-found","data":{"reason":"not-found"}}}'];
+        }
+        require_once __DIR__ . '/Mcp.php';
+        $host = strtolower($headers['host'] ?? '');
+        $mcp = new Mcp(
+            $this->accessKeys,
+            $this->origins,
+            // The words of its refusals before the key's owner is known: by the request's header or its
+            // Accept-Language, never a cookie (none is read here, not even the language's).
+            Words::forRequest(array_diff_key($headers, ['cookie' => true])),
+            mustEnroll: fn (array $account): bool => $this->mustEnroll($account),
+            call: fn (array $account, array $key, string $method, string $path, ?array $input): array => $this->asKey($account, $key, $host, $method, $path, $input),
+            packages: $this->packages,
+            theme: $this->theme,
+            version: class_exists(Updates::class, false) ? Updates::VERSION : '',
+        );
+        [$status, $more, $out] = $mcp->handle($body, $headers);
+        return [$status, $more + ($out === '' ? [] : ['Content-Type' => 'application/json; charset=utf-8']) + self::HEADERS, $out];
+    }
+
+    /**
+     * One request of an AI agent's tool (mcp.md §4.3): $method $path with $input as its JSON body, as
+     * $account (the key's owner, their role read now) with $key, through gated() as the editor's own
+     * requests go. No cookie goes with it; its headers are only the Host checked for this request, the
+     * editor's mark and type (the save API asks them of every write), and the owner's language where
+     * they chose one (none, Japanese: admin-english.md §4.1). [status, the answer's JSON (an object)].
+     *
+     * @param array{name: string, role: string, can: list<string>} $account
+     * @param array{id: string, scope: string} $key
+     * @return array{0: int, 1: string}
+     */
+    private function asKey(array $account, array $key, string $host, string $method, string $path, ?array $input): array
+    {
+        // Only a plain way of the table, as respond() asks of every request (Mcp builds them from ids it
+        // checked), and only one the tools ask (MCP_WAYS).
+        $route = self::routeOf($method, $path);
+        $listed = false;
+        foreach (self::MCP_WAYS as [$wayMethod, $way]) {
+            $listed = $listed || ($wayMethod === $method && preg_match($way, $path) === 1);
+        }
+        if ($route === null || !$listed || preg_match('#^/api/[A-Za-z0-9._/-]*$#D', $path) !== 1 || str_contains($path, '..') || str_contains($path, '//')) {
+            return [403, '{"ok":false,"reason":"forbidden"}'];
+        }
+        $lang = $this->accounts->langOf($account['name']);
+        $headers = ['host' => $host, 'x-wge-request' => '1', 'content-type' => 'application/json'] + ($lang === 'auto' ? [] : [Words::HEADER => $lang]);
+        $this->words = Words::forRequest($headers);
+        // Each request on its own, as respond() begins one: a tool may make two (create_page, unpublish_page).
+        $this->actor = null;
+        $this->auditMore = null;
+        $this->enroll = false;
+        $reply = $this->gated($method, $path, $input === null ? '' : json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $headers, $route, null, $account, true, $key);
+        // Every way a tool asks answers JSON; anything else (a file, a stream) is never handed on.
+        return [$reply[0], is_string($reply[2]) && str_starts_with($reply[1]['Content-Type'] ?? '', 'application/json') ? $reply[2] : '{"ok":false,"reason":"not-json"}'];
+    }
+
+    /**
+     * One's own access keys (mcp.md §3.1): GET lists them, with the scopes one may choose and where an
+     * agent connects; POST makes one, its key in the answer this once; …/{id}/delete takes one of one's
+     * own away (another's: 404, as one not there).
+     *
+     * @param array<string, string> $headers lower-case names
+     */
+    private function accessKeysWay(string $method, string $target, string $body, array $headers, string $token, array $account): array
+    {
+        if ($this->accessKeys === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $name = $account['name'];
+        if ($method === 'GET') {
+            // Where the agent connects: the editor's origin this request came to, its folder and the way.
+            return self::json(200, ['ok' => true, 'keys' => $this->accessKeys->list($name), 'scopes' => AccessKeys::scopesFor($account['can']), 'endpoint' => $this->requestOrigin($headers) . $this->base . '/api/mcp', 'max' => AccessKeys::MAX]);
+        }
+        if (preg_match('#^/api/account/access-keys/(' . AccessKeys::ID . ')/delete$#D', $target, $m) === 1) {
+            return $this->accessKeys->delete($name, $m[1]) ? self::json(200, ['ok' => true]) : $this->failed('no-key', 404);
+        }
+        if ($target !== '/api/account/access-keys') {
+            return self::NOT_FOUND;
+        }
+        // A key passes the password and the second step: not made by one who must set the second step
+        // up first (§10.3), nor from a screen left open (who one is confirmed again within ten minutes,
+        // §10.6; another provider's account confirms it there, external-login.md §7). Its fields are
+        // looked at first, so that a mistyped name is said before the password is asked again.
+        if ($this->mustEnroll($account)) {
+            return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true] + $this->messageFor('enroll'));
+        }
+        $input = self::input($body);
+        $problem = $input === null ? 'bad-request' : AccessKeys::problemWith($account['can'], $input['label'] ?? null, $input['scope'] ?? null, $input['days'] ?? null);
+        if ($problem !== null) {
+            return $this->failed($problem, 400);
+        }
+        if (!$this->accounts->identityConfirmed($token)) {
+            return $this->failed('reauth', 403);
+        }
+        // The session and who one is are read again in the key's write lock (AccessKeys::issue): what
+        // ended them since (a new password, disabled) is never outlived by a key made after it.
+        $made = $this->accessKeys->issue($name, $account['can'], $input['label'], $input['scope'], $input['days'], $token);
+        if (!$made['ok']) {
+            return $this->failed($made['reason'], $made['reason'] === 'unauthenticated' ? 401 : 400);
+        }
+        // The record's line says which key, of what scope, for how long (never the key: the review's low 3).
+        $this->auditMore = ['key' => $made['key']['id'], 'scope' => $made['key']['scope'], 'days' => $input['days']];
+        return self::json(200, $made);
     }
 
     private function answer(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
@@ -1056,6 +1253,10 @@ final class Standalone
         }
         if ($target === '/api/account/password') {
             return $this->changePassword($body, $account, $headers, $token);
+        }
+        // One's own access keys for AI agents (mcp.md §3.1), before the other ways under /api/account/.
+        if ($target === '/api/account/access-keys' || str_starts_with($target, '/api/account/access-keys/')) {
+            return $this->accessKeysWay($method, $target, $body, $headers, (string) $token, $account);
         }
         if ($target === '/api/account' || str_starts_with($target, '/api/account/')) {
             return $this->own($target, $body, $headers, (string) $token, $account);

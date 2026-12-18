@@ -173,6 +173,83 @@ export function renamedHref(href, id) {
   return url.href;
 }
 
+// ------------------------------------------------------------ choosing the edition to edit (edition-switcher.md)
+
+/**
+ * The editor's screens an edition has of its own (Standalone::IN_EDITION): their ways are under
+ * /e/<id>/. Every other screen is the site's, whose ways are at the root (nav-core.mjs).
+ */
+export const EDITION_OWN_FILES = new Set(['home.html', 'posts.html', 'terms.html', 'pages.html', 'data.html', 'parts.html', 'media.html', 'design.html']);
+
+// The pages of one edition's files (editions.md §8.5): the edition is named after # (#e=<id>).
+const FILES_PAGES = new Set(['theme.html', 'types.html']);
+
+/**
+ * Where the server's own ways are, from the editor's page: the folder above editor/, and above
+ * e/<id>/ when the page is an edition's. Null when the page is not one of the editor's.
+ */
+export function serverRoot(pathname) {
+  const m = /^(.*?\/)(?:e\/[a-z0-9][a-z0-9-]{0,31}\/)?editor\/[^/]*$/.exec(String(pathname ?? ''));
+  return m === null ? null : m[1];
+}
+
+/**
+ * The edition the page at $pathname shows, where the address says it: a page of one edition's files
+ * the one named after # (#e=<id>, editions-core.mjs editionAbout), else the one of /e/<id>/editor/;
+ * null where the address names none (the page is then the edition its ping names).
+ */
+export function shownEditionId(pathname, hash = '') {
+  const file = String(pathname ?? '').split('/').pop();
+  const named = FILES_PAGES.has(file) ? /^#(?:.*&)?e=([a-z0-9][a-z0-9-]{0,31})(?:&|$)/.exec(String(hash ?? ''))?.[1] : undefined;
+  return named ?? editionPageOf(pathname)?.id ?? null;
+}
+
+/**
+ * Where choosing the edition $target from the page at $pathname goes (edition-switcher.md §3): the same
+ * screen in it where it has that screen, else its home. The page editor (index.html) goes to the list
+ * it came from ($list: its back link's file, as editor.mjs sets it), else home. The pages of one
+ * edition's files (theme.html, types.html) name it after #, as the editions' screen's links do: on a
+ * server on its own the live one is the root's own (editions.mjs atRootHere). Null where the page is
+ * not one of the editor's.
+ */
+export function switchHref(pathname, target, { standalone = false, list = null } = {}) {
+  const root = serverRoot(pathname);
+  if (root === null || !ID.test(String(target?.id))) return null;
+  const file = String(pathname).split('/').pop();
+  if (FILES_PAGES.has(file)) return standalone && target.state === 'live' ? `${root}editor/${file}` : `${root}editor/${file}#e=${target.id}`;
+  const own = (name) => (EDITION_OWN_FILES.has(name) ? name : 'home.html');
+  return `${root}e/${target.id}/editor/${file === 'index.html' ? own(list) : own(file)}`;
+}
+
+/**
+ * How an edition is marked beside its name: `tone`, its state ("stopped" for the live one made
+ * private: the site shows that it is stopped, editions.md §5.2); `private`, one other than the live
+ * one made private; `readOnly`, a past one that cannot be changed (editable()).
+ */
+export function markOf(edition) {
+  const isPrivate = edition.visibility === 'private';
+  return {
+    tone: edition.state === 'live' && isPrivate ? 'stopped' : edition.state,
+    private: isPrivate && edition.state !== 'live',
+    readOnly: !editable(edition),
+  };
+}
+
+/**
+ * Whether the line under the toolbar (editionLine) is shown: where it says more than the edition's
+ * name and state beside it do. Not for the live one shown as by default (public), whose line says only that.
+ */
+export const lineShown = (edition) => edition !== null && !(edition.state === 'live' && (edition.visibility ?? 'public') === 'public');
+
+/**
+ * The editions of GET /api/editions as the menu shows them ({ id, label, state, visibility?, folder? },
+ * editionOf's form), the rows in the form the server writes; null when it is not that answer.
+ */
+export function editionsOf(data) {
+  if (data?.wge !== 1 || data.ok !== true || !Array.isArray(data.editions)) return null;
+  return data.editions.map((e) => editionOf({ wge: 1, edition: e })).filter((e) => e !== null);
+}
+
 /**
  * The editor's page at /e/<id>/editor/… when it was opened without /e/<id> (editions.md §6): kept to
  * the edition it opened, it never saves into another one made live meanwhile. Null when it is

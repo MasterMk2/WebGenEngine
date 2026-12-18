@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja" data-words-groups="posts review">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-words="posts.parts.page-title">パーツ・レイアウト – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+<!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
+<script src="look-boot.js"></script>
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
+</head>
+<body class="posts-body with-nav">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name" id="site-name" data-words="posts.parts.page-heading">パーツ・レイアウト</span>
+  <div class="group end">
+    <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden data-words="posts.view-site">サイトを見る</a>
+  </div>
+  <p class="edition-bar" id="edition-bar" hidden></p>
+</header>
+<nav class="admin-nav" id="admin-nav" hidden></nav>
+<main class="posts" id="posts">
+  <div class="screen-head">
+    <h1 data-words="posts.parts.page-heading">パーツ・レイアウト</h1>
+  </div>
+  <p class="posts-status" id="status" role="status" aria-live="polite"></p>
+  <div class="part-problems" id="part-problems" hidden></div>
+  <section id="parts" aria-labelledby="parts-title">
+    <h2 id="parts-title" data-words="posts.parts.title">共通パーツ</h2>
+    <h3 class="parts-sub" id="site-parts-title" hidden data-words="posts.parts.built-in">最初からある共通パーツ</h3>
+    <ul class="post-list" id="part-list"></ul>
+    <p class="posts-hint" id="parts-hint" data-words="posts.parts.hint">ヘッダーとフッターは、すべてのページに表示されます。公開すると、公開中のすべてのページに反映されます。</p>
+    <div id="user-parts" hidden>
+      <h3 class="parts-sub" data-words="posts.parts.made">作成した共通パーツ</h3>
+      <ul class="post-list" id="user-part-list"></ul>
+      <p class="posts-hint" data-words="posts.parts.made-hint">作成した共通パーツは、エディタの ＋ の「共通パーツ」から、どのページにも置けます。直して公開すると、置いたすべてのページに反映されます。公開中のページで使われている共通パーツは、非公開にも削除にもできません（先に各ページで「切り離す」か削除します）。</p>
+      <p class="parts-export"><button type="button" class="needs-admin" id="export-plugin" hidden data-words="posts.parts.export">プラグインとしてエクスポート…</button></p>
+    </div>
+  </section>
+  <section id="layouts" aria-labelledby="layouts-title" hidden>
+    <h2 id="layouts-title" data-words="posts.layouts.title">レイアウト</h2>
+    <ul class="post-list" id="layout-list"></ul>
+    <p class="posts-hint" data-words="posts.layouts.hint">レイアウトは、記事やページの周りの枠（日付・カテゴリー・サイドバーなど）です。開くと、今の見た目と同じ形から作成します。公開すると、その種類の公開中のページすべてがレイアウトに入ります（ページごとに「レイアウトを使わない」も選べます）。非公開にすると、今の決まった見た目に戻ります。</p>
+  </section>
+  <details class="trash" id="trash" hidden>
+    <summary data-words-parts="posts.trash.summary"><span id="trash-label" data-words-slot="label" data-words="posts.trash">ゴミ箱</span>（<span id="trash-count" data-words-slot="count">0</span> 件）</summary>
+    <p class="posts-hint" data-words="posts.trash.hint">復元すると、下書きとして一覧に戻ります。</p>
+    <ul class="post-list" id="trash-list"></ul>
+  </details>
+</main>
+<script type="module" src="admin-nav.mjs"></script>
+<script type="module" src="parts.mjs"></script>
+</body>
+</html>

@@ -1,7 +1,6 @@
 {
   "settings.page-title": "サイト設定 – WebGenEngine",
   "settings.title": "サイト設定",
-  "settings.back": "‹ 一覧に戻る",
   "settings.lead": "サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析、タイムゾーンを設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。",
   "settings.loading": "読み込んでいます…",
   "settings.group.kind": "サイトの種類",

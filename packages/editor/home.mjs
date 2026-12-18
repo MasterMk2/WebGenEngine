@@ -7,7 +7,7 @@
 import { createActions, draftsOf, editorHref, firstSteps, HOME_WORDS, itemsOf, recentOf, rowKind, savedWords, securityWords } from './home-core.mjs';
 import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { showOperations } from './operations-ui.mjs';
-import { editionLine, editionOf, editionPageOf, pinnedHref, standaloneOf } from './edition-core.mjs';
+import { editionLine, editionOf, editionPageOf, lineShown, pinnedHref, standaloneOf } from './edition-core.mjs';
 import { placeOf, roleOf, rootScreensOf } from './nav-core.mjs';
 import { navReady, securitySummary } from './admin-nav.mjs';
 import { applyWords, words } from './words.mjs';
@@ -85,6 +85,7 @@ async function load(ping) {
   const drafts = draftsOf(items);
   fill($('draft-list'), drafts.shown, HOME_WORDS.noDrafts, now);
   $('drafts-more').hidden = drafts.total <= drafts.shown.length;
+  $('drafts-all').href = placeOf(ping) === 'site' ? 'pages.html' : 'posts.html';
   $('drafts-all').textContent = HOME_WORDS.allDrafts(drafts.total);
   fill($('recent-list'), recentOf(items), HOME_WORDS.noRecent, now);
   // The kind of site, for an admin while none is chosen: the settings say whether it is the first time.
@@ -108,7 +109,8 @@ if (ping.ok === false) {
     location.replace(pinned);
     await new Promise(() => {});
   }
-  if (edition !== null) {
+  // The edition's name is beside the site's (edition-menu.mjs); the line, where it says more.
+  if (lineShown(edition)) {
     $('edition-bar').textContent = editionLine(edition, standaloneOf(ping));
     $('edition-bar').hidden = false;
   }

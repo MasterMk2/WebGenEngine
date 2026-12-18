@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja" data-words-groups="posts entry media review">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-words="entry.page.title">データ – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+<!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
+<script src="look-boot.js"></script>
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
+</head>
+<body class="posts-body with-nav">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name" id="site-name" data-words="entry.page.heading">データ</span>
+  <div class="group end">
+    <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden data-words="posts.view-site">サイトを見る</a>
+  </div>
+  <p class="edition-bar" id="edition-bar" hidden></p>
+</header>
+<nav class="admin-nav" id="admin-nav" hidden></nav>
+<main class="posts" id="posts">
+  <div class="screen-head">
+    <h1 data-words="entry.page.heading">データ</h1>
+  </div>
+  <p class="posts-status" id="status" role="status" aria-live="polite"></p>
+  <section class="empty-card" id="data-empty" hidden>
+    <p data-words="entry.page.no-types">まだデータの種類がありません。出展者・協賛・商品など、一覧で表示するデータの種類を先に作成してください。</p>
+    <p><a class="button-link primary needs-admin" id="setup-types-link" href="types.html" hidden data-words="entry.page.setup-types">データの種類を設定</a></p>
+  </section>
+  <div class="types" id="types" hidden></div>
+  <details class="trash" id="trash" hidden>
+    <summary data-words-parts="posts.trash.summary"><span id="trash-label" data-words-slot="label" data-words="posts.trash">ゴミ箱</span>（<span id="trash-count" data-words-slot="count">0</span> 件）</summary>
+    <p class="posts-hint" data-words="posts.trash.hint">復元すると、下書きとして一覧に戻ります。</p>
+    <ul class="post-list" id="trash-list"></ul>
+  </details>
+</main>
+<main class="posts entry-view" id="entry" aria-labelledby="entry-title" hidden>
+  <p class="entry-back"><a href="#" id="entry-back" data-words="entry.form.back">‹ 一覧に戻る</a></p>
+  <div class="entry-head">
+    <h1 id="entry-title" data-words="entry.form.loading">読み込んでいます…</h1>
+    <code class="post-path" id="entry-key"></code>
+  </div>
+  <p class="entry-state" id="entry-state"></p>
+  <form class="entry-form" id="entry-form" novalidate>
+    <div class="entry-fields" id="entry-fields"></div>
+  </form>
+  <p class="posts-hint" data-words="entry.form.hint">入力すると自動で下書きに保存されます。「公開に必須」の欄は、公開するときに必要です。</p>
+  <div class="entry-actions" id="entry-actions">
+    <button type="button" class="primary needs-publish" id="entry-publish" data-words="entry.form.publish">公開</button>
+    <button type="button" class="needs-publish" id="entry-unpublish" hidden data-words="entry.row.unpublish">非公開にする</button>
+    <span class="save-state" id="entry-save" role="status" aria-live="polite"></span>
+  </div>
+  <p class="posts-status" id="entry-status" role="status" aria-live="polite"></p>
+</main>
+<script type="module" src="admin-nav.mjs"></script>
+<script type="module" src="data.mjs"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editable, editionKeyOf, editionLine, editionOf, editionPageOf, ownEditionApi, pinnedHref, renamedHref, rootPageHref, siteItself, standaloneOf } from './edition-core.mjs';
+import { editable, editionKeyOf, editionLine, editionOf, editionPageOf, editionsOf, lineShown, markOf, ownEditionApi, pinnedHref, renamedHref, rootPageHref, serverRoot, shownEditionId, siteItself, standaloneOf, switchHref } from './edition-core.mjs';
 
 const prepared = { id: '2027', label: '2027 年のサイト', state: 'preparing' };
 
@@ -137,6 +137,97 @@ test('only a request to the page\'s own edition\'s API carries its key', () => {
   assert.equal(ownEditionApi('https://elsewhere.example/cms/e/2027/api/pages/top/draft', page), false, 'another origin');
   assert.equal(ownEditionApi('../api/pages/top/draft', 'https://cms.example/cms/editor/index.html'), false, 'a page at the root: never');
   assert.equal(ownEditionApi('../api/pages/top/draft', 'not a url'), false);
+});
+
+// ------------------------------------------------------------ choosing the edition to edit (edition-switcher.md)
+
+test('the server\'s root from the editor\'s page, at the root or an edition\'s', () => {
+  assert.equal(serverRoot('/editor/home.html'), '/');
+  assert.equal(serverRoot('/cms/editor/settings.html'), '/cms/');
+  assert.equal(serverRoot('/cms/e/2027/editor/pages.html'), '/cms/');
+  assert.equal(serverRoot('/e/2027/editor/'), '/');
+  assert.equal(serverRoot('/site/about/'), null, 'not one of the editor\'s');
+  assert.equal(serverRoot(null), null);
+});
+
+test('the edition a page shows where its address names one: #e=<id> on the pages of one edition\'s files, else /e/<id>/', () => {
+  assert.equal(shownEditionId('/editor/theme.html', '#e=2027'), '2027');
+  assert.equal(shownEditionId('/cms/editor/types.html', '#x=1&e=thanks'), 'thanks');
+  assert.equal(shownEditionId('/e/2026/editor/theme.html', ''), '2026', 'opened under /e/<id>/ without #e');
+  assert.equal(shownEditionId('/editor/theme.html', ''), null, 'at the root without #e: the one ping names');
+  assert.equal(shownEditionId('/e/2027/editor/pages.html', '#e=2026'), '2027', '#e names an edition on those pages alone');
+  assert.equal(shownEditionId('/editor/pages.html', '#e=2027'), null);
+  assert.equal(shownEditionId('/editor/theme.html', '#e=Bad!'), null);
+});
+
+test('choosing an edition goes to the same screen in it where it has that screen, else its home', () => {
+  const next = { id: '2027', label: '2027 年度', state: 'preparing' };
+  const live = { id: '2026', label: '2026 年度', state: 'live' };
+  assert.equal(switchHref('/e/2026/editor/pages.html', next), '/e/2027/editor/pages.html');
+  assert.equal(switchHref('/cms/e/2027/editor/media.html', live), '/cms/e/2026/editor/media.html');
+  assert.equal(switchHref('/e/2026/editor/design.html', next), '/e/2027/editor/design.html');
+  for (const file of ['home', 'posts', 'terms', 'pages', 'data', 'parts', 'media', 'design']) {
+    assert.equal(switchHref(`/e/2026/editor/${file}.html`, next), `/e/2027/editor/${file}.html`, file);
+  }
+  // The site's own screens (at the root): the edition's home.
+  for (const file of ['settings', 'users', 'security', 'plugins', 'editions', 'operations', 'redirects', 'inquiries', 'account']) {
+    assert.equal(switchHref(`/editor/${file}.html`, next), '/e/2027/editor/home.html', file);
+  }
+  assert.equal(switchHref('/e/2026/editor/editions.html', next), '/e/2027/editor/home.html');
+  // The page editor: the list it came from, else home (the same page need not be there).
+  assert.equal(switchHref('/e/2026/editor/index.html', next, { list: 'pages.html' }), '/e/2027/editor/pages.html');
+  assert.equal(switchHref('/e/2026/editor/index.html', next, { list: 'parts.html' }), '/e/2027/editor/parts.html');
+  assert.equal(switchHref('/e/2026/editor/index.html', next), '/e/2027/editor/home.html');
+  assert.equal(switchHref('/e/2026/editor/index.html', next, { list: 'settings.html' }), '/e/2027/editor/home.html');
+  assert.equal(switchHref('/e/2026/editor/index.html', next, { list: '../../x.html' }), '/e/2027/editor/home.html');
+  assert.equal(switchHref('/site/x.html', next), null, 'not one of the editor\'s pages');
+  assert.equal(switchHref('/e/2026/editor/pages.html', { id: 'Bad!' }), null);
+});
+
+test('the pages of one edition\'s files name it after #, the live one at the root on a server on its own (as the editions\' screen\'s links)', () => {
+  const next = { id: '2027', label: '2027 年度', state: 'preparing' };
+  const live = { id: '2026', label: '2026 年度', state: 'live' };
+  assert.equal(switchHref('/editor/theme.html', next, { standalone: true }), '/editor/theme.html#e=2027');
+  assert.equal(switchHref('/editor/theme.html', live, { standalone: true }), '/editor/theme.html');
+  assert.equal(switchHref('/cms/editor/types.html', live, { standalone: true }), '/cms/editor/types.html');
+  assert.equal(switchHref('/editor/theme.html', live), '/editor/theme.html#e=2026', 'behind a front: named, as before');
+});
+
+test('an edition is marked by its state, the live one private as stopped, another private, a past one read only', () => {
+  assert.deepEqual(markOf({ id: '2026', label: 'x', state: 'live' }), { tone: 'live', private: false, readOnly: false });
+  assert.deepEqual(markOf({ id: '2026', label: 'x', state: 'live', visibility: 'private' }), { tone: 'stopped', private: false, readOnly: false });
+  assert.deepEqual(markOf({ ...prepared, visibility: 'private' }), { tone: 'preparing', private: true, readOnly: false });
+  assert.deepEqual(markOf({ ...prepared, visibility: 'noindex' }), { tone: 'preparing', private: false, readOnly: false });
+  assert.deepEqual(markOf({ ...prepared, state: 'past' }), { tone: 'past', private: false, readOnly: true });
+  assert.deepEqual(markOf({ ...prepared, state: 'past', folder: '2025' }), { tone: 'past', private: false, readOnly: false }, 'in its own folder: editable');
+});
+
+test('the line under the toolbar: not for the live one shown as by default, whose line says only its name', () => {
+  assert.equal(lineShown(null), false);
+  assert.equal(lineShown({ id: '2026', label: 'x', state: 'live' }), false);
+  assert.equal(lineShown({ id: '2026', label: 'x', state: 'live', visibility: 'public' }), false);
+  assert.equal(lineShown({ id: '2026', label: 'x', state: 'live', visibility: 'noindex' }), true);
+  assert.equal(lineShown({ id: '2026', label: 'x', state: 'live', visibility: 'private' }), true);
+  assert.equal(lineShown(prepared), true);
+  assert.equal(lineShown({ ...prepared, state: 'past' }), true);
+});
+
+test('the editions of the list as the menu shows them: the rows in the form the server writes', () => {
+  const data = { wge: 1, ok: true, editions: [
+    { id: '2026', label: '2026 年度', state: 'live', visibility: 'public', key: 'k', url: 'https://x/' },
+    { id: '2027', label: '2027 年度', state: 'preparing', visibility: 'noindex' },
+    { id: 'Bad!', label: 'x', state: 'live' },
+    { id: 'old', label: 'old', state: 'gone' },
+    { id: '2025', label: '2025', state: 'past', folder: '2025', visibility: 'public' },
+  ] };
+  assert.deepEqual(editionsOf(data), [
+    { id: '2026', label: '2026 年度', state: 'live', visibility: 'public' },
+    { id: '2027', label: '2027 年度', state: 'preparing', visibility: 'noindex' },
+    { id: '2025', label: '2025', state: 'past', visibility: 'public', folder: '2025', url: null },
+  ]);
+  assert.equal(editionsOf({ wge: 1, ok: false, reason: 'forbidden' }), null);
+  assert.equal(editionsOf(null), null);
+  assert.equal(editionsOf({ wge: 1, ok: true }), null);
 });
 
 test('the page at the edition\'s new id, for the line that says it was renamed', () => {

@@ -874,8 +874,8 @@ $samples = [
     ['POST', '/api/security/htaccess/accept'],
     // The look that the published site refuses scripts (§3.2).
     ['POST', '/api/security/site-probe'],
-    // The editions, listed and made (standalone-editions.md §3).
-    ['GET', '/api/editions'], ['POST', '/api/editions'],
+    // The editions, listed and made (standalone-editions.md §3), and in brief to all signed in (edition-switcher.md §4).
+    ['GET', '/api/editions'], ['POST', '/api/editions'], ['GET', '/api/editions/brief'],
     // A switch of editions, looked at first and made, and undone (standalone-editions.md §2).
     ['POST', '/api/editions/2027/switch/preview'], ['POST', '/api/editions/2027/switch'], ['POST', '/api/editions/undo-switch'],
     // An edition's settings, theme and data types, and taking one off (standalone-editions.md §2.3).
@@ -887,6 +887,10 @@ $samples = [
     // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
     ['GET', '/api/unpublished'],
     ['GET', '/api/year-check/2026'],
+    // A page's draft read without making it, one's access keys, and the way in of AI agents (mcp.md §3):
+    // here without access keys, so 404, never kept by a cache all the same.
+    ['GET', '/api/pages/nopage/draft'], ['GET', '/api/account/access-keys'], ['POST', '/api/account/access-keys'], ['POST', '/api/account/access-keys/0123456789abcdef/delete'],
+    ['POST', '/api/mcp'], ['GET', '/api/mcp'], ['DELETE', '/api/mcp'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];

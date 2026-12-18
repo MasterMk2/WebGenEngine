@@ -90,8 +90,8 @@ export function savedWords(ms, now = Date.now()) {
  */
 export function createActions(ping) {
   const place = placeOf(ping);
-  if (place === 'site') return [{ href: 'posts.html#new', label: words('home.action.page'), primary: true }];
-  if (place === 'both') return [{ href: 'posts.html#new', label: words('home.action.post'), primary: true }, { href: 'posts.html#new-page', label: words('home.action.page'), primary: false }];
+  if (place === 'site') return [{ href: 'pages.html#new', label: words('home.action.page'), primary: true }];
+  if (place === 'both') return [{ href: 'posts.html#new', label: words('home.action.post'), primary: true }, { href: 'pages.html#new', label: words('home.action.page'), primary: false }];
   return [{ href: 'posts.html#new', label: words('home.action.post'), primary: true }];
 }
 

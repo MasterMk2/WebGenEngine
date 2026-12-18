@@ -1,7 +1,6 @@
 {
   "media.title": "Media – WebGenEngine",
   "media.name": "Media",
-  "media.back": "‹ Back to the list",
   "media.hint": "The images and PDFs you have uploaded (newest first). You can choose one from here with “Choose from media…” in pages, data and site settings. Anyone who knows the address of an uploaded file can open it, even before the page is published.",
   "media.unreachable": "Could not connect to the server. Wait a moment, then open this page again.",
   "media.how.published": "Published",
