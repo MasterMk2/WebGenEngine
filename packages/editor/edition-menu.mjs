@@ -79,6 +79,8 @@ export function drawEditionMenu(ping, { after, admin = false, list = () => null 
   const menu = el('div', 'edition-menu');
   menu.id = 'edition-menu';
   menu.setAttribute('popover', '');
+  // A group of links named by its heading (not a menu of menuitems: each row is a plain link).
+  menu.setAttribute('role', 'group');
   const head = el('p', 'edition-menu-head', words('nav.edition.menu'));
   head.id = 'edition-menu-head';
   menu.setAttribute('aria-labelledby', head.id);
