@@ -3183,7 +3183,10 @@ $mList = json_decode((string) file_get_contents("{$mHome}/" . Integrity::LIST_FI
 unset($mList['sizes']);
 $mBig = "{$mHome}/packages/server/Api.php";
 $mHandle = fopen($mBig, 'c');
-ftruncate($mHandle, 1_500_000_000);
+// Large enough to take well over the summary's 1 s wherever SHA-256 is fast (PHP 8.4 on, with the
+// processor's own instructions: about a second for 1.5 GB, which a quicker machine ended within the
+// limit, leaving no mark), and well within cron's limit where it is slow.
+ftruncate($mHandle, 6_000_000_000);
 fclose($mHandle);
 $mList['home']['packages/server/Api.php'] = hash_file('sha256', $mBig);
 file_put_contents("{$mHome}/" . Integrity::LIST_FILE, Integrity::listJson($mList));

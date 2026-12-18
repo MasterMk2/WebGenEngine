@@ -497,7 +497,7 @@ WGE_DATA/backups/
 
 **読み落としを探した結果（2026-12-18）。** 新しい「同じ形」は見つからなかった。
 
-- 動かして探した：製品の写しに見張りを入れ（SQLite の接続を PDO の子クラスにして、書く文の直前に、2 本目の接続で「この接続が読みの錠だけを持っているか」を確かめる）、`packages/server` の試験 43 本を回した（DELETE のジャーナル。直す前の main で）。開いた読みの根は、既知の 9 つだけだった（`Api.php` の 6 つ、`Notices`、`Integrity::noteNow`、`Plugins`）。既知の残り（`preview`、`Redirects::add` の `moved`、`servedWay`、`key`）は、試験がその条件を通らないので当たらなかった。見張りは、#392 の直しを外した心拍を捕まえ、試験の結果を変えなかった（`Db::open` が素の PDO を返すことを見る 1 件を除く）
+- 動かして探した：製品の写しに見張りを入れ（SQLite の接続を PDO の子クラスにして、書く文の直前に、2 本目の接続で「この接続が読みの錠だけを持っているか」を確かめる）、`packages/server` の試験 43 本を回した（DELETE のジャーナル。直す前の main で）。開いた読みの根は、既知の 9 つだけだった（`Api.php` の 6 つ、`Notices`、`Integrity::noteNow`、`Plugins`）。既知の残り（`preview`、`Redirects::add` の `moved`、`servedWay`、`key`）は当たらなかった（原因は区別していない。試験がその条件を通らないため、という見立て）。見張りは、#392 の直しを外した心拍を捕まえ、試験の結果を変えなかった（`Db::open` が素の PDO を返すことを見る 1 件を除く）
 - 読んで探した：文を直接回す輪の中で書く形（`foreach`・`while`）、文を回しながら渡す生成器、プロパティに持った文は、どれも当たりが無かった。一時の文（`->query(...)->fetchColumn()`）は式の終わりで閉じ、`false` が返るまで読み切った文は閉じたのと同じに振る舞う（素の PDO の実験。どちらも 802 ms 待ってから失敗）
 - 限り：試験が通らない経路は、見張りには見えない。WAL で回る節、`tools/` の素の PDO、MySQL は見ていない。呼び手が文を開いたまま、何段か下の呼び先が書く形は、系統立てては追えていない（当たったのは `preview` → `rawKept` の 1 つ。レビューの読みでもう 1 つ：`Api.php` の `partImpact`（部品の影響の確認）は、部品の下書きを読んだ文を持ったまま、何段か下で `Plugins::resolve` → `keepCounts` の書き込みに届く（スクリプトの数が変わったとき）。本物の入口は要求の初めに `resolve` を済ませるので、ここで書くのはまれ。書けなくても次の要求へ持ち越すだけ。`closeCursor()` を足した。**これは読んだだけで直した。落ちる試験は無い**）
 
@@ -507,7 +507,7 @@ WGE_DATA/backups/
   - `Editions.php`：`create` の中の `make`（2 つ目以降のエディションを作るとき）、`recordSwitch`・`recordFolderSwitch`（2 回目以降の切り替え）、`recordFolders`・`recordFoldersUndo`（専用のフォルダへ移す・取り消す）、`inTransaction`（公開フォルダの名前を替えた後の片付け）
   - `EditionSwitch.php`：`deletePosts`・`copyPosts`（切り替えで記事を移すとき）、`dropPosts`（条件つき）
   - `MovedPages.php`：`hide`・`show`（表があるとき）、`restore`・`restoreHidden`（失敗の後に戻す道）。`StoppedPages::restore`・`TopPage::restore`（戻す道だけ）
-  - `Plugins::keepCounts` と `checkedStyles`：エディションのコピー（`EditionCopy::plan`）、サイトのソースの書き出しと点検（`SiteSource` の `collect`・`server`）の読みのトランザクションの中から届く（スクリプトの数が変わった・スタイルの覚えが無いときだけ）。どちらも例外を中で受けるので、書かれずに次の要求へ持ち越すだけ
+  - `Plugins::keepCounts`（その中でプラグインを読み直すときの `checkedStyles` も。`resolve` から直接ではない）：エディションのコピー（`EditionCopy::plan`）、サイトのソースの書き出しと点検（`SiteSource` の `collect`・`server`）の読みのトランザクションの中から届く（スクリプトの数が変わったときだけ。呼び手のトランザクションの中では、自分では `BEGIN IMMEDIATE` を取らずに書く）。どちらも例外を中で受けるので、書かれずに次の要求へ持ち越すだけ
   - 当たらないもの：最初の文が書きのもの（`EditionCopy::apply`、`Editions` の `forget`・`recordRename`・`recordUndo`・`recordFolderSwitchUndo`、`setLedger` の 2 つ、`putRows`）、`BEGIN IMMEDIATE` で始めるもの、`Backups` の読みだけのトランザクション
 - `Db::open` の説明の誤り：3 つ目の引数 `$busyMs` に `null` を渡すと `busy_timeout` を設定しない。説明は「SQLite のまま、待たない」と書いているが、実際は PDO の既定の 60 秒が残る（`php:8.3-apache` で観測：素の PDO は 60000、`Db::open($dir, null)` は 5000、`Db::open($dir, null, null)` は 60000）。3 つ目に `null` を渡すのは、開発用の `router.php` と `tools/plugin-dev.php`、開いてすぐ閉じる `Editions.php` の 1 か所だけ。本番の入口（`standalone-entry.php`）は 2 つ目（MySQL の設定）に `null` を渡しているだけで、待ち時間は 5 秒（はじめ、版を切り替えた後のページの DB は 60 秒待つと書いたが、引数の読み違いだった。レビューで直した）
 - `Integrity::key`：鍵の行があって 64 文字でないとき、`INSERT OR IGNORE` は置き換えないので、壊れた値がそのまま鍵として使われ続ける（読んだ見立て。足した試験はこの挙動のまま通る）
