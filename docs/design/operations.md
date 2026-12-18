@@ -503,15 +503,41 @@ WGE_DATA/backups/
 
 **見つけたが直していないこと（2026-12-18）。**
 
-- **`beginTransaction()` だけで始めたトランザクションの中で、読んでから書く形**（`closeCursor()` では直らない。読みのトランザクションが残るので、書きに上がるところで待たずに失敗する。直すなら、先に書き込みの錠を取る＝`BEGIN IMMEDIATE` で始める）。素の PDO の実験（待ち時間 800 ms、相手が `BEGIN IMMEDIATE`）：`beginTransaction()` の直後に書けば 802 ms 待つ。先に `SELECT`（読み切っても）・`sqlite_master` の読み・`PRAGMA table_info`・**既にある表への `CREATE TABLE IF NOT EXISTS`**（索引も）のどれかがあると、0 ms で失敗（DELETE・WAL とも。SQLite 3.46.1）。当たる箇所（どれも要求を通しては失敗させていない。ほかの書き込みと実際に重なるかも未確認）：
-  - `Editions.php`：`create` の中の `make`（2 つ目以降のエディションを作るとき）、`recordSwitch`・`recordFolderSwitch`（2 回目以降の切り替え）、`recordFolders`・`recordFoldersUndo`（専用のフォルダへ移す・取り消す）、`inTransaction`（公開フォルダの名前を替えた後の片付け）
-  - `EditionSwitch.php`：`deletePosts`・`copyPosts`（切り替えで記事を移すとき）、`dropPosts`（条件つき）
-  - `MovedPages.php`：`hide`・`show`（表があるとき）、`restore`・`restoreHidden`（失敗の後に戻す道）。`StoppedPages::restore`・`TopPage::restore`（戻す道だけ）
-  - `Plugins::keepCounts`（その中でプラグインを読み直すときの `checkedStyles` も。`resolve` から直接ではない）：エディションのコピー（`EditionCopy::plan`）、サイトのソースの書き出しと点検（`SiteSource` の `collect`・`server`）の読みのトランザクションの中から届く（スクリプトの数が変わったときだけ。呼び手のトランザクションの中では、自分では `BEGIN IMMEDIATE` を取らずに書く）。どちらも例外を中で受けるので、書かれずに次の要求へ持ち越すだけ
-  - 当たらないもの：最初の文が書きのもの（`EditionCopy::apply`、`Editions` の `forget`・`recordRename`・`recordUndo`・`recordFolderSwitchUndo`、`setLedger` の 2 つ、`putRows`）、`BEGIN IMMEDIATE` で始めるもの、`Backups` の読みだけのトランザクション
+- ~~`beginTransaction()` だけで始めたトランザクションの中で、読んでから書く形~~ → 直した（§8.2.2）。読みだけのトランザクション 3 つは替えていない（同じ節）
 - `Db::open` の説明の誤り：3 つ目の引数 `$busyMs` に `null` を渡すと `busy_timeout` を設定しない。説明は「SQLite のまま、待たない」と書いているが、実際は PDO の既定の 60 秒が残る（`php:8.3-apache` で観測：素の PDO は 60000、`Db::open($dir, null)` は 5000、`Db::open($dir, null, null)` は 60000）。3 つ目に `null` を渡すのは、開発用の `router.php` と `tools/plugin-dev.php`、開いてすぐ閉じる `Editions.php` の 1 か所だけ。本番の入口（`standalone-entry.php`）は 2 つ目（MySQL の設定）に `null` を渡しているだけで、待ち時間は 5 秒（はじめ、版を切り替えた後のページの DB は 60 秒待つと書いたが、引数の読み違いだった。レビューで直した）
 - `Integrity::key`：鍵の行があって 64 文字でないとき、`INSERT OR IGNORE` は置き換えないので、壊れた値がそのまま鍵として使われ続ける（読んだ見立て。足した試験はこの挙動のまま通る）
 - SQLite の版による違い：3.49.1 では、開いた文があると、既にある表への `CREATE TABLE IF NOT EXISTS` もすぐ失敗した（#392 の調べ）。上の実験と見張りは PHP 同梱の 3.46.1 だけ
+
+#### 8.2.2 トランザクションの中で読んでから書く形（2026-12-18 に直した）
+
+`beginTransaction()`（ふつうの `BEGIN`）で始めたトランザクションの中で先に読むと、読みのトランザクションが始まる。そこから書きに上がるとき、ほかの接続が書き込みの錠を持っていると、SQLite は待たずに `database is locked` を返す。文を閉じても直らない（§8.2.1 とは別の形）。
+
+- 素の PDO の実験（待ち時間 800 ms、相手が `BEGIN IMMEDIATE`、SQLite 3.46.1、DELETE・WAL とも）：`beginTransaction()` の直後に書けば 802 ms 待つ。先に `SELECT`（読み切っても）・`sqlite_master` の読み・`PRAGMA table_info`・**既にある表への `CREATE TABLE IF NOT EXISTS`**（索引も）のどれかがあると、0 ms で失敗
+- 直し：書くトランザクションは `exec('BEGIN IMMEDIATE')` で始める（先に書き込みの錠を取る。ほかの書き込みと同じく `Db::BUSY_MS` まで待つ）。このリポジトリのほかの書き込みのトランザクション（`Accounts`・`Api::inOneWrite`・`AccessKeys`・`Design` など）と同じ形。MySQL では `MysqlDb::exec` が `BEGIN IMMEDIATE`・`COMMIT`・`ROLLBACK` を `beginTransaction()`・`commit()`・`rollBack()` に読み替えるので、前と同じ動き（`MysqlDb::beginTransaction` はもともと先に錠を取る）
+- **4 つを一組で替えた**（始め・確定・取り消し・判定）。PHP 8.3 の PDO は `exec()` で始めたトランザクションを知らない（素の PDO で観測：8.3.36 では `inTransaction()` が false、`commit()`・`rollBack()` は「There is no active transaction」を投げる。8.5.13 では知っていて、どちらの呼び方も通る）。だから確定と取り消しも `exec('COMMIT')`・`exec('ROLLBACK')` にし、`inTransaction()` に頼っていた `catch`（`Editions::make`）は自分の変数で持つ。1 つでも残すと、8.3 でだけ取り消しが飛ばされてトランザクションが開いたまま残る（担当が一部だけ戻した変化体で観測：8.3 は落ち、8.5 は通る）
+- 始めは取り消す `try` の外（錠で失敗した `BEGIN IMMEDIATE` の後にトランザクションは無く、`ROLLBACK` は別の誤りを投げる）。`Editions::make` だけは、フォルダの片付けを担う大きな `try` の中に残し、変数で見分ける
+- 前から `inTransaction()` で守っていた 3 か所（`Editions::make`、`EditionSwitch::copyPosts`、`EditionCopy::apply`）は、取り消しの失敗を受ける形にした：エンジンが先に取り消していたとき（ディスクがいっぱい、MySQL のデッドロック）に、元の誤りが隠れない（推奨で決定（2026-12-18）。読んだ見立てで、その場面は起こしていない）。ほかの箇所は前から無条件の取り消しで、そのまま
+- 替えた箇所（7 ファイルの書くトランザクション全部。最初の文が書きで、いまは当たらないものも、そろえて替えた。推奨で決定（2026-12-18）：あとで読みが先に足されても崩れない）：
+
+| 箇所 | 直す前の最初の文 | 直す前（観測。別のプロセスが錠を持つ） | 試験 |
+|---|---|---|---|
+| `Editions::make`（`create` から。2 つ目以降のエディションを作る） | 読み（既にある表への `CREATE TABLE IF NOT EXISTS`） | 500（`storage`）、錠では待たない | 待つ・途中の失敗の取り消し・始めの失敗 |
+| `Editions::recordSwitch`・`recordFolderSwitch`（2 回目以降の切り替え） | 読み（同上） | `locked`、0 ms | 待つ（`recordSwitch` は取り消しも） |
+| `Editions::recordFolders`・`recordFoldersUndo`（専用のフォルダへ移す・取り消す） | 読み | `locked`、0 ms | 待つ |
+| `Editions::inTransaction`（公開フォルダの名前を替えた後の片付け） | 読み（渡すクロージャの中） | `locked`、0 ms | 待つ・取り消し・始めの失敗（クロージャは走らない） |
+| `Editions::forget`・`recordRename`・`recordUndo`・`recordFolderSwitchUndo` | 書き | 待って通る（前から） | 前後とも通る |
+| `EditionSwitch::copyPosts`・`deletePosts`（切り替えで記事を移す） | 読み（表の有無、`PRAGMA table_info`） | `locked`、0 秒 | 待つ・取り消し |
+| `EditionSwitch::dropPosts` | 条件つきで読み（消す記事が、移す記事でもあるとき） | その条件で `locked`、0 秒 | 待つ・取り消し |
+| `EditionSwitch::putRows`・`setLedger`、`EditionVisibility::setLedger` | 書き | `setLedger` の 2 つは待って通る（前から）。`putRows` は直す前を観測していない | 待つ・取り消し |
+| `MovedPages::hide`・`show`・`restore`・`restoreHidden` | 読み（表があるとき） | `locked`、0 ms | 待つ・取り消し |
+| `StoppedPages::restore`、`TopPage::restore`（失敗の後に戻す道） | 読み | `locked`、0 ms | 待つ・取り消し |
+| `EditionCopy::apply` | 書き | 待って通る（前から） | 待つ・取り消し |
+
+- 試験：`test-editions.php`（`Editions` の 10 か所）、`test-switch.php`（`EditionSwitch`・`EditionVisibility`）、`test-edition-folders.php`（`MovedPages`・`StoppedPages`・`TopPage`・`EditionCopy::apply`）。SQLite だけ。別のプロセスが錠を 300 ms（`make` は 1000 ms）持つ間に呼び、「待ってから成り立つ」を、例外ではなく台帳や表の中身で見る。取り消しの試験は、途中で失敗させて「書いたものが残らない」「その後も同じ接続で書けて、新しいトランザクションを始められる」を見る。**PHP 8.3 と 8.5 の両方で回した**。入口（HTTP・コマンド）からではなく、クラスの関数を直に呼んでいる（private のものは `ReflectionMethod`）
+- 守り（`test-busy-writes.php` の頭。MySQL の仕事でも回る）：製品のコード（`packages/server` の試験以外と `tools`）にある `beginTransaction()` の呼び出しは、名前で許した所だけ（下の読みだけの 3 つと、`MysqlDb` 自身の 3 つ）。替えた 7 ファイルに `->commit()`・`->rollBack()`・`->inTransaction()` が残っていないことも見る（許すのは `EditionCopy::plan` の組と、`Editions::inTransaction` を呼ぶ 1 か所）。替えた関数を 1 つ `beginTransaction()` に戻す・`commit()` を 1 つ残す、のどちらでも落ちることを担当が写しの上で確かめた
+- **替えていないもの（読みだけのトランザクション）**：`EditionCopy::plan`（エディションのコピーの下見）、`SiteSource` の `collect`・`server`（サイトのソースの書き出しと点検）。一貫した読みのためのもので、`BEGIN IMMEDIATE` にすると、読む間ほかの書き込みを全部止めてしまう。`plan` の中からは `Api::forCopy` → `Plugins::resolve` → `keepCounts`（その中の `checkedStyles` も）の書き込みに届くことがある（スクリプトの数が変わったときだけ）。その書き込みは、ほかの接続が錠を持っていると待たずに失敗するが、どちらも例外を中で受け、書かれずに次の要求へ持ち越すだけ（読んだだけ）
+- 変わる挙動：錠が待ち時間の中に取れないとき、失敗する場所が「トランザクションの途中の書き」から「始め」に移る。`Editions::inTransaction` では、渡したクロージャが走らなくなる。何も書かない呼び出し（移す記事が無い `copyPosts`、戻す行が無い `putRows`）は、前と同じく錠を取らない（早く戻る）
+- 確かめていないこと：MySQL（手元では回していない。CI の mysql の仕事では `test-standalone-editions.php` が切り替えを通す。`test-editions.php`・`test-switch.php`・`test-edition-folders.php` は mysql の仕事に入っていない）、WAL、入口から届かせた再現、切り替えの最中にほかの書き込みが本当に重なる頻度
 
 ### 8.3 WAL は既定では入れない（推奨で決定（2026-12-18））
 
