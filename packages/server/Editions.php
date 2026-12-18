@@ -722,12 +722,12 @@ final class Editions
      */
     public function forget(string $id): bool
     {
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $q = $this->db->prepare("DELETE FROM editions WHERE id = ? AND state = 'preparing' AND dir != '.'");
             $q->execute([$id]);
             if ($q->rowCount() !== 1) {
-                $this->db->rollBack();
+                $this->db->exec('ROLLBACK');
                 return false;
             }
             $this->setVisibility($id, null);
@@ -736,10 +736,10 @@ final class Editions
             if ($this->renamesExist()) {
                 $this->db->prepare('DELETE FROM ' . self::RENAMES . ' WHERE new_id = ?')->execute([$id]);
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
             return true;
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -1150,6 +1150,8 @@ final class Editions
         $site = $this->siteDirOf($row);
         $siteMade = false;
         $copied = [];
+        // Whether this holds a transaction open, to take back: PDO does not know of one begun by exec() on PHP 8.3.
+        $open = false;
         try {
             file_put_contents($dir . '/' . self::SETTINGS_FILE, json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
             if ($from !== null) {
@@ -1175,7 +1177,10 @@ final class Editions
                 }
                 $copier->apply($plan, $row, $copied);
             }
-            $this->db->beginTransaction();
+            // The write lock first (operations.md §8.2.2): makeTable reads when the table is there, and a
+            // transaction that read first would not wait for another's write.
+            $this->db->exec('BEGIN IMMEDIATE');
+            $open = true;
             $this->makeTable();
             if ($first !== null) {
                 $this->db->prepare("INSERT INTO editions (id, label, state, dir, archive_path, created_at, switched_at) VALUES (?, ?, 'live', '.', NULL, ?, NULL)")
@@ -1192,10 +1197,16 @@ final class Editions
             if ($private) {
                 $this->setVisibility($id, 'private');
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
+            $open = false;
         } catch (\Throwable $e) {
-            if ($this->db->inTransaction()) {
-                $this->db->rollBack();
+            if ($open) {
+                // Where the engine has taken it back already (a full disk, an error of the disk), there is
+                // nothing to take back; what was made is still cleared away below.
+                try {
+                    $this->db->exec('ROLLBACK');
+                } catch (\PDOException) {
+                }
             }
             if ($siteMade) {
                 self::removeTree($site);
@@ -1338,7 +1349,7 @@ final class Editions
     public function recordRename(string $from, string $to, string $label, bool $redirect, ?\Closure $also = null): void
     {
         $now = ($this->now)();
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $q = $this->db->prepare('UPDATE editions SET id = ?, label = ? WHERE id = ?');
             $q->execute([$to, $label, $from]);
@@ -1369,9 +1380,9 @@ final class Editions
                 $also();
             }
             $this->checkRenames($to, $to === $from ? null : $from);
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -1523,12 +1534,12 @@ final class Editions
     /** Runs $do in one transaction of the first database (the server's tables), or not at all. */
     public function inTransaction(\Closure $do): void
     {
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $do();
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -1721,7 +1732,7 @@ final class Editions
     public function recordSwitch(string $from, string $to, string $archivePath, array $record, ?int $n = null, ?\Closure $also = null): void
     {
         $now = ($this->now)();
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->makeSwitches();
             // Two live ones for a moment would break the index: the one going first.
@@ -1739,9 +1750,9 @@ final class Editions
                 || $this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($to))->fetchColumn() !== 'live') {
                 throw new \RuntimeException('the ledger did not change as asked');
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -1757,7 +1768,7 @@ final class Editions
     public function recordFolders(string $id, string $folder, array $record, int $n, ?\Closure $also = null): void
     {
         $now = ($this->now)();
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->makeSwitches();
             if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($id))->fetchColumn() !== 'live') {
@@ -1772,9 +1783,9 @@ final class Editions
             if ($also !== null) {
                 $also();
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -1787,16 +1798,16 @@ final class Editions
     public function recordFoldersUndo(int $n, string $id, ?\Closure $also = null): void
     {
         $now = ($this->now)();
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->setFolder($id, null);
             $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ? AND undone_at IS NULL')->execute([$now, $n]);
             if ($also !== null) {
                 $also();
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -1813,7 +1824,7 @@ final class Editions
     public function recordFolderSwitch(string $from, string $to, string $fromFolder, string $folder, array $record, int $n, ?\Closure $also = null): void
     {
         $now = ($this->now)();
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->makeSwitches();
             // Two live ones for a moment would break the index: the one going first.
@@ -1833,9 +1844,9 @@ final class Editions
                 || ($this->folders()[$from] ?? null) !== $fromFolder) {
                 throw new \RuntimeException('the ledger did not change as asked');
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -1849,7 +1860,7 @@ final class Editions
     public function recordFolderSwitchUndo(int $n, string $from, string $to, ?string $toVisibility, ?\Closure $also = null): void
     {
         $now = ($this->now)();
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->db->prepare("UPDATE editions SET state = 'preparing', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$now, $to]);
             $this->setFolder($to, null);
@@ -1863,9 +1874,9 @@ final class Editions
                 || $this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($to))->fetchColumn() !== 'preparing') {
                 throw new \RuntimeException('the ledger did not change as asked');
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -1878,7 +1889,7 @@ final class Editions
     public function recordUndo(int $n, string $from, string $to, ?string $toVisibility = null, ?string $fromVisibility = null, ?\Closure $also = null): void
     {
         $now = ($this->now)();
-        $this->db->beginTransaction();
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->db->prepare("UPDATE editions SET state = 'preparing', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$now, $to]);
             // The ways they were shown before the switch (editions.md §5.1): none chosen is none kept,
@@ -1893,9 +1904,9 @@ final class Editions
             if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($from))->fetchColumn() !== 'live') {
                 throw new \RuntimeException('the ledger did not change as asked');
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }

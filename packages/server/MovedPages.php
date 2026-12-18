@@ -129,14 +129,15 @@ final class MovedPages
         if (!$snapshot['made'] && !$this->exists()) {
             return;
         }
-        $this->db->beginTransaction();
+        // The write lock first: make() reads when the table is there (operations.md §8.2.2).
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->make();
             $this->db->exec('DELETE FROM ' . self::TABLE);
             $this->record($snapshot['rows']);
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -252,13 +253,14 @@ final class MovedPages
         if ($rows === []) {
             return [];
         }
-        $this->db->beginTransaction();
+        // The write lock first: recordHidden() reads when its table is there (operations.md §8.2.2).
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->recordHidden($rows);
             $this->forget(array_keys($rows));
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
         foreach (array_keys($rows) as $path) {
@@ -294,16 +296,17 @@ final class MovedPages
             return [[], []];
         }
         $hidden = $this->hidden();
-        $this->db->beginTransaction();
+        // The write lock first: record() reads when the table is there (operations.md §8.2.2).
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->record(array_map(static fn (string $p): array => ['path' => $p, 'archive_path' => $hidden[$p]['archive_path'], 'switch_n' => $hidden[$p]['switch_n'], 'sha256' => hash('sha256', $hidden[$p]['html'])], $put));
             $q = $this->db->prepare('DELETE FROM ' . self::HIDDEN . ' WHERE path = ?');
             foreach (array_merge($put, $dropped) as $path) {
                 $q->execute([$path]);
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
         return [array_map('strval', $put), array_map('strval', $dropped)];
@@ -333,14 +336,15 @@ final class MovedPages
         if (!$snapshot['made'] && $this->hiddenSnapshot()['made'] === false) {
             return;
         }
-        $this->db->beginTransaction();
+        // The write lock first: recordHidden() reads when its table is there (operations.md §8.2.2).
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->recordHidden([]);
             $this->db->exec('DELETE FROM ' . self::HIDDEN);
             $this->recordHidden($snapshot['rows']);
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
