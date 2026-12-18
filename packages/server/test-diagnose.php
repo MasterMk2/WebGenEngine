@@ -166,7 +166,7 @@ check(isset($images['GD'], $images['Imagick']) && array_filter($images, static f
 // no WAL is tried, and its lack is no warning.
 $sqlite = mysqlRows($page, 'データベース')['SQLite のファイル'] ?? null;
 check(is_array($sqlite) && $sqlite[0] === 'ok' && str_contains($sqlite[1], 'ジャーナル方式: delete') && $sqlite[2] === ''
-    && !str_contains($source, 'journal_mode=WAL') && !str_contains($source, 'WAL が使えない'),
+    && preg_match('/journal_mode\s*=\s*wal/i', $source) !== 1 && !str_contains($source, 'WAL が使えない'),
     'the SQLite file is read and written in the default journal, with no try of WAL: ' . json_encode($sqlite, JSON_UNESCAPED_UNICODE));
 // The limits of time and memory, as measured by wge_measure_limits (the installer keeps the same
 // measure, installer.md §16): the time limit read before set_time_limit is tried, then 60 s made.

@@ -250,7 +250,8 @@ if (TestDb::onMysql()) {
     check($status === 200 && $status2 === 200 && ($body2['pages']['top'] ?? null) === ['chief'], 'the live one\'s page beaten at the root is listed there: ' . $status . ' ' . $status2 . ' ' . json_encode($body2, JSON_UNESCAPED_UNICODE));
     // Another process holds the write lock of the people's database (the data folder's) a moment
     // (300 ms): a beat at the root waits for it and is answered, as every write (operations.md §8.2).
-    // Here the pages are in that database too; after the switch (below), in the live one's own.
+    // Here the pages are in that database too: without the read closed first, a 500 at once. After
+    // the switch (below) the pages are in the live one's own file, and the beat waited before too.
     $beatLocked = static function (string $page, string $when) use ($http, $data): void {
         $child = proc_open([PHP_BINARY, '-r', '$p = new PDO($argv[1]); $p->exec("BEGIN IMMEDIATE"); echo "ready\n"; usleep((int) $argv[2] * 1000); $p->exec("COMMIT");', '--', 'sqlite:' . $data . '/wge.sqlite', '300'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         $ready = trim((string) fgets($pipes[1]));
