@@ -1389,7 +1389,7 @@ v0.5.1 のリリース（公開した。2026-12-17）
 - 手元の試験（PHP 8.3、root でない。反映後）：`test-busy-writes` 16、`test-redirects` 172、`test-mail` 299、`test-security` 532、`test-plugin-tools` 832、`test-operations` 343、`test-standalone` 1509、`test-standalone-editions` 305、`test.php` 2448。どれも失敗 0
 
 **残したもの（次にやるなら）。一覧は operations.md §8.2.1**
-- **`beginTransaction()` だけで始めたトランザクションの中で、読んでから書く形**。約 20 か所（`Editions` の `make`・`recordSwitch`・`recordFolders` ほか、`EditionSwitch` の `deletePosts`・`copyPosts`、`MovedPages` の `hide`・`show` ほか、`Plugins::keepCounts`）。`closeCursor()` では直らない。直すなら `BEGIN IMMEDIATE` で始める。既にある表への `CREATE TABLE IF NOT EXISTS` も読みと同じに働く（素の PDO で 0 ms で失敗）。要求を通しては失敗させていない。切り替えの最中にほかの書き込みが本当に重なるかも未確認
+- ~~`beginTransaction()` だけで始めたトランザクションの中で、読んでから書く形~~ → #408 で直した（下の節）。約 20 か所（`Editions` の `make`・`recordSwitch`・`recordFolders` ほか、`EditionSwitch` の `deletePosts`・`copyPosts`、`MovedPages` の `hide`・`show` ほか、`Plugins::keepCounts`）。`closeCursor()` では直らない。直すなら `BEGIN IMMEDIATE` で始める。既にある表への `CREATE TABLE IF NOT EXISTS` も読みと同じに働く（素の PDO で 0 ms で失敗）。要求を通しては失敗させていない。切り替えの最中にほかの書き込みが本当に重なるかも未確認
 - `Db::open` の説明の「null は待たない」は誤り（PDO の既定の 60 秒が残る）。3 つ目に `null` を渡すのは開発用の `router.php`・`tools/plugin-dev.php` と、開いてすぐ閉じる `Editions.php` の 1 か所だけ
 - 心拍が 500 になるとき、記録のスタックトレースにトークンの先頭 15 文字が載る（前から。`presenceBeat` と `answer` の `$token` に `#[\SensitiveParameter]` で消える）
 - `Integrity::key`：64 文字でない鍵の行は置き換わらない（`INSERT OR IGNORE`）
@@ -1457,3 +1457,22 @@ v0.5.1 のリリース（公開した。2026-12-17）
 - マイナー版（機能の追加。既定の `autoUpdate: 'patch'` のサイトには自動で当たらない）
 - 資産：`~/wge-release/build-release.sh 0.8.0 a5ddaee <tar>`。署名の検証・走査（既知の 3 件）・v0.7.0 の zip との差（足したのは MCP の 6 ファイル、消したもの無し）。`gh release create v0.8.0 --target a5ddaee4…` に 3 つ添付し、`releases/latest/download/` から取り直してハッシュが一致
   - wge-install.php `c3bb4c1a…`、wge-update-0.8.0.zip `b0e253ac…`、wge-update.json `82036b6c…`
+
+## エディションの書くトランザクション（2026-12-18。PR #408。v0.8.1 に載せる）
+
+利用者「お願いします」（約 20 か所も続けて直すか、への答え）、「そっちは0.8.1で出そうか」「0.8.1のリリースまで一気に行っちゃってください」。v0.8.0（別のセッションが公開）には #394 が入った。0.8.1 に載るのはこの直しだけ。
+
+- 直し：`beginTransaction()` で始めて先に読んでいた書くトランザクションを、`exec('BEGIN IMMEDIATE')`／`exec('COMMIT')`／`exec('ROLLBACK')` の形にそろえた。`Editions` の 10、`EditionSwitch` の 5、`EditionVisibility::setLedger`、`MovedPages` の 4、`StoppedPages::restore`、`TopPage::restore`、`EditionCopy::apply`（計 21。14 は読みが先で直す前は 0 ms で失敗、7 は書きが先で前から待つが、そろえて替えた）
+- **4 つを一組で替える**：PHP 8.3 の PDO は `exec()` で始めたトランザクションを知らない（`inTransaction()` は false、`commit()`・`rollBack()` は投げる。8.5 は知っている。素の PDO で観測）。始め・確定・取り消し・判定をそろえないと、8.3 でだけ取り消しが飛ばされて開いたまま残る。**8.3 と 8.5 の両方で回さないと見えない**
+- 替えていない：読みだけのトランザクション（`EditionCopy::plan`、`SiteSource` の `collect`・`server`）。替えると読む間ほかの書き込みを全部止める
+- 試験：`test-editions`・`test-switch`・`test-edition-folders` に「待つ」「途中の失敗が丸ごと取り消され、開いたまま残らない」。`test-busy-writes` の頭に静的な守り 3 つ（`beginTransaction()` は名前で許した所だけ／7 ファイルに `commit()`・`rollBack()`・`inTransaction()` が無い／`BEGIN IMMEDIATE` を送る関数は `COMMIT` と `ROLLBACK` も送る）
+- 手元の試験（PHP 8.3 と 8.5、どちらも失敗 0）：`test-busy-writes` 87、`test-editions` 113、`test-switch` 282、`test-edition-folders` 460、`test-edition-visibility` 289、`test-edition-hosts` 132、`test-edition-rename` 160、`test-edition-rename-folder` 161、`test-editions-admin` 294、`test-standalone-editions` 312、`test-standalone` 1530、`test.php` 2448
+- 変化体（主担当が写しの上で）：6 つの関数の `catch` から取り消しを消す／`rollBack()` に戻す／別のファイルの確定・取り消しを消す。どれも足した試験か守りが落ちた
+- レビュー：初回は 3 つの観点＋反証。高なし、中 2（6 つの関数に取り消しの試験が無い→足した。設計書の MySQL の記述が事実と違う→エディションは SQLite だけ）、低は反映。見直しは低と情報だけ
+- 推奨で決定：最初の文が書きの 7 つもそろえて替える／前から `inTransaction()` で守っていた 3 か所は取り消しの失敗を受ける／読みだけの 3 つは替えない
+
+**残したもの**
+- `Plugins::keepCounts`：`BEGIN IMMEDIATE` で始めるのに、`catch` は `inTransaction()` が真のときだけ取り消す。PHP 8.3 では偽なので、錠を取った後の書き込みが失敗すると、その要求の終わりまでトランザクションが開いたまま残る（前から。形だけ素の PDO で観測）。直すなら自分の変数で持つ（operations.md §8.2.2）
+- `Editions::forget` の `catch` の道は試験が無い。入口（HTTP・コマンド）から届かせた再現、WAL、エンジンが先に取り消す場面は確かめていない
+
+**事故（2026-12-18 22:19）**：レビューの担当が、写しを作るコマンドの書き損じで、作業機の WSL から見える範囲のファイルを消した（削除つきの同期の行き先が空になった）。リポジトリと C: は無事。以後の決まり：**担当に削除つきのコピー（`rsync --delete`・`rm -rf` の類）を書かせない。担当が使えるシェルは、主担当が用意した「名前を確かめてから動く」台本と git の読み取りだけ。写しは `git archive` で新しい場所へ作り、変化体は主担当が回す**
