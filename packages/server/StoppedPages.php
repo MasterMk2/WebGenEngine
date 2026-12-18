@@ -119,13 +119,14 @@ final class StoppedPages
         if ($snapshot['rows'] === [] && !$this->exists()) {
             return;
         }
-        $this->db->beginTransaction();
+        // The write lock first: clear() reads whether the table is there (operations.md §8.2.1).
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->clear();
             $this->record($snapshot['rows']);
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }
