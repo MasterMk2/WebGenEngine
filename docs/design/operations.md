@@ -462,10 +462,10 @@ WGE_DATA/backups/
 - `GET /api/presence`（一覧の印）は直す前から錠を待っていた（同じ錠で、待ち時間いっぱい待ってから失敗、錠が先に離れれば 200）。直すものは無かった
 - 人の DB が別の接続のとき（版を切り替えた後。`peopleDb()` は最初の版の `wge.sqlite`、ページは今の版の `wge.sqlite` で、同じファイルを 2 つの接続で開く形は無い）：開いた読みは別のファイルのものなので、直す前から心拍は人の DB の錠を待って 200 になる（`test-standalone-editions.php`、直しを外しても通る）。見立て（測っていない）：直す前は、待つ間も今の版の DB の読みの錠を持ち続けていたので、DELETE ではその間、今の版への書き込みのコミットが待たされていたはず。直した後は先に閉じる
 - 試験：`test-standalone.php`（DELETE・WAL のそれぞれで、別のプロセスが錠を 200 ms 持つと心拍と一覧は 200、錠を持ち続けると待ち時間を使ってから `locked`。直しを外すと心拍の 4 つが落ちる）、`test-standalone-editions.php`（本物の入口で、別のプロセスが人の DB を 300 ms つかむ間の心拍が 200。切り替える前の形は直しを外すと 500 で落ちる）
-- ページの有無の読みが錠で失敗すると 404 になっていた（#392 のレビューで見つけた。2026-12-18 に直した。推奨で決定（2026-12-18））：`presenceBeat` は、ページの有無を読む文の `PDOException` をどれも「ページが無い」と読んで 404 を返していた。画面は 404 でそのタブの心拍を止める（`presenceStep` の「stop」。開き直すまで）。錠の誤り（SQLite の BUSY・LOCKED、MySQL の 1205・1213。`Accounts::lockedOut`）は投げ直す形にした。ほかの書き込みと同じく 500 になり、画面は帯をそのままにして次の心拍で戻る。錠でない誤りと、本当に無いページは 404 のまま
-  - 確かめたこと：人の DB とページの DB を別のファイルにした形（版を切り替えた後と同じ）で、別のプロセスがページの DB だけを EXCLUSIVE で持つ。直す前は待ち時間（300 ms）を使ってから 404、直した後は同じ条件で `locked` が投げられる。錠が先に離れれば 200、離れた後の無いページは 404（`test-standalone.php` の「a beat's read of the page on another's lock」）。観測は `Standalone::handle` まで。本物の入口で 500 が返ること・画面の帯は動かしていない
-  - 前の `catch` が守っていたもの：既存の試験はどれもこの `catch` を通らない（外しても `test-standalone.php`・`test-standalone-editions.php` は全部通った）。SQLite で表が無いときは `prepare()` で投げるので（観測）、ここには来ない。来るのは実行時の誤り（錠、入出力、壊れた DB など。読んだ見立て）
-  - 本物の入口では、通るのはさらに狭い：版を切り替えた後のページの DB は、待ち時間を設定せずに開かれている（下の「見つけたが直していないこと」）
+- ページの有無の読みが錠で失敗すると 404 になっていた（#392 のレビューで見つけた。2026-12-18 に直した。推奨で決定（2026-12-18））：`presenceBeat` は、ページの有無を読む文の `PDOException` をどれも「ページが無い」と読んで 404 を返していた。画面は 404 でそのタブの心拍を止める（`presenceStep` の「stop」。開き直すまで）。`catch` を外し、読みの誤りは受けずにそのまま投げる形にした。ほかの書き込みと同じく 500 になり、画面は帯をそのままにして次の心拍で戻る。404 は本当に無いページだけ。はじめは錠の誤りだけを投げ直したが、レビューで「錠でない実行時の誤り（入出力、壊れた DB）も『ページが無い』ではない」と指摘され、全部投げる形にそろえた
+  - 確かめたこと：人の DB とページの DB を別のファイルにした形（版を切り替えた後と同じ）で、別のプロセスがページの DB だけを EXCLUSIVE で持つ。直す前は待ち時間（300 ms）を使ってから 404、直した後は同じ条件で `locked` が投げられる（錠の誤りだけを投げ直す形でも、`catch` を外した形でも）。錠が先に離れれば 200、離れた後の無いページは 404（`test-standalone.php` の「a beat's read of the page on another's lock」）。観測は `Standalone::handle` まで。本物の入口で 500 が返ること・画面の帯は動かしていない
+  - 前の `catch` が守っていたもの：既存の試験はどれもこの `catch` を通らない（外しても `test-standalone.php`・`test-standalone-editions.php` は全部通った）。SQLite で表が無いときは `prepare()` で投げるので（観測）、ここには来ない。MySQL も、プリペアをサーバーで行うので表が無ければ `prepare()` で投げるはず（読んだ見立て）。来るのは実行時の誤り（錠、入出力、壊れた DB、MySQL の切れた接続など。読んだ見立て）で、「ページが無い」を意味するものは見つからなかった
+  - 投げた例外の記録：入口は例外を受けないので、PHP の未処理の例外として記録される（500）。その記録のスタックトレースには `presenceBeat` の引数が載り、セッションのトークンの先頭 15 文字と利用者名が出る（`zend.exception_ignore_args` が Off の既定のとき。レビューの情報。素の PHP で同じ形を投げて観測）。同じ関数の書き込みが錠で失敗したときと同じ記録で、前からある。先頭 15 文字ではセッションは取れない。トークンを受ける引数に `#[\SensitiveParameter]` を付ければ消えるが、今回は直していない
 
 #### 8.2.1 同じ形の 13 か所（2026-12-18 に直した）
 
@@ -478,7 +478,7 @@ WGE_DATA/backups/
 | `Api.php` `loadEntry` | 既にあるデータを開く（いつも） | 500（`storage`）、0 秒 | 入口（`Api::handle`） |
 | `Api.php` `publishEntry` | データの公開（いつも） | 500、0 秒 | 入口 |
 | `Api.php` `schedulePage` | 予約公開の設定（いつも） | 500、0 秒 | 入口 |
-| `Api.php` `rawHtmlChange` | Html を許可する（表が既にあるとき） | 500、0 秒 | 入口 |
+| `Api.php` `rawHtmlChange` | Html を許可する（いつも。表を初めて作る要求では、手前の表を作る文が錠を待つので、その後の隙間に錠を取られたときだけ） | 500、0 秒 | 入口（表を先に作ってから錠をかける） |
 | `Api.php` `rawKept` | 消えた許可の片付け（許可の一覧、ページを描くとき） | 500、0 秒。許可の行は残る | 入口 |
 | `Api.php` `preview` | プレビューリンクで下書きを見る（消えた許可があるとき） | 500、0.001 秒。`rawKept` だけ直しても残った | 入口 |
 | `Api.php` `dropStub` | 旧アドレスに置いたページの片付け | `locked`、0 秒 | 関数を直に呼んだ（下） |
@@ -492,23 +492,24 @@ WGE_DATA/backups/
 - 試験：`test-busy-writes.php`（新しい。`Api.php` の 7 つ）、`test-redirects.php`、`test-mail.php`、`test-security.php`（3 つ）、`test-plugin-tools.php`。どれも SQLite だけで、別のプロセスが `BEGIN IMMEDIATE` を 300 ms 持つ間の操作が「150 ms 以上待ってから通る」を見る。錠を持つ部品は `TestDb::holdLock`／`endLock`（`test-db-open.php`）。13 か所とも、直す前に落ち、直した後に通った
 - 入口から届かせられなかったもの：`dropStub` は、呼び出し元（転送の削除、公開の後の `syncRedirects`）がどれも手前で書いて錠を待つので、試験の錠はそこで離れてしまう。起きるのは、ほかのプロセスがちょうどその間に錠を取ったときだけ。`ReflectionMethod` で直に呼んで確かめた。`Redirects`・`Notices`・`Integrity`・`Plugins` の 6 つは、クラスの公開の関数を直に呼んだ（HTTP や cron の入口からではない）
 - `Notices::securityAlarms` は、知らせを送る道（`mail_notices` への `BEGIN IMMEDIATE`）も同じ開いた文の下にあった。同じ直しで閉じるが、その道だけを狙った試験は無い
-- MySQL：`closeCursor()` は `PDOStatement` のまま受ける。手元では MySQL で動かしていない（CI の mysql の仕事がこれらの行を通る。錠の節は SQLite だけ）
+- MySQL：`closeCursor()` は `PDOStatement` のまま受ける（`MysqlStatement` は上書きしていない）。手元では MySQL で動かしていない。CI の mysql の仕事が通るのは `Api.php` と `Redirects` の行。`Notices`・`Integrity` の行は、mysql の仕事の試験が通らない見込み（`test-mail.php`・`test-security.php`・`test-plugin-tools.php` は mysql の仕事に入っていない。読んだだけ）。錠の節はどれも SQLite だけ
+- 時間は `hrtime` で測る（壁時計が戻ると「待たなかった」と誤って落ちうる、というレビューの指摘。手元の WSL で壁時計が約 2 秒前へ飛ぶ回が観測された。前への飛びでは落ちない）
 
 **読み落としを探した結果（2026-12-18）。** 新しい「同じ形」は見つからなかった。
 
 - 動かして探した：製品の写しに見張りを入れ（SQLite の接続を PDO の子クラスにして、書く文の直前に、2 本目の接続で「この接続が読みの錠だけを持っているか」を確かめる）、`packages/server` の試験 43 本を回した（DELETE のジャーナル。直す前の main で）。開いた読みの根は、既知の 9 つだけだった（`Api.php` の 6 つ、`Notices`、`Integrity::noteNow`、`Plugins`）。既知の残り（`preview`、`Redirects::add` の `moved`、`servedWay`、`key`）は、試験がその条件を通らないので当たらなかった。見張りは、#392 の直しを外した心拍を捕まえ、試験の結果を変えなかった（`Db::open` が素の PDO を返すことを見る 1 件を除く）
 - 読んで探した：文を直接回す輪の中で書く形（`foreach`・`while`）、文を回しながら渡す生成器、プロパティに持った文は、どれも当たりが無かった。一時の文（`->query(...)->fetchColumn()`）は式の終わりで閉じ、`false` が返るまで読み切った文は閉じたのと同じに振る舞う（素の PDO の実験。どちらも 802 ms 待ってから失敗）
-- 限り：試験が通らない経路は、見張りには見えない。WAL で回る節、`tools/` の素の PDO、MySQL は見ていない。呼び手が文を開いたまま、何段か下の呼び先が書く形は、系統立てては追えていない（当たったのは `preview` → `rawKept` の 1 つ）
+- 限り：試験が通らない経路は、見張りには見えない。WAL で回る節、`tools/` の素の PDO、MySQL は見ていない。呼び手が文を開いたまま、何段か下の呼び先が書く形は、系統立てては追えていない（当たったのは `preview` → `rawKept` の 1 つ。レビューの読みでもう 1 つ：`Api.php` の `partImpact`（部品の影響の確認）は、部品の下書きを読んだ文を持ったまま、何段か下で `Plugins::resolve` → `keepCounts`・`checkedStyles` に届く。本物の入口は要求の初めに `resolve` を済ませるので、ここで書くのはまれ。書けなくても次の要求へ持ち越すだけ。`closeCursor()` を足した。**これは読んだだけで直した。落ちる試験は無い**）
 
 **見つけたが直していないこと（2026-12-18）。**
 
 - **`beginTransaction()` だけで始めたトランザクションの中で、読んでから書く形**（`closeCursor()` では直らない。読みのトランザクションが残るので、書きに上がるところで待たずに失敗する。直すなら、先に書き込みの錠を取る＝`BEGIN IMMEDIATE` で始める）。素の PDO の実験（待ち時間 800 ms、相手が `BEGIN IMMEDIATE`）：`beginTransaction()` の直後に書けば 802 ms 待つ。先に `SELECT`（読み切っても）・`sqlite_master` の読み・`PRAGMA table_info`・**既にある表への `CREATE TABLE IF NOT EXISTS`**（索引も）のどれかがあると、0 ms で失敗（DELETE・WAL とも。SQLite 3.46.1）。当たる箇所（どれも要求を通しては失敗させていない。ほかの書き込みと実際に重なるかも未確認）：
-  - `Editions.php`：`create`（2 つ目以降のエディションを作るとき）、`recordSwitch`・`recordFolderSwitch`（2 回目以降の切り替え）、`recordFolders`・`recordFoldersUndo`（専用のフォルダへ移す・取り消す）、`inTransaction`（公開フォルダの名前を替えた後の片付け）
+  - `Editions.php`：`create` の中の `make`（2 つ目以降のエディションを作るとき）、`recordSwitch`・`recordFolderSwitch`（2 回目以降の切り替え）、`recordFolders`・`recordFoldersUndo`（専用のフォルダへ移す・取り消す）、`inTransaction`（公開フォルダの名前を替えた後の片付け）
   - `EditionSwitch.php`：`deletePosts`・`copyPosts`（切り替えで記事を移すとき）、`dropPosts`（条件つき）
   - `MovedPages.php`：`hide`・`show`（表があるとき）、`restore`・`restoreHidden`（失敗の後に戻す道）。`StoppedPages::restore`・`TopPage::restore`（戻す道だけ）
   - `Plugins::keepCounts` と `checkedStyles`：エディションのコピー（`EditionCopy::plan`）、サイトのソースの書き出しと点検（`SiteSource` の `collect`・`server`）の読みのトランザクションの中から届く（スクリプトの数が変わった・スタイルの覚えが無いときだけ）。どちらも例外を中で受けるので、書かれずに次の要求へ持ち越すだけ
   - 当たらないもの：最初の文が書きのもの（`EditionCopy::apply`、`Editions` の `forget`・`recordRename`・`recordUndo`・`recordFolderSwitchUndo`、`setLedger` の 2 つ、`putRows`）、`BEGIN IMMEDIATE` で始めるもの、`Backups` の読みだけのトランザクション
-- **版を切り替えた後のページの DB は、待ち時間が設定されていない**：`standalone-entry.php` は、最初の版でない公開中の版の DB を `Db::open($siteData, null)` で開く。`null` は `busy_timeout` を設定しないので、PDO の既定（60 秒。`php:8.3-apache` で観測）が残る。`Db::open` の説明は「待たない」と書いているが、実際は最長 60 秒待つ（経路は読んだだけ）。その DB への読み書きは `Db::BUSY_MS`（5 秒）ではなく 60 秒まで錠を待ち、ワーカーを持ち続ける
+- `Db::open` の説明の誤り：3 つ目の引数 `$busyMs` に `null` を渡すと `busy_timeout` を設定しない。説明は「SQLite のまま、待たない」と書いているが、実際は PDO の既定の 60 秒が残る（`php:8.3-apache` で観測：素の PDO は 60000、`Db::open($dir, null)` は 5000、`Db::open($dir, null, null)` は 60000）。3 つ目に `null` を渡すのは、開発用の `router.php` と `tools/plugin-dev.php`、開いてすぐ閉じる `Editions.php` の 1 か所だけ。本番の入口（`standalone-entry.php`）は 2 つ目（MySQL の設定）に `null` を渡しているだけで、待ち時間は 5 秒（はじめ、版を切り替えた後のページの DB は 60 秒待つと書いたが、引数の読み違いだった。レビューで直した）
 - `Integrity::key`：鍵の行があって 64 文字でないとき、`INSERT OR IGNORE` は置き換えないので、壊れた値がそのまま鍵として使われ続ける（読んだ見立て。足した試験はこの挙動のまま通る）
 - SQLite の版による違い：3.49.1 では、開いた文があると、既にある表への `CREATE TABLE IF NOT EXISTS` もすぐ失敗した（#392 の調べ）。上の実験と見張りは PHP 同梱の 3.46.1 だけ
 

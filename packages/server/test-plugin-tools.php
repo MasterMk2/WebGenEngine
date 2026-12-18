@@ -1572,9 +1572,9 @@ if (TestDb::sqliteOnly('plugin styles under another write lock')) {
     Plugins::open($sDb, $sBase . '/plugins', null, null, false, null, $format, true, true);
     $sDb->exec("UPDATE plugin_styles SET result = 'not json'");
     $held = TestDb::holdLock($sFile, 300);
-    $t0 = microtime(true);
+    $t0 = hrtime(true) / 1e9;
     $sRow = array_column(Plugins::open($sDb, $sBase . '/plugins', null, null, false, null, $format, true, true)->resolve()['list'], null, 'id')['cafe'] ?? [];
-    $took = microtime(true) - $t0;
+    $took = hrtime(true) / 1e9 - $t0;
     $childErr = TestDb::endLock($held);
     $sKept = $sDb->query('SELECT result FROM plugin_styles')->fetchAll(PDO::FETCH_COLUMN);
     check($childErr === '' && ($sRow['state'] ?? null) === 'off' && count($sKept) === 1 && is_array(json_decode((string) $sKept[0], true)) && $took >= 0.15, sprintf('a kept answer that does not read is written again once another\'s write lock is let go (%.2f s): %s', $took, json_encode([$sRow['state'] ?? null, $sKept, $childErr], JSON_UNESCAPED_UNICODE)));

@@ -632,13 +632,13 @@ if (TestDb::sqliteOnly('redirects under another write lock')) {
     $lRedirects = new Redirects($ldb);
     $lRedirects->add([['from' => '/old-busy/', 'kind' => 'page', 'id' => 'first']], 'import', null, 1);
     $held = TestDb::holdLock($lockFile, 300);
-    $t0 = microtime(true);
+    $t0 = hrtime(true) / 1e9;
     try {
         $lAdded = $lRedirects->add([['from' => '/old-busy/', 'kind' => 'page', 'id' => 'second']], 'moved', null, 2);
     } catch (\PDOException $e) {
         $lAdded = $e->getMessage();
     }
-    $lTook = microtime(true) - $t0;
+    $lTook = hrtime(true) / 1e9 - $t0;
     $childErr = TestDb::endLock($held);
     $lRow = $ldb->query("SELECT to_id, origin FROM redirects WHERE from_path = '/old-busy/'")->fetch(PDO::FETCH_NUM);
     check($childErr === '' && $lAdded === ['added' => 1, 'existing' => 0, 'full' => 0] && $lRow === ['second', 'moved'] && $lTook >= 0.15, sprintf('an old address taken again as moved waits for another\'s write lock (%.2f s): %s', $lTook, json_encode([$lAdded, $lRow, $childErr])));

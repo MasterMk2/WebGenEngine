@@ -1072,6 +1072,8 @@ final class Api
         $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
         $q->execute([$pageId]);
         $draft = $q->fetchColumn();
+        // Closed: the plugins' parts read below may write what they keep (operations.md §8.2).
+        $q->closeCursor();
         if (!is_string($draft)) {
             return self::reply(404, ['ok' => false, 'reason' => 'not-loaded']);
         }

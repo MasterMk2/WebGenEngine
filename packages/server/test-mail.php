@@ -1824,13 +1824,13 @@ if (TestDb::sqliteOnly('security notices under another write lock')) {
     $bDb->exec("INSERT INTO security_notices (topic, bad, told, tried) VALUES ('cron', 1, 0, 0)");
     $bNotices = new Notices($bDb, new Mail(null, '', static fn (): bool => true), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
     $held = TestDb::holdLock($bFile, 300);
-    $t0 = microtime(true);
+    $t0 = hrtime(true) / 1e9;
     try {
         $r = $bNotices->securityAlarms($cronOk);
     } catch (\PDOException $e) {
         $r = $e->getMessage();
     }
-    $took = microtime(true) - $t0;
+    $took = hrtime(true) / 1e9 - $t0;
     $childErr = TestDb::endLock($held);
     $bRow = array_map('intval', (array) $bDb->query("SELECT bad, told FROM security_notices WHERE topic = 'cron'")->fetch(PDO::FETCH_NUM));
     check($childErr === '' && $r === [] && $bRow === [0, 1] && $took >= 0.15, sprintf('a security state turned waits for another\'s write lock (%.2f s): %s', $took, json_encode([$r, $bRow, $childErr])));

@@ -3348,13 +3348,13 @@ if (TestDb::sqliteOnly('integrity under another write lock')) {
     $wKept = static fn (string $k): mixed => $wDb->query('SELECT v FROM ' . Integrity::TABLE . ' WHERE k = ' . $wDb->quote($k))->fetchColumn();
     $wLocked = static function (\Closure $run) use ($wFile): array {
         $held = TestDb::holdLock($wFile, 300);
-        $t0 = microtime(true);
+        $t0 = hrtime(true) / 1e9;
         try {
             $out = $run();
         } catch (\PDOException $e) {
             $out = $e->getMessage();
         }
-        $took = microtime(true) - $t0;
+        $took = hrtime(true) / 1e9 - $t0;
         return [$out, $took, TestDb::endLock($held)];
     };
     // The way the editor is reached by, another than the one kept (servedWay).

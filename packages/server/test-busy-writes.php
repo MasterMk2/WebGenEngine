@@ -79,9 +79,9 @@ if (TestDb::sqliteOnly('writes that wait for another process\'s write lock')) {
     // $work run while another process holds the write lock for 300 ms: what it gave, how long it took, and what the other said.
     $locked = static function (Closure $work) use ($file): array {
         $held = TestDb::holdLock($file, 300);
-        $t = microtime(true);
+        $t = hrtime(true) / 1e9;
         $out = $work();
-        $took = microtime(true) - $t;
+        $took = hrtime(true) / 1e9 - $t;
         return [$out, $took, TestDb::endLock($held)];
     };
 

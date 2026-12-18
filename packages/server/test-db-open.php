@@ -193,11 +193,12 @@ final class TestDb
         $held = ['proc' => $proc, 'pipes' => $pipes];
         $read = [$pipes[1]];
         $none = null;
-        $ready = stream_select($read, $none, $none, 10) === 1 ? trim((string) fgets($pipes[1])) : '';
+        $answered = stream_select($read, $none, $none, 10) === 1;
+        $ready = $answered ? trim((string) fgets($pipes[1])) : '';
         if ($ready !== 'ready') {
             proc_terminate($proc);
             $err = self::endLock($held);
-            throw new RuntimeException("holdLock({$mode}): not held ({$ready}) {$err}");
+            throw new RuntimeException("holdLock({$mode}): " . ($answered ? "not held ({$ready})" : 'no answer within 10 s, stopped') . " {$err}");
         }
         return $held;
     }
