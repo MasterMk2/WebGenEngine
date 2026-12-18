@@ -635,6 +635,9 @@ $ways = [
     // The site's settings' versions before, and one put back (site-settings.md §6.2.6): admins only, as the settings.
     ['GET', '/api/settings/history', 'admin'],
     ['POST', '/api/settings/restore', 'admin'],
+    // The editions: listed for admins; in brief, to all signed in, to choose the one to edit (edition-switcher.md §4).
+    ['GET', '/api/editions', 'admin'],
+    ['GET', '/api/editions/brief', 'edit'],
 ];
 $can = ['admin' => ['edit', 'publish', 'admin'], 'editor' => ['edit', 'publish'], 'writer' => ['edit']];
 foreach ($ways as [$method, $path, $need]) {
@@ -688,6 +691,8 @@ $outside = [
     // An import in steps (wp-import.md §13): POST with a mark of 32 small hex only, no GET, nothing after its cancel.
     ['GET', '/api/import/steps/' . str_repeat('0', 32)], ['POST', '/api/import/steps/xyz'], ['POST', '/api/import/steps/' . str_repeat('A', 32)],
     ['POST', '/api/import/steps/' . str_repeat('0', 31)], ['POST', '/api/import/steps/' . str_repeat('0', 32) . '/cancel/x'], ['POST', '/api/import/steps'],
+    // The editions in brief: read only, by that name alone.
+    ['POST', '/api/editions/brief'], ['GET', '/api/editions/brief/x'], ['GET', '/api/editions/Brief'], ['GET', '/api/editions/brief/'],
 ];
 foreach ($outside as [$method, $path]) {
     [$status] = $req($method, $path, $method === 'POST' ? [] : null, 'admin');

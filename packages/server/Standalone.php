@@ -136,6 +136,10 @@ final class Standalone
         // first and taking the last one back (§2.3; the switch and its undo ask who one is again). An
         // edition's settings come with the stage after; until then not here.
         ['GET', '#^/api/editions$#D', 'admin'],
+        // The editions in brief (ids, names, states, how each is shown), to all signed in: the toolbar's
+        // menu to choose the one to edit (edition-switcher.md §4). Each may be opened under /e/<id>/ by all
+        // signed in already (standalone-editions.md §0.1); nothing else of the admins' list (Editions::brief).
+        ['GET', '#^/api/editions/brief$#D', 'edit'],
         ['POST', '#^/api/editions$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/switch(?:/preview)?$#D', 'admin'],
         ['POST', '#^/api/editions/undo-switch$#D', 'admin'],
