@@ -41,7 +41,7 @@ test('one who publishes: sent back, waiting (oldest first, not their own), faile
   assert.deepEqual(kinds(r), [
     ['rejected', '募集', 'index.html#p=news-2'],
     ['review', 'お知らせ', 'index.html#p=news-1'],
-    ['review', 'ブログ喫茶', 'posts.html#e=data-shop-k1'],
+    ['review', 'ブログ喫茶', 'data.html#e=data-shop-k1'],
     ['schedule', 'トップ', 'index.html#p=top'],
     ['inquiry', '未読の問い合わせ 3 件', 'inquiries.html'],
     ['changed', 'アクセス', 'index.html#p=access'],
@@ -73,7 +73,7 @@ test('many changed pages are counted; the box shows up to its rows and counts th
 
 test('where each opens, the titles, and the word of each kind', () => {
   assert.equal(hrefOf('top'), 'index.html#p=top');
-  assert.equal(hrefOf('data-shop-k1'), 'posts.html#e=data-shop-k1');
+  assert.equal(hrefOf('data-shop-k1'), 'data.html#e=data-shop-k1');
   assert.deepEqual([...titlesOf(listed).keys()], ['news-1', 'news-2', 'top', 'access', 'data-shop-k1']);
   assert.deepEqual(['rejected', 'review', 'schedule', 'inquiry', 'changed', 'changed-more', 'x'].map(inboxKindWord), ['差し戻し', '確認待ち', '予約', '問い合わせ', '未公開の変更', '未公開の変更', '']);
 });

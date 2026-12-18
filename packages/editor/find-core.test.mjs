@@ -43,8 +43,8 @@ test('what is typed is compared without width, case or katakana', () => {
 });
 
 test('the actions follow the place: a post, a page, both, and the site only at its own address', () => {
-  assert.deepEqual(actionsFor(both(writer)).map((a) => [a.label, a.href]), [['記事を作成', 'posts.html#new'], ['ページを作成', 'posts.html#new-page'], ['サイトを見る', 'https://fest.example/']]);
-  assert.deepEqual(actionsFor({ wge: 1, site: true, account: writer }).map((a) => [a.label, a.href]), [['ページを作成', 'posts.html#new']]);
+  assert.deepEqual(actionsFor(both(writer)).map((a) => [a.label, a.href]), [['記事を作成', 'posts.html#new'], ['ページを作成', 'pages.html#new'], ['サイトを見る', 'https://fest.example/']]);
+  assert.deepEqual(actionsFor({ wge: 1, site: true, account: writer }).map((a) => [a.label, a.href]), [['ページを作成', 'pages.html#new']]);
   assert.deepEqual(actionsFor({ wge: 1, blog: true, account: writer }).map((a) => a.label), ['記事を作成']);
   assert.deepEqual(actionsFor({ wge: 1, blog: true, siteUrl: 'javascript:alert(1)' }).map((a) => a.id), ['action-new-post'], 'no address but http(s)');
 });
@@ -57,7 +57,7 @@ test('the pages of GET /api/pages: posts, pages and things, each opened where th
     ['page', 'トップ', '/', 'index.html#p=top'],
     ['page', 'アクセス', '/access/', 'index.html#p=access'],
     ['page', '（無題）', '/faq/', 'index.html#p=faq'],
-    ['entry', 'ブログ喫茶', 'shop', 'posts.html#e=data-shop-k1'],
+    ['entry', 'ブログ喫茶', 'shop', 'data.html#e=data-shop-k1'],
   ]);
   // A site without its blog lists its pages in pages, with their addresses.
   assert.deepEqual(pagesOf({ ok: true, pages: [{ id: 'about', title: '概要', path: '/about/' }] }).map((r) => r.kind), ['page']);
@@ -75,7 +75,8 @@ test('what there is to find: the actions, the screens the navigation shows, then
   // A writer finds none of an admin's screens: the same as the navigation shows.
   const writerRows = candidates(both(writer), everyAnswer, [], listed);
   assert.ok(!writerRows.some((r) => r.id === 'screen-security' || r.id === 'screen-settings'));
-  assert.ok(writerRows.some((r) => r.id === 'screen-list'));
+  assert.ok(writerRows.some((r) => r.id === 'screen-posts'));
+  assert.ok(writerRows.some((r) => r.id === 'screen-pages'));
   // Before the pages are read: the actions and the screens alone.
   assert.ok(candidates(both(admin), everyAnswer).every((r) => r.kind === 'action' || r.kind === 'screen'));
 });

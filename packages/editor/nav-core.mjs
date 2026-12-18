@@ -1,6 +1,6 @@
-// The admin screens' navigation on the left (docs/design/editor-ux.md §4.1.1): which items, for whom,
-// in which group and under which names. The judgement alone, tested in node (nav-core.test.mjs);
-// admin-nav.mjs draws it and asks the server which screens it gives.
+// The admin screens' navigation on the left (docs/design/admin-ia-redesign.md): which items,
+// for whom, in which group and under which names, plus the sub-tabs shared across grouped screens.
+// The judgement alone, tested in node (nav-core.test.mjs); admin-nav.mjs draws it.
 
 import { editionOf } from './edition-core.mjs';
 import { words } from './words.mjs';
@@ -8,42 +8,56 @@ import { words } from './words.mjs';
 const CONTENT = words('nav.group.content');
 const DESIGN = words('nav.group.design');
 const PLUGINS = words('nav.group.plugins');
-const SETTINGS = words('nav.group.settings');
-const TOOLS = words('nav.group.tools');
+const ADMIN = words('nav.group.admin');
 
 /**
- * The items in their order, in their groups (the first without a heading) and each with its icon's
- * name (nav-icons.mjs). `who` is what one must be able to do to have the item: everyone signed in
- * ("edit"), editors and admins ("publish"), admins ("admin"). `ask` names the question whose yes shows
- * it (questionsFor); without one, it shows for whoever `who` lets.
+ * The canonical top-level items in their order and groups (the first without a heading), each with
+ * its icon's name (nav-icons.mjs). `who`: everyone signed in ("edit"), editors and admins
+ * ("publish"), admins ("admin").
  */
 export const NAV_ITEMS = [
   { id: 'home', href: 'home.html', label: words('nav.item.home'), group: '', icon: 'home', who: 'edit' },
-  { id: 'list', href: 'posts.html', label: '', group: CONTENT, icon: 'document', who: 'edit' },
+  { id: 'posts', href: 'posts.html', label: words('nav.item.posts'), group: CONTENT, icon: 'document', who: 'edit' },
+  { id: 'pages', href: 'pages.html', label: words('nav.item.pages'), group: CONTENT, icon: 'files', who: 'edit' },
+  { id: 'data', href: 'data.html', label: words('nav.item.data'), group: CONTENT, icon: 'database', who: 'edit' },
   { id: 'media', href: 'media.html', label: words('nav.item.media'), group: CONTENT, icon: 'image', who: 'edit', ask: 'media' },
   { id: 'inquiries', href: 'inquiries.html', label: words('nav.item.inquiries'), group: CONTENT, icon: 'mail', who: 'publish', ask: 'inquiries' },
-  { id: 'theme', href: 'theme.html', label: words('nav.item.theme'), group: DESIGN, icon: 'palette', who: 'admin', ask: 'settings' },
-  { id: 'design', href: 'design.html', label: words('nav.item.fonts'), group: DESIGN, icon: 'type', who: 'admin', ask: 'design' },
+  { id: 'parts', href: 'parts.html', label: words('nav.item.parts'), group: DESIGN, icon: 'layers', who: 'edit' },
+  { id: 'theme', href: 'theme.html', label: words('nav.item.theme'), group: DESIGN, icon: 'palette', who: 'admin' },
   { id: 'plugins', href: 'plugins.html', label: words('nav.item.plugins'), group: PLUGINS, icon: 'plug', who: 'admin', ask: 'plugins' },
-  { id: 'settings', href: 'settings.html', label: words('nav.item.settings'), group: SETTINGS, icon: 'sliders', who: 'admin', ask: 'settings' },
-  { id: 'types', href: 'types.html', label: words('nav.item.types'), group: SETTINGS, icon: 'database', who: 'admin', ask: 'types' },
-  { id: 'editions', href: 'editions.html', label: words('nav.item.editions'), group: SETTINGS, icon: 'calendar', who: 'admin', ask: 'editions' },
-  { id: 'redirects', href: 'redirects.html', label: words('nav.item.redirects'), group: SETTINGS, icon: 'redirect', who: 'admin', ask: 'import' },
-  { id: 'security', href: 'security.html', label: words('nav.item.security'), group: SETTINGS, icon: 'shield', who: 'admin', ask: 'security' },
-  { id: 'operations', href: 'operations.html', label: words('nav.item.operations'), group: TOOLS, icon: 'history', who: 'admin', ask: 'cron' },
-  { id: 'source', href: 'source.html', label: words('nav.item.source'), group: TOOLS, icon: 'arrows-up-down', who: 'admin', ask: 'settings' },
-  { id: 'import', href: 'import.html', label: words('nav.item.import'), group: TOOLS, icon: 'download', who: 'admin', ask: 'import' },
+  { id: 'users', href: 'users.html', label: words('nav.item.users'), group: ADMIN, icon: 'users', who: 'admin', ask: 'users' },
+  { id: 'security', href: 'security.html', label: words('nav.item.security'), group: ADMIN, icon: 'shield', who: 'admin', ask: 'security' },
+  { id: 'settings', href: 'settings.html', label: words('nav.item.settings'), group: ADMIN, icon: 'sliders', who: 'admin' },
+  { id: 'operations', href: 'operations.html', label: words('nav.item.system'), group: ADMIN, icon: 'history', who: 'admin' },
 ];
 
 /**
- * The screens with the navigation and the item each is (terms.html is the list's: categories are posts'
- * business; rules.html, the forms' rules, is the messages' screen's, where it is opened from).
+ * The screens with the navigation and the top-level nav item each belongs to. Grouped child screens
+ * (terms, types, rules, design, redirects, editions, source, import) highlight their parent item
+ * and show a shared top tab bar (subTabsFor).
  */
 const SCREENS = {
-  'home.html': 'home', 'posts.html': 'list', 'terms.html': 'list', 'media.html': 'media', 'inquiries.html': 'inquiries', 'rules.html': 'inquiries',
-  'theme.html': 'theme', 'design.html': 'design', 'plugins.html': 'plugins', 'security.html': 'security', 'settings.html': 'settings',
-  'types.html': 'types', 'editions.html': 'editions', 'redirects.html': 'redirects', 'operations.html': 'operations',
-  'source.html': 'source', 'import.html': 'import',
+  'home.html': 'home',
+  'posts.html': 'posts',
+  'terms.html': 'posts',
+  'pages.html': 'pages',
+  'data.html': 'data',
+  'types.html': 'data',
+  'media.html': 'media',
+  'inquiries.html': 'inquiries',
+  'rules.html': 'inquiries',
+  'parts.html': 'parts',
+  'theme.html': 'theme',
+  'design.html': 'theme',
+  'plugins.html': 'plugins',
+  'users.html': 'users',
+  'security.html': 'security',
+  'settings.html': 'settings',
+  'redirects.html': 'settings',
+  'editions.html': 'settings',
+  'operations.html': 'operations',
+  'source.html': 'operations',
+  'import.html': 'operations',
 };
 
 /** What the site is, from ping: "blog" (a blog alone), "site", "both" (a site with its blog) or "plain" (no kind chosen). */
@@ -52,15 +66,10 @@ export function placeOf(ping) {
   return ping?.blog === true ? 'blog' : 'plain';
 }
 
-/** The list's name, as posts.html calls itself there. */
-export function listLabel(ping) {
-  return { blog: words('nav.list.posts'), plain: words('nav.list.posts'), site: words('nav.list.pages'), both: words('nav.list.both') }[placeOf(ping)];
-}
-
 /**
  * What the person may do: "admin", "publish" or "edit". Behind a front there is no account in ping, and
  * WebGenEngine does not know who is an admin: "admin", so that the screens the front gives are asked
- * for, as the list of pages did (posts-core.mjs mayBeAdmin). The server refuses what one may not do anyway.
+ * for. The server refuses what one may not do anyway.
  */
 export function roleOf(account) {
   if (!Array.isArray(account?.can)) return 'admin';
@@ -74,15 +83,6 @@ const mayHave = (role, who) => RANK[role] >= RANK[who];
 /**
  * The questions to ask the server for this person and place, each a screen it may give: none of an
  * admin's for one who is not one (a writer's and an editor's screens ask nothing of them).
- * - media: its module loads (a front may not pass its files)
- * - inquiries: a site with its address on its own (where its forms send)
- * - settings, import: on its own (behind a front there is no account, and these are not asked)
- * - design, cron: asked of an admin, or behind a front
- * - plugins: where the operator made a place for them (ping.plugins)
- * - types: the settings' yes, for a site
- * - editions: an edition's settings at the server's root, for an edition; for an admin's own account
- *   on a server on its own, its list of editions (it may make the first, standalone-editions.md §2.3)
- * - security: an admin's account (its count is the security mark's, security-ui.mjs)
  */
 export function questionsFor(ping) {
   const role = roleOf(ping?.account);
@@ -91,7 +91,7 @@ export function questionsFor(ping) {
   if (own && mayHave(role, 'publish') && typeof ping?.siteUrl === 'string') asks.push('inquiries');
   if (role !== 'admin') return asks;
   asks.push('design', 'cron');
-  if (own) asks.push('settings', 'import', 'security');
+  if (own) asks.push('users', 'settings', 'import', 'security');
   if (own && ping?.site === true) asks.push('types');
   if (ping?.plugins === true) asks.push('plugins');
   if (editionOf(ping) !== null || (own && ping?.site === true)) asks.push('editions');
@@ -102,9 +102,7 @@ export function questionsFor(ping) {
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/;
 
 /**
- * The plugins' screens as items (plugin-admin-ui.md §3.2), from GET /api/plugin-ui's rows: those the
- * server gives this person (it gives one only the screens one may open), in the plugins' ids' order,
- * each under its plugin's label as given (the page writes it as text), in the group 「プラグイン」.
+ * The plugins' screens as items (plugin-admin-ui.md §3.2), from GET /api/plugin-ui's rows.
  */
 function screenItems(screens) {
   const group = PLUGINS;
@@ -118,17 +116,11 @@ function screenItems(screens) {
  * The screens an edition's editor (/e/<id>/editor/) has of its own: their ways are under /e/<id>/
  * (Standalone::IN_EDITION). Every other item is a screen of the site's, whose ways are at the root.
  */
-const EDITION_OWN = ['home', 'list', 'media', 'design'];
+const EDITION_OWN_FILES = new Set(['home.html', 'posts.html', 'terms.html', 'pages.html', 'data.html', 'parts.html', 'media.html', 'design.html']);
 
 /**
  * Where the site's own screens are for the page at `at` (edition-core.mjs editionPageOf: null at the
- * root), on a server on its own (ping with an account; behind a front, as before): null where nothing
- * changes; else {root, live}: asked of the root (`root`, the server's root's address), shown as links
- * to it when the edition is the live one (the root is the live site), and not shown in a preparing or
- * a past one, which they are not about (standalone-editions.md §2.3, 2026-12-16). The editions' list
- * is the root's in either. Under the live one's address (where the root's list and editor go, edition-
- * core.mjs pinnedHref) ping names the live one as the root's does (2026-12-17); a server before that
- * named none there, which is the live one too.
+ * root), on a server on its own (ping with an account; behind a front, as before).
  */
 export function rootScreensOf(ping, at) {
   if (!ping?.account || !at || typeof at.root !== 'string') return null;
@@ -137,11 +129,7 @@ export function rootScreensOf(ping, at) {
 
 /**
  * Where a screen reads what is the site's, not an edition's (cron's state, the security summary, the
- * messages' count, who has a page open), and the site's screens it links to, for the page at `at`
- * (as rootScreensOf): {api, page(name)}, `api` without its last "/" (session.mjs call's base). Beside
- * the page as before at the root and behind a front; the root's under the live one's address (its
- * pages are the root's, so who has which page open is the root's too); null in a preparing or a past
- * one's editor, where none of it is shown (standalone-editions.md §2.4, 2026-12-17).
+ * messages' count, who has a page open), and the site's screens it links to, for the page at `at`.
  */
 export function siteWaysOf(ping, at) {
   const rooted = rootScreensOf(ping, at);
@@ -150,29 +138,166 @@ export function siteWaysOf(ping, at) {
   return { api: `${rooted.root}api`, page: (name) => `${rooted.root}editor/${name}` };
 }
 
+function pageHref(file, rooted) {
+  if (rooted === null || EDITION_OWN_FILES.has(file)) return file;
+  return `${rooted.root}editor/${file}`;
+}
+
 /**
- * The items to show, in their order, for this person and place: those `who` lets whose question (if
- * any) answered yes ($answered, a set of the questions' names), and the plugins' screens (`screens`,
- * GET /api/plugin-ui's rows) in the group 「プラグイン」 after the plugins' own item, or where that
- * group would be when the item is not there (§3.2). Each {id, href, label, group, icon}. On a page of an
- * edition's editor (`at`, see rootScreensOf), the site's screens are the root's, or not shown.
+ * The top-level items to show, in their order, for this person and place.
  */
 export function navItems(ping, answered, screens = [], at = null) {
   const role = roleOf(ping?.account);
+  const place = placeOf(ping);
   const yes = answered instanceof Set ? answered : new Set(answered ?? []);
-  const items = NAV_ITEMS
-    .filter((item) => mayHave(role, item.who) && (item.ask === undefined || yes.has(item.ask)))
-    .map(({ id, href, label, group, icon }) => ({ id, href, label: id === 'list' ? listLabel(ping) : label, group, icon }));
-  const plugins = screenItems(screens);
-  const own = items.findLastIndex((item) => item.group === PLUGINS);
-  const after = items.findIndex((item) => item.group === SETTINGS || item.group === TOOLS);
-  const place = own !== -1 ? own + 1 : after !== -1 ? after : items.length;
-  const all = [...items.slice(0, place), ...plugins, ...items.slice(place)];
   const rooted = rootScreensOf(ping, at);
-  if (rooted === null) return all;
-  return all
-    .filter((item) => EDITION_OWN.includes(item.id) || item.id === 'editions' || rooted.live)
-    .map((item) => (EDITION_OWN.includes(item.id) ? item : { ...item, href: `${rooted.root}editor/${item.href}` }));
+  const nonLiveEdition = rooted !== null && !rooted.live;
+  const hasTypes = Array.isArray(ping?.types) && ping.types.length > 0;
+  const hasParts = ping?.site === true || ping?.parts === true;
+
+  const items = [];
+  items.push({ id: 'home', href: 'home.html', label: words('nav.item.home'), group: '', icon: 'home' });
+
+  // コンテンツ
+  if (place !== 'site') {
+    items.push({ id: 'posts', href: 'posts.html', label: words('nav.item.posts'), group: CONTENT, icon: 'document' });
+  }
+  if (place === 'site' || place === 'both') {
+    items.push({ id: 'pages', href: 'pages.html', label: words('nav.item.pages'), group: CONTENT, icon: 'files' });
+  }
+  if (ping?.site === true && (hasTypes || (role === 'admin' && yes.has('types') && !nonLiveEdition))) {
+    items.push({ id: 'data', href: 'data.html', label: words('nav.item.data'), group: CONTENT, icon: 'database' });
+  }
+  if (yes.has('media')) {
+    items.push({ id: 'media', href: 'media.html', label: words('nav.item.media'), group: CONTENT, icon: 'image' });
+  }
+  if (!nonLiveEdition && mayHave(role, 'publish') && yes.has('inquiries')) {
+    items.push({ id: 'inquiries', href: pageHref('inquiries.html', rooted), label: words('nav.item.inquiries'), group: CONTENT, icon: 'mail' });
+  }
+
+  // デザイン
+  if (hasParts) {
+    items.push({ id: 'parts', href: 'parts.html', label: words('nav.item.parts'), group: DESIGN, icon: 'layers' });
+  }
+  if (role === 'admin') {
+    if (nonLiveEdition) {
+      if (yes.has('design')) {
+        items.push({ id: 'design', href: 'design.html', label: words('nav.item.fonts'), group: DESIGN, icon: 'type' });
+      }
+    } else if (yes.has('settings') || yes.has('design')) {
+      const target = yes.has('settings') ? 'theme.html' : 'design.html';
+      items.push({ id: 'theme', href: pageHref(target, rooted), label: words('nav.item.theme'), group: DESIGN, icon: 'palette' });
+    }
+  }
+
+  // プラグイン
+  if (!nonLiveEdition) {
+    if (role === 'admin' && yes.has('plugins')) {
+      items.push({ id: 'plugins', href: pageHref('plugins.html', rooted), label: words('nav.item.plugins'), group: PLUGINS, icon: 'plug' });
+    }
+    for (const ps of screenItems(screens)) {
+      items.push(rooted === null ? ps : { ...ps, href: `${rooted.root}editor/${ps.href}` });
+    }
+  }
+
+  // 管理・運用
+  if (role === 'admin') {
+    if (nonLiveEdition) {
+      if (yes.has('editions')) {
+        items.push({ id: 'editions', href: pageHref('editions.html', rooted), label: words('nav.item.editions'), group: ADMIN, icon: 'calendar' });
+      }
+    } else {
+      if (yes.has('users')) {
+        items.push({ id: 'users', href: pageHref('users.html', rooted), label: words('nav.item.users'), group: ADMIN, icon: 'users' });
+      }
+      if (yes.has('security')) {
+        items.push({ id: 'security', href: pageHref('security.html', rooted), label: words('nav.item.security'), group: ADMIN, icon: 'shield' });
+      }
+      if (yes.has('settings') || yes.has('import') || yes.has('editions')) {
+        const target = yes.has('settings') ? 'settings.html' : yes.has('import') ? 'redirects.html' : 'editions.html';
+        items.push({ id: 'settings', href: pageHref(target, rooted), label: words('nav.item.settings'), group: ADMIN, icon: 'sliders' });
+      }
+      if (yes.has('cron') || yes.has('settings') || yes.has('import')) {
+        const target = yes.has('cron') ? 'operations.html' : yes.has('settings') ? 'source.html' : 'import.html';
+        items.push({ id: 'operations', href: pageHref(target, rooted), label: words('nav.item.system'), group: ADMIN, icon: 'history' });
+      }
+    }
+  }
+
+  return items;
+}
+
+/**
+ * The contextual sub-tabs for grouped screens (`[{ id, href, label, current }]`), or [] when the
+ * screen stands alone or only one tab is available to this person.
+ */
+export function subTabsFor(pathname, ping, answered, at = null) {
+  const file = String(pathname ?? '').split('/').pop() || '';
+  const role = roleOf(ping?.account);
+  const yes = answered instanceof Set ? answered : new Set(answered ?? []);
+  const rooted = rootScreensOf(ping, at);
+  const nonLiveEdition = rooted !== null && !rooted.live;
+  const tab = (id, target, label) => ({ id, href: pageHref(target, rooted), label, current: file === target });
+
+  let tabs = [];
+  if (file === 'posts.html' || file === 'terms.html') {
+    if (ping?.blog === true && mayHave(role, 'publish')) {
+      tabs = [tab('posts', 'posts.html', words('nav.tab.posts')), tab('terms', 'terms.html', words('nav.tab.terms'))];
+    }
+  } else if (file === 'data.html' || file === 'types.html') {
+    if (!nonLiveEdition && role === 'admin' && yes.has('types')) {
+      tabs = [tab('data', 'data.html', words('nav.tab.data-list')), tab('types', 'types.html', words('nav.tab.types'))];
+    }
+  } else if (file === 'inquiries.html' || file === 'rules.html') {
+    if (!nonLiveEdition && role === 'admin') {
+      tabs = [tab('inquiries', 'inquiries.html', words('nav.tab.inquiries')), tab('rules', 'rules.html', words('nav.tab.rules'))];
+    }
+  } else if (file === 'theme.html' || file === 'design.html') {
+    if (!nonLiveEdition && role === 'admin') {
+      if (yes.has('settings')) tabs.push(tab('theme', 'theme.html', words('nav.item.style')));
+      if (yes.has('design')) tabs.push(tab('design', 'design.html', words('nav.item.fonts')));
+    }
+  } else if (file === 'settings.html' || file === 'redirects.html' || file === 'editions.html') {
+    if (!nonLiveEdition && role === 'admin') {
+      if (yes.has('settings')) tabs.push(tab('settings', 'settings.html', words('nav.tab.settings-basic')));
+      if (yes.has('import')) tabs.push(tab('redirects', 'redirects.html', words('nav.item.redirects')));
+      if (yes.has('editions')) tabs.push(tab('editions', 'editions.html', words('nav.item.editions')));
+    }
+  } else if (file === 'operations.html' || file === 'source.html' || file === 'import.html') {
+    if (!nonLiveEdition && role === 'admin') {
+      if (yes.has('cron')) tabs.push(tab('operations', 'operations.html', words('nav.item.operations')));
+      if (yes.has('settings')) tabs.push(tab('source', 'source.html', words('nav.item.source')));
+      if (yes.has('import')) tabs.push(tab('import', 'import.html', words('nav.item.import')));
+    }
+  }
+  return tabs.length >= 2 ? tabs : [];
+}
+
+/**
+ * Extra sub-screens reachable from the grouped sections (for Ctrl+K search in find-core.mjs),
+ * excluding items already at the same href as a top-level nav item.
+ */
+export function subScreensFor(ping, answered, at = null) {
+  const role = roleOf(ping?.account);
+  const yes = answered instanceof Set ? answered : new Set(answered ?? []);
+  const rooted = rootScreensOf(ping, at);
+  const nonLiveEdition = rooted !== null && !rooted.live;
+  const out = [];
+  const add = (id, file, label, group) => out.push({ id, href: pageHref(file, rooted), label, group });
+  if (ping?.blog === true && mayHave(role, 'publish')) add('terms', 'terms.html', words('nav.tab.terms'), CONTENT);
+  if (nonLiveEdition) return out;
+  if (role === 'admin') {
+    if (yes.has('types') && ping?.site === true) add('types', 'types.html', words('nav.tab.types'), CONTENT);
+    if (yes.has('inquiries')) add('rules', 'rules.html', words('nav.tab.rules'), CONTENT);
+    if (yes.has('settings')) add('style', 'theme.html', words('nav.item.style'), DESIGN);
+    if (yes.has('design')) add('fonts', 'design.html', words('nav.item.fonts'), DESIGN);
+    if (yes.has('import')) add('redirects', 'redirects.html', words('nav.item.redirects'), ADMIN);
+    if (yes.has('editions')) add('editions', 'editions.html', words('nav.item.editions'), ADMIN);
+    if (yes.has('cron')) add('ops-detail', 'operations.html', words('nav.item.operations'), ADMIN);
+    if (yes.has('settings')) add('source', 'source.html', words('nav.item.source'), ADMIN);
+    if (yes.has('import')) add('import', 'import.html', words('nav.item.import'), ADMIN);
+  }
+  return out;
 }
 
 /**
@@ -190,12 +315,20 @@ export function currentOf(pathname, hash = '') {
 
 /**
  * Where the answers are kept for the tab (sessionStorage): by the person, what they may do, the place,
- * whether plugins have a place and the edition, so that another person or another edition in the same
- * tab asks again. The counts (unread, security) are never kept.
+ * whether plugins/types/parts exist and the edition, so that another person or change asks again.
  */
 export function cacheKey(ping) {
   const a = ping?.account;
-  return ['wge-nav', typeof a?.name === 'string' ? a.name : '', roleOf(a), placeOf(ping), ping?.plugins === true ? 'p' : '', editionOf(ping)?.id ?? ''].join(':');
+  return [
+    'wge-nav-v2',
+    typeof a?.name === 'string' ? a.name : '',
+    roleOf(a),
+    placeOf(ping),
+    ping?.plugins === true ? 'p' : '',
+    Array.isArray(ping?.types) && ping.types.length > 0 ? 't' : '',
+    ping?.parts === true ? 'pt' : '',
+    editionOf(ping)?.id ?? '',
+  ].join(':');
 }
 
 /** The words of the item for the messages from the forms, with how many are unread. */
@@ -204,4 +337,4 @@ export function inquiriesLabel(unread) {
 }
 
 /** The words of the navigation's own controls. */
-export const NAV_WORDS = { name: words('nav.name'), toggle: words('nav.toggle') };
+export const NAV_WORDS = { name: words('nav.name'), toggle: words('nav.toggle'), tabs: words('nav.tab.label'), viewSite: words('nav.view-site') };

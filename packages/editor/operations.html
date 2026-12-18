@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-words-groups="posts">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,14 +7,13 @@
 <link rel="stylesheet" href="editor.css">
 <!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
 <script src="look-boot.js"></script>
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
   <span class="page-name">バックアップと定期実行</span>
-  <div class="group end">
-    <a class="link" href="posts.html">‹ 一覧に戻る</a>
-  </div>
+  <div class="group end"></div>
 </header>
 <main class="posts" id="operations">
   <p class="posts-status" id="page-status" role="status" aria-live="polite"></p>
@@ -58,6 +57,14 @@
     </div>
     <p class="posts-status" id="limits-status" role="status" aria-live="polite"></p>
     <p class="posts-hint" id="limits-hint"></p>
+  </section>
+  <section class="ops-section" id="site-checks" aria-labelledby="site-checks-title" hidden>
+    <h2 id="site-checks-title">サイト点検</h2>
+    <p class="posts-hint">去年の年号・令和・「第◯回」が残っているページを探します（何も書き換えません）。</p>
+    <div class="ops-actions">
+      <button type="button" id="find-years" data-words-title="posts.years.open-title" data-words="posts.years.open-button">去年の表記を探す…</button>
+    </div>
+    <p class="posts-status" id="checks-status" role="status" aria-live="polite"></p>
   </section>
 </main>
 <script type="module" src="admin-nav.mjs"></script>

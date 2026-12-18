@@ -21,7 +21,6 @@
   "design.value.heading": "見出しのフォント（{font}）",
   "design.page-title": "フォント – WebGenEngine",
   "design.title": "フォント",
-  "design.back": "‹ 一覧に戻る",
   "design.lead": "サイト全体の本文と見出しのフォントを選びます。選ぶと下書きに保存され、「公開」を押すと公開中のすべてのページに反映されます。見出しや文章ごとに変えるときは、エディタで部品の「フォント」の欄を使います。",
   "design.loading": "読み込んでいます…",
   "design.choices.title": "フォントを選ぶ",

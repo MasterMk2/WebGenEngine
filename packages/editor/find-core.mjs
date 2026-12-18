@@ -3,7 +3,7 @@
 // what one types, and opens it. The judgement alone, tested in node (find-core.test.mjs): what there
 // is to find, how a typed word matches it and in which order; find-open.mjs draws the box.
 
-import { navItems, placeOf } from './nav-core.mjs';
+import { navItems, placeOf, subScreensFor } from './nav-core.mjs';
 import { editorHrefOf, pageForHref } from './walk-core.mjs';
 import { words } from './words.mjs';
 
@@ -45,9 +45,9 @@ const NO_TITLE = () => words('common.find.no-title');
 export function actionsFor(ping) {
   const place = placeOf(ping);
   const out = [];
-  if (place === 'site') out.push({ id: 'action-new-page', label: words('common.find.action.new-page'), href: 'posts.html#new' });
+  if (place === 'site') out.push({ id: 'action-new-page', label: words('common.find.action.new-page'), href: 'pages.html#new' });
   else out.push({ id: 'action-new-post', label: words('common.find.action.new-post'), href: 'posts.html#new' });
-  if (place === 'both') out.push({ id: 'action-new-page', label: words('common.find.action.new-page'), href: 'posts.html#new-page' });
+  if (place === 'both') out.push({ id: 'action-new-page', label: words('common.find.action.new-page'), href: 'pages.html#new' });
   // Only an address of the site's own (http or https), as the list of pages opens it.
   if (typeof ping?.siteUrl === 'string' && /^https?:\/\//i.test(ping.siteUrl)) {
     out.push({ id: 'action-view-site', label: words('common.find.action.view-site'), href: ping.siteUrl });
@@ -77,7 +77,7 @@ export function pagesOf(listed) {
     add(p, post ? 'post' : 'page', post ? text(p?.date) : text(p?.path), `index.html#p=${p?.id}`);
   }
   for (const p of Array.isArray(listed.sitePages) ? listed.sitePages : []) add(p, 'page', text(p?.path), `index.html#p=${p?.id}`);
-  for (const p of Array.isArray(listed.entries) ? listed.entries : []) add(p, 'entry', text(p?.type), `posts.html#e=${p?.id}`);
+  for (const p of Array.isArray(listed.entries) ? listed.entries : []) add(p, 'entry', text(p?.type), `data.html#e=${p?.id}`);
   return rows;
 }
 
@@ -86,7 +86,14 @@ export function pagesOf(listed) {
  * the screens of the navigation (as it shows them for the page at `at`: nav-core.mjs navItems), then the pages.
  */
 export function candidates(ping, answered, screens = [], listed = null, at = null) {
-  const shown = navItems(ping, answered, screens, at).map((item) => ({ id: `screen-${item.id}`, kind: 'screen', label: item.label, sub: item.group, href: item.href }));
+  const nav = navItems(ping, answered, screens, at);
+  const shown = nav.map((item) => ({ id: `screen-${item.id}`, kind: 'screen', label: item.label, sub: item.group, href: item.href }));
+  const seenHrefs = new Set(shown.map((s) => s.href));
+  for (const sub of subScreensFor(ping, answered, at)) {
+    if (seenHrefs.has(sub.href)) continue;
+    seenHrefs.add(sub.href);
+    shown.push({ id: `screen-${sub.id}`, kind: 'screen', label: sub.label, sub: sub.group, href: sub.href });
+  }
   // Everyone signed in may make a post or a page (a writer's is a draft): the actions for all.
   return [...actionsFor(ping), ...shown, ...pagesOf(listed)];
 }

@@ -11,8 +11,8 @@ export const CHANGED_ROWS = 5;
 const RANK = { edit: 0, publish: 1, admin: 2 };
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-/** Where a page, a post or a thing (data-…) is opened: the editor, or the list for a thing. */
-export const hrefOf = (id) => (id.startsWith('data-') ? `posts.html#e=${id}` : `index.html#p=${id}`);
+/** Where a page, a post or a thing (data-…) is opened: the editor, or the data screen for a thing. */
+export const hrefOf = (id) => (id.startsWith('data-') ? `data.html#e=${id}` : `index.html#p=${id}`);
 
 /** The title of each id GET /api/pages lists (pages, posts, things), untitled ones left out. */
 export function titlesOf(listed) {

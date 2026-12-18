@@ -4,6 +4,8 @@
 
 import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { backupFolderWords, backupRefusal, backupsHint, downloadWords, KIND_WORDS, limitsLines, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
+import { editionOf } from './edition-core.mjs';
+import { LANG_WORDS, siteZone, today } from './posts-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
 import { weighty } from './reauth.mjs';
 import { updatesPanel } from './updates-ui.mjs';
@@ -44,6 +46,18 @@ if (ping.updates === true) await updatesPanel($('updates'));
 // The PHP's limits as measured, and measured again here (installer.md §16.1): only where the server
 // has them (elsewhere the section stays hidden).
 await showLimits();
+// Annual year-notation check (moved from the daily list toolbar into System & tools).
+if (ping.site === true) {
+  $('site-checks').hidden = false;
+  $('find-years').addEventListener('click', async () => {
+    const ui = await import('./year-check.mjs').catch(() => null);
+    if (ui === null) {
+      status('checks-status', '画面を読み込めませんでした。開き直してください。', 'error');
+      return;
+    }
+    ui.openYears({ call, said, langNames: LANG_WORDS, edition: editionOf(ping), today: today(new Date(), siteZone(ping)) });
+  });
+}
 
 async function showLimits(res) {
   const got = res ?? (await call('/limits'));

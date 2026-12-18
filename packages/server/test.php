@@ -5581,7 +5581,7 @@ $auRefused = [
     'a label of two lines' => [$au(['label' => "出展\n地図"] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
     'a label with a direction mark' => [$au(['label' => "地図\u{202E}"] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
     'a label of a WGE screen' => [$au(['label' => 'セキュリティ'] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
-    'a label of the list\'s screen' => [$au(['label' => '記事・ページ一覧'] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of the list\'s screen' => [$au(['label' => '記事一覧'] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
     'no scripts' => [$au(['label' => '地図'], ['data-types', 'admin-ui']), 'adminUi.scripts'],
     'no script listed' => [$au(['label' => '地図', 'scripts' => []], ['data-types', 'admin-ui']), 'adminUi.scripts'],
     'six scripts' => [$au(['label' => '地図', 'scripts' => ['a.mjs', 'b.mjs', 'c.mjs', 'd.mjs', 'e.mjs', 'f.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts'],
@@ -5631,7 +5631,7 @@ sort($auKept);
 check(count($auReserved) >= 50 && $auKept === $auReserved, 'the names a label may not take are the editor\'s screens\', menu\'s and groups\', in Japanese and English (words/*/*.json, the pages\' titles): ' . json_encode([array_values(array_diff($auReserved, $auKept)), array_values(array_diff($auKept, $auReserved))], JSON_UNESCAPED_UNICODE));
 // Nor one of them followed by a bracket, as the menu's items with a count are (「セキュリティ（要対応 1）」).
 $auCounted = [];
-$auCounts = ['セキュリティ（要対応 1）', 'お問い合わせ（未読 3）', 'セキュリティ（確認できません）', 'Security (2 to fix)', 'Inquiries (3 unread)', 'Security (cannot be checked)', 'ﾎｰﾑ(1)', 'アカウント（2）', '設定（3）'];
+$auCounts = ['セキュリティ（要対応 1）', 'お問い合わせ（未読 3）', 'セキュリティ（確認できません）', 'Security (2 to fix)', 'Inquiries (3 unread)', 'Security (cannot be checked)', 'ﾎｰﾑ(1)', 'アカウント（2）', '管理・運用（3）'];
 foreach (['ja', 'en'] as $auLang) {
     foreach (json_decode((string) file_get_contents(dirname(__DIR__) . "/editor/words/{$auLang}/nav.json"), true, 512, JSON_THROW_ON_ERROR) as $auWord) {
         if (is_string($auWord) && str_contains($auWord, '{')) {
@@ -5651,7 +5651,7 @@ check(array_values(array_unique($auCounted)) === ['adminUi.label'] && array_valu
 // in the other width (half-width kana, full-width letters and signs), with a blank (U+2800).
 $auPadded = [];
 $auSpelled = ["セキュリティ ", "\u{3000}サイト設定", 'Security', 'security', ' PLUGINS ', 'ｾｷｭﾘﾃｨ', 'ｻｲﾄ設定', 'ﾎｰﾑ', 'ﾃﾞｰﾀの種類', 'Ｓｅｃｕｒｉｔｙ', 'Ｈｏｍｅ',
-    'セ キュリティ', "セ\u{00A0}キュリティ", 'サイト 設定', 'Site  settings', 'Sitesettings', 'Posts＆pages', 'Posts&pages', "Security\u{2800}", "\u{2800}ホーム"];
+    'セ キュリティ', "セ\u{00A0}キュリティ", 'サイト 設定', 'Site  settings', 'Sitesettings', 'Parts＆layouts', 'Parts&layouts', "Security\u{2800}", "\u{2800}ホーム"];
 foreach ($auSpelled as $auLabel) {
     $auPadded[$auLabel] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']))[0] ?? null;
 }

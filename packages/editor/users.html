@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ja" data-words-groups="account account-mail reauth">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-words="account.users.page-title">ユーザー管理 – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+<!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
+<script src="look-boot.js"></script>
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
+</head>
+<body class="posts-body with-nav">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name" data-words="account.users.title">ユーザー管理</span>
+  <div class="group end"></div>
+</header>
+<nav class="admin-nav" id="admin-nav" hidden></nav>
+<main class="posts" id="users-main" hidden>
+  <div class="screen-head">
+    <h1 id="users-title" data-words="account.users.title">ユーザー管理</h1>
+    <div class="screen-head-actions">
+      <button type="button" class="primary" id="open-add-user" data-words="account.users.add-title">ユーザーの追加</button>
+    </div>
+  </div>
+  <p class="posts-status" id="users-status" role="status" aria-live="polite"></p>
+  <section id="users" aria-labelledby="users-title">
+    <ul class="post-list" id="user-list"></ul>
+    <p class="posts-hint" data-words="account.users.hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされ、登録したパスキーも削除されます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます（登録したパスキーも削除されます）。心当たりのないパスキーがあるユーザーは、その行の「パスキーを削除」で、2 段階認証を残したままパスキーだけを削除できます。</p>
+  </section>
+  <section class="new-post account-section" id="mail-admin" aria-labelledby="mail-admin-title" hidden>
+    <h2 id="mail-admin-title" data-words="account-mail.admin-title">メールの送信（管理者のみ）</h2>
+    <p id="mail-via"></p>
+    <p id="mail-last"></p>
+    <h3 data-words="account-mail.people-title">ユーザーの通知先</h3>
+    <ul class="post-list" id="mail-people"></ul>
+    <p class="posts-hint" data-words="account-mail.people-hint">通知先のメールアドレスは、本人だけが変更できます。</p>
+  </section>
+</main>
+<dialog class="create-dialog" id="add-user-dialog" aria-labelledby="add-user-title">
+  <form class="create-form" id="add-user" method="post">
+    <h2 id="add-user-title" data-words="account.users.add-title">ユーザーの追加</h2>
+    <div class="create-field">
+      <label for="add-name" data-words="common.username">ユーザー名</label>
+      <input id="add-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
+    </div>
+    <div class="create-field">
+      <label for="add-role" data-words="account.users.role">役割</label>
+      <select id="add-role">
+        <option value="writer" data-words="session.role.writer">書き手</option>
+        <option value="editor" data-words="session.role.editor">編集者</option>
+        <option value="admin" data-words="session.role.admin">管理者</option>
+      </select>
+    </div>
+    <div class="create-field">
+      <label for="add-password" data-words="account.users.initial">初期パスワード</label>
+      <input id="add-password" type="password" autocomplete="new-password" minlength="12" required>
+    </div>
+    <p class="posts-hint" data-words="account.users.add-hint">ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字まで（ログイン時に入力します）。初期パスワードは本人に直接伝え、本人に変更してもらってください。</p>
+    <p class="posts-status" id="add-user-status" role="status" aria-live="polite"></p>
+    <div class="create-actions">
+      <button type="submit" class="primary" data-words="account.users.add">追加</button>
+      <button type="button" id="cancel-add-user" data-words="common.cancel">キャンセル</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="admin-nav.mjs"></script>
+<script type="module" src="users.mjs"></script>
+</body>
+</html>

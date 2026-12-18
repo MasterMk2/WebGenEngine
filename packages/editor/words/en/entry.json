@@ -1,11 +1,28 @@
 {
   "entry.no-title": "(No title)",
+  "entry.page.title": "Data – WebGenEngine",
+  "entry.page.heading": "Data",
+  "entry.page.no-types": "No data types yet. Create a data type (such as exhibitors, sponsors or products) first.",
+  "entry.page.setup-types": "Set up data types",
+  "entry.tabs.label": "Switch data type",
+  "entry.new.open": "Add {type}",
+  "entry.new.dialog-title": "New {type}",
+  "entry.search.label": "Search",
+  "entry.search.placeholder": "Search {type}…",
+  "entry.filter.state": "Status",
+  "entry.filter.all": "All",
+  "entry.filter.count": {
+    "one": "1 entry",
+    "other": "{count} entries"
+  },
+  "entry.filter.none": "No entries match your filter.",
+  "entry.filter.clear": "Clear filter",
   "entry.list.hint": "Entries are published one by one. Published entries of “{type}” are shown on pages that have a “Data list”. Drafts can be moved to the trash with “Delete”. To delete a published entry, first make it a draft with “Unpublish”.",
   "entry.list.heading": {
     "one": "{type} (1 entry)",
     "other": "{type} ({count} entries)"
   },
-  "entry.list.empty": "No entries of “{type}” yet. Enter “{field}” above to add one.",
+  "entry.list.empty": "No entries of “{type}” yet. Press “Add {type}” and enter “{field}” to add one.",
   "entry.state.published": "Published",
   "entry.state.draft": "Draft",
   "entry.row.delete": "Delete",

@@ -3,7 +3,7 @@
 // each person's notices go. account.mjs starts it, giving its way of sending (a session that ran out
 // offers to sign in again) and of asking who one is before a weighty change (403 reauth).
 
-import { addressLine, lastLine, notReadyNote, pendingLine, personLine, plainCode, removeQuestion, reviewChoice, securityNote, validAddress, viaLine } from './account-mail-core.mjs';
+import { addressLine, notReadyNote, pendingLine, plainCode, removeQuestion, reviewChoice, securityNote, validAddress } from './account-mail-core.mjs';
 import { ROLE_NAMES, said } from './session.mjs';
 import { words } from './words.mjs';
 
@@ -119,7 +119,6 @@ export async function start({ me, send, weighty }) {
     problem('mail-code', 'mail-code-error', '');
     show(res);
     status(words('account-mail.confirmed', { address: res.address }), 'ok');
-    await admins();
   });
 
   $('mail-code-cancel').addEventListener('click', async () => {
@@ -136,7 +135,6 @@ export async function start({ me, send, weighty }) {
     const res = await weighty('/notices/address', { address: '' });
     if (res.ok) show(res);
     status(res.ok ? words('account-mail.removed') : said(res, words('account-mail.remove-err')), res.ok ? 'ok' : 'error');
-    if (res.ok) await admins();
   });
 
   for (const id of ['mail-login', 'mail-review']) {
@@ -151,30 +149,6 @@ export async function start({ me, send, weighty }) {
       }
       show(res);
       status(words('account-mail.saved'), 'ok');
-      await admins();
     });
   }
-
-  // Admins: how this server sends, the last notice not sent, and where each person's go.
-  async function admins() {
-    if (!me.can.includes('admin')) return;
-    const res = await send('/notices/mail');
-    if (!res.ok) return;
-    $('mail-admin').hidden = false;
-    $('mail-via').textContent = viaLine(res.mail);
-    // That the server cannot send now is said once, above the form (#mail-not-ready), to admins too.
-    $('mail-last').textContent = lastLine(res.lastFailed, res.lastSent);
-    $('mail-last').className = res.lastFailed && !(res.lastSent > res.lastFailed.at) ? 'notify-error' : '';
-    $('mail-people').replaceChildren(...res.people.map((p) => {
-      const li = document.createElement('li');
-      const head = Object.assign(document.createElement('span'), { className: 'post-side' });
-      head.append(
-        Object.assign(document.createElement('span'), { className: 'post-title', textContent: p.name }),
-        Object.assign(document.createElement('span'), { className: 'post-meta', textContent: words('account-mail.person.row', { role: ROLE_NAMES[p.role] ?? p.role, detail: personLine(p) }) }),
-      );
-      li.append(head);
-      return li;
-    }));
-  }
-  await admins();
 }

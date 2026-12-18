@@ -74,7 +74,9 @@ test('a code as typed', () => {
 
 test('the page has the section, and account.mjs starts it but while the second step must be set up first', () => {
   const html = readFileSync(new URL('./account.html', import.meta.url), 'utf8');
-  for (const id of ['mail-notices', 'mail-address-form', 'mail-address', 'mail-code-form', 'mail-code', 'mail-login', 'mail-review', 'mail-status', 'mail-admin', 'mail-people']) assert.match(html, new RegExp(`id="${id}"`), id);
+  for (const id of ['mail-notices', 'mail-address-form', 'mail-address', 'mail-code-form', 'mail-code', 'mail-login', 'mail-review', 'mail-status']) assert.match(html, new RegExp(`id="${id}"`), id);
+  const usersHtml = readFileSync(new URL('./users.html', import.meta.url), 'utf8');
+  for (const id of ['mail-admin', 'mail-people']) assert.match(usersHtml, new RegExp(`id="${id}"`), id);
   assert.match(html, /<label for="mail-address" id="mail-address-label"[^>]*>/);
   assert.match(html, /<label for="mail-code"[^>]*>/);
   const js = readFileSync(new URL('./account.mjs', import.meta.url), 'utf8');
@@ -83,7 +85,7 @@ test('the page has the section, and account.mjs starts it but while the second s
 
 test('the code sent to an address is never called "確認コード" alone: that name is the second step\'s (wording.md)', () => {
   const html = readFileSync(new URL('./account.html', import.meta.url), 'utf8');
-  const section = html.slice(html.indexOf('id="mail-notices"'), html.indexOf('id="mail-admin"'));
+  const section = html.slice(html.indexOf('id="mail-notices"'), html.indexOf('</main>'));
   const texts = {
     'account.html (the mail section)': section,
     'account-mail.mjs': readFileSync(new URL('./account-mail.mjs', import.meta.url), 'utf8'),
