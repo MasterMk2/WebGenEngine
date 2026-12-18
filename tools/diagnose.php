@@ -1055,15 +1055,14 @@ function wge_check_sqlite_file(&$rows, $outsideParent)
     try {
         $pdo = new PDO('sqlite:' . $file);
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $mode = strtolower((string)$pdo->query('PRAGMA journal_mode=WAL')->fetchColumn());
+        // 製品と同じ既定のジャーナル方式で確かめる（WAL は使わない。operations.md §8.3）
+        $mode = strtolower((string)$pdo->query('PRAGMA journal_mode')->fetchColumn());
         $pdo->exec('CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v TEXT)');
         $pdo->exec("INSERT INTO t (v) VALUES ('ok')");
         $count = (int)$pdo->query('SELECT COUNT(*) FROM t')->fetchColumn();
         $pdo = null;
-        $wal = $mode === 'wal';
-        wge_add($rows, $g, 'SQLite のファイル', $count > 0 ? ($wal ? 'ok' : 'warn') : 'ng',
-            '読み書きできる / ジャーナル方式: ' . $mode . '（' . $where . '）',
-            $wal ? '' : 'WAL が使えない。既定のジャーナル方式で動かす');
+        wge_add($rows, $g, 'SQLite のファイル', $count > 0 ? 'ok' : 'ng',
+            '読み書きできる / ジャーナル方式: ' . $mode . '（' . $where . '）');
     } catch (Exception $e) {
         wge_add($rows, $g, 'SQLite のファイル', 'ng', '読み書きできない: ' . $e->getMessage());
     }
