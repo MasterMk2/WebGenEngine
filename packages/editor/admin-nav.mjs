@@ -1,8 +1,10 @@
 // The admin screens' navigation on the left (docs/design/admin-ia-redesign.md), drawn into the
-// screen's <nav id="admin-nav">, plus the contextual sub-tabs bar (.page-tabs) for grouped screens
-// and the unified 「サイトを見る」 link in the toolbar.
+// screen's <nav id="admin-nav">, plus the contextual sub-tabs bar (.page-tabs) for grouped screens,
+// the unified 「サイトを見る」 link in the toolbar, and the edition being edited beside the site's name
+// with the menu to choose another (edition-menu.mjs, docs/design/edition-switcher.md).
 
 import { editionOf, editionPageOf, rememberEdition } from './edition-core.mjs';
+import { drawEditionMenu } from './edition-menu.mjs';
 import { apiAnswerOf, firstPing } from './first-ping.mjs';
 import { markWords } from './security-core.mjs';
 import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf, rootScreensOf, subTabsFor } from './nav-core.mjs';
@@ -248,6 +250,7 @@ async function start() {
   }
   addToggle();
   ensureViewSite(ping);
+  if (bar) drawEditionMenu(ping, { after: bar.querySelector(':scope > .page-name') ?? bar.querySelector(':scope > .brand'), admin: roleOf(ping.account) === 'admin' });
   document.addEventListener('keydown', (e) => {
     if (!opensFind(e, mac) || document.querySelector('dialog[open]:not(.find-dialog)')) return;
     e.preventDefault();
