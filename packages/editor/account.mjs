@@ -7,14 +7,11 @@ import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHer
 import { qrCode } from './qr.mjs';
 import { askBeforeLeaving } from './recovery-core.mjs';
 import { afterEnroll, cronOrHome } from './setup-core.mjs';
-import { call, deviceName, enrollNeeded, firstCall, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
+import { call, deviceName, enrollNeeded, firstCall, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { applyWords, endSentence, keepLang, langFor, words, wordsLang, wordsLocale } from './words.mjs';
 import { keepLook, readLook } from './look.mjs';
 
 applyWords();
-// A user's row: who they are to the list, one word for each (admin-english.md §2.5). Here, above the
-// awaits below, which draw the rows before the rest of this module is read.
-const WHO = { self: 'account.users.self', off: 'account.users.disabled', on: 'account.users.enabled' };
 const $ = (id) => document.getElementById(id);
 const time = (ms) => new Date(ms).toLocaleString(wordsLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 const day = (ms) => new Date(ms).toLocaleDateString(wordsLocale(), { dateStyle: 'medium' });
@@ -38,9 +35,8 @@ let enrolling = enrollNeeded(ping);
 if (!enrolling && (ping.ok !== true || !ping.account)) {
   // Behind a front or with router.php there are no accounts here.
   document.querySelector('main').hidden = false;
-  for (const id of ['password-form', 'second-factor', 'passkeys', 'sessions', 'language', 'add-user']) $(id).hidden = true;
-  status('users-status', ping.ok === true ? words('account.outside') : said(ping, words('account.unreachable')), 'error');
-  $('users').hidden = false;
+  for (const id of ['password-form', 'second-factor', 'passkeys', 'sessions', 'language', 'look']) $(id).hidden = true;
+  status('account-status', ping.ok === true ? words('account.outside') : said(ping, words('account.unreachable')), 'error');
   await new Promise(() => {});
 }
 const me = ping.account;
@@ -50,7 +46,6 @@ $('own-name').value = me.name;
 $('enroll-name').value = me.name;
 $('passkey-user').value = me.name;
 $('enroll-note').hidden = !enrolling;
-$('list-link').hidden = enrolling;
 // Another provider's account has no password, second step or passkeys here (external-login.md §6, §8).
 if (me.external === true) {
   for (const id of ['password-form', 'second-factor', 'passkeys']) $(id).hidden = true;
@@ -316,7 +311,6 @@ async function setupCron() {
     el('p', { className: 'posts-hint', textContent: words('account.setup-cron.hint') }),
   );
   $('enroll-note').after(box);
-  $('list-link').hidden = false;
   box.scrollIntoView({ block: 'start' });
   const { cronPanel } = await import('./operations-ui.mjs');
   await cronPanel(box, { untilRun: true });
@@ -637,126 +631,3 @@ function reauth(refusal) {
     password.focus();
   });
 }
-
-const admin = me.can.includes('admin');
-if (admin && !enrolling) {
-  $('users').hidden = false;
-  await listUsers();
-}
-
-async function listUsers() {
-  const res = await send('/users', undefined, listUsers);
-  const list = $('user-list');
-  if (!res.ok) {
-    status('users-status', said(res, words('account.users.load-failed')), 'error');
-    return;
-  }
-  list.replaceChildren(...res.users.map(userRow));
-}
-
-function userRow(user) {
-  const li = document.createElement('li');
-  const self = user.name === me.name;
-  const name = document.createElement('span');
-  name.className = 'post-title';
-  name.textContent = user.name;
-  const state = document.createElement('span');
-  state.className = 'post-meta';
-  // Another provider's account (external-login.md §6): that, and its display name; else the second step and the passkeys.
-  const facts = [words(WHO[self ? 'self' : user.disabled ? 'off' : 'on'])];
-  if (user.external) facts.push(user.display ? words('account.users.external-named', { display: user.display }) : words('account.users.external'));
-  else {
-    facts.push(user.secondFactor ? words('account.users.sf-on') : words('account.users.sf-off'));
-    if (user.passkeys) facts.push(words('account.users.passkeys', { count: user.passkeys }));
-  }
-  state.textContent = facts.join(words('account.users.separator'));
-  const head = document.createElement('span');
-  head.className = 'post-side';
-  head.append(name, state);
-
-  const side = document.createElement('span');
-  side.className = 'post-side';
-  const role = document.createElement('select');
-  role.setAttribute('aria-label', words('account.users.role-of', { name: user.name }));
-  for (const [value, label] of Object.entries(ROLE_NAMES)) role.append(new Option(label, value, false, value === user.role));
-  role.addEventListener('change', async () => {
-    const res = await weighty(`/users/${user.name}/role`, { role: role.value });
-    if (!res.ok) role.value = user.role;
-    else user.role = role.value;
-    status('users-status', res.ok ? words('account.users.role-set', { name: user.name, role: ROLE_NAMES[user.role] }) : said(res, words('account.users.role-failed')), res.ok ? 'ok' : 'error');
-  });
-  // Another provider's account takes its role from there at every sign-in, and has no password here:
-  // only disabled and enabled again (external-login.md §6).
-  if (user.external) {
-    role.disabled = true;
-    role.title = words('account.users.external-role');
-  }
-  side.append(role);
-  if (!self && !user.external) {
-    const password = Object.assign(document.createElement('input'), { type: 'password', autocomplete: 'new-password', placeholder: words('account.pw.new'), minLength: 12 });
-    password.setAttribute('aria-label', words('account.users.password-of', { name: user.name }));
-    const reset = Object.assign(document.createElement('button'), { type: 'button', textContent: words('account.users.reset') });
-    reset.addEventListener('click', async () => {
-      const res = await weighty(`/users/${user.name}/password`, { password: password.value });
-      if (res.ok) password.value = '';
-      const done = res.passkeysRemoved ? words('account.users.reset-done-passkeys', { name: user.name, count: res.passkeysRemoved }) : words('account.users.reset-done', { name: user.name });
-      status('users-status', res.ok ? done : said(res, words('account.users.reset-failed')), res.ok ? 'ok' : 'error');
-      if (res.ok && res.passkeysRemoved) await listUsers();
-    });
-    side.append(password, reset);
-    // Someone's passkeys alone, the second step staying (passkey.md §2.8).
-    if (user.passkeys) {
-      const keys = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: words('account.users.passkeys-delete') });
-      keys.addEventListener('click', async () => {
-        if (!window.confirm(words('account.users.passkeys-ask', { name: user.name, count: user.passkeys }))) return;
-        const res = await weighty(`/users/${user.name}/passkeys`, { remove: true });
-        status('users-status', res.ok ? words('account.users.passkeys-deleted', { name: user.name, count: res.removed }) : said(res, words('account.delete-failed')), res.ok ? 'ok' : 'error');
-        if (res.ok) await listUsers();
-      });
-      side.append(keys);
-    }
-    if (user.secondFactor) {
-      const off = Object.assign(document.createElement('button'), { type: 'button', textContent: words('account.sf.off') });
-      off.addEventListener('click', async () => {
-        if (!window.confirm(words('account.users.sf-off-ask', { name: user.name }))) return;
-        const res = await weighty(`/users/${user.name}/second-factor`, { reset: true });
-        status('users-status', res.ok ? words('account.users.sf-off-done', { name: user.name }) : said(res, words('account.sf.remove-failed')), res.ok ? 'ok' : 'error');
-        if (res.ok) await listUsers();
-      });
-      side.append(off);
-    }
-    const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? words('account.users.enable') : words('account.users.disable'), className: user.disabled ? '' : 'danger' });
-    toggle.addEventListener('click', async () => {
-      if (!user.disabled && !window.confirm(user.passkeys ? words('account.users.disable-ask-passkeys', { name: user.name }) : words('account.users.disable-ask', { name: user.name }))) return;
-      const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
-      status('users-status', res.ok ? (user.disabled ? words('account.users.enabled-done', { name: user.name }) : words('account.users.disabled-done', { name: user.name })) : said(res, words('account.users.change-failed')), res.ok ? 'ok' : 'error');
-      if (res.ok) await listUsers();
-    });
-    side.append(toggle);
-  }
-  if (!self && user.external) {
-    const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? words('account.users.enable') : words('account.users.disable'), className: user.disabled ? '' : 'danger' });
-    toggle.addEventListener('click', async () => {
-      const who = user.display || user.name;
-      if (!user.disabled && !window.confirm(words('account.users.disable-ask-external', { name: who }))) return;
-      const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
-      status('users-status', res.ok ? (user.disabled ? words('account.users.enabled-done', { name: who }) : words('account.users.disabled-done', { name: who })) : said(res, words('account.users.change-failed')), res.ok ? 'ok' : 'error');
-      if (res.ok) await listUsers();
-    });
-    side.append(toggle);
-  }
-  li.append(head, side);
-  return li;
-}
-
-$('add-user').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const res = await weighty('/users', { name: $('add-name').value, role: $('add-role').value, password: $('add-password').value });
-  if (!res.ok) {
-    status('users-status', said(res, words('account.users.add-failed')), 'error');
-    return;
-  }
-  e.target.reset();
-  status('users-status', words('account.users.added', { name: res.user.name, role: ROLE_NAMES[res.user.role] }), 'ok');
-  await listUsers();
-});

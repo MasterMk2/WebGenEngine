@@ -1,7 +1,6 @@
 {
   "settings.page-title": "Site settings – WebGenEngine",
   "settings.title": "Site settings",
-  "settings.back": "‹ Back to list",
   "settings.lead": "Configure your site kind, name, language, icon, social sharing image, search & analytics, and time zone. Colors, styles, and fonts are configured separately on the “Colors & style” and “Fonts” screens.",
   "settings.loading": "Loading…",
   "settings.group.kind": "Site kind",

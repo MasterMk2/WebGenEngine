@@ -1,7 +1,6 @@
 {
   "security.page.title": "セキュリティ – WebGenEngine",
   "security.page.heading": "セキュリティ",
-  "security.nav.back": "‹ 一覧に戻る",
   "security.heading": "セキュリティの状態",
   "security.recheck": "再チェック",
   "security.checking": "確認しています…",

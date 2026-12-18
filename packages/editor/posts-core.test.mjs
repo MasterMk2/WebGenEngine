@@ -127,11 +127,15 @@ test("today is the date in the site's time zone", () => {
   assert.equal(siteZone({ ok: true }), 'Asia/Tokyo', 'a server that does not say (a front\'s edition): Japan\'s');
   assert.equal(siteZone(null), 'Asia/Tokyo');
   assert.equal(today(new Date('2026-11-23T16:00:00Z'), 'Mars/Base'), '2026-11-24', 'a zone the browser does not know: Japan\'s, not an error');
-  // The list's callers pass the site's zone (posts.mjs: a new post's date, a deleted page's, the year
-  // looked for in 「去年の表記を探す」; starter.mjs: the year).
+  // The list's callers pass the site's zone (list-shared.mjs: a deleted page's date; posts.mjs: a new
+  // post's date; operations.mjs: 「去年の表記を探す」; starter.mjs: the year).
+  const listShared = readFileSync(new URL('./list-shared.mjs', import.meta.url), 'utf8');
   const posts = readFileSync(new URL('./posts.mjs', import.meta.url), 'utf8');
+  const ops = readFileSync(new URL('./operations.mjs', import.meta.url), 'utf8');
   const starter = readFileSync(new URL('./starter.mjs', import.meta.url), 'utf8');
-  assert.deepEqual([...posts.matchAll(/\btoday\(([^)]*\))?[^)]*\)/g)].map((m) => m[0]), ['today(new Date(page.deletedAt), zone)', 'today(new Date(), zone)', 'today(new Date(), zone)']);
+  assert.deepEqual([...listShared.matchAll(/\btoday\(([^)]*\))?[^)]*\)/g)].map((m) => m[0]), ['today(new Date(page.deletedAt), zone)']);
+  assert.deepEqual([...posts.matchAll(/\btoday\(([^)]*\))?[^)]*\)/g)].map((m) => m[0]), ['today(new Date(), zone)', 'today(new Date(), zone)']);
+  assert.match(ops, /today\(new Date\(\), siteZone\(ping\)\)/);
   assert.match(starter, /today\(new Date\(\), siteZone\(ping\)\)/);
 });
 
@@ -365,10 +369,16 @@ test('a part that throws as it is made is left out, and the list goes on being m
   assert.deepEqual(made, [[null, null], [null, null], ['function', 'function']]);
 });
 
-test('posts.mjs makes every part of the requests through madeOr, so one that throws never stops the list', () => {
-  const js = readFileSync(new URL('./posts.mjs', import.meta.url), 'utf8');
-  const uses = js.match(/reviewUi\?\.\w+\(/g) ?? [];
-  const guarded = js.match(/madeOr\(\(\) => reviewUi\?\.\w+\(/g) ?? [];
-  assert.deepEqual(uses, ['reviewUi?.entryReview(', 'reviewUi?.reviewList(']);
-  assert.equal(guarded.length, uses.length);
+test('list screens make every part of the requests through madeOr, so one that throws never stops the list', () => {
+  for (const [file, expected] of [
+    ['./posts.mjs', ['reviewUi?.reviewList(']],
+    ['./pages.mjs', ['reviewUi?.reviewList(']],
+    ['./data.mjs', ['reviewUi?.entryReview(', 'reviewUi?.reviewList(']],
+  ]) {
+    const js = readFileSync(new URL(file, import.meta.url), 'utf8');
+    const uses = js.match(/reviewUi\?\.\w+\(/g) ?? [];
+    const guarded = js.match(/madeOr\(\(\) => reviewUi\?\.\w+\(/g) ?? [];
+    assert.deepEqual(uses, expected, file);
+    assert.equal(guarded.length, uses.length, file);
+  }
 });

@@ -2,7 +2,6 @@
   "inquiry.page.title": "Inquiries – WebGenEngine",
   "inquiry.page.one-title": "#{id} – {title}",
   "inquiry.heading": "Inquiries",
-  "inquiry.nav.back": "‹ Back to list",
   "inquiry.lead": "Messages sent through contact forms on your published site (newest first). Because they contain personal information, delete inquiries once you have handled them. Deletion cannot be undone.",
   "inquiry.rules.link": "Form rules",
   "inquiry.loading": "Loading…",

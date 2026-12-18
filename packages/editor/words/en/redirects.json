@@ -1,7 +1,6 @@
 {
   "redirects.page-title": "Redirects – WebGenEngine",
   "redirects.title": "Redirects",
-  "redirects.back": "‹ Back to list",
   "redirects.lead.origin": "Sends visitors who open an old URL to the current page. Old URLs from imported WordPress posts, pages, categories, and tags, as well as previous URLs of published pages whose address was changed, are added here. Redirects remain active while the target is published.",
   "redirects.lead.how": "In addition to server-level redirects, a small redirect page is placed at the old address. Even on servers where server configuration does not apply, visitors are redirected by that page (detail: .htaccess 301 redirects).",
   "redirects.loading": "Loading…",

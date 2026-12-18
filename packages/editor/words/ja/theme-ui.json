@@ -1,7 +1,6 @@
 {
   "theme-ui.page-title": "色・スタイル – WebGenEngine",
   "theme-ui.title": "色・スタイル",
-  "theme-ui.back": "‹ エディション一覧に戻る",
   "theme-ui.lead": "サイト全体の色・文字サイズ・余白・幅などを設定します。フォントは「フォント」の画面で選びます。",
   "theme-ui.loading": "読み込んでいます…",
   "theme-ui.import.title": "WordPress のテーマをインポート",

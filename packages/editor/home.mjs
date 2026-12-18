@@ -85,6 +85,7 @@ async function load(ping) {
   const drafts = draftsOf(items);
   fill($('draft-list'), drafts.shown, HOME_WORDS.noDrafts, now);
   $('drafts-more').hidden = drafts.total <= drafts.shown.length;
+  $('drafts-all').href = placeOf(ping) === 'site' ? 'pages.html' : 'posts.html';
   $('drafts-all').textContent = HOME_WORDS.allDrafts(drafts.total);
   fill($('recent-list'), recentOf(items), HOME_WORDS.noRecent, now);
   // The kind of site, for an admin while none is chosen: the settings say whether it is the first time.

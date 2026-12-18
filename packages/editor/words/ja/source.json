@@ -166,7 +166,6 @@
   "source.import.status-done-note": "インポートしました。{note}",
   "source.page.title": "エクスポート・インポート – WebGenEngine",
   "source.page.heading": "エクスポート・インポート",
-  "source.page.back": "‹ 一覧に戻る",
   "source.page.loading": "読み込んでいます…",
   "source.page.export-heading": "エクスポート",
   "source.page.export-hint": "サイトのソース一式（ページ・共通パーツ・記事・データ）を zip ファイルでダウンロードします。テキストエディタで編集して、下の「インポート」で戻せます。",

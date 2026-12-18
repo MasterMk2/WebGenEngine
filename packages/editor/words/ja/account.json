@@ -1,6 +1,7 @@
 {
   "account.title": "アカウント – WebGenEngine",
-  "account.list": "一覧",
+  "account.users.page-title": "ユーザー管理 – WebGenEngine",
+  "account.users.admin-only": "この画面は管理者だけが利用できます。",
   "account.name": "アカウント",
   "account.enroll-note": "このサイトでは、ログインに 2 段階認証が必須です。下の「2 段階認証」を設定すると、編集画面を使えるようになります。",
   "account.outside": "このサーバーでは、ログインとユーザーを WebGenEngine の外で管理しています。",

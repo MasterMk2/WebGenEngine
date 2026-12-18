@@ -3353,11 +3353,82 @@ function layoutChoice() {
   return wrap;
 }
 
+// Right inspector tabs (docs/design/admin-ia-redesign.md): Block | Page | History | Layout.
+// Only one tab panel shows at a time, so they never squeeze each other vertically; Source splits below when toggled.
+let activeInspectorTab = 'block';
+const INSPECTOR_PANELS = { block: 'props', page: 'page-panel', history: 'history', layout: 'layout-check' };
+const INSPECTOR_TABS = { block: 'tab-block', page: 'tab-page', history: 'history-toggle', layout: 'layout-toggle' };
+
+function setInspectorTab(name, openSide = false) {
+  if (!Object.hasOwn(INSPECTOR_PANELS, name)) return;
+  activeInspectorTab = name;
+  for (const [k, panelId] of Object.entries(INSPECTOR_PANELS)) {
+    const p = $(panelId);
+    if (p) p.hidden = k !== name;
+  }
+  for (const [k, tabId] of Object.entries(INSPECTOR_TABS)) {
+    const t = $(tabId);
+    if (t) t.setAttribute('aria-selected', String(k === name));
+  }
+  if (openSide) setSideOpen(true);
+  if (name === 'history') renderHistory();
+  if (name === 'layout') renderLayoutCheck();
+}
+
+function setSideOpen(open) {
+  $('workspace')?.classList.toggle('side-closed', !open);
+  $('side-toggle')?.setAttribute('aria-pressed', String(open));
+  requestAnimationFrame(() => drawOverlay());
+}
+
+$('tab-block')?.addEventListener('click', () => setInspectorTab('block', true));
+$('tab-page')?.addEventListener('click', () => setInspectorTab('page', true));
+$('side-toggle')?.addEventListener('click', () => setSideOpen($('workspace')?.classList.contains('side-closed')));
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 900px)').matches) {
+  setSideOpen(false);
+}
+
+function syncPagePanel() {
+  const termsSlot = $('page-terms-slot');
+  const featSlot = $('page-featured-slot');
+  const seoSlot = $('page-seo-slot');
+  const layoutSlot = $('page-layout-slot');
+  if (termsSlot) {
+    if (termsBox && termsBox.element.parentNode !== termsSlot) termsSlot.replaceChildren(termsBox.element);
+    else if (!termsBox) termsSlot.replaceChildren();
+  }
+  if (featSlot) {
+    if (featuredBox && featuredBox.element.parentNode !== featSlot) featSlot.replaceChildren(featuredBox.element);
+    else if (!featuredBox) featSlot.replaceChildren();
+  }
+  if (seoSlot) {
+    if (seoBox && seoBox.element.parentNode !== seoSlot) seoSlot.replaceChildren(seoBox.element);
+    else if (!seoBox) seoSlot.replaceChildren();
+  }
+  if (layoutSlot) {
+    if (layoutOfPage !== null) layoutSlot.replaceChildren(layoutChoice());
+    else layoutSlot.replaceChildren();
+  }
+  const hasAny = !$('page-date-field').hidden
+    || !$('page-address-field').hidden
+    || !$('page-description-field').hidden
+    || Boolean(termsBox || featuredBox || seoBox || layoutOfPage !== null);
+  $('page-panel-empty').hidden = hasAny;
+}
+
+let lastSelectedPathKey = null;
+
 function renderProps() {
   renderBlockbar();
   const panel = $('props');
   const path = state.selected;
   const node = path && nodeAt(state.doc, path);
+  const pathKey = path ? path.join(',') : null;
+  if (pathKey !== lastSelectedPathKey) {
+    lastSelectedPathKey = pathKey;
+    if (node && activeInspectorTab === 'page') setInspectorTab('block');
+  }
+  syncPagePanel();
   // Ending an edit re-renders on pointerdown, before the click that ended it lands.
   // Rebuilding an unchanged panel would remove the control under that click.
   // A form's or a field's name may clash, or stop following its words, by edits elsewhere.
@@ -3373,13 +3444,6 @@ function renderProps() {
   propsKey = key;
   panel.replaceChildren();
   if (!node) {
-    // A blog post's categories and tags, while nothing is selected (taxonomy.md §6.1), unless they
-    // are open from the toolbar (one element, in one place at a time).
-    if (termsBox && !termsInPopover) panel.append(termsBox.element);
-    if (featuredBox) panel.append(featuredBox.element);
-    if (seoBox) panel.append(seoBox.element);
-    // Written in its layout or not (classic-theme-import.md §8.3 の 3), where its kind has one published.
-    if (layoutOfPage !== null) panel.append(layoutChoice());
     const p = document.createElement('p');
     p.className = 'empty';
     p.textContent = words('editor.props.empty');
@@ -4040,15 +4104,20 @@ function showMeta(meta) {
   $('page-title').title = titleHint({ site: siteMode, id: pageId, of: meta.of ?? null });
   $('page-date').value = meta.date;
   $('page-description').value = meta.description ?? '';
+  $('page-description-field').hidden = false;
   if (siteMode && meta.kind !== 'post') {
-    $('page-date').hidden = true;
-    $('page-address').hidden = false;
+    $('page-date-field').hidden = true;
+    $('page-address-field').hidden = false;
     sitePaths.path = meta.path ?? null;
     sitePaths.livePath = meta.livePath ?? null;
     showPathName(sitePaths.path ?? '');
     showPathNote();
+  } else {
+    $('page-date-field').hidden = false;
+    $('page-address-field').hidden = true;
   }
   showDescriptionCount();
+  syncPagePanel();
   document.title = words('editor.doc-title', { title: meta.title });
 }
 
@@ -4084,7 +4153,6 @@ const descriptionValue = () => $('page-description').value.replace(/\s+/g, ' ').
 function showDescriptionCount() {
   const n = [...descriptionValue()].length;
   $('page-description-count').textContent = n === 0 ? words('editor.description.empty') : words('editor.description.count', { count: n });
-  $('page-description-open').classList.toggle('filled', n > 0);
 }
 
 // What the server says of a title for search results or of noindex it refused (wp-import.md §12.9).
@@ -4141,9 +4209,10 @@ function showPartMeta(meta) {
   $('page-meta').hidden = false;
   document.querySelector('label[for="page-title"]').textContent = words('editor.part-meta.label');
   Object.assign($('page-title'), { value: partMetaNow.label, maxLength: 40, title: words('editor.part-meta.label-title') });
-  $('page-date').hidden = true;
-  $('page-address').hidden = true;
-  $('page-description-open').hidden = true;
+  $('page-date-field').hidden = true;
+  $('page-address-field').hidden = true;
+  $('page-description-field').hidden = true;
+  syncPagePanel();
   document.title = words('editor.doc-title.part', { label: partMetaNow.label });
 }
 
@@ -4951,12 +5020,7 @@ async function restoreVersion(id, label) {
   status(words('editor.history.restored', { label }), 'ok', { label: words('editor.undo'), run: undo });
 }
 
-$('history-toggle').addEventListener('click', () => {
-  const panel = $('history');
-  panel.hidden = !panel.hidden;
-  $('history-toggle').setAttribute('aria-pressed', String(!panel.hidden));
-  renderHistory();
-});
+$('history-toggle').addEventListener('click', () => setInspectorTab('history', true));
 
 // ------------------------------------------------------------ layout check
 // The page's layout drift (docs/design/align.md §3, R5), in a list by the history: each finding with
@@ -5206,12 +5270,7 @@ function openFixAll() {
 
 if (alignUi && $('layout-toggle')) {
   $('layout-toggle').hidden = false;
-  $('layout-toggle').addEventListener('click', () => {
-    const panel = $('layout-check');
-    panel.hidden = !panel.hidden;
-    $('layout-toggle').setAttribute('aria-pressed', String(!panel.hidden));
-    renderLayoutCheck();
-  });
+  $('layout-toggle').addEventListener('click', () => setInspectorTab('layout', true));
 }
 
 // ---------------------------------------------------------------- toolbar
@@ -5237,7 +5296,27 @@ function showSource(on) {
   renderBackdrop(true);
   requestAnimationFrame(() => drawOverlay());
 }
-$('source-toggle').addEventListener('click', () => showSource(!sourceShown()));
+$('source-toggle').addEventListener('click', () => {
+  showSource(!sourceShown());
+  $('editor-more-menu')?.hidePopover?.();
+});
+// Anchor the 「その他」 popover menu directly below its button and close it when a menu item is clicked.
+const moreBtn = $('editor-more-btn');
+const moreMenu = $('editor-more-menu');
+if (moreBtn && moreMenu) {
+  moreMenu.addEventListener('toggle', (event) => {
+    if (event.newState !== 'open') return;
+    const r = moreBtn.getBoundingClientRect();
+    moreMenu.style.margin = '0';
+    moreMenu.style.top = `${Math.round(r.bottom + 4)}px`;
+    const mw = moreMenu.offsetWidth || 192;
+    const left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.right - mw));
+    moreMenu.style.left = `${Math.round(left)}px`;
+  });
+  moreMenu.addEventListener('click', (event) => {
+    if (event.target.closest('button, a')) moreMenu.hidePopover?.();
+  });
+}
 try {
   if (localStorage.getItem(SOURCE_KEY) === '1') showSource(true);
 } catch {
@@ -5497,16 +5576,15 @@ siteMode = ping?.wge === 1 && ping.site === true;
 hasParts = ping?.wge === 1 && (ping.parts === true || siteMode);
 dataTypes = siteMode && Array.isArray(ping.types) ? ping.types : [];
 formsOn = ping?.wge === 1 && ping.ok === true && ping.account != null && typeof ping.siteUrl === 'string';
-// A thing of a data type is not a page: it opens in its own form (data.md §5).
+// A thing of a data type is not a page: it opens in its own form (data.html#e=<id>).
 if (dataTypes.length > 0 && pageId.startsWith('data-')) {
-  location.replace(`posts.html#e=${pageId}`);
+  location.replace(`data.html#e=${pageId}`);
   await new Promise(() => {});
 }
 const siteName = siteMode && typeof ping.siteName === 'string' ? ping.siteName : '';
 // A site's languages (i18n.md §8): nothing of them shows without.
 if (siteMode && Array.isArray(ping.langs) && ping.langs.length > 1 && ping.langs.every((l) => typeof l === 'string')) siteLangs = ping.langs;
 pageLang = partLang(pageId) && isPart(pageId) ? partLang(pageId) : siteLangs[0] ?? 'ja';
-if (siteMode) $('posts-link').textContent = words(ping.blog === true ? 'editor.posts-link.blog' : 'editor.posts-link.site');
 if (hasParts && isPart(pageId)) {
   SITE_URL = SITE_ROOT;
   const name = words(pageId.startsWith(HEADER) ? 'editor.part-name.header' : 'editor.part-name.footer');
@@ -5591,10 +5669,23 @@ if (serverMode) {
   layoutNone = page.meta?.layout === 'none';
   // The page for addresses not found (site.md §11): its address is fixed, and no search engine shows
   // it, so its title alone is written here; the line under the toolbar says what it is.
+  // Context-aware back link: posts -> posts.html, pages -> pages.html, parts/layouts -> parts.html.
+  const backLink = $('posts-link');
+  if (isPart(pageId) || userPartOpen || layoutOpen) {
+    backLink.href = 'parts.html';
+    backLink.textContent = words('editor.posts-link.parts');
+  } else if (siteMode && !postInSite) {
+    backLink.href = 'pages.html';
+    backLink.textContent = words('editor.posts-link.site');
+  } else {
+    backLink.href = 'posts.html';
+    backLink.textContent = words('editor.page.posts-link');
+  }
   if (siteMode && pageId === NOT_FOUND) {
-    $('page-address').hidden = true;
-    $('page-description-open').hidden = true;
+    $('page-address-field').hidden = true;
+    $('page-description-field').hidden = true;
     $('not-found-bar').hidden = false;
+    syncPagePanel();
   }
   // A translation (i18n.md §8): its language, and a line with its original (filled once the list is
   // read) and whether the original is newer.
@@ -5649,18 +5740,6 @@ if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInS
     canPublish: () => !Array.isArray(currentAccount()?.can) || currentAccount().can.includes('publish'),
   })).catch(() => null);
   if (termsBox) {
-    // Also from the toolbar, beside 説明文: on a narrow screen the right panel is below the preview
-    // with little room, and while a block is selected it shows the block's settings.
-    $('page-terms-open').hidden = false;
-    $('page-terms-pop').addEventListener('toggle', (event) => {
-      termsInPopover = event.newState === 'open';
-      if (termsInPopover) {
-        $('page-terms-pop').append(termsBox.element);
-      } else {
-        propsKey = null;
-        renderProps();
-      }
-    });
     propsKey = null;
     renderProps();
   }

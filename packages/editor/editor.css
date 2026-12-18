@@ -1874,4 +1874,134 @@ body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
 .years-hits { margin: 4px 0 0; padding-left: 1.2em; font-size: 0.9rem; }
 .years-what { display: inline-block; min-width: 3em; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 0.8rem; text-align: center; }
 .years-more { margin: 4px 0 0; }
-.years-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
+.years-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+/* ----------------------------------------------------------------
+   Admin IA & Editor Layout Redesign (docs/design/admin-ia-redesign.md)
+   All colors use CSS variables so light/dark themes and look.test.mjs hold.
+   ---------------------------------------------------------------- */
+
+/* Shared sub-navigation tabs for grouped admin screens (Posts/Terms, Data/Types, Theme/Fonts, Settings, System). */
+.page-tabs { border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.page-tabs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.page-tabs-list a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+.page-tabs-list a:hover { color: var(--text); }
+.page-tabs-list a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+
+/* Screen header row: page title on left, primary creation/action buttons on right. */
+.screen-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.screen-head h1, .screen-head h2 { margin: 0; font-size: 18px; }
+.screen-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.screen-head-actions button, .screen-head button { min-height: 34px; }
+
+/* Search + state/category filter bar directly above lists. */
+.list-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.list-search { flex: 1 1 14rem; min-width: 0; }
+.list-search input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.list-filter-group { display: inline-flex; align-items: center; gap: 6px; }
+.list-filter-group[hidden] { display: none; }
+.list-filter-group label { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.list-filter-group select { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.list-count { margin-inline-start: auto; white-space: nowrap; }
+
+/* Data type switcher tabs (data.html). */
+.type-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.type-tab { min-height: 34px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); }
+.type-tab[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.type-section { display: grid; gap: 12px; }
+.type-section[hidden] { display: none; }
+
+/* Empty state card (e.g. data.html before any data type is created). */
+.empty-card { padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 10px; justify-items: start; }
+.empty-card[hidden] { display: none; }
+.empty-card p { margin: 0; }
+
+/* Modal create dialogs (posts, pages, data entries, users). */
+.create-dialog { width: min(30rem, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
+.create-dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+.create-form { display: grid; gap: 12px; }
+.create-form h2 { margin: 0; font-size: 17px; }
+.create-field { display: grid; gap: 4px; }
+.create-field > label { font-weight: 600; font-size: 13px; }
+.create-field input, .create-field select { width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.create-field .address-box { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-height: 36px; padding-inline: 6px; gap: 2px; }
+.create-field .address-box input { border: 0; min-height: 32px; padding: 4px 2px; flex: 1 1 8ch; min-width: 4ch; }
+.create-field .address-box select { width: auto; border: 0; min-height: 32px; padding: 2px 4px; }
+.create-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.create-actions button { min-height: 36px; }
+
+/* Editor single-row toolbar & overflow menu (index.html). */
+.editor-toolbar { gap: 4px 8px; padding: 6px 10px; }
+.editor-toolbar #page-title { width: min(14em, 24vw); min-width: 7em; font-weight: 600; border-color: transparent; background: transparent; padding: 3px 6px; }
+.editor-toolbar #page-title:hover { border-color: var(--line); }
+.editor-toolbar #page-title:focus { border-color: var(--accent); background: var(--panel); }
+.editor-toolbar .save-state { min-width: 0; white-space: nowrap; }
+.editor-more-menu { position: fixed; inset: auto; padding: 4px; min-width: 12rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; box-shadow: 0 6px 24px rgb(0 0 0 / 0.16); }
+.editor-more-menu:popover-open { display: grid; gap: 2px; }
+.editor-more-menu .menu-item { display: flex; align-items: center; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-decoration: none; text-align: left; cursor: pointer; }
+.editor-more-menu .menu-item[hidden] { display: none; }
+.editor-more-menu .menu-item:hover, .editor-more-menu .menu-item:focus-visible { background: var(--accent-soft); color: var(--accent); }
+.editor-more-menu .menu-item[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* Editor tabbed right inspector (Block | Page | History | Layout). */
+.workspace.side-closed { grid-template-columns: minmax(0, 1fr); }
+.workspace.side-closed .side { display: none; }
+.inspector-tabs { display: flex; flex: none; border-bottom: 1px solid var(--line); background: var(--bg); padding: 0 6px; gap: 2px; }
+.inspector-tabs button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.inspector-tabs button[hidden] { display: none; }
+.inspector-tabs button:hover { color: var(--text); }
+.inspector-tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; background: var(--panel); }
+.inspector-panel { flex: 1 1 auto; min-height: 0; max-height: none; overflow: auto; padding: 12px; border-bottom: 0; }
+.inspector-panel[hidden] { display: none; }
+.workspace:not(.no-source) .inspector-panel { max-height: 50vh; border-bottom: 1px solid var(--line); }
+
+/* Page settings panel inside the inspector (1-column form with labels above fields). */
+.page-panel { display: grid; gap: 14px; align-content: start; }
+.page-setting-field { display: grid; gap: 4px; }
+.page-setting-field[hidden] { display: none; }
+.page-setting-field > label { font-weight: 600; font-size: 13px; color: var(--text); }
+.page-setting-field input[type="date"], .page-setting-field textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.page-setting-field textarea { resize: vertical; }
+.page-setting-field .page-address { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding-inline: 6px; min-height: 34px; }
+.page-setting-field .page-address input { border: 0; flex: 1 1 8ch; min-width: 4ch; padding: 4px 2px; background: transparent; }
+.page-panel .empty[hidden] { display: none; }
+
+@media (max-width: 900px) {
+  .workspace { position: relative; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  .workspace .side { position: absolute; inset: 0 0 0 auto; width: min(360px, 100%); z-index: 10; border-left: 1px solid var(--line); border-top: 0; box-shadow: -4px 0 18px rgb(0 0 0 / 0.16); }
+  .workspace.side-closed .side { display: none; }
+  .editor-toolbar #page-title { width: min(14em, 42vw); }
+}
+@media (max-width: 640px) {
+  .page-tabs-list a { min-height: 40px; padding: 6px 10px; }
+  .type-tab { min-height: 40px; }
+  .screen-head-actions button, .screen-head button { min-height: 40px; }
+}

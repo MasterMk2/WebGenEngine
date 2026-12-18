@@ -2,7 +2,6 @@
   "inquiry.page.title": "お問い合わせ – WebGenEngine",
   "inquiry.page.one-title": "#{id} – {title}",
   "inquiry.heading": "お問い合わせ",
-  "inquiry.nav.back": "‹ 一覧に戻る",
   "inquiry.lead": "公開サイトのフォームから届いたお問い合わせです（新しい順）。個人情報のため、対応が済んだものは削除してください。削除すると元に戻せません。",
   "inquiry.rules.link": "フォームのルール",
   "inquiry.loading": "読み込んでいます…",

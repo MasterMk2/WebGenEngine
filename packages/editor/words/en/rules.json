@@ -2,7 +2,6 @@
   "rules.page.title": "Form rules – WebGenEngine",
   "rules.page.edit-title": "{what} – {title}",
   "rules.heading": "Form rules",
-  "rules.nav.back": "‹ Back to inquiries",
   "rules.lead": "When a form on your published site is submitted and matches your conditions, rules can send an email notification or create a draft entry. Rules run in order from top to bottom.",
   "rules.notify.hint": "When a submission matches a rule's “Send email notification” action, one email with the rule's subject is sent instead of the built-in notification. Recipients, the hourly limit, and whether details are included follow Notification settings in Inquiries. {link}",
   "rules.notify.link": "Open notification settings",

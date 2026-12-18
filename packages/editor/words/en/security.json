@@ -1,7 +1,6 @@
 {
   "security.page.title": "Security – WebGenEngine",
   "security.page.heading": "Security",
-  "security.nav.back": "‹ Back to list",
   "security.heading": "Security status",
   "security.recheck": "Check again",
   "security.checking": "Checking…",
