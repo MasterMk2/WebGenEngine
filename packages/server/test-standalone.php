@@ -949,6 +949,64 @@ $pr('POST', '/api/pages/later/publish', ['revision' => 0], 'chief');
 check(!str_contains((string) @file_get_contents($site . '-presence/later/index.html'), 'hanako-pr') && $sOut === 401 && !str_contains((string) $out, 'hanako-pr'), 'the names are on no public page, nor told to one not signed in');
 $prSa = $prDb = $prAccounts = null;
 
+// Another's write lock: a beat waits for it as every write does (Db::BUSY_MS), and the list too
+// (operations.md §8.2). Before, the beat's read of the page was still open as it wrote, and SQLite
+// answered "locked" at once, without waiting. SQLite, both journals; the waits short here. Another
+// process holds the lock a moment and lets go: answered. One that holds it on: an error, after the wait.
+if (TestDb::sqliteOnly('a beat waits for another\'s write lock (SQLite)')) {
+    foreach (['DELETE', 'WAL'] as $pbJournal) {
+        $pbFile = sys_get_temp_dir() . '/wge-test-beat-' . bin2hex(random_bytes(4)) . '.sqlite';
+        $pbDb = TestDb::open('sqlite:' . $pbFile);
+        $pbDb->exec('PRAGMA journal_mode = ' . $pbJournal);
+        $pbOther = TestDb::open('sqlite:' . $pbFile);
+        $pbAccounts = new Accounts($pbDb, $prNow, hashOptions: $cheap);
+        $pbAccounts->addUser('ed', 'editor', 'ed-password-12');
+        @mkdir($site . '-beat', 0775, true);
+        $pbSa = new Standalone($pbAccounts, new Api($pbDb, $site . '-beat', $format, $renderer, $prNow, hosts: [$host], schedules: new Schedules($pbDb)), $pbDb, $packages, $site . '-beat', ['http://127.0.0.1:8770'], null, $prNow);
+        $pbCookie = '';
+        // [status, body, ms]; the error's code for a statement that threw (as the entry answers 500).
+        $pb = static function (string $method, string $target, ?array $body) use ($pbSa, &$pbCookie, $json, $host): array {
+            $h = ['host' => $host] + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8770', 'sec-fetch-site' => 'same-origin'] : []) + ($pbCookie !== '' ? ['cookie' => 'wge-session=' . $pbCookie] : []);
+            $start = hrtime(true);
+            try {
+                [$status, $replyHeaders, $out] = $pbSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+            } catch (\PDOException $e) {
+                return ['error ' . ($e->errorInfo[1] ?? '?'), $e->getMessage(), (hrtime(true) - $start) / 1e6];
+            }
+            if (isset($replyHeaders['Set-Cookie']) && preg_match('/^wge-session=([^;]*)/', $replyHeaders['Set-Cookie'], $m) === 1) {
+                $pbCookie = $m[1];
+            }
+            return [$status, json_decode((string) $out, true), (hrtime(true) - $start) / 1e6];
+        };
+        $pb('POST', '/api/login', ['name' => 'ed', 'password' => 'ed-password-12']);
+        $pb('POST', '/api/pages/news/load', ['initialSource' => $page]);
+        $pbWays = ['beat' => ['POST', '/api/pages/news/presence', ['tab' => str_repeat('e', 22)]], 'list' => ['GET', '/api/presence', null]];
+        foreach ($pbWays as $pbWay => [$pbMethod, $pbTarget, $pbBody]) {
+            // Held a moment (200 ms) by another process, within the wait: answered.
+            $pbDb->exec('PRAGMA busy_timeout = 2000');
+            $pbChild = proc_open([PHP_BINARY, '-r', '$p = new PDO($argv[1]); $p->exec("BEGIN IMMEDIATE"); echo "ready\n"; usleep((int) $argv[2] * 1000); $p->exec("COMMIT");', '--', 'sqlite:' . $pbFile, '200'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pbPipes);
+            $pbReady = trim((string) fgets($pbPipes[1]));
+            [$pbStatus, $pbOut, $pbTook] = $pb($pbMethod, $pbTarget, $pbBody);
+            $pbChildErr = stream_get_contents($pbPipes[2]);
+            fclose($pbPipes[1]);
+            fclose($pbPipes[2]);
+            proc_close($pbChild);
+            check($pbReady === 'ready' && $pbChildErr === '' && $pbStatus === 200 && ($pbOut['ok'] ?? null) === true, "{$pbJournal}: the {$pbWay} waits for another's write lock held a moment, and is answered ({$pbStatus}, {$pbTook} ms): " . json_encode($pbOut) . $pbChildErr);
+            // Held on: the wait used up (300 ms), not given up at once.
+            $pbDb->exec('PRAGMA busy_timeout = 300');
+            $pbOther->exec('BEGIN IMMEDIATE');
+            [$pbStatus, $pbOut, $pbTook] = $pb($pbMethod, $pbTarget, $pbBody);
+            $pbOther->exec('COMMIT');
+            check($pbStatus === 'error 5' && $pbTook >= 150, "{$pbJournal}: the {$pbWay} with the lock held on: \"locked\" after the wait, not at once ({$pbStatus}, {$pbTook} ms)");
+        }
+        $pbSa = $pbAccounts = $pbDb = $pbOther = null;
+        foreach (['', '-wal', '-shm', '-journal'] as $pbEnd) {
+            @unlink($pbFile . $pbEnd);
+        }
+    }
+    removeTree($site . '-beat');
+}
+
 // ------------------------------------------------- part 9: plugins, turned on by admins only (plugins.md §5)
 
 $plData = $site . '-plugins';

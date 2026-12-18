@@ -1890,6 +1890,9 @@ final class Standalone
         try {
             $pages->execute([$page]);
             $there = $pages->fetchColumn() !== false;
+            // Closed before the writes below: with the read still open, SQLite answers "locked" at
+            // once while another holds the write lock, instead of waiting (operations.md §8.2).
+            $pages->closeCursor();
         } catch (\PDOException) {
             $there = false;
         }
