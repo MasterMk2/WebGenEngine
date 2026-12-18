@@ -190,7 +190,7 @@
 
 - 依頼（持ち主、2026-12-18）: 「今編集しているエディションが何なのかを簡単に知れるようにしたいのと操作するエディションを簡単に切り替えられるようにしたいですね」。設計と決めたことは edition-switcher.md
 - 段 1（画面だけ）: ツールバーのサイト名の隣に表示名と状態、押すとエディションの一覧（管理者）。選ぶと同じ画面をそのエディションで開く。サーバーは変えていない（`auth.not-in-edition` の文だけ直した）
-- 段 2（未実装）: 書き手・編集者にも一覧（ログインした全員への細い一覧の道。安全性レビューが要る。edition-switcher.md §4）
+- 段 2（2026-12-18）: 書き手・編集者にも一覧。`GET /api/editions/brief`（ログインした全員。id・表示名・状態・公開範囲・フォルダだけ）を足し、メニューは単独の形では全員がそれを読む（edition-switcher.md §4）
 
 
 ## 1. 何をするか
@@ -254,6 +254,7 @@ data/                      最初のエディション（今のサイト）。�
 | 道 | 権限 | 中身 |
 | --- | --- | --- |
 | `GET /api/editions` | admin | 一覧。エディションがまだ無いときは `{ok: true, editions: [], current: {id, label, state: "live", atRoot: true, url, provisional: true}}`（前段の形は 404。単独の形は画面から最初を作るため。`current` は今のサイトが最初のエディションになるときの既定の名前。§0.8） |
+| `GET /api/editions/brief` | edit | 2026-12-18 から。ログインした全員に、id・表示名・状態・公開範囲・フォルダだけの一覧（ツールバーのエディションのメニュー。edition-switcher.md §4）。台帳が無いとき・MySQL は `editions: []` |
 | `POST /api/editions` | admin | 作る（白紙・写して作る。最初の 1 回は `first: {id, label}` も。`first` が無ければ `current` の既定の名前。§0.8） |
 | `GET\|POST /api/editions/<id>/(settings\|theme\|types)` と `…/history`・`…/restore` | admin | 前段の形と同じ |
 | `POST /api/editions/<id>/remove` | admin | 一覧から外す |

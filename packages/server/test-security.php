@@ -872,8 +872,8 @@ $samples = [
     ['POST', '/api/security/htaccess/accept'],
     // The look that the published site refuses scripts (§3.2).
     ['POST', '/api/security/site-probe'],
-    // The editions, listed and made (standalone-editions.md §3).
-    ['GET', '/api/editions'], ['POST', '/api/editions'],
+    // The editions, listed and made (standalone-editions.md §3), and in brief to all signed in (edition-switcher.md §4).
+    ['GET', '/api/editions'], ['POST', '/api/editions'], ['GET', '/api/editions/brief'],
     // A switch of editions, looked at first and made, and undone (standalone-editions.md §2).
     ['POST', '/api/editions/2027/switch/preview'], ['POST', '/api/editions/2027/switch'], ['POST', '/api/editions/undo-switch'],
     // An edition's settings, theme and data types, and taking one off (standalone-editions.md §2.3).

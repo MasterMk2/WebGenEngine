@@ -1639,6 +1639,11 @@ $pluginFiles = $plugins === null ? null : new PluginFiles($api, $plugins, $forma
 // The editions' own ways (standalone-editions.md §2.3, §3): what Standalone's 'editions' answers. Each
 // edition is said with its key from the row it is said from ($editions' keysSaid).
 $editionsWays = static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $editionAdmin, $visibility, $currentSite, $renamer, $holdForTest, $withBlocksOut, $switchDone, $folderRenamed): ?array {
+    // The editions in brief, to all signed in (Standalone::ROUTES; edition-switcher.md §4): read only, no
+    // lock, no table made (all() reads none without the ledger). MySQL and MariaDB keep none: none listed.
+    if ($path === '/api/editions/brief') {
+        return $method === 'GET' ? [200, ['ok' => true, 'editions' => $editions === null ? [] : Editions::brief($editions->all())]] : null;
+    }
     // (The tests' hold, WGE_TEST_WRITE_HOLD: a change asked before another moved the live one, the
     // site opened above as it was then; edition-rename.md §9.8.)
     if ($method === 'POST' && $editions !== null) {
