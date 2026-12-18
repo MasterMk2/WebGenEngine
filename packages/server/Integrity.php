@@ -1657,6 +1657,8 @@ final class Integrity
         $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
         $q->execute(['outside:' . $scope]);
         $v = json_decode((string) $q->fetchColumn(), true);
+        // Closed before the write: else it fails at once under another's lock (operations.md §8.2).
+        $q->closeCursor();
         if (is_array($v)) {
             $this->db->prepare('UPDATE ' . self::TABLE . ' SET v = ? WHERE k = ?')->execute([self::json(['block' => $block, 'root' => $root] + $v), 'outside:' . $scope]);
             $kept['block'] = $block;
@@ -1909,6 +1911,8 @@ final class Integrity
             $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
             $q->execute(['served:public']);
             $kept = $q->fetchColumn();
+            // Closed before the write: else it fails at once under another's lock (operations.md §8.2).
+            $q->closeCursor();
             if ($given === false) {
                 return is_string($kept) && str_starts_with($kept, '/') ? $kept : null;
             }
@@ -3196,6 +3200,8 @@ final class Integrity
         $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
         $q->execute(['key']);
         $key = $q->fetchColumn();
+        // Closed before the write: else it fails at once under another's lock (operations.md §8.2).
+        $q->closeCursor();
         if (!is_string($key) || strlen($key) !== 64) {
             $this->db->prepare('INSERT OR IGNORE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['key', bin2hex(random_bytes(32))]);
             $q->execute(['key']);

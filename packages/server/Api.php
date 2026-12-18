@@ -661,7 +661,10 @@ final class Api
         // writer putting the old content back (the advisor's review of D13).
         $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
         $q->execute([$pageId]);
-        $sources = [(string) $q->fetchColumn(), (string) (new PageStore($this->db, $pageId, $this->now))->publishedSource()];
+        $draft = (string) $q->fetchColumn();
+        // Closed before the DELETE below: an open read makes it fail at once on another's write lock (operations.md §8.2).
+        $q->closeCursor();
+        $sources = [$draft, (string) (new PageStore($this->db, $pageId, $this->now))->publishedSource()];
         $present = [];
         foreach ($sources as $source) {
             try {
@@ -763,6 +766,8 @@ final class Api
         $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
         $q->execute([$pageId]);
         $draft = $q->fetchColumn();
+        // Closed before the trust is written (operations.md §8.2).
+        $q->closeCursor();
         try {
             $inDraft = is_string($draft) && in_array($content, self::rawContents($this->format->parse($draft)), true);
         } catch (SourceError) {
@@ -1067,6 +1072,8 @@ final class Api
         $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
         $q->execute([$pageId]);
         $draft = $q->fetchColumn();
+        // Closed: the plugins' parts read below may write what they keep (operations.md §8.2).
+        $q->closeCursor();
         if (!is_string($draft)) {
             return self::reply(404, ['ok' => false, 'reason' => 'not-loaded']);
         }
@@ -3548,6 +3555,8 @@ final class Api
         $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
         $q->execute([$pageId]);
         $there = $q->fetchColumn() !== false;
+        // Closed before load writes: an open read makes it fail at once on another's write lock (operations.md §8.2).
+        $q->closeCursor();
         if ($create && $there) {
             return self::reply(409, ['ok' => false, 'reason' => 'exists']);
         }
@@ -3605,6 +3614,8 @@ final class Api
         $q = $this->db->prepare('SELECT draft_source, draft_revision FROM pages WHERE id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
+        // Closed before publishing (operations.md §8.2).
+        $q->closeCursor();
         if ($row !== false && (int) $row['draft_revision'] === $revision) {
             $missing = Data::firstMissing($this->data->type($type), (string) $row['draft_source']);
             if ($missing !== null) {
@@ -3719,6 +3730,8 @@ final class Api
         $q = $this->db->prepare('SELECT draft_source, draft_revision, draft_saved_at FROM pages WHERE id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
+        // Closed before the schedule is written (operations.md §8.2).
+        $q->closeCursor();
         if ($row === false) {
             throw new PageNotLoaded("page {$pageId} is not loaded");
         }
@@ -5200,7 +5213,10 @@ final class Api
     {
         $q = $this->db->prepare('SELECT page FROM site_files WHERE path = ?');
         $q->execute([$path]);
-        if ($q->fetchColumn() !== '') {
+        $page = $q->fetchColumn();
+        // Closed before the row or the file is taken away (operations.md §8.2).
+        $q->closeCursor();
+        if ($page !== '') {
             return;
         }
         $file = $this->siteDir . '/' . $path;
@@ -6136,6 +6152,8 @@ final class Api
                 $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
                 $q->execute([$pageId]);
                 $source = $q->fetchColumn();
+                // Closed before rendering, which may let a trust go (rawKept writes; operations.md §8.2).
+                $q->closeCursor();
                 $source = is_string($source) ? $source : (new PageStore($this->db, $pageId, $this->now))->publishedSource();
                 if ($source === null) {
                     return $none;

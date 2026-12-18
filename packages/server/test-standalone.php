@@ -1012,6 +1012,64 @@ if (TestDb::sqliteOnly('a beat waits for another\'s write lock (SQLite)')) {
     removeTree($site . '-beat');
 }
 
+// The beat's read of the page failing on another's lock is not "no such page" (operations.md §8.2).
+// As after a switch of editions: the people in one file, the pages in another, so signing in is not
+// stopped by the lock on the pages. Another process holds the pages' file EXCLUSIVE (DELETE: no
+// reader either). Before, the read's "locked" was taken for a page not there: 404, and the editor
+// stopped beating for that tab (presence-core.mjs presenceStep). Now thrown, as any write's (500).
+if (TestDb::sqliteOnly('a beat\'s read of the page on another\'s lock (SQLite)')) {
+    $pxPeopleFile = sys_get_temp_dir() . '/wge-test-beat-people-' . bin2hex(random_bytes(4)) . '.sqlite';
+    $pxPagesFile = sys_get_temp_dir() . '/wge-test-beat-pages-' . bin2hex(random_bytes(4)) . '.sqlite';
+    $pxPeople = TestDb::open('sqlite:' . $pxPeopleFile);
+    $pxPages = TestDb::open('sqlite:' . $pxPagesFile);
+    $pxAccounts = new Accounts($pxPeople, $prNow, hashOptions: $cheap);
+    $pxAccounts->addUser('ed', 'editor', 'ed-password-12');
+    @mkdir($site . '-beat-pages', 0775, true);
+    $pxSa = new Standalone($pxAccounts, new Api($pxPages, $site . '-beat-pages', $format, $renderer, $prNow, hosts: [$host], schedules: new Schedules($pxPages)), $pxPages, $packages, $site . '-beat-pages', ['http://127.0.0.1:8770'], null, $prNow, people: $pxPeople);
+    $pxCookie = '';
+    // [status, body, ms]; the error's code for a statement that threw (as the entry answers 500).
+    $px = static function (string $method, string $target, ?array $body) use ($pxSa, &$pxCookie, $json, $host): array {
+        $h = ['host' => $host] + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8770', 'sec-fetch-site' => 'same-origin'] : []) + ($pxCookie !== '' ? ['cookie' => 'wge-session=' . $pxCookie] : []);
+        $start = hrtime(true);
+        try {
+            [$status, $replyHeaders, $out] = $pxSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+        } catch (\PDOException $e) {
+            return ['error ' . ($e->errorInfo[1] ?? '?'), $e->getMessage(), (hrtime(true) - $start) / 1e6];
+        }
+        if (isset($replyHeaders['Set-Cookie']) && preg_match('/^wge-session=([^;]*)/', $replyHeaders['Set-Cookie'], $m) === 1) {
+            $pxCookie = $m[1];
+        }
+        return [$status, json_decode((string) $out, true), (hrtime(true) - $start) / 1e6];
+    };
+    $px('POST', '/api/login', ['name' => 'ed', 'password' => 'ed-password-12']);
+    $px('POST', '/api/pages/news/load', ['initialSource' => $page]);
+    $pxBeat = ['tab' => str_repeat('p', 22)];
+    [$pxStatus, $pxOut] = $px('POST', '/api/pages/news/presence', $pxBeat);
+    check($pxStatus === 200 && ($pxOut['ok'] ?? null) === true, 'pages and people apart: a beat answered: ' . $pxStatus . ' ' . json_encode($pxOut));
+    // Held a moment (200 ms), within the wait: the read waits, answered.
+    $pxPages->exec('PRAGMA busy_timeout = 2000');
+    $pxHeld = TestDb::holdLock($pxPagesFile, 200, 'EXCLUSIVE');
+    [$pxStatus, $pxOut, $pxTook] = $px('POST', '/api/pages/news/presence', $pxBeat);
+    $pxChildErr = TestDb::endLock($pxHeld);
+    check($pxChildErr === '' && $pxStatus === 200 && ($pxOut['ok'] ?? null) === true, "the pages' file held a moment: the beat waits, and is answered ({$pxStatus}, {$pxTook} ms): " . json_encode($pxOut) . $pxChildErr);
+    // Held on: the wait used up (300 ms), then "locked", never a page not there.
+    $pxPages->exec('PRAGMA busy_timeout = 300');
+    $pxHeld = TestDb::holdLock($pxPagesFile, 2000, 'EXCLUSIVE');
+    [$pxStatus, $pxOut, $pxTook] = $px('POST', '/api/pages/news/presence', $pxBeat);
+    $pxChildErr = TestDb::endLock($pxHeld);
+    check($pxChildErr === '' && $pxStatus === 'error 5' && $pxTook >= 150, "the pages' file held on: \"locked\" after the wait, not 404 ({$pxStatus}, {$pxTook} ms): " . json_encode($pxOut) . $pxChildErr);
+    // And a page that is not there is still 404, the lock let go.
+    [$pxStatus] = $px('POST', '/api/pages/nopage/presence', $pxBeat);
+    check($pxStatus === 404, 'a page not there, the lock let go: 404: ' . $pxStatus);
+    $pxSa = $pxAccounts = $pxPeople = $pxPages = null;
+    foreach ([$pxPeopleFile, $pxPagesFile] as $pxFile) {
+        foreach (['', '-wal', '-shm', '-journal'] as $pxEnd) {
+            @unlink($pxFile . $pxEnd);
+        }
+    }
+    removeTree($site . '-beat-pages');
+}
+
 // ------------------------------------------------- part 9: plugins, turned on by admins only (plugins.md §5)
 
 $plData = $site . '-plugins';
