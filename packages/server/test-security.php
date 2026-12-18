@@ -3175,11 +3175,14 @@ check($wCode === 0 && $wCode2 === 0 && is_array($wClean) && is_array($wEvil) && 
     && ($wEvil['next']['alerts'] ?? 0) === ($wClean['first']['alerts'] ?? 0) + 1 && ($wEvil['queued'] ?? null) === 0 && ($wEvil['tries'] ?? null) === false,
     'the data folder not writable: the summary checks in the request, the script counted at once (not the old result): ' . json_encode([$wClean, $wEvil, $wErr, $wErr2]));
 // A site whose check takes longer than the summary's limit but ends within cron's (the review of #385/#386,
-// middle 1; scaled: a listed file made large, the summary's limit 1 s): cron's daily check completes; the
+// middle 1; scaled: a listed file made large, the summary's limit a fifth of the time cron's whole check took
+// here, 1 s at most): cron's daily check completes; the
 // summary's an hour on stops at its limit having found nothing the completed one had not, and the completed one
 // stays kept (the e-mail's alarm for the files is not turned bad, and good again at the next day's cron, each
 // day), its try left marked. What it found that the one kept had not (the public folder's index.php changed,
 // looked at before the WebGenEngine folder's files) is kept and told at once, as before.
+// (The limit was 1 s alone until 2026-12-18: a PHP that hashes the large file within it, PHP 8.4 and 8.5 on
+// CI's machines, completed the summary's check, and the try's mark was gone where it was read.)
 [$mHome, $mPublic, $mData] = $fresh('summary-slow');
 $mList = json_decode((string) file_get_contents("{$mHome}/" . Integrity::LIST_FILE), true);
 unset($mList['sizes']);
@@ -3192,8 +3195,12 @@ file_put_contents("{$mHome}/" . Integrity::LIST_FILE, Integrity::listJson($mList
 $mFiles = new Integrity($mHome, $mPublic, $mData, null, $now);
 $mOut = new Outbox();
 $mCron = new Security($fAccounts, $fCron, $fBackups, $mFiles, $setup, $now);
-$mSum = new Security($fAccounts, $fCron, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
+$mStarted = hrtime(true);
 $mStep = $mCron->cronStep();
+// The summary's limit, from how long cron's check of the same files took on this machine (the large file most
+// of it): it stops on the large file however fast this PHP hashes, after the public folder's few small files.
+$mLimit = max(1, min(1_000, intdiv(intdiv(hrtime(true) - $mStarted, 1_000_000), 5)));
+$mSum = new Security($fAccounts, $fCron, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, $mLimit);
 $mGood = $mCron->alarms()['files'] ?? null;
 $mKept = $mFiles->latest();
 $clock += 61 * 60_000;
@@ -3218,7 +3225,7 @@ $mRan = static function () use ($mDb, &$clock): void {
     $mDb->exec("INSERT INTO cron_runs VALUES ({$clock}, {$clock}, 'cli', 'php', '8.3', '{}')");
 };
 $mRan();
-$mRun = new Security($fAccounts, $mRuns, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
+$mRun = new Security($fAccounts, $mRuns, $fBackups, $mFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, $mLimit);
 $mTries = (string) file_get_contents("{$mData}/" . Integrity::TRIES_FILE);
 $mBase = $mRun->summary();
 // The same try, not known to have ended by its limit (killed on its way, its result not kept).
@@ -3252,7 +3259,7 @@ $gFiles = new Integrity($mHome, $mPublic, $mData, null, $now, signed: static fun
     $gSeen = $mRun->summary()['alerts'];
     return null;
 });
-$gRun = new Security($fAccounts, $mRuns, $fBackups, $gFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, 1_000);
+$gRun = new Security($fAccounts, $mRuns, $fBackups, $gFiles, $setup, $now, null, Security::CHECK_LIMIT_MS, $mOut, $mLimit);
 $gFirst = $gRun->summary()['alerts'];
 $clock += 5_000;
 $mOut->run();
