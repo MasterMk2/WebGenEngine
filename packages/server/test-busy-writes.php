@@ -53,6 +53,113 @@ function removeTree(string $dir): void
     }
 }
 
+/**
+ * The calls of methods named $names in $code (a call after ->, ?-> or ::, never a declaration or a
+ * comment), each as [the named function it is in, the method as listed, its line].
+ *
+ * @param list<string> $names
+ * @return list<array{0: string, 1: string, 2: int}>
+ */
+function methodCalls(string $code, array $names): array
+{
+    $byLower = array_combine(array_map('strtolower', $names), $names);
+    $tokens = array_values(array_filter(token_get_all($code), static fn ($t): bool => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+    $calls = [];
+    // One entry per open brace: the name of the function it opens, or null.
+    $open = [];
+    $pending = null;
+    foreach ($tokens as $i => $t) {
+        if (!is_array($t)) {
+            if ($t === '{') {
+                $open[] = $pending;
+                $pending = null;
+            } elseif ($t === '}') {
+                array_pop($open);
+            } elseif ($t === ';') {
+                $pending = null;
+            }
+            continue;
+        }
+        if ($t[0] === T_CURLY_OPEN || $t[0] === T_DOLLAR_OPEN_CURLY_BRACES) {
+            $open[] = null;
+        } elseif ($t[0] === T_FUNCTION) {
+            $next = $tokens[$i + 1] ?? null;
+            $next = $next === '&' ? ($tokens[$i + 2] ?? null) : $next;
+            $pending = is_array($next) && $next[0] === T_STRING ? $next[1] : null;
+        } elseif ($t[0] === T_STRING && isset($byLower[strtolower($t[1])]) && ($tokens[$i + 1] ?? null) === '('
+            && is_array($tokens[$i - 1] ?? null) && in_array($tokens[$i - 1][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)) {
+            $in = array_values(array_filter($open, static fn ($name): bool => $name !== null));
+            $calls[] = [$in === [] ? '(none)' : $in[count($in) - 1], $byLower[strtolower($t[1])], $t[2]];
+        }
+    }
+    return $calls;
+}
+
+// A write transaction takes the write lock first, exec('BEGIN IMMEDIATE') (operations.md §8.2.1): one
+// begun by beginTransaction() that reads before it writes gets SQLITE_BUSY at once while another
+// holds the lock. So the product's beginTransaction() calls are those named here, by file and the
+// function they are in, and as many. Read from the code, on every database.
+$root = dirname(__DIR__, 2);
+$beginAllowed = [
+    // Reads only, in one snapshot: nothing written, nothing to wait for.
+    'packages/server/EditionCopy.php plan' => 1,
+    'packages/server/SiteSource.php collect' => 1,
+    'packages/server/SiteSource.php server' => 1,
+    // MySQL's own: exec('BEGIN IMMEDIATE') read as beginTransaction(), which takes the lock first (mysql.md §2.5).
+    'packages/server/MysqlDb.php exec' => 1,
+    // MysqlDb::beginTransaction itself, on PDO's (parent::).
+    'packages/server/MysqlDb.php beginTransaction' => 1,
+    // A write's own transaction, which takes the lock before it runs (parent::).
+    'packages/server/MysqlDb.php writing' => 1,
+];
+$product = array_merge(
+    array_filter(glob($root . '/packages/server/*.php') ?: [], static fn (string $f): bool => !str_starts_with(basename($f), 'test-')),
+    glob($root . '/tools/*.php') ?: [],
+);
+$begins = [];
+foreach ($product as $f) {
+    $rel = substr($f, strlen($root) + 1);
+    foreach (methodCalls((string) file_get_contents($f), ['beginTransaction']) as [$fn, , $line]) {
+        $begins["{$rel} {$fn}"][] = $line;
+    }
+}
+foreach (array_keys($begins + $beginAllowed) as $key) {
+    $found = count($begins[$key] ?? []);
+    [$rel, $fn] = explode(' ', $key);
+    check($found === ($beginAllowed[$key] ?? 0), $found > ($beginAllowed[$key] ?? 0)
+        ? "beginTransaction() in {$rel}, {$fn}() (line " . implode(', ', $begins[$key]) . "): a write transaction begins with exec('BEGIN IMMEDIATE') (operations.md §8.2.1); one that only reads is named here, with why"
+        : "beginTransaction() in {$rel}, {$fn}(): {$found} found, " . ($beginAllowed[$key] ?? 0) . ' named here; the list follows the code');
+}
+
+// In the files whose write transactions went to exec('BEGIN IMMEDIATE'), PDO's commit(), rollBack()
+// and inTransaction() know nothing of them on PHP 8.3 (it throws "There is no active transaction",
+// or says false and the rollback is skipped): exec('COMMIT') and exec('ROLLBACK'), and whether it is
+// open known by the code. Those left are named here.
+$endsIn = ['Editions.php', 'EditionSwitch.php', 'EditionVisibility.php', 'MovedPages.php', 'StoppedPages.php', 'TopPage.php', 'EditionCopy.php'];
+$endsAllowed = [
+    // Those of EditionCopy::plan's beginTransaction() (reads only, above).
+    'packages/server/EditionCopy.php plan commit' => 1,
+    'packages/server/EditionCopy.php plan inTransaction' => 1,
+    'packages/server/EditionCopy.php plan rollBack' => 1,
+    // Editions::inTransaction(Closure), not PDO's: it begins with exec('BEGIN IMMEDIATE') itself.
+    'packages/server/EditionSwitch.php dropFolderRedirect inTransaction' => 1,
+];
+$ends = [];
+foreach ($endsIn as $name) {
+    $rel = 'packages/server/' . $name;
+    check(is_file($root . '/' . $rel), "{$rel} is there to be read");
+    foreach (methodCalls((string) @file_get_contents($root . '/' . $rel), ['commit', 'rollBack', 'inTransaction']) as [$fn, $method, $line]) {
+        $ends["{$rel} {$fn} {$method}"][] = $line;
+    }
+}
+foreach (array_keys($ends + $endsAllowed) as $key) {
+    $found = count($ends[$key] ?? []);
+    [$rel, $fn, $method] = explode(' ', $key);
+    check($found === ($endsAllowed[$key] ?? 0), $found > ($endsAllowed[$key] ?? 0)
+        ? "->{$method}() in {$rel}, {$fn}() (line " . implode(', ', $ends[$key]) . "): a transaction begun with exec('BEGIN IMMEDIATE') ends with exec('COMMIT') or exec('ROLLBACK'), and PDO does not know it is open on PHP 8.3 (operations.md §8.2.1)"
+        : "->{$method}() in {$rel}, {$fn}(): {$found} found, " . ($endsAllowed[$key] ?? 0) . ' named here; the list follows the code');
+}
+
 if (TestDb::sqliteOnly('writes that wait for another process\'s write lock')) {
     $packages = dirname(__DIR__);
     $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
