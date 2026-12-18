@@ -594,7 +594,8 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     } catch (\Throwable $e) {
         $thrown = $e->getMessage();
     }
-    check($thrown === 'made to fail inside' && $tx->folderRenames() === ['old-c' => 'fb'] && ($free = $txFree()) === null, 'inTransaction: a failure inside is taken back whole, the connection free: ' . $txSays([$thrown, $tx->folderRenames(), $free ?? null]));
+    $free = $txFree();
+    check($thrown === 'made to fail inside' && $tx->folderRenames() === ['old-c' => 'fb'] && $free === null, 'inTransaction: a failure inside is taken back whole, the connection free: ' . $txSays([$thrown, $tx->folderRenames(), $free ?? null]));
     $thrown = null;
     $before = $txState();
     $n = $tx->nextSwitch();
@@ -605,7 +606,8 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     } catch (\Throwable $e) {
         $thrown = $e->getMessage();
     }
-    check($thrown === 'made to fail in also' && $txState() === $before && $tx->nextSwitch() === $n && ($free = $txFree()) === null, 'recordSwitch: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $txState(), $free ?? null]));
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $txState() === $before && $tx->nextSwitch() === $n && $free === null, 'recordSwitch: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $txState(), $free ?? null]));
 
     // The other writes of the ledger the same way (operations.md §8.2.2): what each wrote before $also
     // threw is there while it runs and gone after, the error its own, the connection free.
@@ -615,7 +617,8 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordFolders('b', 'fb', [], $n, $also));
     $was = [$txHas($during ?? [], 'edition_folders', ['id' => 'b', 'folder' => 'fb']), $txHas($during ?? [], 'edition_switches', ['n' => $n])];
     $left = [$txHas($after, 'edition_folders', ['id' => 'b']), $txHas($after, 'edition_switches', ['n' => $n])];
-    check($thrown === 'made to fail in also' && $was === [true, true] && $left === [false, false] && $after === $before && ($free = $txFree()) === null, 'recordFolders: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, true] && $left === [false, false] && $after === $before && $free === null, 'recordFolders: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
 
     $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
     $last = $tx->nextSwitch() - 1;
@@ -624,7 +627,8 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordFoldersUndo($last, 'b', $also));
     $was = [$txHas($during ?? [], 'edition_folders', ['id' => 'b']), $txHas($during ?? [], 'edition_switches', ['n' => $last, 'undone_at' => null])];
     $left = [$txHas($after, 'edition_folders', ['id' => 'b', 'folder' => 'fb']), $txHas($after, 'edition_switches', ['n' => $last, 'undone_at' => null])];
-    check($thrown === 'made to fail in also' && $was === [false, false] && $left === [true, true] && $after === $before && ($free = $txFree()) === null, 'recordFoldersUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [false, false] && $left === [true, true] && $after === $before && $free === null, 'recordFoldersUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
 
     $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
     $before = $txLedger();
@@ -632,7 +636,8 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordFolderSwitch('b', 'm', 'fb', 'fm', [], $n, $also));
     $was = [$txHas($during ?? [], 'editions', ['id' => 'b', 'state' => 'past']), $txHas($during ?? [], 'editions', ['id' => 'm', 'state' => 'live']), $txHas($during ?? [], 'edition_folders', ['id' => 'm', 'folder' => 'fm']), $txHas($during ?? [], 'edition_switches', ['n' => $n])];
     $left = [$txHas($after, 'editions', ['id' => 'b', 'state' => 'past']), $txHas($after, 'editions', ['id' => 'm', 'state' => 'live']), $txHas($after, 'edition_folders', ['id' => 'm']), $txHas($after, 'edition_switches', ['n' => $n])];
-    check($thrown === 'made to fail in also' && $was === [true, true, true, true] && $left === [false, false, false, false] && $after === $before && ($free = $txFree()) === null, 'recordFolderSwitch: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, true, true, true] && $left === [false, false, false, false] && $after === $before && $free === null, 'recordFolderSwitch: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
 
     $txSet(['a' => ['past', 'y2026'], 'b' => ['past', 'fb'], 'm' => ['live', null]], ['b' => 'fb', 'm' => 'fm']);
     $last = $tx->nextSwitch() - 1;
@@ -641,7 +646,8 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordFolderSwitchUndo($last, 'b', 'm', null, $also));
     $was = [$txHas($during ?? [], 'editions', ['id' => 'b', 'state' => 'live']), $txHas($during ?? [], 'editions', ['id' => 'm', 'state' => 'preparing']), $txHas($during ?? [], 'edition_folders', ['id' => 'm']), $txHas($during ?? [], 'edition_switches', ['n' => $last, 'undone_at' => null])];
     $left = [$txHas($after, 'editions', ['id' => 'b', 'state' => 'past']), $txHas($after, 'editions', ['id' => 'm', 'state' => 'live']), $txHas($after, 'edition_folders', ['id' => 'm', 'folder' => 'fm']), $txHas($after, 'edition_switches', ['n' => $last, 'undone_at' => null])];
-    check($thrown === 'made to fail in also' && $was === [true, true, false, false] && $left === [true, true, true, true] && $after === $before && ($free = $txFree()) === null, 'recordFolderSwitchUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, true, false, false] && $left === [true, true, true, true] && $after === $before && $free === null, 'recordFolderSwitchUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
 
     $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], []);
     $last = $tx->nextSwitch() - 1;
@@ -650,7 +656,8 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordUndo($last, 'a', 'b', null, null, $also));
     $was = [$txHas($during ?? [], 'editions', ['id' => 'a', 'state' => 'live']), $txHas($during ?? [], 'editions', ['id' => 'b', 'state' => 'preparing']), $txHas($during ?? [], 'edition_switches', ['n' => $last, 'undone_at' => null])];
     $left = [$txHas($after, 'editions', ['id' => 'a', 'state' => 'past', 'archive_path' => 'y2026']), $txHas($after, 'editions', ['id' => 'b', 'state' => 'live']), $txHas($after, 'edition_switches', ['n' => $last, 'undone_at' => null])];
-    check($thrown === 'made to fail in also' && $was === [true, true, false] && $left === [true, true, true] && $after === $before && ($free = $txFree()) === null, 'recordUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, true, false] && $left === [true, true, true] && $after === $before && $free === null, 'recordUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
 
     // recordRename sending the old id on: the table of the old ids made in it goes too, if it was not there.
     $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
@@ -658,16 +665,19 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordRename('m', 'm2', 'M2', true, $also));
     $was = [$txHas($during ?? [], 'editions', ['id' => 'm2', 'label' => 'M2']), $txHas($during ?? [], 'editions', ['id' => 'm']), $txHas($during ?? [], 'edition_renames', ['old_id' => 'm', 'new_id' => 'm2'])];
     $left = [$txHas($after, 'editions', ['id' => 'm2']), $txHas($after, 'editions', ['id' => 'm', 'label' => 'M']), $txHas($after, 'edition_renames', ['old_id' => 'm'])];
-    check($thrown === 'made to fail in also' && $was === [true, false, true] && $left === [false, true, false] && $after === $before && ($free = $txFree()) === null, 'recordRename: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, false, true] && $left === [false, true, false] && $after === $before && $free === null, 'recordRename: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
     $gone = $tx->forget('nope');
-    check($gone === false && ($free = $txFree()) === null, 'forget of none there: false, the connection free: ' . $txSays([$gone, $free ?? null]));
+    $free = $txFree();
+    check($gone === false && $free === null, 'forget of none there: false, the connection free: ' . $txSays([$gone, $free ?? null]));
     // make: its id made an old id sent on just before (the hook), refused after its row is written.
     $txHook = static function () use ($txDb): void {
         $txDb->exec('CREATE TABLE IF NOT EXISTS edition_renames (old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL, at INTEGER NOT NULL)');
         $txDb->exec("INSERT INTO edition_renames VALUES ('d', 'b', 1)");
     };
     [$s, $body] = $tx->create(['id' => 'd', 'label' => 'D'], $txEnv);
-    check($s === 409 && ($body['reason'] ?? null) === 'edition-id-renamed' && !isset($txState()['d']) && !is_dir($txData . '/editions/d') && ($free = $txFree()) === null, 'make: refused after its row was written, the row taken back, the connection free: ' . $txSays([$s, $body, $txState(), $free ?? null]));
+    $free = $txFree();
+    check($s === 409 && ($body['reason'] ?? null) === 'edition-id-renamed' && !isset($txState()['d']) && !is_dir($txData . '/editions/d') && $free === null, 'make: refused after its row was written, the row taken back, the connection free: ' . $txSays([$s, $body, $txState(), $free ?? null]));
     $txDb->exec("DELETE FROM edition_renames WHERE old_id = 'd'");
 
     // The lock not had within the wait (held by a second connection until let go): the error as it
@@ -691,7 +701,8 @@ if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s wr
     unset($txOther);
     $txDb->exec('PRAGMA busy_timeout = 3000');
     check(!$ran && str_contains($out, 'locked') && !str_contains($out, 'no transaction') && $tx->folderRenames() === ['old-c' => 'fb'], 'inTransaction, the lock not had: the error is the lock\'s, nothing run: ' . $txSays($out));
-    check($s === 500 && ($body['reason'] ?? null) === 'storage' && !isset($txState()['e']) && !is_dir($txData . '/editions/e') && ($free = $txFree()) === null, 'make, the lock not had: nothing made, its folder taken away, the connection free: ' . $txSays([$s, $body, $free ?? null]));
+    $free = $txFree();
+    check($s === 500 && ($body['reason'] ?? null) === 'storage' && !isset($txState()['e']) && !is_dir($txData . '/editions/e') && $free === null, 'make, the lock not had: nothing made, its folder taken away, the connection free: ' . $txSays([$s, $body, $free ?? null]));
     [$s] = $tx->create(['id' => 'e', 'label' => 'E'], $txEnv);
     check($s === 200 && ($txState()['e'] ?? null) === 'preparing', 'and made once the lock is let go');
     unset($tx, $txDb);

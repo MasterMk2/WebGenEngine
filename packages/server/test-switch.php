@@ -745,6 +745,8 @@ if (TestDb::sqliteOnly('the switch\'s writes wait for the lock')) {
     $closed = static function (PDO $db, string $file) use (&$probe): bool {
         try {
             $db->exec('CREATE TABLE IF NOT EXISTS busy_probe (n INTEGER)');
+            // Counted from what is there now: a call after one that found a transaction open is judged by itself.
+            $before = (int) $db->query('SELECT COUNT(*) FROM busy_probe')->fetchColumn();
             $db->exec('INSERT INTO busy_probe (n) VALUES (' . ++$probe . ')');
             $db->exec('BEGIN IMMEDIATE');
             $db->exec('INSERT INTO busy_probe (n) VALUES (' . ++$probe . ')');
@@ -753,7 +755,7 @@ if (TestDb::sqliteOnly('the switch\'s writes wait for the lock')) {
             $other->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
             $other->exec('PRAGMA busy_timeout = 0');
             $other->exec('INSERT INTO busy_probe (n) VALUES (' . ++$probe . ')');
-            if ((int) $other->query('SELECT COUNT(*) FROM busy_probe')->fetchColumn() === $probe) {
+            if ((int) $other->query('SELECT COUNT(*) FROM busy_probe')->fetchColumn() === $before + 3) {
                 return true;
             }
         } catch (Throwable $e) {
