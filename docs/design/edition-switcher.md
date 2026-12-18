@@ -51,11 +51,18 @@
 - **道** `GET /api/editions/brief`（`Standalone::ROUTES` の `edit`＝ログインした全員）。推奨で決定（2026-12-18）：今の一覧の権限は緩めず、細い一覧を別の道にする（今の一覧は `key`・`url`・`viewUrl`・`archivePath`・`lastSwitch`・`top`・`renamedFrom`・`folderRenamedFrom`・`leftPublic`・`foreign` を含み、`leftPublic`・`foreign` のためにフォルダも見る）
   - 答え: `{ok: true, editions: [{id, label, state, visibility, folder?}]}`（`Editions::brief`。並びは `all()` のまま、公開中が先）。`folder` はフォルダに置いているときだけ（過去でも編集できるかを画面が決める。editions.md §14.3）。`key`・アドレス・見る道・古い名前・切り替えは言わない
   - 台帳が無いとき: `editions: []`（`all()` は台帳が無ければ何も読まず何も作らない）。今のサイトを最初のエディションとして言う `current`（§0.8）は出さない。MySQL・MariaDB: `editions: []`
-  - 読むだけ。錠を取らない。前段の形（`Front.php`・`trusted-front.php`）には足していない（一覧が前から `edit`）
+  - 読むだけで、錠を取らず、表を作らない（古い形の `edition_visibility` に列を足すのは、起動のたびに `live()` が `all()` を読むときと同じ）。前段の形（`Front.php`・`trusted-front.php`）には足していない（一覧が前から `edit`）
   - 開ける範囲は広がらない: `/e/<id>/` はログインした全員が役割を問わず開ける（standalone-editions.md §0.1）。非公開のエディションも、ログインした全員が `/view/<id>/` で見られる（§3）
   - 2 段階認証の設定が要るセッションは、ほかの `edit` の道と同じくゲートが 403 `enroll` で断る（`Standalone::answer`）。ログイン前は 401。`/e/<id>/api/editions/brief` は 404（`not-in-edition`。エディションの道に入れていない）。GET 以外・`/api/editions/brief/…` は表に無い道（403）
 - **画面**: 単独の形では、管理者も含めて全員がこの道でメニューの一覧を読む（管理者の一覧より軽い）。前段の形は今までどおり `GET /api/editions`。全員がボタンになり、選べる。「エディションを管理」は管理者だけ
 - マニュアル 13 章のヒントを直した
+- **独立の安全性レビュー**（2026-12-18、初回。PoC で実際の入口を動かした）: 高・中・低は無し。情報 6 件
+  1. 書き手が全エディションの id・表示名・状態・公開範囲・フォルダを一度に知れる（設計どおり。開ける範囲は前と同じ。`/e/<id>/api/ping` は書き手にこれ以上を言う）→ そのまま
+  2. 「表を作らない」の言い方（古い `edition_visibility` に列を足すのは起動時と同じ）→ コメントとこの節を直した
+  3. 入れ替え・名前の変更の最中は、`all()` が 3 つの表を別々の SELECT で読むので、前後の値が混ざった行が一瞬見えうる（推論、再現なし）。影響はメニューの表示だけで、書き込みはサーバーがその時の台帳で断る（`edition-changed`・`edition-past`）→ そのまま
+  4. `brief` はエディションの id としても有効。今は `GET /api/editions/{id}` の道が無いのでぶつからない → **将来 `GET /api/editions/{id}` を足すときは、`brief` を予約するか道の形を変える**
+  5. 試験の抜け：`folder` の枝 → `test-standalone-editions.php` のフォルダへ移したあとに足した
+  6. 画面の `serverRoot('//host/editor/…')` がプロトコル相対の根を返す（段 1 から。サーバーが `//` の道を 404 にするので届かない）→ そのまま
 
 ## 5. 試験
 

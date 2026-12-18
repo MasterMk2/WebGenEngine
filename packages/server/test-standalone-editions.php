@@ -607,6 +607,11 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('GET', '/api/ping');
     check(($body['siteUrl'] ?? null) === 'https://fest.example/2026/' && ($body['edition']['id'] ?? null) === '2026', 'the site\'s screens are 2026\'s, seen in its folder: ' . json_encode([$body['siteUrl'] ?? null, $body['edition'] ?? null], JSON_UNESCAPED_UNICODE));
     $namesLive('2026', 'in its folder');
+    // In brief (edition-switcher.md §4): its folder said, to a writer too; nothing else added.
+    [$status, $body] = $http('GET', '/api/editions/brief', null, 'kaki');
+    $briefRow = array_values(array_filter($body['editions'] ?? [], static fn (array $e): bool => $e['id'] === '2026'))[0] ?? null;
+    check($status === 200 && $briefRow === ['id' => '2026', 'label' => '2026年', 'state' => 'live', 'visibility' => 'public', 'folder' => '2026']
+        && array_diff(array_keys($body), ['wge', 'ok', 'editions']) === [], 'in brief, its folder said: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/api/editions/2026/settings');
     check($status === 200 && ($body['atRoot'] ?? null) === true, 'its settings still those of the site\'s own screens');
 
