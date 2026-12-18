@@ -1370,6 +1370,28 @@ v0.5.1 のリリース（公開した。2026-12-17）
 - マージ済み（`d010461b`、CI 12/12）。利用者「お願いします」で、下の 13 か所と 404 の件に続けて取りかかった
 
 **残したもの（次にやるなら）**
-- **同じ形がほかに 13 か所ある**（1 行だけ取った文を開いたまま同じ接続で書く）。一覧は operations.md §8.2。いつも通るのは `Api.php` のデータを開く（`loadEntry`）・データの公開（`publishEntry`）・予約公開の設定（`schedulePage`）。読んで見つけただけで、要求を通しては動かしていない。調べ切れていないのは、`foreach` で文を直接回す形、`beginTransaction()` だけのトランザクションの中で読んでから書く形、新しい SQLite（3.49.1）での `CREATE TABLE IF NOT EXISTS`
-- ページの有無を読む文そのものが錠で失敗すると、心拍は 404 を返し、画面はそのタブの心拍を止める（前から。狭い時機だけ。再現していない）
+- ~~同じ形がほかに 13 か所ある~~ → #394 で直した（下の節）。（1 行だけ取った文を開いたまま同じ接続で書く）。一覧は operations.md §8.2。いつも通るのは `Api.php` のデータを開く（`loadEntry`）・データの公開（`publishEntry`）・予約公開の設定（`schedulePage`）。読んで見つけただけで、要求を通しては動かしていない。調べ切れていないのは、`foreach` で文を直接回す形、`beginTransaction()` だけのトランザクションの中で読んでから書く形、新しい SQLite（3.49.1）での `CREATE TABLE IF NOT EXISTS`
+- ~~心拍の 404~~ → #394 で直した（下の節）。ページの有無を読む文そのものが錠で失敗すると、心拍は 404 を返し、画面はそのタブの心拍を止める（前から。狭い時機だけ。再現していない）
 - 覚え書き：**文を変数に持って 1 行だけ取ったら、書く前に `closeCursor()`**（または `fetchAll()` で読み切る）。試験は、別のプロセスに錠を持たせて「待ってから通る／待ってから失敗する」を見る（`test-standalone.php` の「a beat waits for another's write lock」）
+
+## 開いた読みの 13 か所と心拍の 404（2026-12-18。PR #394）
+
+利用者「お願いします」（「同じ形の 13 か所も、#392 のあとに続けて直しますか？」への答え）。心拍の 404 は質問の文に入れていなかったが、同じ報告で挙げた件で、タスクの一覧に出したうえで合わせて直した（別コミット。外せる）。
+
+- 13 か所：1 行だけ取った文を開いたまま同じ接続で書いていた。取った直後に `closeCursor()`。`Api.php` の `loadEntry`・`publishEntry`・`schedulePage`・`rawHtmlChange`・`rawKept`・`preview`・`dropStub`、`Redirects::add` の `moved`、`Notices::securityAlarms`、`Integrity` の `noteNow`・`servedWay`・`key`、`Plugins::checkedStyles`
+  - 変わる挙動：ほかの書き込みが錠を持つ間、「すぐ失敗（500、または黙って諦める）」→「最長 5 秒待って通る」。5 秒を超えれば前と同じ
+  - 13 か所とも、直す前に落ち、直した後に通る試験がある（`test-busy-writes.php` が新しい。ほかは `test-redirects`・`test-mail`・`test-security`・`test-plugin-tools` に節）。入口（`Api::handle`）から届かせたのは 6 つ、クラスの公開の関数を直に呼んだのが 6 つ、`dropStub` は `ReflectionMethod`（呼び出し元が手前で書いて錠を待つので、入口からは届かない）
+  - もう 1 つ、レビューで見つかった `Api::partImpact` も閉じた。**これだけは読んだだけの直しで、試験が無い**
+- 心拍の 404：ページの有無の読みを囲む `catch` を外した。読みの誤りは投げる（500。帯はそのまま、次の心拍で戻る）。404 は本当に無いページだけ。推奨で決定。はじめは錠の誤りだけ投げ直したが、レビューの指摘で全部投げる形にした。観測は `Standalone::handle` が投げるところまで（本物の入口の 500 と画面は動かしていない）
+- 試験の部品：`TestDb::holdLock($file, $ms, $mode)`／`endLock`（別のプロセスに錠を持たせる。`test-db-open.php`）。時間は `hrtime` で測る
+- 探した結果：製品の写しに見張りを入れて試験 43 本を回した（書く直前に、2 本目の接続で「読みの錠だけを持っているか」を見る）。新しい同じ形は無し。読み直し（輪の中で書く形、生成器、プロパティの文）でも無し。見張りと記録は WSL の `~/wge-check/sweep-open-read/`
+- レビュー：初回は 3 つの観点＋反証。高なし、中 1（設計書の事実誤り。**`Db::open($dir, null)` の `null` は MySQL の設定で、待ち時間ではない。本番の入口は 5 秒**。担当の読み違いをそのまま書いていた）、低 6。反映後の見直しは低と情報だけ（設計書の文言）
+- 手元の試験（PHP 8.3、root でない。反映後）：`test-busy-writes` 16、`test-redirects` 172、`test-mail` 299、`test-security` 532、`test-plugin-tools` 832、`test-operations` 343、`test-standalone` 1509、`test-standalone-editions` 305、`test.php` 2448。どれも失敗 0
+
+**残したもの（次にやるなら）。一覧は operations.md §8.2.1**
+- **`beginTransaction()` だけで始めたトランザクションの中で、読んでから書く形**。約 20 か所（`Editions` の `make`・`recordSwitch`・`recordFolders` ほか、`EditionSwitch` の `deletePosts`・`copyPosts`、`MovedPages` の `hide`・`show` ほか、`Plugins::keepCounts`）。`closeCursor()` では直らない。直すなら `BEGIN IMMEDIATE` で始める。既にある表への `CREATE TABLE IF NOT EXISTS` も読みと同じに働く（素の PDO で 0 ms で失敗）。要求を通しては失敗させていない。切り替えの最中にほかの書き込みが本当に重なるかも未確認
+- `Db::open` の説明の「null は待たない」は誤り（PDO の既定の 60 秒が残る）。3 つ目に `null` を渡すのは開発用の `router.php`・`tools/plugin-dev.php` と、開いてすぐ閉じる `Editions.php` の 1 か所だけ
+- 心拍が 500 になるとき、記録のスタックトレースにトークンの先頭 15 文字が載る（前から。`presenceBeat` と `answer` の `$token` に `#[\SensitiveParameter]` で消える）
+- `Integrity::key`：64 文字でない鍵の行は置き換わらない（`INSERT OR IGNORE`）
+- 未確認：MySQL（CI 任せ。錠の節は SQLite だけ）、WAL、PHP 同梱でない SQLite、本物のレンタルサーバー
+- 覚え書き：担当の「読んだだけ」の見立ては、設計書に書く前に自分で 1 行確かめる（今回の 60 秒の件は、関数の引数を見れば分かった）
