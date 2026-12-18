@@ -38,6 +38,8 @@ require __DIR__ . '/Mail.php';
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Outbox.php';
 require_once __DIR__ . '/Schema.php';
+// Another process's write lock (TestDb::holdLock).
+require __DIR__ . '/test-db-open.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -3334,6 +3336,49 @@ $lOut->run();
 flock($lHeld, LOCK_UN);
 fclose($lHeld);
 check($lQueued === 1 && ($lFiles->latest()['at'] ?? null) === $lAt, 'the summary\'s work while another worker\'s holds the lock: no second check: ' . json_encode([$lQueued, $lAt, $lFiles->latest()['at'] ?? null]));
+
+// What the check keeps in the database, written once another process lets go of its write lock
+// (operations.md §8.2): not given up, nor refused, at once for the read of the row left open on the
+// same connection. Each with the row there already (a read that finds none is not left open).
+if (TestDb::sqliteOnly('integrity under another write lock')) {
+    [$wHome, $wPublic, $wData] = $fresh('busy');
+    $wFile = "{$tmp}/busy.sqlite";
+    $wDb = PageStore::openDatabase('sqlite:' . $wFile);
+    $wDb->exec('PRAGMA busy_timeout = 2000');
+    $wKept = static fn (string $k): mixed => $wDb->query('SELECT v FROM ' . Integrity::TABLE . ' WHERE k = ' . $wDb->quote($k))->fetchColumn();
+    $wLocked = static function (\Closure $run) use ($wFile): array {
+        $held = TestDb::holdLock($wFile, 300);
+        $t0 = microtime(true);
+        try {
+            $out = $run();
+        } catch (\PDOException $e) {
+            $out = $e->getMessage();
+        }
+        $took = microtime(true) - $t0;
+        return [$out, $took, TestDb::endLock($held)];
+    };
+    // The way the editor is reached by, another than the one kept (servedWay).
+    (new Integrity($wHome, $wPublic, $wData, null, $now, db: $wDb, publicServed: $wPublic))->aboveChange();
+    $wFirst = $wKept('served:public');
+    [, $took, $childErr] = $wLocked(static fn (): ?array => (new Integrity($wHome, $wPublic, $wData, null, $now, db: $wDb, publicServed: "{$tmp}/busy-way/public"))->aboveChange());
+    $wWay = $wKept('served:public');
+    check($childErr === '' && is_string($wFirst) && $wWay === "{$tmp}/busy-way/public" && $took >= 0.15, sprintf('the way the editor is reached by, changed, waits for another\'s write lock (%.2f s): %s', $took, json_encode([$wFirst, $wWay, $childErr])));
+    // The block seen, where the lines were kept without it (noteNow).
+    $wWatch = new Integrity($wHome, $wPublic, $wData, null, $now, db: $wDb);
+    $wWatch->outsideChange('public');
+    $wLines = json_decode((string) $wKept('outside:public'), true);
+    $wDb->prepare('UPDATE ' . Integrity::TABLE . ' SET v = ? WHERE k = ?')->execute([json_encode(['block' => false] + (array) $wLines, JSON_UNESCAPED_SLASHES), 'outside:public']);
+    [$out, $took, $childErr] = $wLocked(static fn (): ?array => $wWatch->outsideChange('public'));
+    $wBlock = json_decode((string) $wKept('outside:public'), true)['block'] ?? null;
+    check($childErr === '' && ($wLines['block'] ?? null) === true && $out === [] && $wBlock === true && $took >= 0.15, sprintf('the block seen, kept, waits for another\'s write lock (%.2f s): %s', $took, json_encode([$out, $wBlock, $childErr])));
+    // The records' key, where the one kept is not one (key).
+    put("{$wData}/" . Integrity::QUARANTINE . '/0123456789abcdef.json', json_encode(['v' => 1, 'id' => '0123456789abcdef', 'scope' => 'home', 'path' => 'x.php', 'sha256' => str_repeat('0', 64), 'at' => 1]));
+    $wWatch->quarantined();
+    $wDb->exec('UPDATE ' . Integrity::TABLE . " SET v = 'short' WHERE k = 'key'");
+    [$out, $took, $childErr] = $wLocked(static fn (): array => $wWatch->quarantined());
+    check($childErr === '' && $out === [] && $took >= 0.15, sprintf('a key kept that is not one: the records read once another\'s write lock is let go (%.2f s): %s', $took, json_encode([$out, $childErr])));
+    $wWatch = $wDb = null;
+}
 
 removeTree($tmp);
 

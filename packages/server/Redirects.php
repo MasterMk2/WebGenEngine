@@ -141,6 +141,9 @@ final class Redirects
             }
             $has->execute([$r['from']]);
             $stub = $has->fetch(PDO::FETCH_NUM);
+            // Closed before the write: a read left open on the connection makes SQLite refuse the write
+            // at once, never waiting for another's lock (operations.md §8.2).
+            $has->closeCursor();
             $there = $stub !== false;
             if ($there && $origin !== 'moved') {
                 $out['existing']++;

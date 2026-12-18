@@ -37,6 +37,8 @@ require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 // As the other tests load it: the uploaded files' list (media.md).
 require __DIR__ . '/Media.php';
+// Another process's write lock (TestDb::holdLock).
+require __DIR__ . '/test-db-open.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -1810,6 +1812,30 @@ check($r === ['checks' => ['sent']] && ($cOutbox[0]['subject'] ?? '') === '【�
 $cOutbox = [];
 $r = $cNotices->securityAlarms(['checks' => ['bad' => true, 'lastChecked' => null]]);
 check($r === ['checks' => ['sent']] && str_contains($cOutbox[0]['body'] ?? '', '本体ファイルの照合が、2 日以上完了していません。') && !str_contains($cOutbox[0]['body'] ?? '', '最後に完了した照合'), 'none completed: no time said');
+
+// A state that turned, written once another process lets go of its write lock (operations.md §8.2):
+// not refused at once for the read of the topic's row left open on the same connection.
+if (TestDb::sqliteOnly('security notices under another write lock')) {
+    $bFile = $dir . '/busy-notices.sqlite';
+    $bDb = PageStore::openDatabase('sqlite:' . $bFile);
+    $bDb->exec('PRAGMA busy_timeout = 2000');
+    $bDb->exec('CREATE TABLE security_notices (topic TEXT PRIMARY KEY, bad INTEGER NOT NULL, told INTEGER NOT NULL, tried INTEGER NOT NULL)');
+    // Bad, never heard of (no one to tell): good again turns it back quietly, one write of the row.
+    $bDb->exec("INSERT INTO security_notices (topic, bad, told, tried) VALUES ('cron', 1, 0, 0)");
+    $bNotices = new Notices($bDb, new Mail(null, '', static fn (): bool => true), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+    $held = TestDb::holdLock($bFile, 300);
+    $t0 = microtime(true);
+    try {
+        $r = $bNotices->securityAlarms($cronOk);
+    } catch (\PDOException $e) {
+        $r = $e->getMessage();
+    }
+    $took = microtime(true) - $t0;
+    $childErr = TestDb::endLock($held);
+    $bRow = array_map('intval', (array) $bDb->query("SELECT bad, told FROM security_notices WHERE topic = 'cron'")->fetch(PDO::FETCH_NUM));
+    check($childErr === '' && $r === [] && $bRow === [0, 1] && $took >= 0.15, sprintf('a security state turned waits for another\'s write lock (%.2f s): %s', $took, json_encode([$r, $bRow, $childErr])));
+    $bNotices = $bDb = null;
+}
 
 // ------------------------------------------------- end
 
