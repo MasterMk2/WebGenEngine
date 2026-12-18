@@ -2,7 +2,7 @@
 
 import { addressShown, dateLabel, today } from './posts-core.mjs';
 import { editionHeaders, editionLine, editionOf, pinnedHref, rememberEdition, standaloneOf } from './edition-core.mjs';
-import { editionGone, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { editionGone, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { fold } from './find-core.mjs';
 import { words, wordsLang } from './words.mjs';
 
@@ -120,7 +120,7 @@ export function closeModal(dialog) {
 
 /** Shared ping + auth + edition pinning bootstrap for admin list screens. Returns ping or null on redirect/offline. */
 export async function bootScreen(call, statusEl) {
-  const ping = await call('/ping');
+  const ping = await firstCall();
   rememberEdition(ping);
   if (loginNeeded(ping)) await goToLogin();
   if (enrollNeeded(ping)) await goToEnroll();

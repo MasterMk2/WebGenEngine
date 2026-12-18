@@ -3,6 +3,7 @@
 // and the unified 「サイトを見る」 link in the toolbar.
 
 import { editionOf, editionPageOf, rememberEdition } from './edition-core.mjs';
+import { apiAnswerOf, firstPing } from './first-ping.mjs';
 import { markWords } from './security-core.mjs';
 import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf, rootScreensOf, subTabsFor } from './nav-core.mjs';
 import { navIcon } from './nav-icons.mjs';
@@ -237,7 +238,8 @@ async function start() {
     return new Set();
   }
   nav.setAttribute('aria-label', NAV_WORDS.name);
-  const ping = await read('../api/ping');
+  // The page's first ping, asked once with the screen's own (first-ping.mjs, #386).
+  const ping = apiAnswerOf(await firstPing());
   rememberEdition(ping);
   if (ping?.ok !== true) {
     document.body.classList.remove('with-nav');
