@@ -103,6 +103,7 @@ check(Words::fromBrowser('en-US,en;q=0.9,ja;q=0.8') === 'en' && Words::fromBrows
 check(Words::fromBrowser('fr-FR,fr;q=0.9,ja;q=0.5') === 'ja' && Words::fromBrowser('de,ja;q=0.1,en;q=0.2') === 'en', 'the languages WGE has, by their weight');
 check(Words::fromBrowser('fr,de') === 'en' && Words::fromBrowser('ja;q=0') === 'en', 'none WGE has (or refused with q=0): English');
 check(Words::fromBrowser('') === 'ja', 'no Accept-Language at all: Japanese, as before (a tool, a test, cron)');
+check(array_map(Words::fromBrowser(...), ['*', ' * ', '*;q=0.5', ',', 'fr,*;q=0.5', '*,en;q=0.1']) === ['ja', 'ja', 'ja', 'ja', 'en', 'en'], 'any language ("*", what Node\'s fetch sends when it is told nothing) names none: Japanese, as with no header');
 check(Words::cookieLang('a=1; wge_lang=en; b=2') === 'en' && Words::cookieLang('wge_lang=../x') === null && Words::cookieLang('xwge_lang=en') === null && Words::cookieLang('') === null, 'the cookie\'s language, only one WGE has');
 
 $of = static fn (array $headers): string => Words::forRequest($headers, $tables)->lang();
