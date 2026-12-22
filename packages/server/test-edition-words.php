@@ -2,7 +2,8 @@
 // Tests for the words of the editions' own part of the server in English (docs/design/admin-english.md
 // §33). One story — editions made, copied, set, shown otherwise, switched, renamed, moved to folders,
 // each undone, and what is refused on the way — told twice from nothing: once asked in Japanese, once
-// in English (X-WGE-Lang; on the command line WGE_LANG). The answers differ in their words only: every
+// in English (X-WGE-Lang; on the command line WGE_LANG), and once more with all that is looked at or
+// refused asked in English and all that is done in Japanese. The answers differ in their words only: every
 // one of those in English has no Japanese left, and those in Japanese are the table's. The site's files
 // are the same, byte for byte (the pages put where others were are the site's, not the admin's). And no
 // word said is kept: not in the database, the audit log or any other file of the data folder.
@@ -75,7 +76,7 @@ $filesOf = static function (string $dir) use (&$filesOf): array {
 };
 
 /**
- * The story told in a language: what each step was answered, the site's files after each that writes,
+ * The story told in a language ('mixed': looked at in English, done in Japanese): what each step was answered, the site's files after each that writes,
  * and the data folder at the end (its database read as text, its other files as they are).
  *
  * @return array{answers: array<string, array{0: int|string, 1: mixed}>, sites: array<string, array<string, string>>, kept: array<string, string>}
@@ -90,6 +91,8 @@ $tell = static function (string $lang) use ($entry, $top, $port, $origin, $secti
         + array_diff_key(getenv(), array_flip(['WGE_SITE_HTACCESS', 'WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_HOME', 'WGE_EDITION_URL', 'WGE_LANG', 'WGE_TEST_SWITCH_FAIL', 'WGE_TEST_SWITCH_IO']));
     $answers = [];
     $sites = [];
+    // The language of the next request.
+    $speaks = $lang === 'mixed' ? 'en' : $lang;
     // The command line, in the language: what it says on its two outputs.
     $run = static function (string $name, array $args, string $stdin = '', array $more = []) use ($entry, $data, $env, $lang, &$answers): int {
         $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($data), $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $more + ['WGE_LANG' => $lang] + $env);
@@ -106,8 +109,8 @@ $tell = static function (string $lang) use ($entry, $top, $port, $origin, $secti
     TestDb::waitForServer($server, $port);
     $cookie = '';
     // A request in the language, its answer kept under $name ('' : not kept).
-    $ask = static function (string $name, string $method, string $path, ?array $input = null, array $more = []) use ($origin, $lang, &$cookie, &$answers): array {
-        $headers = ["Origin: {$origin}", 'Content-Type: application/json', 'X-WGE-Request: 1', "X-WGE-Lang: {$lang}", ...($cookie === '' ? [] : ["Cookie: {$cookie}"]), ...$more];
+    $ask = static function (string $name, string $method, string $path, ?array $input = null, array $more = []) use ($origin, &$speaks, &$cookie, &$answers): array {
+        $headers = ["Origin: {$origin}", 'Content-Type: application/json', 'X-WGE-Request: 1', "X-WGE-Lang: {$speaks}", ...($cookie === '' ? [] : ["Cookie: {$cookie}"]), ...$more];
         $context = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => $input === null ? '' : json_encode($input, JSON_UNESCAPED_UNICODE), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 120]]);
         $text = @file_get_contents($origin . $path, false, $context);
         $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
@@ -123,8 +126,11 @@ $tell = static function (string $lang) use ($entry, $top, $port, $origin, $secti
         return $answer;
     };
     // One that must be done, and the site's files after it.
-    $do = static function (string $name, string $path, array $input) use ($ask, $lang, $siteDir, $filesOf, &$sites): array {
+    $do = static function (string $name, string $path, array $input) use ($ask, $lang, $siteDir, $filesOf, &$speaks, &$sites): array {
+        $was = $speaks;
+        $speaks = $lang === 'mixed' ? 'ja' : $lang;
         [$status, $body] = $ask($name, 'POST', $path, $input);
+        $speaks = $was;
         check($status === 200 && ($body['ok'] ?? null) === true, "{$lang}: {$name}: done: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE));
         $sites[$name] = $filesOf($siteDir);
         return is_array($body) ? $body : [];
@@ -391,6 +397,7 @@ $tell = static function (string $lang) use ($entry, $top, $port, $origin, $secti
 
 $ja = $tell('ja');
 $en = $tell('en');
+$mixed = $tell('mixed');
 
 // What differs between two answers of the same step: [where, in Japanese, in English], and where the
 // two are of another shape. A value made anew each time is no word.
@@ -448,7 +455,12 @@ foreach ($ja['sites'] as $name => $files) {
     check($other === [] && count($files) > 3, "{$name}: asked in English, the site's files are the same as asked in Japanese (" . count($files) . '): ' . implode(', ', $other));
 }
 check(count($ja['sites']) >= 15, 'the site read after each step that writes: ' . count($ja['sites']));
-check(array_filter($en['sites']['switched'] ?? [], static fn (string $text): bool => str_contains($text, '移動しました') || str_contains($text, 'http-equiv="refresh"')) !== [], 'a page put where another was among them');
+check(array_filter($en['sites']['switched'] ?? [], static fn (string $text): bool => str_contains($text, '移転しました') && str_contains($text, 'http-equiv="refresh"')) !== [], 'a page put where another was among them');
+
+// ------------------------------------------------ looked at in one language, done in the other
+$statuses = static fn (array $story): array => array_map(static fn (array $a): int|string => $a[0], $story['answers']);
+check($statuses($mixed) === $statuses($ja), 'looked at in English and done in Japanese, each step is answered with the same status: ' . json_encode(array_diff_assoc($statuses($mixed), $statuses($ja))));
+check($mixed['sites'] === $ja['sites'], 'and the site is the same to the byte after each: ' . implode(', ', array_keys(array_filter($ja['sites'], static fn (array $files, string $name): bool => ($mixed['sites'][$name] ?? null) !== $files, ARRAY_FILTER_USE_BOTH))));
 
 // ------------------------------------------------ nothing said is kept
 foreach (['ja' => $ja, 'en' => $en] as $lang => $story) {
