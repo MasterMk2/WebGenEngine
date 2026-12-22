@@ -729,11 +729,34 @@
   - `security-core.mjs` の 1 行だけを直した。更新の項目の文のあとに `rewriteWords` の文を続ける所で、英語では間の空白が抜けるため `common.sentence.separator` でつないだ（日本語は同じ）
 - 残ること：
   - サーバーが作って返す文（`said()` で出す断りの文、ダウンロードの時間の注記 `timeLimit.note`、定期実行の前回の問題 `lastRun.errors`）は、段 5 まで日本語のまま
-  - `publish-batch.mjs` は `zoneWords()` を全角の括弧で囲む。そのファイルを移すときに直す
-  - 配布元の英語が表で分かれている（`security.json` は update source・release server、`updates.json` は update server）。用語の見直しのときにそろえる
 - 確かめたこと：
   - `node --test packages/editor/*.test.mjs`（1493/1493 通過、`plugin-host-screen.test.mjs` は別に回して 4/4 通過）。`operations-core.test.mjs`・`updates-core.test.mjs`・`security-core.test.mjs` は変えていない
   - 日本語の文が変わっていないこと：移す前と後の `operations-core`・`updates-core`・`security-core` に同じ 1152 通りの入力を渡し、結果がすべて一致した。`operations.html` と予約・定期実行の部品も、簡易の DOM と偽の API で 9 場面 79 段を動かし、画面の文・属性・送った要求がすべて一致した
   - `WGE_LANG=en` で同じ入力と場面を動かし、日本語・二重空白・未解決の鍵・埋まらない `{name}` が無いこと（理由や回数の無い、サーバーが返さない形の入力は除く）
   - `packages/server/test.php`（PHP 8.3）：2448 通過・0 失敗
 - 確かめていないこと：実際のブラウザでの表示と折り返し、英語を母語にする人の見直し
+
+## 26. 段 3d：プラグイン・スターター
+
+- 移したファイルと鍵の数（あわせて 254 鍵）：
+  - プラグインの画面：`plugins.html`・`plugins.mjs`・`plugins-core.mjs`（178 鍵：`words/<言語>/plugins.json`）。`data-words-groups` は `plugin-ui plugins source`（`source-core.mjs` を動的に読むため。§18 の終わりの注）
+  - プラグインとしてエクスポート：`plugin-export.mjs`・`plugin-export-core.mjs`（27 鍵：`words/<言語>/plugin-export.json`）。開くのは「パーツ・レイアウト」の画面なので、`parts.html` の `data-words-groups` に足した
+  - テンプレートからサイトを作成：`starter.mjs` と、`starter-core.mjs` の画面の言葉（48 鍵：`words/<言語>/starter.json`）。`pages.html` の `data-words-groups` に足した
+  - 小さな残り：`publish-batch.mjs` の時間帯の括弧（1 鍵：`posts.batch.zone`）
+  - `setup.*`・`users.*`・`find-*` に、移していない日本語は無かった。日本語の残りが 0 で `MOVED` に無かった `find-core.mjs`・`find-open.mjs`・`publish-batch-core.mjs`・`first-ping.mjs`・`home-inbox*`・`preview-share*`・`year-check*` も `MOVED` に足した（これから日本語を直に書くと試験が落ちる）
+- 決めたこと（推奨で決定）：
+  1. **`starter-core.mjs` は `MOVED` に入れない**：作るサイトの見本の文（ページの題・メニュー・本文）は画面の言葉ではないので残る（§12。`patterns.mjs`・`posts-core.mjs` と同じ扱い）。画面の言葉だけを表へ移し、業種の名前は呼ばれたときに引く（`kindWords()`）。このファイルはエディタからも読まれ、そこには `starter` の表が無いことがあるため
+  2. **見本の問い合わせフォームの欄名は `starter-core.mjs` が持つ**：段 2c で `FORM_TEMPLATES` の欄名が画面の言語になったため、英語の画面から作ると、日本語のページに英語の欄名が入っていた。サイトの中身は画面の言語に依らないので、日本語の欄名に戻した。日英で作るものが同じこと、日本語の欄名がメニューのフォームと同じことを `starter-core.test.mjs` で確かめる
+  3. **スターターの結果は符号で持つ**（`made`・`replaced`・`kept`・`failed`）：表示の文（「作成しました」）で比べて数えていたので、英語で数が 0 になるのを避けた。行の CSS のクラスも符号にした（このクラスを指す CSS は無い）
+  4. **権限とルールの説明は弱めない**：`plugins.rules.privacy`（ルールがコピーした内容がだれに見え、どこに残るか）、`plugins.check.rules-run`（承認し直さずに動くこと）、`plugins.note.same-origin` などは、日本語の条件と結果を省かずに訳した
+  5. **1 つの文を鍵で継がない**：ルールの行・インポートの確認の行は、文ごとの鍵に値を差し込む形にした（語順が違うため）。プラグインが書いた名前などは、これまでどおり値として分けて渡し、画面では `<bdi>` に入れて `textContent` で書く
+- 残ること：
+  - **権限の説明（`Plugins::RIGHTS`）はサーバーの文なので、英語の画面でも日本語のまま**。プラグインの問題・名前の重なり・インポートの断りの文も同じ。管理者が承認の前に読む文なので、サーバー側の段で先に移すとよい
+  - 同梱のプラグイン（`packages/plugins/*/plugin.json`）の英語の名前と説明は足していない。英語の文では “Menu toggle” (nav-menu) のように id を添えた
+  - `plugins.adopted.parts-draft` は「ページ一覧」の「共通パーツ」を案内するが、共通パーツの一覧は「パーツ・レイアウト」の画面に移っている。`plugins.change.copied` の「ページ一覧の「作成した共通パーツ」」も同じ。日本語を変えない段なので、英語も同じ案内のままにした
+  - サイト名が空のまま英語の画面のエディタで開いたトップページ（題が “Home” になる）は、スターターからは「手付かず」と見分けられず、置き換えずに残す
+- 確かめたこと：
+  - `node --test packages/editor/*.test.mjs`（1499/1499 通過。`plugin-host-screen.test.mjs` を含む）、`packages/server/test.php`（PHP 8.3 で 2448 件通過）
+  - 日本語：3 つの core の試験の呼び出し 1185 回と、分岐を並べた 658 件の出力が、移す前と同じ（色分けのための区切りの位置だけが違い、つないだ文は同じ）。画面のファイルの文は、移す前の文字列が表にあることを突き合わせた
+  - 英語（`WGE_LANG=en`）：同じ呼び出しで、サーバーの文と利用者の値を除き、日本語の字・二重空白・未解決の鍵・未解決の差し込みが無いこと
+- 確かめていないこと：実ブラウザでの英語の画面の通し（1280px・375px）、英語を母語にする人の見直し

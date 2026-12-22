@@ -213,6 +213,21 @@
 | 前のバージョンに戻す | Roll back to the previous version | |
 | 配布元（更新の） | Update server | |
 
+### 3.x 段 3d で使った言葉（案。2026-12-22）
+
+プラグイン・スターターの表（`plugins`・`plugin-export`・`starter`）で使った。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 必要な権限 | Required permissions | 「Requested」にしない（許可しないと動かない） |
+| 上の権限を許可して有効にする | Allow the permissions above and enable | |
+| 同梱 | Included with WebGenEngine | 「Built-in」にしない（無効にできる） |
+| サイトにコピーしてから無効にする／そのまま無効にする | Copy to site, then disable / Disable as is | |
+| サイトにインポート | Import into site | プラグインとしてではなく取り込む |
+| テンプレートからサイトを作成 | Create site from a template | |
+| 業種 | Type of business | |
+| メニューの開閉（同梱のプラグイン） | Menu toggle | |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること

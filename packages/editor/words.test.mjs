@@ -57,6 +57,9 @@ const MOVED = {
     'theme-palette.mjs', 'theme.html', 'theme.mjs', 'types-core.mjs', 'types.html', 'types.mjs',
     'updates-core.mjs', 'updates-ui.mjs',
     'users.html', 'users.mjs', 'words-boot.js', 'words.mjs',
+    'find-core.mjs', 'find-open.mjs', 'plugin-export-core.mjs', 'plugin-export.mjs', 'plugins-core.mjs', 'plugins.html', 'plugins.mjs',
+    'publish-batch-core.mjs', 'publish-batch.mjs', 'starter.mjs', 'first-ping.mjs', 'home-inbox-core.mjs', 'home-inbox.mjs',
+    'preview-share-core.mjs', 'preview-share.mjs', 'year-check-core.mjs', 'year-check.mjs',
   ],
   server: ['Accounts.php', 'Words.php'],
 };
