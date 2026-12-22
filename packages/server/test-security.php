@@ -3388,6 +3388,10 @@ if (TestDb::sqliteOnly('integrity under another write lock')) {
     $wDb->exec('UPDATE ' . Integrity::TABLE . " SET v = 'short' WHERE k = 'key'");
     [$out, $took, $childErr] = $wLocked(static fn (): array => $wWatch->quarantined());
     check($childErr === '' && $out === [] && $took >= 0.15, sprintf('a key kept that is not one: the records read once another\'s write lock is let go (%.2f s): %s', $took, json_encode([$out, $childErr])));
+    // And it is replaced by one that is, kept from then on (it was signed with as it was, for good).
+    $wKey = $wKept('key');
+    $wWatch->quarantined();
+    check(is_string($wKey) && preg_match('/^[0-9a-f]{64}$/D', $wKey) === 1 && $wKept('key') === $wKey, 'a key kept that is not one is replaced, once: ' . json_encode([strlen((string) $wKey), $wKept('key') === $wKey]));
     $wWatch = $wDb = null;
 }
 

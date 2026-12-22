@@ -67,6 +67,8 @@ final class ImportSteps
     public const MAX_SECONDS = 25.0;
     public const UNKNOWN = 'このインポートの続きが見つかりません。取り消されたか、長い間（15 分）続きが無かったため、取り消されました。何も作成していません。もう一度ファイルを選択して、インポートしてください。';
     private const RUNNING = 'ほかの管理者のインポートが進んでいるため、今はインポートできません。終わってから、もう一度インポートしてください（途中で止まったものは、15 分たつと取り消されます）。';
+    /** Under the lock another request holds: the same admin's sent again as a rule (another's is told apart in clear()). */
+    private const AT_WORK = 'インポートの処理を進めている最中のため、今は受け付けられません。少し待ってから、もう一度お試しください。';
     private const BUSY = 'インポートの途中で、ほかの画面でページが作成されたか、サイトの設定が変わりました。何も作成していません。もう一度インポートしてください。';
     public const MEMORY = 'インポートの途中で、このサーバーの PHP が使えるメモリーの上限（memory_limit）が、最初より小さくなりました。何も作成していません。もう一度インポートしてください。';
     private const LOCK = '.lock';
@@ -419,7 +421,7 @@ final class ImportSteps
         }
         if (!flock($lock, LOCK_EX | LOCK_NB)) {
             fclose($lock);
-            throw new ImportRefused(409, 'import-running', self::RUNNING);
+            throw new ImportRefused(409, 'import-running', self::AT_WORK);
         }
         return $lock;
     }

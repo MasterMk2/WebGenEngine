@@ -176,7 +176,7 @@ final class Passkeys
      *
      * @return array{status: int, body: array, session?: string, binding?: string, actor?: ?string}
      */
-    public function answer(string $method, string $target, string $body, ?array $account, ?string $token, string $origin, array $bindings, string $agent): array
+    public function answer(string $method, string $target, string $body, ?array $account, #[\SensitiveParameter] ?string $token, string $origin, array $bindings, string $agent): array
     {
         $rpId = self::rpIdOf(Standalone::hostOf($origin));
         // Before signing in, refusals ahead of the checks are not recorded (anyone could fill the record).
@@ -345,7 +345,7 @@ final class Passkeys
     // opens for anything (reauth): a session that confirmed it for another change, or a page left open
     // after it, does not add a passkey that outlives the clean-up (the review's finding 1). A name sent
     // here is checked before the device is asked for anything (and again at the end).
-    private function beginRegistration(string $name, string $token, string $rpId, array $input): array
+    private function beginRegistration(string $name, #[\SensitiveParameter] string $token, string $rpId, array $input): array
     {
         if (!$this->accounts->hasSecondFactor($name)) {
             return self::refuse('passkey-needs-second-factor');
@@ -397,7 +397,7 @@ final class Passkeys
     }
 
     // The browser's answer to beginRegistration's challenge, from the same session.
-    private function register(array $input, string $name, string $token, string $rpId, string $origin): array
+    private function register(array $input, string $name, #[\SensitiveParameter] string $token, string $rpId, string $origin): array
     {
         $label = $input['name'] ?? null;
         $id = self::bytes($input['id'] ?? null, 16, 1023);
@@ -490,7 +490,7 @@ final class Passkeys
 
     // One's own, after confirming who one is. Every other session of theirs ends, as when the password
     // changes: one opened with this passkey is not left open (passkey.md §2.8).
-    private function delete(string $name, int $id, string $token): array
+    private function delete(string $name, int $id, #[\SensitiveParameter] string $token): array
     {
         if (!$this->accounts->identityConfirmed($token)) {
             return self::refuse('reauth');
@@ -510,7 +510,7 @@ final class Passkeys
     // by someone else is gone without moving the person's app to a new phone). As taking off the second
     // step: in so many words ("remove": true), never one's own, after confirming who one is. Every
     // session of theirs ends, those opened with a passkey too.
-    private function removeFor(string $name, array $input, string $admin, string $token): array
+    private function removeFor(string $name, array $input, string $admin, #[\SensitiveParameter] string $token): array
     {
         if (($input['remove'] ?? null) !== true) {
             return self::refuse('bad-request');
@@ -774,7 +774,7 @@ final class Passkeys
     // A registration's challenge row, taken away (each is answered once, whatever follows), when it is
     // the one given to this session ($token), for this site and person, in time; else null. Inside the
     // write lock the passkey is written under (register).
-    private function takeChallenge(string $challenge, string $token, string $rpId, string $user): ?array
+    private function takeChallenge(string $challenge, #[\SensitiveParameter] string $token, string $rpId, string $user): ?array
     {
         $hash = hash('sha256', $challenge);
         $row = $this->row("SELECT challenge_hash, binding, user, user_handle, rp_id, created_at FROM passkey_challenges WHERE challenge_hash = ? AND purpose = 'register'", [$hash]);

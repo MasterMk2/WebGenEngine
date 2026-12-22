@@ -5025,6 +5025,30 @@ if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
     check(in_array('scripts', array_column($capOld->query('PRAGMA table_info(plugin_state)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true) && $capStates($pl) === ['old' => 'on'] && $capHolds($pl), 'an older table: the count\'s column added, the approval kept');
     $pl = $capOld = null;
 }
+// A count that cannot be written: taken back whole, nothing left open on the connection. PDO of PHP 8.3
+// does not know of a transaction begun by exec(), and this one stayed open to the request's end there.
+if (TestDb::sqliteOnly('a write made to fail by a trigger')) {
+    [$capDir, $capDb] = $capCase('unwritten');
+    $capPut($capDir, 'aa', 1);
+    Plugins::open($capDb, $capDir, null)->enable('aa', $capRights, 1);
+    $capPut($capDir, 'aa', 2);
+    $capDb->exec("CREATE TRIGGER no_counts BEFORE UPDATE ON plugin_state BEGIN SELECT RAISE(ABORT, 'not now'); END");
+    $capLog = ini_set('error_log', '/dev/null');
+    $capSaid = $capStates(Plugins::open($capDb, $capDir, null));
+    ini_set('error_log', (string) $capLog);
+    try {
+        $capDb->exec('BEGIN IMMEDIATE');
+        $capDb->exec('ROLLBACK');
+        $capFree = true;
+    } catch (\Throwable $e) {
+        $capFree = $e->getMessage();
+    }
+    check($capFree === true && $capSaid === ['aa' => 'on'] && $capCounts($capDb) === ['aa' => 1], 'a count not written leaves no transaction open: ' . json_encode([$capFree, $capSaid, $capCounts($capDb)]));
+    $capDb->exec('DROP TRIGGER no_counts');
+    $capStates(Plugins::open($capDb, $capDir, null));
+    check($capCounts($capDb) === ['aa' => 2], 'and it is written the next time: ' . json_encode($capCounts($capDb)));
+    $capDb = null;
+}
 // Google Analytics on the same pages: the category's second page, five folders down, has it too (it was not
 // written while the renderer took four folders up at most).
 $alGa = new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {

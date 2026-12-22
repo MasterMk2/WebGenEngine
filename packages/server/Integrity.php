@@ -3202,12 +3202,26 @@ final class Integrity
         $key = $q->fetchColumn();
         // Closed before the write: else it fails at once under another's lock (operations.md §8.2).
         $q->closeCursor();
-        if (!is_string($key) || strlen($key) !== 64) {
-            $this->db->prepare('INSERT OR IGNORE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['key', bin2hex(random_bytes(32))]);
+        if (!self::isKey($key)) {
+            $new = bin2hex(random_bytes(32));
+            if ($key === false) {
+                $this->db->prepare('INSERT OR IGNORE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['key', $new]);
+            } else {
+                // One that is not a key is replaced, only while it is still that one: of two requests at
+                // once, the second keeps the first's. What was signed with it is read no more.
+                $this->db->prepare('UPDATE ' . self::TABLE . ' SET v = ? WHERE k = ? AND v = ?')->execute([$new, 'key', $key]);
+            }
             $q->execute(['key']);
             $key = $q->fetchColumn();
+            $q->closeCursor();
         }
-        return is_string($key) ? $key : null;
+        return self::isKey($key) ? $key : null;
+    }
+
+    /** Whether $key is one as key() makes them (32 bytes in hexadecimal). */
+    private static function isKey(#[\SensitiveParameter] mixed $key): bool
+    {
+        return is_string($key) && preg_match('/^[0-9a-f]{64}$/D', $key) === 1;
     }
 
     /** That a list was checked with (the list's hash), in the database beside the last result. */

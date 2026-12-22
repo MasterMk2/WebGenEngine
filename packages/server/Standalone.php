@@ -790,7 +790,7 @@ final class Standalone
      * @param array<string, string> $headers lower-case names
      * @return array{0: int, 1: array<string, string>, 2: string|\Closure(): void} the body, or what writes it (the CSV of the messages)
      */
-    public function handle(string $method, string $target, string $body, array $headers): array
+    public function handle(string $method, string $target, #[\SensitiveParameter] string $body, array $headers): array
     {
         $this->pluginUiReply = null;
         // Its header, else its cookie, else the browser's, each only when it is ja or en: it picks
@@ -957,7 +957,7 @@ final class Standalone
      * @param array{id: string, scope: string}|null $key the access key the request came with; null: a session's
      * @return array{0: int, 1: array<string, string>, 2: string|\Closure(): void}
      */
-    private function gated(string $method, string $target, string $body, array $headers, array $route, ?string $token, ?array $account, bool $recorded, ?array $key = null): array
+    private function gated(string $method, string $target, #[\SensitiveParameter] string $body, array $headers, array $route, #[\SensitiveParameter] ?string $token, ?array $account, bool $recorded, ?array $key = null): array
     {
         $need = isset($route[3]) && $this->isLive($target) ? $route[3] : $route[2];
         if ($method === 'POST' && $account !== null && $recorded) {
@@ -1075,7 +1075,7 @@ final class Standalone
      *
      * @param array<string, string> $headers lower-case names
      */
-    private function accessKeysWay(string $method, string $target, string $body, array $headers, string $token, array $account): array
+    private function accessKeysWay(string $method, string $target, #[\SensitiveParameter] string $body, array $headers, #[\SensitiveParameter] string $token, array $account): array
     {
         if ($this->accessKeys === null) {
             return self::json(404, ['ok' => false, 'reason' => 'not-found']);
@@ -1117,7 +1117,7 @@ final class Standalone
         return self::json(200, $made);
     }
 
-    private function answer(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
+    private function answer(string $method, string $target, #[\SensitiveParameter] string $body, array $headers, #[\SensitiveParameter] ?string $token, ?array $account): array
     {
         // A plugin's screen in the admin (plugin-admin-ui.md §1.3): everything under its way is answered
         // here, never as the editor's files (handle() gives what this kept, or the way's 404).
@@ -1517,7 +1517,7 @@ final class Standalone
 
     // With the second step set up, the password first answers "code-needed", and the page sends the
     // name and password again with the code (§10.2): nothing of a half-done sign-in is kept here.
-    private function login(string $body, ?string $token, array $headers): array
+    private function login(#[\SensitiveParameter] string $body, #[\SensitiveParameter] ?string $token, array $headers): array
     {
         // Recorded only once the password is checked: refusals before that (the limit) are not.
         $this->actor = null;
@@ -1557,7 +1557,7 @@ final class Standalone
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []) + ($recent === [] ? [] : ['newPasskeys' => $recent]), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
     }
 
-    private function changePassword(string $body, array $account, array $headers, ?string $token): array
+    private function changePassword(#[\SensitiveParameter] string $body, array $account, array $headers, #[\SensitiveParameter] ?string $token): array
     {
         $input = self::input($body);
         $code = $input['code'] ?? null;
@@ -1582,7 +1582,7 @@ final class Standalone
     // bound to, named and kept as the session's is; every value of that name is handed on, since a
     // sibling subdomain may have planted one in front (passkey.md §2.5). Its origin is the one this
     // request's Host is for.
-    private function passkey(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
+    private function passkey(string $method, string $target, #[\SensitiveParameter] string $body, array $headers, #[\SensitiveParameter] ?string $token, ?array $account): array
     {
         $bound = str_replace('-session', '-passkey', $this->cookie);
         $bindings = [];
@@ -1645,7 +1645,7 @@ final class Standalone
      * A sign-in at the provider begun (§4): its address to go to, and the binding's cookie. For
      * /api/account/reauth/external, confirming who one is again (§7), only for another provider's account.
      */
-    private function externalBegin(string $target, string $body, array $headers, ?string $token, ?array $account): array
+    private function externalBegin(string $target, #[\SensitiveParameter] string $body, array $headers, #[\SensitiveParameter] ?string $token, ?array $account): array
     {
         if ($this->externalLogin === null) {
             return self::json(404, ['ok' => false, 'reason' => 'not-found']);
@@ -1754,7 +1754,7 @@ final class Standalone
 
     // ------------------------------------------------------------ one's own second step and sessions (§10)
 
-    private function own(string $target, string $body, array $headers, string $token, array $account): array
+    private function own(string $target, #[\SensitiveParameter] string $body, array $headers, #[\SensitiveParameter] string $token, array $account): array
     {
         $name = $account['name'];
         if ($target === '/api/account') {
@@ -1850,7 +1850,7 @@ final class Standalone
      *
      * @return array{uri: string, issuer: string}
      */
-    public static function otpauth(string $name, string $secret, string $host): array
+    public static function otpauth(string $name, #[\SensitiveParameter] string $secret, string $host): array
     {
         foreach (['WebGenEngine (' . $host . ')', 'WebGenEngine'] as $issuer) {
             $uri = 'otpauth://totp/' . rawurlencode($issuer) . ':' . rawurlencode($name) . '?secret=' . $secret . '&issuer=' . rawurlencode($issuer);
@@ -1863,7 +1863,7 @@ final class Standalone
 
     // An admin takes someone's second step off (they lost their phone and their recovery codes).
     // One's own goes through one's own page, which needs the password.
-    private function resetFor(string $name, string $body, array $account, string $token): array
+    private function resetFor(string $name, #[\SensitiveParameter] string $body, array $account, #[\SensitiveParameter] string $token): array
     {
         if ((self::input($body)['reset'] ?? null) !== true) {
             return $this->failed('bad-request', 400);
@@ -1991,7 +1991,7 @@ final class Standalone
     // Making someone, making someone an admin and setting someone's password are weighty: whoever
     // does them could keep the site (they would know that password). They need the admin to have
     // confirmed who they are within REAUTH_MS (reauth), not just a screen left open (§10.6).
-    private function manage(string $method, string $target, string $body, array $account, string $token): array
+    private function manage(string $method, string $target, #[\SensitiveParameter] string $body, array $account, #[\SensitiveParameter] string $token): array
     {
         if ($method === 'GET') {
             // How many passkeys each has, for those who have any (passkey.md §2.8): the others' rows are as they were.
@@ -2080,7 +2080,7 @@ final class Standalone
      * only: a beat counts for PRESENCE_MS, and one more than that ahead of the clock is a wrong
      * clock's (let go). A page that is not there: 404; its read failing (another's lock): thrown (500).
      */
-    private function presenceBeat(string $page, string $body, string $token, string $name): array
+    private function presenceBeat(string $page, string $body, #[\SensitiveParameter] string $token, string $name): array
     {
         $input = self::input($body);
         $tab = $input['tab'] ?? null;
@@ -2455,7 +2455,7 @@ final class Standalone
     // (standalone.md §4). No Max-Age: it goes when the browser closes; the session ends on its own
     // after its time anyway. An empty value removes it. In a folder, the path is the folder's: the
     // browser then sends it to nothing else on the host (a convenience, not a guard, §8.3).
-    private function cookieFor(string $token): string
+    private function cookieFor(#[\SensitiveParameter] string $token): string
     {
         return $this->cookie . '=' . $token . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . ($token === '' ? '; Max-Age=0' : '');
     }
@@ -2566,7 +2566,7 @@ final class Standalone
      * POST /api/backups/{id}/download: the ticket. GET /api/backups/download/{ticket}: the zip (its
      * body a function that sends it, the entry calling it in place of printing a string).
      */
-    private function backupTakenOut(string $method, string $target, array $headers, ?string $token, array $account): array
+    private function backupTakenOut(string $method, string $target, array $headers, #[\SensitiveParameter] ?string $token, array $account): array
     {
         $backups = $this->api->backups();
         if ($backups === null || $token === null) {

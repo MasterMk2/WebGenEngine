@@ -711,7 +711,7 @@ final class Notices
     }
 
     /** @return list<string> the marks in a cookie's value (several, joined by "."), each as the server makes them */
-    private static function marksIn(?string $cookie): array
+    private static function marksIn(#[\SensitiveParameter] ?string $cookie): array
     {
         $out = [];
         foreach (explode('.', (string) $cookie) as $mark) {
@@ -773,7 +773,7 @@ final class Notices
      * Records $token (a mark made here) as one of $name's known browsers, used now, signed in with the
      * session $session (its token's hash; null: none, or the one it had); the mark.
      */
-    private function remember(string $name, string $token, string $agent, ?string $session = null): string
+    private function remember(string $name, #[\SensitiveParameter] string $token, string $agent, ?string $session = null): string
     {
         $now = ($this->now)();
         $this->devicesTable();
@@ -983,7 +983,7 @@ final class Notices
 
     // ------------------------------------------------------------ the messages
 
-    private function confirmBody(string $name, string $code): string
+    private function confirmBody(string $name, #[\SensitiveParameter] string $code): string
     {
         return $this->body([
             "{$this->siteName}の編集画面で、このメールアドレスを通知先として登録する手続きがありました。",

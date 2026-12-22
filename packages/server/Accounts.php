@@ -217,7 +217,7 @@ final class Accounts
     }
 
     // Why a password cannot be used, or null. Characters are counted, bytes are what bcrypt reads.
-    public static function passwordProblem(string $password): ?string
+    public static function passwordProblem(#[\SensitiveParameter] string $password): ?string
     {
         if (!mb_check_encoding($password, 'UTF-8') || preg_match('/[\x00-\x1f\x7f]/', $password) === 1) {
             return 'password-chars';
@@ -244,7 +244,7 @@ final class Accounts
 
     // ------------------------------------------------------------ the users
 
-    public function addUser(string $name, string $role, string $password): array
+    public function addUser(string $name, string $role, #[\SensitiveParameter] string $password): array
     {
         // The names made for another provider's accounts are never this site's own (external-login.md §6).
         if (!self::validName($name) || str_starts_with($name, self::EXTERNAL_PREFIX)) {
@@ -301,7 +301,7 @@ final class Accounts
      * check and the write share the write lock, so two people at once cannot both make one; once
      * anyone is there, this answers "done" for good.
      */
-    public function addFirstAdmin(string $name, string $password): array
+    public function addFirstAdmin(string $name, #[\SensitiveParameter] string $password): array
     {
         if (!self::validName($name) || str_starts_with($name, self::EXTERNAL_PREFIX)) {
             return ['ok' => false, 'reason' => 'invalid-name'];
@@ -393,7 +393,7 @@ final class Accounts
 
     // A new password set for someone (by an admin, or their own through changePassword) ends all their
     // sessions, and their access keys: one made by whoever had the account must not outlive it (mcp.md §2).
-    public function setPassword(string $name, string $password): array
+    public function setPassword(string $name, #[\SensitiveParameter] string $password): array
     {
         if (($problem = self::passwordProblem($password)) !== null) {
             return ['ok' => false, 'reason' => $problem];
@@ -426,7 +426,7 @@ final class Accounts
      *
      * @return array{ok: true, token: string, account: array}|array{ok: false, reason: 'login-failed'|'throttled'|'code-needed'|'code-failed'|'code-locked'}
      */
-    public function signIn(string $name, string $password, ?string $code = null, string $agent = ''): array
+    public function signIn(string $name, #[\SensitiveParameter] string $password, #[\SensitiveParameter] ?string $code = null, string $agent = ''): array
     {
         $key = self::validName($name) ? $name : '?';
         $attempt = $this->beginAttempt($key);
@@ -590,7 +590,7 @@ final class Accounts
     // One's own new password needs the one in use, and ends every session of theirs; the one
     // asking gets a new session (signing in again, in effect), marked as theirs was ($token's):
     // never more than it was, so a session that did not pass the second step does not become one.
-    public function changePassword(string $name, string $current, string $password, string $agent = '', string $token = '', ?string $code = null): array
+    public function changePassword(string $name, #[\SensitiveParameter] string $current, #[\SensitiveParameter] string $password, string $agent = '', #[\SensitiveParameter] string $token = '', #[\SensitiveParameter] ?string $code = null): array
     {
         if (($problem = self::passwordProblem($password)) !== null) {
             return ['ok' => false, 'reason' => $problem];
@@ -626,7 +626,7 @@ final class Accounts
      * false reads it without counting it as used (the editor's beat that tells who else has a page
      * open, editor-ux.md §6.1: a tab left open never keeps a session from its two hours left alone).
      */
-    public function session(string $token, bool $touch = true): ?array
+    public function session(#[\SensitiveParameter] string $token, bool $touch = true): ?array
     {
         if (preg_match(self::TOKEN, $token) !== 1) {
             return null;
@@ -664,7 +664,7 @@ final class Accounts
      * counted as signing in is; the weighty changes to others' accounts are then open to this
      * session for REAUTH_MS (§10.6). A screen left open is not enough to make an admin.
      */
-    public function confirmIdentity(string $name, string $token, string $password, ?string $current = null): array
+    public function confirmIdentity(string $name, #[\SensitiveParameter] string $token, #[\SensitiveParameter] string $password, #[\SensitiveParameter] ?string $current = null): array
     {
         if (preg_match(self::TOKEN, $token) !== 1) {
             return ['ok' => false, 'reason' => 'bad-request'];
@@ -684,7 +684,7 @@ final class Accounts
      * in is, without opening the window confirmIdentity opens: for one weighty change at a time
      * (adding a passkey, passkey.md §2.8). Answers ok, or why not.
      */
-    public function checkOwn(string $name, string $password, ?string $current = null): array
+    public function checkOwn(string $name, #[\SensitiveParameter] string $password, #[\SensitiveParameter] ?string $current = null): array
     {
         return $this->checkOwnPassword($name, $password, $current);
     }
@@ -697,7 +697,7 @@ final class Accounts
      * password, disabled, the second step) takes that lock too, so nothing ends them between this read
      * and the caller's write. The checks of the request before it (the gate, reauth) were outside it.
      */
-    public function standing(string $name, string $token): ?string
+    public function standing(string $name, #[\SensitiveParameter] string $token): ?string
     {
         if (preg_match(self::TOKEN, $token) !== 1) {
             return 'unauthenticated';
@@ -714,7 +714,7 @@ final class Accounts
     }
 
     /** Whether the session with this token confirmed who it is within REAUTH_MS. */
-    public function identityConfirmed(string $token): bool
+    public function identityConfirmed(#[\SensitiveParameter] string $token): bool
     {
         if (preg_match(self::TOKEN, $token) !== 1) {
             return false;
@@ -724,13 +724,13 @@ final class Accounts
     }
 
     /** Whether the session with this token passed the second step when it was opened. */
-    public function passedSecond(string $token): bool
+    public function passedSecond(#[\SensitiveParameter] string $token): bool
     {
         return preg_match(self::TOKEN, $token) === 1
             && (int) $this->value('SELECT second FROM session_info WHERE token_hash = ?', [hash('sha256', $token)]) === 1;
     }
 
-    public function signOut(string $token): void
+    public function signOut(#[\SensitiveParameter] string $token): void
     {
         if (preg_match(self::TOKEN, $token) === 1) {
             $this->run('DELETE FROM sessions WHERE token_hash = ?', [hash('sha256', $token)]);
@@ -745,7 +745,7 @@ final class Accounts
      *
      * @return list<array{id: string, createdAt: int, seenAt: int, agent: string, current: bool}>
      */
-    public function sessionsOf(string $name, string $token): array
+    public function sessionsOf(string $name, #[\SensitiveParameter] string $token): array
     {
         $this->clearSessions();
         $here = preg_match(self::TOKEN, $token) === 1 ? hash('sha256', $token) : '';
@@ -761,7 +761,7 @@ final class Accounts
     }
 
     /** Ends one of one's own sessions; the one asking ends by signing out instead. */
-    public function endSession(string $name, string $id, string $token): array
+    public function endSession(string $name, string $id, #[\SensitiveParameter] string $token): array
     {
         if (preg_match('/^' . self::SESSION_ID . '$/D', $id) !== 1) {
             return ['ok' => false, 'reason' => 'no-session'];
@@ -776,7 +776,7 @@ final class Accounts
     }
 
     /** Ends all of one's own sessions but the one asking ("ほかの端末をすべてログアウト"). */
-    public function endOtherSessions(string $name, string $token): array
+    public function endOtherSessions(string $name, #[\SensitiveParameter] string $token): array
     {
         $here = preg_match(self::TOKEN, $token) === 1 ? hash('sha256', $token) : '';
         $stmt = $this->db->prepare('DELETE FROM sessions WHERE user = ? AND token_hash <> ?');
@@ -845,7 +845,7 @@ final class Accounts
      *
      * @return array{ok: true, token: string, account: array, codes: list<string>}|array{ok: false, reason: string}
      */
-    public function confirmSecondFactor(string $name, string $password, string $code, string $agent = '', ?string $current = null): array
+    public function confirmSecondFactor(string $name, #[\SensitiveParameter] string $password, #[\SensitiveParameter] string $code, string $agent = '', #[\SensitiveParameter] ?string $current = null): array
     {
         $attempt = $this->beginAttempt($name);
         if ($attempt === null) {
@@ -895,7 +895,7 @@ final class Accounts
     }
 
     /** New recovery codes in place of all the old ones, with one's password and a code (counted as signing in is). */
-    public function newRecoveryCodes(string $name, string $password, ?string $current = null): array
+    public function newRecoveryCodes(string $name, #[\SensitiveParameter] string $password, #[\SensitiveParameter] ?string $current = null): array
     {
         if (!$this->hasSecondFactor($name)) {
             return ['ok' => false, 'reason' => 'no-second-factor'];
@@ -913,7 +913,7 @@ final class Accounts
     }
 
     /** Taken off by its owner, with the password and a code. Standalone allows it only where it is not required. */
-    public function removeSecondFactor(string $name, string $password, ?string $current = null): array
+    public function removeSecondFactor(string $name, #[\SensitiveParameter] string $password, #[\SensitiveParameter] ?string $current = null): array
     {
         if (!$this->hasSecondFactor($name)) {
             return ['ok' => false, 'reason' => 'no-second-factor'];
@@ -1038,13 +1038,13 @@ final class Accounts
     // so one code sent twice at once is taken once. Wrong codes in a row are counted, and after
     // CODE_FAILURES the app's codes are not taken any more, only recovery codes; a right code clears
     // the count. Answers "ok", "failed" or "locked" (the app's codes are not taken now).
-    private function takeCode(string $name, string $code): string
+    private function takeCode(string $name, #[\SensitiveParameter] string $code): string
     {
         return $this->write(fn (): array => ['ok' => true, 'taken' => $this->takeCodeLocked($name, $code)])['taken'];
     }
 
     // takeCode's work, for a caller that holds the write lock already.
-    private function takeCodeLocked(string $name, string $code): string
+    private function takeCodeLocked(string $name, #[\SensitiveParameter] string $code): string
     {
         $plain = self::plainCode($code);
         return (function () use ($name, $plain): array {
@@ -1076,7 +1076,7 @@ final class Accounts
     }
 
     // The time step whose code this is (now, or one step either side), when it is after $after; else null.
-    private function matchStep(string $secret, string $code, int $after): ?int
+    private function matchStep(#[\SensitiveParameter] string $secret, #[\SensitiveParameter] string $code, int $after): ?int
     {
         $key = self::base32Decode($secret);
         if ($key === null || $key === '') {
@@ -1095,7 +1095,7 @@ final class Accounts
     }
 
     // Codes as people type them: spaces and hyphens aside, in lower case.
-    private static function plainCode(string $code): string
+    private static function plainCode(#[\SensitiveParameter] string $code): string
     {
         return strtolower((string) preg_replace('/[\s-]+/u', '', $code));
     }
@@ -1146,7 +1146,7 @@ final class Accounts
 
     // One's own password for changes to one's own second step, and a code of the one in use when
     // there is one ($current): both counted as signing in is. Answers the person's role when right.
-    private function checkOwnPassword(string $name, string $password, ?string $current = null): array
+    private function checkOwnPassword(string $name, #[\SensitiveParameter] string $password, #[\SensitiveParameter] ?string $current = null): array
     {
         $attempt = $this->beginAttempt($name);
         if ($attempt === null) {
@@ -1307,7 +1307,7 @@ final class Accounts
 
     // Always one password_verify: with no such user (or a disabled one) against someone's hash,
     // so the time taken does not tell whether the name is in use.
-    private function passwordMatches(string $password, ?array $user): bool
+    private function passwordMatches(#[\SensitiveParameter] string $password, ?array $user): bool
     {
         // Too long to be anyone's (and bcrypt would cut it): checked anyway, then refused.
         // Another provider's account has no hash (NO_PASSWORD): one is checked all the same, then refused.
@@ -1353,7 +1353,7 @@ final class Accounts
         $this->db->exec('DELETE FROM session_info WHERE token_hash NOT IN (SELECT token_hash FROM sessions)');
     }
 
-    private function hash(string $password): string
+    private function hash(#[\SensitiveParameter] string $password): string
     {
         return password_hash($password, PASSWORD_DEFAULT, $this->hashOptions);
     }
