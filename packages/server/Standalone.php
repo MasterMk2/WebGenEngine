@@ -1112,6 +1112,9 @@ final class Standalone
         if (!$this->accounts->identityConfirmed($token)) {
             return $this->failed('reauth', 403);
         }
+        // What the notice below needs is read before the key is made: once it is, nothing may fail before the
+        // answer (the key would be there, never shown, and not in the record of changes).
+        $external = $this->notices !== null && $this->accounts->isExternal($name);
         // The session and who one is are read again in the key's write lock (AccessKeys::issue): what
         // ended them since (a new password, disabled) is never outlived by a key made after it.
         $made = $this->accessKeys->issue($name, $account['can'], $input['label'], $input['scope'], $input['days'], $token);
@@ -1122,7 +1125,7 @@ final class Standalone
         $this->auditMore = ['key' => $made['key']['id'], 'scope' => $made['key']['scope'], 'days' => $input['days']];
         // Its owner is told by e-mail, as of a passkey added: whoever held the session may have made it
         // (mail.md §14.1). Never the key; sent once the answer is out, and never throws.
-        $this->notices?->accessKeyIssued($name, $made['key'], $this->accounts->isExternal($name));
+        $this->notices?->accessKeyIssued($name, $made['key'], $external);
         return self::json(200, $made);
     }
 

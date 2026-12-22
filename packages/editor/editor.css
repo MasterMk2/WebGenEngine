@@ -767,7 +767,7 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .access-key-dialog .ops-command { flex-basis: 16em; }
 .access-key-dialog .posts-status:empty { display: none; }
 
-/* Someone's access keys under their row, on the users' screen (users.mjs; mcp.md §3.2): as a page's
+/* Someone's access keys under their row, on the users' screen (user-keys.mjs; mcp.md §3.2): as a page's
    translations are under it (.post-langs). */
 .user-keys { flex-basis: 100%; min-width: 0; }
 .user-keys summary { width: fit-content; min-height: 28px; padding: 4px 0; cursor: pointer; font-size: 13px; }

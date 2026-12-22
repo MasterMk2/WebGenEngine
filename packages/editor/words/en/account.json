@@ -200,10 +200,15 @@
   "account.users.access-keys-list": "Access keys",
   "account.users.access-keys-list-of": "Access keys of {name}",
   "account.users.access-keys-loading": "Loading…",
+  "account.users.access-keys-load-failed": "Could not load this user's access keys.",
   "account.users.access-keys-none": "No access keys in use.",
   "account.users.access-keys-delete-of": "Delete the access key “{name}” of {user}",
   "account.users.access-keys-ask": "Delete the access key “{name}” of {user}?\nAI agents set up with this key will no longer be able to connect.",
   "account.users.access-keys-deleted": "Deleted the access key “{name}” of {user}.",
+  "account.users.ask-with-keys": {
+    "one": "{ask} Their access key ({count}) is deleted too.",
+    "other": "{ask} Their access keys ({count}) are deleted too."
+  },
   "account.users.sf-off-ask": "Turn off two-step verification for {name}?\nUse this when they lost both their phone and their backup codes. They are signed out and set it up again at their next sign-in. Their registered passkeys are deleted too.",
   "account.users.sf-off-done": "Turned off two-step verification for {name}. Tell them to sign in and set it up again.",
   "account.users.enable": "Enable account",

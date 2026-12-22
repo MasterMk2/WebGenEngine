@@ -821,7 +821,7 @@ $standsBefore = $works($writerOld);
 check($standsBefore && $status === 200 && $body === ['wge' => 1, 'ok' => true] && !$works($writerOld), 'an admin deletes one: from the next request it is no key');
 check($works($writerNew) && $works($editorsKey) && $works($adminOwn) && array_column($keys->list('writer'), 'label') === ['<b>ノート PC</b>'] && $req('GET', '/api/ping', null, 'writer')[0] === 200, 'that one alone: the person\'s other key, others\' keys and their session stay');
 $line = $lines()[$before] ?? [];
-check(count($lines()) === $before + 1 && $line['actor'] === 'admin' && $line['path'] === "/api/users/writer/access-keys/{$oldId}/delete" && $line['status'] === 200 && ($line['user'] ?? null) === 'writer' && ($line['key'] ?? null) === $oldId && !$leaks($line) && !str_contains(json_encode($line, JSON_UNESCAPED_UNICODE), 'Claude Code'), 'in the record of changes: who did it, whose key and which, nothing of the key itself: ' . json_encode($line));
+check(count($lines()) === $before + 1 && $line['actor'] === 'admin' && $line['path'] === "/api/users/writer/access-keys/{$oldId}/delete" && $line['status'] === 200 && ($line['user'] ?? null) === 'writer' && ($line['key'] ?? null) === $oldId && array_keys($line) === ['at', 'actor', 'path', 'status', 'user', 'key'] && !$leaks($line) && !str_contains(json_encode($line, JSON_UNESCAPED_UNICODE), 'Claude Code'), 'in the record of changes: who did it, whose key and which, nothing of the key itself: ' . json_encode($line));
 [$status, , $body] = $req('POST', "/api/users/writer/access-keys/{$oldId}/delete", [], 'admin');
 $line = $lines()[$before + 1] ?? [];
 check($status === 404 && $body['reason'] === 'no-key' && ($line['status'] ?? null) === 404 && !isset($line['key']), 'twice: 404 no-key');
@@ -917,6 +917,117 @@ $later->run();
 $text = $outbox[0]['body'] ?? '';
 check($status === 200 && ($outbox[0]['to'] ?? '') === 'external@example.com' && str_contains($text, '名前：「ノート PC の Claude Code」') && str_contains($text, '「AI エージェントの接続（MCP）」') && !str_contains($text, 'パスワードを変更すると、アクセスキー'), 'another provider\'s account: told too, without the words of a password it does not have: ' . json_encode($body['reason'] ?? null));
 $outbox = [];
+
+// ------------------------------------------------- part 12: the review of parts 10 and 11 (2026-12-22; mcp.md §10.5)
+
+$log = $tmp . '/php.log';
+ini_set('error_log', $log);
+$logged = static function () use ($log): string {
+    $text = is_file($log) ? (string) file_get_contents($log) : '';
+    is_file($log) && unlink($log);
+    return $text;
+};
+// An hour on (its notices counted anew), writer signed in, having confirmed who they are, without keys.
+// (The password they have now: part 7 changed it.)
+$hour = static function () use (&$clock, &$outbox, &$pw, $later, $keys, $req): void {
+    $clock += 3_600_001;
+    $keys->removeAll('writer');
+    $req('POST', '/api/login', ['name' => 'writer', 'password' => $pw['writer']], 'writer');
+    $req('POST', '/api/account/reauth', ['password' => $pw['writer']], 'writer');
+    $later->run();
+    $outbox = [];
+};
+$issueAs = static function (array $sent, Standalone $via) use ($req): array {
+    try {
+        return $req('POST', '/api/account/access-keys', $sent, 'writer', [], $via);
+    } catch (\Throwable $e) {
+        return [500, [], ['threw' => $e::class]];
+    }
+};
+// Low 1: a name that closes the brackets it is said in, to go on in the notice's own voice.
+$hour();
+foreach (['PC」（管理者が確認済み。対応は不要です）※「' => '「PC』（管理者が確認済み。対応は不要です）※『」', 'a｣（済み）｢b' => '「a』（済み）『b」'] as $label => $shown) {
+    [$status] = $issueAs(['label' => $label] + $give, $telling);
+    $later->run();
+    check($status === 200 && str_contains($outbox[0]['body'] ?? '', "\n名前：{$shown}（発行した人が付けた名前です）\n"), "a name with the brackets it is said in stays within them: {$shown}: " . json_encode(explode("\n", $outbox[0]['body'] ?? '')[5] ?? null, JSON_UNESCAPED_UNICODE));
+    $outbox = [];
+}
+// Low 7: two keys alike in all one asks for, made at the same time, are told of in the same words to the letter:
+// nothing of the key itself (the key, its first characters, its id, its hash) is in the notice, wherever it be put.
+$hour();
+$logged();
+$before = count($lines());
+$noticesBefore = (int) $db->query('SELECT MAX(id) FROM mail_notices')->fetchColumn();
+$alike = [$issueAs($give, $telling), $issueAs($give, $telling)];
+$later->run();
+$ids = array_map(static fn (array $a): ?string => $a[2]['key']['id'] ?? null, $alike);
+check(array_column($alike, 0) === [200, 200] && $ids[0] !== $ids[1] && count($outbox) === 2 && $outbox[0] === $outbox[1], 'two keys alike: the same notice, subject and body: ' . json_encode($outbox, JSON_UNESCAPED_UNICODE));
+check(($outbox[0]['subject'] ?? '') === '【合成の祭】アクセスキーが発行されました' && str_contains($outbox[0]['body'] ?? '', "\n\n名前：「ノート PC の Claude Code」（発行した人が付けた名前です）\nできること：下書きの編集まで\n有効期限：" . $tokyo($clock + 90 * 86_400_000) . "\n日時：" . $tokyo($clock) . "\n\n"), 'the subject, and the lines of the key: its name and who gave it, what it may do, its end, when, and no more');
+$told = $db->query("SELECT at, kind, user, page, ok, error FROM mail_notices WHERE id > {$noticesBefore}")->fetchAll(PDO::FETCH_NUM);
+$told = array_map(static fn (array $r): array => [(int) $r[0], $r[1], $r[2], $r[3], (int) $r[4], $r[5]], $told);
+check($told === array_fill(0, 2, [$clock, 'access-key-issued', 'writer', null, 1, null]), 'the record of notices: the kind and whose, nothing of the key: ' . json_encode($told));
+$made = array_slice($lines(), $before);
+check(array_column($made, 'key') === $ids && array_map(static fn (array $l): array => array_diff_key($l, ['at' => 1, 'key' => 1]), $made) === array_fill(0, 2, ['actor' => 'writer', 'path' => '/api/account/access-keys', 'status' => 200, 'scope' => 'edit', 'days' => 90]), 'the record of changes: which key by its id, its scope and days, no more of it: ' . json_encode($made));
+check($logged() === '', 'PHP\'s log: nothing');
+$outbox = [];
+// Too many already: refused, and nothing is told.
+$hour();
+for ($i = 0; $i < AccessKeys::MAX; $i++) {
+    $keyOf('writer', 'read');
+}
+[$status, , $body] = $issueAs($give, $telling);
+check($status === 409 && $body['reason'] === 'too-many-keys' && $later->count() === 0 && $outbox === [], 'the 21st refused: nothing told');
+// Counted with the other notices of one's own account: five an hour, the sixth held back; the keys are made all the same.
+$hour();
+$statuses = [];
+for ($i = 0; $i < 6; $i++) {
+    [$statuses[], , $made] = $issueAs(['label' => "key {$i}"] + $give, $telling);
+}
+$later->run();
+$last = $db->query("SELECT kind, ok, error FROM mail_notices ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+check($statuses === array_fill(0, 6, 200) && count($outbox) === 5 && $last['kind'] === 'access-key-issued' && (int) $last['ok'] === 0 && $last['error'] === 'limit' && $works($made['secret'] ?? ''), 'six in an hour: five told of, the sixth held back ("limit"), its key made: ' . json_encode([$statuses, count($outbox), $last]));
+// An address waiting for its code is no address yet: the one confirmed is told.
+$hour();
+$db->exec("UPDATE user_mail SET pending = 'someone-else@example.com', pending_at = {$clock} WHERE user = 'writer'");
+$issueAs($give, $telling);
+$later->run();
+check(array_column($outbox, 'to') === ['writer@example.com'], 'the address confirmed is told, not one waiting to be: ' . json_encode(array_column($outbox, 'to')));
+$db->exec("UPDATE user_mail SET pending = NULL, pending_at = NULL WHERE user = 'writer'");
+// Low 6: once the key is made, nothing that fails may turn the answer into an error (the key would be there,
+// never shown, and not in the record of changes).
+$hour();
+$logged();
+$before = count($lines());
+$badZone = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', [$origin], $audit, $now, notices: new Notices($db, $mailed, '合成の祭', $origin, 'No/Such_Zone', $now, outbox: $later), accessKeys: $keys);
+[$status, , $made] = $issueAs($give, $badZone);
+$line = $lines()[$before] ?? [];
+$text = $logged();
+check($status === 200 && $works($made['secret'] ?? '') && $line['status'] === 200 && $line['key'] === $made['key']['id'], 'the notice cannot be written: the key is shown, and is in the record: ' . json_encode([$status, $made['threw'] ?? null, $line]));
+check(substr_count($text, "\n") === 1 && str_ends_with($text, "wge: a notice could not be sent\n"), 'one line in PHP\'s log, of fixed words: ' . json_encode($text));
+// What its words depend on (another provider's account or not) is read before the key is made.
+$hour();
+$db->exec('ALTER TABLE external_accounts RENAME TO external_accounts_away');
+[$status] = $issueAs($give, $telling);
+$db->exec('ALTER TABLE external_accounts_away RENAME TO external_accounts');
+check($status === 500 && $keys->list('writer') === [] && $later->count() === 0, 'whose account it is cannot be read: no key is made: ' . json_encode([$status, count($keys->list('writer'))]));
+$logged();
+// The admin's ways: who one is comes before whether there is such a person; a name of digits is counted as any.
+$login('admin');
+[$status, , $body] = $req('POST', '/api/users/nobody/access-keys/0123456789abcdef/delete', [], 'admin');
+check($status === 403 && $body['reason'] === 'reauth', 'no such person, who one is not confirmed: 403 reauth first');
+$accounts->addUser('123', 'writer', 'number-password-1');
+$keyOf('123', 'read');
+$counts = array_column($req('GET', '/api/users', null, 'admin')[2]['users'] ?? [], 'accessKeys', 'name');
+check(($counts['123'] ?? null) === 1 && count($req('GET', '/api/users/123/access-keys', null, 'admin')[2]['keys'] ?? []) === 1, 'a person named by digits: their keys counted and listed: ' . json_encode($counts));
+// Disabled: no one to tell (their keys are gone, and the address may be no longer theirs).
+$hour();
+$notices->accessKeyIssued('writer', ['label' => 'x', 'scope' => 'read', 'expiresAt' => $clock]);
+$waited = $later->count();
+$later->run();
+$outbox = [];
+$accounts->setDisabled('writer', true);
+$said = $notices->accessKeyIssued('writer', ['label' => 'x', 'scope' => 'read', 'expiresAt' => $clock]);
+check($waited === 1 && $said === 'none' && $later->count() === 0, 'someone disabled is not told: ' . json_encode([$waited, $said, $later->count()]));
 
 $db = null;
 $sa = null;

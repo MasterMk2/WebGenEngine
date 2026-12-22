@@ -54,7 +54,7 @@ const MOVED = {
     'settings.mjs', 'setup.html', 'setup.mjs', 'slots.mjs', 'source-core.mjs', 'source.html',
     'source.mjs', 'terms-core.mjs', 'terms-panel.mjs', 'terms.html', 'terms.mjs', 'theme-core.mjs',
     'theme-palette.mjs', 'theme.html', 'theme.mjs', 'types-core.mjs', 'types.html', 'types.mjs',
-    'users.html', 'users.mjs', 'words-boot.js', 'words.mjs',
+    'user-keys.mjs', 'users.html', 'users.mjs', 'words-boot.js', 'words.mjs',
   ],
   server: ['Accounts.php', 'Words.php'],
 };

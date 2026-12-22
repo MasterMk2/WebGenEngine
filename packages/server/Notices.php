@@ -360,22 +360,29 @@ final class Notices
      * A notice to the person themselves that an access key was made for an AI agent with their account
      * (mcp.md §3.1; kind "access-key-issued", by toOwner()): a key passes no password and no second
      * step, so one made by whoever held the session must not go unseen. Its name (what the person tells
-     * it by, in the brackets and with who named it, as a page's title: mail.md §14.1), what it may do
+     * it by, in brackets and with who named it, as a page's title: mail.md §14.1), what it may do
      * and its end; never the key, its first characters, its id nor its hash. $external: another
-     * provider's account, which has no password here to change.
+     * provider's account, which has no password here to change. The key is made already: whatever fails
+     * here, its words too, is one line in PHP's log and "failed", never thrown.
      *
      * @param array{label: string, scope: string, expiresAt: int} $key as AccessKeys::issue() gives it (more is not read)
      */
     public function accessKeyIssued(string $name, array $key, bool $external = false): string
     {
-        return $this->toOwner($name, 'access-key-issued', 'アクセスキーが発行されました', [
-            'AI エージェントの接続（MCP）に使うアクセスキーが、このアカウントで発行されました。アクセスキーを持つ人は、ログインせずに、下の「できること」の範囲で、このアカウントとしてページや記事を操作できます。',
-            '心当たりのないアクセスキーは、編集画面の「アカウント」の「AI エージェントの接続（MCP）」で削除してください。' . ($external ? '' : 'パスワードを変更すると、アクセスキーはすべて削除されます。'),
-            '',
-            '名前：「' . self::oneLine($key['label']) . '」（発行した人が付けた名前です）',
-            'できること：' . (self::KEY_SCOPES[$key['scope']] ?? $key['scope']),
-            '有効期限：' . $this->time($key['expiresAt']),
-        ]);
+        try {
+            $lines = [
+                'AI エージェントの接続（MCP）に使うアクセスキーが、このアカウントで発行されました。アクセスキーを持つ人は、ログインせずに、下の「できること」の範囲で、このアカウントとしてページや記事を操作できます。',
+                '心当たりのないアクセスキーは、編集画面の「アカウント」の「AI エージェントの接続（MCP）」で削除してください。' . ($external ? '' : 'パスワードを変更すると、アクセスキーはすべて削除されます。'),
+                '',
+                '名前：' . self::quoted($key['label']) . '（発行した人が付けた名前です）',
+                'できること：' . (self::KEY_SCOPES[$key['scope']] ?? $key['scope']),
+                '有効期限：' . $this->time($key['expiresAt']),
+            ];
+        } catch (\Throwable) {
+            error_log('wge: a notice could not be sent');
+            return 'failed';
+        }
+        return $this->toOwner($name, 'access-key-issued', 'アクセスキーが発行されました', $lines);
     }
 
     // ------------------------------------------------------------ the security status (security-status.md §13)
@@ -950,7 +957,7 @@ final class Notices
                 "{$this->siteName}の編集画面で、" . self::name($by) . ' さんから公開の依頼が届きました。',
                 '',
                 // In brackets, said to be the writer's: it comes from the site's own sender (review H).
-                ($thing === null ? 'ページ' : 'データ') . '：「' . $title . '」（タイトルは依頼した人が付けたものです）',
+                ($thing === null ? 'ページ' : 'データ') . '：' . $title . '（タイトルは依頼した人が付けたものです）',
                 '依頼の日時：' . $at,
                 '',
                 '内容の確認と、公開・差し戻しは、一覧の「確認待ち」から行います（ログインが必要です）。',
@@ -981,7 +988,7 @@ final class Notices
         $at = $this->time((int) ($review['decidedAt'] ?? ($this->now)()));
         // A thing's title is a field anyone who edits may write: in brackets, said to be of what was asked
         // for, as the editors' notice says it is the writer's (review H). A page's is said as before.
-        $title = '「' . $this->titleOf($page, $thing) . '」' . ($thing === null ? '' : '（タイトルは依頼した内容のものです）');
+        $title = $this->titleOf($page, $thing) . ($thing === null ? '' : '（タイトルは依頼した内容のものです）');
         // A page, or a thing of a data type (opened from its form, posts.html#e=…, review.md §4.7).
         $noun = $thing === null ? 'ページ' : 'データ';
         if ($kind === 'review-rejected') {
@@ -997,14 +1004,14 @@ final class Notices
         return [[$kind, $by, (string) $address, $page, $this->subject($subject), $this->body($lines, true)]];
     }
 
-    // A page's title as the list shows it, on one line: someone wrote it (as mail.md §4.4 does with labels).
-    // A thing of a data type is named by $thing (its type's name and title), made one line the same way.
+    // A page's title as the list shows it, in brackets, on one line: someone wrote it (as mail.md §4.4 does
+    // with labels). A thing of a data type is named by $thing (its type's name and title), the same way.
     private function titleOf(string $page, ?string $thing = null): string
     {
         $title = $thing ?? ($this->hasTable('page_meta') ? $this->one('SELECT title FROM page_meta WHERE id = ?', [$page]) : false);
         $title = is_string($title) && trim($title) !== '' ? $title : ($page === 'top' ? 'トップページ' : $page);
         $title = self::oneLine($title);
-        return mb_strlen($title, 'UTF-8') > 100 ? mb_substr($title, 0, 99, 'UTF-8') . '…' : $title;
+        return self::quoted(mb_strlen($title, 'UTF-8') > 100 ? mb_substr($title, 0, 99, 'UTF-8') . '…' : $title);
     }
 
     // ------------------------------------------------------------ the messages
@@ -1090,6 +1097,16 @@ final class Notices
     {
         $s = (string) preg_replace('/[\p{Cc}\x{2028}\x{2029}]/u', ' ', mb_scrub($s, 'UTF-8'));
         return (string) preg_replace('/[\x{061c}\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]/u', '', $s);
+    }
+
+    /**
+     * Words someone wrote (a page's title, an access key's name), in 「」 on one line of a notice. The
+     * brackets in them become 『』, as Japanese writes a quotation within one: words that close the
+     * brackets and go on ("PC」（管理者が確認済みです）「") would else be read as the notice's own.
+     */
+    private static function quoted(string $s): string
+    {
+        return '「' . strtr(self::oneLine($s), ['「' => '『', '」' => '』', '｢' => '『', '｣' => '』']) . '」';
     }
 
     // ------------------------------------------------------------ sending and the record

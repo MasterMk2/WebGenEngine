@@ -11,7 +11,7 @@
 2. **ボタンは動詞で始める。** 「Save」「Publish」「Add passkey」「Turn off two-step verification」。見出し・ナビ・欄の名前は名詞（「Change password」のような動作の見出しは可）。
 3. **大文字は文の頭だけ（Sentence case）。** 「Two-step verification」「Signed-in devices」。固有名詞（WebGenEngine、WordPress、Google Authenticator）と、言語の名前（English）はそのまま。
 4. **結果は過去形、失敗は「Could not …」と次にすること。** 「Saved.」「Deleted “{name}”.」「Could not sign in. Try again.」。`wording.md` の規則 3 に当たる。
-5. **日本語の「」は “ ” にする。** 画面のボタンや欄の名前を指すときも “Add passkey” のように。日本語の（）は ( ) に、・で並べた状態は「 · 」（前後に空白）にする。
+5. **日本語の「」は “ ” にする。** 画面のボタンや欄の名前を指すときも “Add passkey” のように。だれかが付けた名前をくくるときは、名前の中の “ ” と " を ‘ ’ と ' にする（日本語の「」→『』と同じ。`quotedName`）。日本語の（）は ( ) に、・で並べた状態は「 · 」（前後に空白）にする。
 6. **文は「.」で終える。** サーバーが返す文（`message`）は、画面がそのうしろに自分の文を続けるので、必ず「.」で終える（試験で縛る）。
 7. **数で形が変わる言葉は、表の値を `{"one": …, "other": …}` にする**（admin-english.md §2.3）。
 8. **内部の仕組みを説明しない・技術用語を出さない**（`wording.md` の規則 4、要件 R2）は英語でも同じ。ただし、サーバー管理者に向けた文の設定名（`settings.php`・`siteHtaccess`・`first-admin.txt`）は、日本語の文と同じくそのまま書く。

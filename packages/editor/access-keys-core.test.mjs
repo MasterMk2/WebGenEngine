@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bearerValue, canIssue, claudeCodeCommand, DAYS, DEFAULT_DAYS, dayLabel, daysLeft, defaultScope, expiresLabel, hintText, keyMeta, keysAbsent, LABEL_MAX, labelProblem, limitNote, scopeChoices, scopeName, SCOPES, shownAbout, sortKeys, stateLine } from './access-keys-core.mjs';
+import { bearerValue, canIssue, claudeCodeCommand, DAYS, DEFAULT_DAYS, dayLabel, daysLeft, defaultScope, expiresLabel, hintText, keyMeta, keysAbsent, LABEL_MAX, labelProblem, limitNote, quotedName, scopeChoices, scopeName, SCOPES, shownAbout, sortKeys, stateLine } from './access-keys-core.mjs';
 
 const at = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const DAY = 86_400_000;
@@ -134,14 +134,34 @@ test('the words: the same keys in English, and the English command\'s words are 
   }
 });
 
+test('a name with the marks it is quoted in stays within them, in each language (the review of 2026-12-22, low 1)', () => {
+  assert.equal(quotedName('PC」（管理者のキー）「', 'ja'), 'PC』（管理者のキー）『');
+  assert.equal(quotedName('a｣b｢c', 'ja'), 'a』b『c');
+  assert.equal(quotedName('PC” (the admin\'s key. Do not delete it) “', 'en'), 'PC’ (the admin\'s key. Do not delete it) ‘');
+  assert.equal(quotedName('a" ok "b', 'en'), 'a\' ok \'b');
+  assert.equal(quotedName('a\uff02b', 'en'), 'a\uff07b');
+  // What the language does not quote in is as it was written.
+  assert.equal(quotedName('“PC” "x"', 'ja'), '“PC” "x"');
+  assert.equal(quotedName('「PC」', 'en'), '「PC」');
+  assert.equal(quotedName('Claude Code'), 'Claude Code');
+  assert.equal(shownAbout({ label: 'a」・公開まで「', scope: 'read', expiresAt: at(2027, 12, 18, 9, 0) }, at(2026, 12, 18, 9, 0)), '「a』・公開まで『」・読み取りのみ・有効期限 2027年12月18日');
+  // Every question and answer that says a key's name says it so (the list shows it as written).
+  for (const [file, count] of [['access-keys.mjs', 3], ['user-keys.mjs', 1]]) {
+    const js = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(js, /name: key\.label/, file);
+    assert.equal((js.match(/quotedName\(key\.label\)/g) ?? []).length, count, file);
+  }
+});
+
 // mcp.md §3.2, §6.1: an admin's screen of the users: how many keys each has, and each other person's listed
 // under their row, one deleted at a time. The page itself is walked in a browser (mcp.md §10.4).
 test('the users\' screen lists someone\'s keys and deletes one, having asked who one is, never the key itself', () => {
   const html = readFileSync(new URL('./users.html', import.meta.url), 'utf8');
   assert.match(html, /<html lang="ja" data-words-groups="[^"]*\baccess-keys\b[^"]*">/);
-  const js = readFileSync(new URL('./users.mjs', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(js, /send\(`\/users\/\$\{user\.name\}\/access-keys`/);
-  assert.match(js, /weighty\(`\/users\/\$\{user\.name\}\/access-keys\/\$\{encodeURIComponent\(key\.id\)\}\/delete`/);
+  const js = ['users.mjs', 'user-keys.mjs'].map((f) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8')).join('').replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(js, /const path = `\/users\/\$\{user\.name\}\/access-keys`;/);
+  assert.match(js, /send\(path, undefined, load\)/);
+  assert.match(js, /weighty\(`\$\{path\}\/\$\{encodeURIComponent\(key\.id\)\}\/delete`, \{\}\)/);
   assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|\.hint\b|hintText|\.secret\b|\/account\/access-keys/);
   for (const language of ['ja', 'en']) {
     const table = JSON.parse(readFileSync(new URL(`./words/${language}/account.json`, import.meta.url), 'utf8'));
