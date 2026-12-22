@@ -26,7 +26,7 @@
   "access-keys.delete": "Delete",
   "access-keys.delete-label": "Delete access key “{name}”",
   "access-keys.delete-ask": "Delete access key “{name}”?\nAI agents set up with it can no longer connect.",
-  "access-keys.deleted": "Deleted “{name}”. Also remove it from the AI agent's settings.",
+  "access-keys.deleted": "Deleted “{name}”. Also remove it from the AI agent’s settings.",
   "access-keys.delete-failed": "Could not delete.",
   "access-keys.form.title": "New access key",
   "access-keys.form.label": "Name (to tell which agent has the key)",

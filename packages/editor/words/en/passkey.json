@@ -1,9 +1,9 @@
 {
   "passkey.browser.cancelled-add": "Adding the passkey was cancelled or timed out. Select “Add passkey” again.",
   "passkey.browser.cancelled-sign-in": "Signing in with a passkey was cancelled or timed out. If this device has no passkey, sign in with your username and password.",
-  "passkey.browser.exists": "This device's passkey is already registered.",
-  "passkey.browser.address": "Passkeys cannot be used at this screen's address.",
-  "passkey.browser.not-supported": "This browser or device does not support this site's passkeys.",
+  "passkey.browser.exists": "This device’s passkey is already registered.",
+  "passkey.browser.address": "Passkeys cannot be used at this screen’s address.",
+  "passkey.browser.not-supported": "This browser or device does not support this site’s passkeys.",
   "passkey.browser.add-failed-code": "Could not add the passkey (error code: {code}). Try again.",
   "passkey.browser.sign-in-failed-code": "Could not sign in with a passkey (error code: {code}). Try again.",
   "passkey.browser.add-failed": "Could not add the passkey. Try again.",

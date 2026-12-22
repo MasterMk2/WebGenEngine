@@ -38,7 +38,7 @@
   "layout.frame.term-list-categories": "Categories list",
   "layout.source.default-blog-title": "Blog",
   "layout.source.to-posts": "‹ All posts",
-  "layout.impact.posts": "Publishing immediately changes the appearance of the blog's post list and category/tag pages. Publish now?",
+  "layout.impact.posts": "Publishing immediately changes the appearance of the blog’s post list and category/tag pages. Publish now?",
   "layout.impact.post": {
     "one": "Publishing immediately changes the appearance of {count} published post (except those set to use no layout). Publish now?",
     "other": "Publishing immediately changes the appearance of {count} published posts (except those set to use no layout). Publish now?"

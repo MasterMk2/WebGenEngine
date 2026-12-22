@@ -12,6 +12,6 @@
   "align.edge-break.lead": "One {name}{about} starts with a line break. It shows as a blank line on the published page",
   "align.edge-break.trail": "One {name}{about} ends with a line break. It shows as a blank line on the published page",
   "align.edge-break.fix": "Fixing it removes the line break",
-  "align.break-run.what": "One {name}{about} uses several line breaks in a row to leave space. Split it into paragraphs to use the theme's spacing",
+  "align.break-run.what": "One {name}{about} uses several line breaks in a row to leave space. Split it into paragraphs to use the theme’s spacing",
   "align.break-run.fix": "Fixing it splits it into {parts} paragraphs"
 }

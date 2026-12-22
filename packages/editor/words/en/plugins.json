@@ -5,7 +5,7 @@
   "plugins.page.site-title": "{site} – Plugins",
   "plugins.page.hint": "This list shows the plugins the server administrator added, the plugins included with WebGenEngine (when WebGenEngine runs on its own) and the plugins imported on this screen. A plugin does not run until you enable it. Before you enable one, check the permissions it requires, then allow them.",
   "plugins.page.no-server": "Cannot connect to the server. Reopen this page in a little while.",
-  "plugins.list.empty": "No plugins yet. They are shown here once the server administrator puts a plugin's folder in WGE_DATA/plugins/ on the server, or once you import one with “Import plugin” below.",
+  "plugins.list.empty": "No plugins yet. They are shown here once the server administrator puts a plugin’s folder in WGE_DATA/plugins/ on the server, or once you import one with “Import plugin” below.",
   "plugins.list.not-here": "Plugins cannot be used on this site.",
   "plugins.list.unread": "Could not load the list of plugins. Reopen this page.",
   "plugins.quoted": "“{name}”",
@@ -25,7 +25,7 @@
   "plugins.origin.added": "Imported from the admin screen",
   "plugins.origin.bundled": "Included with WebGenEngine",
   "plugins.origin.bundled-copy": "Included with WebGenEngine (a copy the server administrator put here)",
-  "plugins.origin.differs": "In WebGenEngine's folder, but its contents differ from the one included with WebGenEngine",
+  "plugins.origin.differs": "In WebGenEngine’s folder, but its contents differ from the one included with WebGenEngine",
   "plugins.origin.same-id": "Put here by the server administrator, with the same name as one included with WebGenEngine (its contents differ)",
   "plugins.about.version": "Version {version}",
   "plugins.about.separator": " · ",
@@ -33,8 +33,8 @@
   "plugins.adds.types": "Adds: data types {names}",
   "plugins.adds.styles": "Adds: styles (CSS) {names}",
   "plugins.adds.rules": {
-    "one": "Adds: {count} form rule (runs after the site's rules)",
-    "other": "Adds: {count} form rules (run after the site's rules)"
+    "one": "Adds: {count} form rule (runs after the site’s rules)",
+    "other": "Adds: {count} form rules (run after the site’s rules)"
   },
   "plugins.adds.scripts": "Adds: scripts {list}",
   "plugins.adds.script": "{file} ({pages})",
@@ -57,9 +57,9 @@
   "plugins.note.held": "Its contents differ from the one included with WebGenEngine, so it is not running on the published site (pages are shown without this plugin). When the server administrator deletes the copy in WGE_DATA/plugins/{id}/ on the server, the included one is used.",
   "plugins.note.problem": "{problem}. {fix}",
   "plugins.fix.added": "Fix the plugin and import it again, or delete it.",
-  "plugins.fix.clash-parts": "Rename the site's shared part or the plugin's shared part.",
+  "plugins.fix.clash-parts": "Rename the site’s shared part or the plugin’s shared part.",
   "plugins.fix.clash-types": "Ask the server administrator to rename the data type in the plugin or in types.json.",
-  "plugins.fix.broken": "Ask the server administrator to fix the plugin's folder.",
+  "plugins.fix.broken": "Ask the server administrator to fix the plugin’s folder.",
   "plugins.change.enabled": "Enabled “{name}”.",
   "plugins.change.disabled": "Disabled “{name}”. The data you entered has not been deleted. Enable it again to show everything as before.",
   "plugins.change.off-too": "Plugins that were stopped because of a name clash were also disabled: {names} (they are not enabled automatically). To use them, enable them again in the list.",
@@ -85,18 +85,18 @@
     "other": "{count} draft pages ({pages})"
   },
   "plugins.disable.copy-note": "With “Copy to site, then disable”, they stay on the site as shared parts you created, with the same names, and the pages are shown as they are now (recommended).",
-  "plugins.disable.types": "However, this plugin's data types ({names}) are disabled, so each “Data list” of them on the pages becomes empty (the data you entered is not deleted).",
+  "plugins.disable.types": "However, this plugin’s data types ({names}) are disabled, so each “Data list” of them on the pages becomes empty (the data you entered is not deleted).",
   "plugins.disable.plain-note": "With “Disable as is”, the published pages stay as the files they are now, but the next time you publish one of them, it is refused because the shared part does not exist.",
   "plugins.disable.drafts": {
-    "one": "This plugin's data types have {count} unreviewed draft created by rules. When the plugin is disabled, it is no longer shown and no longer counts toward the rules' limit on drafts (it stays in the database and is shown when you enable the plugin again).",
-    "other": "This plugin's data types have {count} unreviewed drafts created by rules. When the plugin is disabled, they are no longer shown and no longer count toward the rules' limit on drafts (they stay in the database and are shown when you enable the plugin again)."
+    "one": "This plugin’s data types have {count} unreviewed draft created by rules. When the plugin is disabled, it is no longer shown and no longer counts toward the rules’ limit on drafts (it stays in the database and is shown when you enable the plugin again).",
+    "other": "This plugin’s data types have {count} unreviewed drafts created by rules. When the plugin is disabled, they are no longer shown and no longer count toward the rules’ limit on drafts (they stay in the database and are shown when you enable the plugin again)."
   },
   "plugins.disable.part-exists": "Could not copy them because the site already has shared parts with the same names ({parts}).",
   "plugins.delete.run": "Delete",
   "plugins.delete.ask": "Delete the plugin “{name}”?\nThe imported files are deleted from the server, and this cannot be undone (to use the plugin again, import the zip file again).",
   "plugins.delete.ask-drafts": {
-    "one": "{count} unreviewed draft created by rules in this plugin's data types stays in the database (it is shown again if you import and enable the same plugin).",
-    "other": "{count} unreviewed drafts created by rules in this plugin's data types stay in the database (they are shown again if you import and enable the same plugin)."
+    "one": "{count} unreviewed draft created by rules in this plugin’s data types stays in the database (it is shown again if you import and enable the same plugin).",
+    "other": "{count} unreviewed drafts created by rules in this plugin’s data types stay in the database (they are shown again if you import and enable the same plugin)."
   },
   "plugins.delete.failed": "Could not delete the plugin. Try again.",
   "plugins.delete.done": "Deleted the plugin “{name}”.",
@@ -106,7 +106,7 @@
   "plugins.rules.gone": "The disabled rule “{label}” is not in this version, so it will be gone.",
   "plugins.rules.woken": "The rule “{label}”, which the plugin had disabled, is enabled in this version, but it comes in disabled because this plugin has rules you disabled. To use it, enable it on the “Form rules” screen.",
   "plugins.rules.new": "The new rule “{label}” comes in disabled because this plugin has rules you disabled. To use it, enable it on the “Form rules” screen.",
-  "plugins.rules.privacy": "What the rules copy into draft entries is shown to everyone who can edit entries (including writers), stays in the change history, and is also included in backups and site exports. Even if you move the draft to the trash or delete the inquiry, it stays in the database, the change history and the backups. Email address fields and phone number fields are not copied, but email addresses, phone numbers and people's names written in other fields (single-line text, multi-line text and so on) are copied as they are.",
+  "plugins.rules.privacy": "What the rules copy into draft entries is shown to everyone who can edit entries (including writers), stays in the change history, and is also included in backups and site exports. Even if you move the draft to the trash or delete the inquiry, it stays in the database, the change history and the backups. Email address fields and phone number fields are not copied, but email addresses, phone numbers and people’s names written in other fields (single-line text, multi-line text and so on) are copied as they are.",
   "plugins.rule.on": "Enabled",
   "plugins.rule.off": "Disabled",
   "plugins.rule.off-plugin": "Disabled (set by plugin)",
@@ -174,7 +174,7 @@
   },
   "plugins.check.ignored": "Files that are not loaded because they are not listed in plugin.json: {files}",
   "plugins.adopt.check": "Import into site…",
-  "plugins.adopt.hint": "“Import into site…” imports the shared parts, data types and rules inside as this site's own, not as a plugin (you can edit them on their screens. Use it to bring back what you exported as a plugin and changed by hand).",
+  "plugins.adopt.hint": "“Import into site…” imports the shared parts, data types and rules inside as this site’s own, not as a plugin (you can edit them on their screens. Use it to bring back what you exported as a plugin and changed by hand).",
   "plugins.adopt.heading": "If you import it into the site",
   "plugins.adopt.run": "Import into site",
   "plugins.adopt.running": "Importing into the site…",
@@ -197,7 +197,7 @@
   "plugins.adopt.refused-no-forms": "{what} cannot be imported because this site does not accept forms.",
   "plugins.adopt.refused-too-many": "{what} cannot be imported because there can be at most 20 rules.",
   "plugins.adopt.refused-parts": "{what} cannot be imported because shared parts cannot be created on this site.",
-  "plugins.adopt.ref": "The field “{field}” of the data type “{type}” will refer to the data type being imported (this site's own).",
+  "plugins.adopt.ref": "The field “{field}” of the data type “{type}” will refer to the data type being imported (this site’s own).",
   "plugins.adopt.nothing": "There is nothing to import.",
   "plugins.adopted.done": "Imported into the site.",
   "plugins.adopted.parts-draft": "The shared parts are drafts. Check and publish them from “Shared parts” in the list of pages.",

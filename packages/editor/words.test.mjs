@@ -232,6 +232,8 @@ for (const [side, { tables: root, has }] of Object.entries(SIDES)) {
       for (const text of typeof value === 'string' ? [value, ja[key]] : [value.one, value.other, ja[key]]) {
         if (/[<>]/.test(text)) marks.push(key);
         assert.ok(!JA.test(text) || text === ja[key] || /^(?:日本語)$/.test(text), `${key}: no Japanese in English: ${text}`);
+        // One apostrophe in English (wording-en.md §1): "the site’s", never the typewriter's.
+        if (text !== ja[key]) assert.ok(!/[A-Za-z]'[a-z]|s' /.test(text), `${key}: the apostrophe is ’: ${text}`);
       }
     }
     // Words are text, never HTML: a < or > is said (not refused: a part's name such as <Section>, §3.3).
