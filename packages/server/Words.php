@@ -57,14 +57,14 @@ final class Words
 
     /**
      * The first of the languages an Accept-Language header prefers that WGE has, else English. No
-     * header at all (a tool, a test, cron) is Japanese, as every answer was before (admin-english.md §4.3).
+     * header at all (a tool, a test, cron), or one that names no language ("*": what Node's fetch sends
+     * when it is told nothing, as an app in front may), is Japanese, as every answer was before
+     * (admin-english.md §4.3).
      */
     public static function fromBrowser(string $accept): string
     {
-        if (trim($accept) === '') {
-            return 'ja';
-        }
         $ranked = [];
+        $named = false;
         foreach (explode(',', $accept) as $i => $part) {
             $bits = explode(';', trim($part));
             $q = 1.0;
@@ -74,12 +74,13 @@ final class Words
                 }
             }
             $base = strtolower(explode('-', trim($bits[0]))[0]);
+            $named = $named || !in_array($base, ['', '*'], true);
             if ($q > 0 && self::langOf($base) !== null) {
                 $ranked[] = [$q, -$i, $base];
             }
         }
         rsort($ranked);
-        return $ranked[0][2] ?? 'en';
+        return $ranked[0][2] ?? ($named ? 'en' : 'ja');
     }
 
     /** The cookie's language in a Cookie header, or null. */
