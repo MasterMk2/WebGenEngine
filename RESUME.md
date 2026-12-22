@@ -1389,7 +1389,7 @@ v0.5.1 のリリース（公開した。2026-12-17）
 - 手元の試験（PHP 8.3、root でない。反映後）：`test-busy-writes` 16、`test-redirects` 172、`test-mail` 299、`test-security` 532、`test-plugin-tools` 832、`test-operations` 343、`test-standalone` 1509、`test-standalone-editions` 305、`test.php` 2448。どれも失敗 0
 
 **残したもの（次にやるなら）。一覧は operations.md §8.2.1**
-- **`beginTransaction()` だけで始めたトランザクションの中で、読んでから書く形**。約 20 か所（`Editions` の `make`・`recordSwitch`・`recordFolders` ほか、`EditionSwitch` の `deletePosts`・`copyPosts`、`MovedPages` の `hide`・`show` ほか、`Plugins::keepCounts`）。`closeCursor()` では直らない。直すなら `BEGIN IMMEDIATE` で始める。既にある表への `CREATE TABLE IF NOT EXISTS` も読みと同じに働く（素の PDO で 0 ms で失敗）。要求を通しては失敗させていない。切り替えの最中にほかの書き込みが本当に重なるかも未確認
+- ~~`beginTransaction()` だけで始めたトランザクションの中で、読んでから書く形~~ → #408 で直した（下の節）。約 20 か所（`Editions` の `make`・`recordSwitch`・`recordFolders` ほか、`EditionSwitch` の `deletePosts`・`copyPosts`、`MovedPages` の `hide`・`show` ほか、`Plugins::keepCounts`）。`closeCursor()` では直らない。直すなら `BEGIN IMMEDIATE` で始める。既にある表への `CREATE TABLE IF NOT EXISTS` も読みと同じに働く（素の PDO で 0 ms で失敗）。要求を通しては失敗させていない。切り替えの最中にほかの書き込みが本当に重なるかも未確認
 - `Db::open` の説明の「null は待たない」は誤り（PDO の既定の 60 秒が残る）。3 つ目に `null` を渡すのは開発用の `router.php`・`tools/plugin-dev.php` と、開いてすぐ閉じる `Editions.php` の 1 か所だけ
 - 心拍が 500 になるとき、記録のスタックトレースにトークンの先頭 15 文字が載る（前から。`presenceBeat` と `answer` の `$token` に `#[\SensitiveParameter]` で消える）
 - `Integrity::key`：64 文字でない鍵の行は置き換わらない（`INSERT OR IGNORE`）
@@ -1445,7 +1445,7 @@ v0.5.1 のリリース（公開した。2026-12-17）
   - 低：一覧が錠で 5 秒待つ、発行の記録に中身が無い、`--db-import --replace` のあとにキーが残る、見えない名前、値だけの `Authorization` の扱い。情報のうち、キーが通れる道の許可リスト（`Standalone::MCP_WAYS`）と、`site_info` から 2 段階認証の有無を外すことを入れた
 - マージ済み（`7b281352`、CI 12/12）。利用者「おわったら別セッションがやってる v0.8.0 リリースに相乗りしましょう」→ リリースの担当のセッションに、`7b281352` 以降の main から切ることと、リリースノートの案を送った
 - **残したもの（次にやるなら）**：OAuth（キーを貼らずにつなぐ）、`.htaccess` で `Authorization` を PHP に渡す行、画像のアップロード・エディションの道・管理者の道の道具、キーの発行のメールの知らせ、管理者が他人のキーを見て消すこと（設計書 §9）。claude.ai のコネクタからの実際の接続は、インターネットから開けるサーバーで確かめていない
-- 見つけた元からの不具合（直していない。依頼の外）：`account.mjs` の `refreshUsers()`（363 行）が、#395 の画面の組み替えで `users.mjs` へ移った `listUsers()` を呼んでいて、管理者がパスキーを追加・削除したあと ReferenceError になる（コードで確かめた。動かしてはいない）
+- 見つけた元からの不具合（→ #410 で直した）：`account.mjs` の `refreshUsers()`（363 行）が、#395 の画面の組み替えで `users.mjs` へ移った `listUsers()` を呼んでいて、管理者がパスキーを追加・削除したあと ReferenceError になる（コードで確かめた。動かしてはいない）
 
 ## v0.8.0 のリリース（2026-12-18、公開した）
 
@@ -1457,3 +1457,47 @@ v0.5.1 のリリース（公開した。2026-12-17）
 - マイナー版（機能の追加。既定の `autoUpdate: 'patch'` のサイトには自動で当たらない）
 - 資産：`~/wge-release/build-release.sh 0.8.0 a5ddaee <tar>`。署名の検証・走査（既知の 3 件）・v0.7.0 の zip との差（足したのは MCP の 6 ファイル、消したもの無し）。`gh release create v0.8.0 --target a5ddaee4…` に 3 つ添付し、`releases/latest/download/` から取り直してハッシュが一致
   - wge-install.php `c3bb4c1a…`、wge-update-0.8.0.zip `b0e253ac…`、wge-update.json `82036b6c…`
+
+## エディションの書くトランザクション（2026-12-18。PR #408。v0.8.1 に載せる）
+
+利用者「お願いします」（約 20 か所も続けて直すか、への答え）、「そっちは0.8.1で出そうか」「0.8.1のリリースまで一気に行っちゃってください」。v0.8.0（別のセッションが公開）には #394 が入った。0.8.1 に載るのはこの直しだけ。
+
+- 直し：`beginTransaction()` で始めて先に読んでいた書くトランザクションを、`exec('BEGIN IMMEDIATE')`／`exec('COMMIT')`／`exec('ROLLBACK')` の形にそろえた。`Editions` の 10、`EditionSwitch` の 5、`EditionVisibility::setLedger`、`MovedPages` の 4、`StoppedPages::restore`、`TopPage::restore`、`EditionCopy::apply`（計 21。14 は読みが先で直す前は 0 ms で失敗、7 は書きが先で前から待つが、そろえて替えた）
+- **4 つを一組で替える**：PHP 8.3 の PDO は `exec()` で始めたトランザクションを知らない（`inTransaction()` は false、`commit()`・`rollBack()` は投げる。8.5 は知っている。素の PDO で観測）。始め・確定・取り消し・判定をそろえないと、8.3 でだけ取り消しが飛ばされて開いたまま残る。**8.3 と 8.5 の両方で回さないと見えない**
+- 替えていない：読みだけのトランザクション（`EditionCopy::plan`、`SiteSource` の `collect`・`server`）。替えると読む間ほかの書き込みを全部止める
+- 試験：`test-editions`・`test-switch`・`test-edition-folders` に「待つ」「途中の失敗が丸ごと取り消され、開いたまま残らない」。`test-busy-writes` の頭に静的な守り 3 つ（`beginTransaction()` は名前で許した所だけ／7 ファイルに `commit()`・`rollBack()`・`inTransaction()` が無い／`BEGIN IMMEDIATE` を送る関数は `COMMIT` と `ROLLBACK` も送る）
+- 手元の試験（PHP 8.3 と 8.5、どちらも失敗 0）：`test-busy-writes` 87、`test-editions` 113、`test-switch` 282、`test-edition-folders` 460、`test-edition-visibility` 289、`test-edition-hosts` 132、`test-edition-rename` 160、`test-edition-rename-folder` 161、`test-editions-admin` 294、`test-standalone-editions` 312、`test-standalone` 1530、`test.php` 2448
+- 変化体（主担当が写しの上で）：6 つの関数の `catch` から取り消しを消す／`rollBack()` に戻す／別のファイルの確定・取り消しを消す。どれも足した試験か守りが落ちた
+- レビュー：初回は 3 つの観点＋反証。高なし、中 2（6 つの関数に取り消しの試験が無い→足した。設計書の MySQL の記述が事実と違う→エディションは SQLite だけ）、低は反映。見直しは低と情報だけ
+- 推奨で決定：最初の文が書きの 7 つもそろえて替える／前から `inTransaction()` で守っていた 3 か所は取り消しの失敗を受ける／読みだけの 3 つは替えない
+
+**残したもの**
+- ~~`Plugins::keepCounts`~~ → #410 で直した。`BEGIN IMMEDIATE` で始めるのに、`catch` は `inTransaction()` が真のときだけ取り消す。PHP 8.3 では偽なので、錠を取った後の書き込みが失敗すると、その要求の終わりまでトランザクションが開いたまま残る（前から。形だけ素の PDO で観測）。直すなら自分の変数で持つ（operations.md §8.2.2）
+- `Editions::forget` の `catch` の道は試験が無い。入口（HTTP・コマンド）から届かせた再現、WAL、エンジンが先に取り消す場面は確かめていない
+
+**決まり（2026-12-18 の事故から）**：レビューの担当が写しを作るコマンドを書き損じて、作業機のファイルの一部を消した（リポジトリは無事）。以後、担当に削除つきのコピー（`rsync --delete`・`rm -rf` の類）を書かせない。写しは `git archive` で新しい場所へ作る
+
+## 溜まっていた作業をまとめて進めた回（2026-12-22）
+
+利用者「溜まっている作業を一気に進めましょう！」。並行の担当に作業コピーを分けて進めた。
+
+- **v0.8.1（2026-12-22 に公開。利用者の承認を得て、CI 12/12 のあと）**：タグ `v0.8.1` は `fb81444d`。`releases/latest/download/` から取り直した 3 ファイルのハッシュも一致。最初に `28bc1195` から作った資産は**使わない**（下の不具合が残っている）。`release/0.8`（`28bc1195`）に直しだけを足した `fb81444d` から作り直した（#416）。main の新しい機能（英語化の続き、アクセスキー）は含まない
+  - 資産は WSL の `~/wge-release/v0.8.1-fb81444/out/`。署名・ハッシュ・走査は合格（走査の当たりは既知の 3 件）。wge-install.php `2ded48cd…`、wge-update-0.8.1.zip `55616eaf…`、wge-update.json `b2be9e14…`
+  - 公開済みの v0.8.0 のサイトから、更新 → 編集と公開 → 確認済み → 戻す → もう一度更新、まで通した（外への通信の無いコンテナの Apache）
+- **自動更新で編集画面が止まる不具合（#415、マージ済み `3129659c`。`release/0.8` へは #416）**：切り替えの直後、OPcache のせいでまだ前の版で動く要求が `GET /api/updates` を送ると、新しい版のフォルダを消していた（v0.2.0〜v0.8.0）。確認の間隔が既定の 2 秒なら、ほかの操作と重なったときだけ。20 秒より長いサーバーでは、更新の画面を開いて待つだけで起きる。設計書 updates.md §6・§14.7、戻し方はマニュアル 14 章
+  - **教訓：リリースの前に、公開済みの前の版から新しい資産へ、Apache と OPcache のある所で実際に更新してみる**。単体の試験と署名の検証だけでは見つからなかった
+  - 直しが効くのは v0.8.1 から次へ更新するとき。v0.8.0 以前からの更新では「更新を押したら画面を閉じる」とマニュアル 11 章とリリースの説明に書く
+- **既知の不具合（#410、マージ済み `faf93a53`）**：パスキーの追加・削除のあとの ReferenceError、`keepCounts` の閉じないトランザクション、鍵の形でない `Integrity::key`、`import-running` の文、例外の記録に出る秘密（`#[\SensitiveParameter]`）。独立レビューの中 2・低 4 を反映（低 2＝鍵の行が BLOB の場合だけは残した）。隔離は、署名の鍵が取れてからファイルを動かす
+  - `test-busy-writes.php` は `test.php` の中の `exec('BEGIN IMMEDIATE')` も見る（`COMMIT` と `ROLLBACK` が同じ関数に要る）。サーバーの試験を足したらこれも回す
+- **管理画面の英語化 段 3b〜3d（#411、マージ済み `8547cb03`）**：バックアップと定期実行・更新・エディション・プラグイン・スターター。設計書 §24〜§26、実ブラウザの通しとレビューは §29
+  - 通しの台本の作り方（§29）：全画面の文と属性を拾い、main の版と並べて日本語を比べる。画面は `networkidle` まで待たないと、表を読む前の日本語が拾われる
+- **英語化 段 4（インポート、#414、マージ済み `c2bbff55`）**：4a と 4b を 1 本にした。7 つの表に約 1,535 鍵。設計書 §27・§28、通しは §29.2、レビュー（低 4 だけ）は §29.3。#413 を先に取り込んである
+  - `classic-worker.mjs` は、段 2b から main では `node:fs` を読もうとして起動に失敗し、変換が画面と同じスレッドで動いていた。`words.mjs` を Worker でも読める形にし、Worker に画面の言語を名前で渡して直した
+  - 英語の表に日本語の字は入れない（`words.test.mjs` が見る）。サイトに残る文は `import-site-words.mjs` に日本語で置く
+- **試験の決まり**：`test-mcp.php` などは MySQL・MariaDB の上でも回る（一覧は `.github/workflows/test.yml` の job mysql）。表の名前を変えるなど手で壊す確認は `TestDb::sqliteOnly` で囲む。#413 の最初の CI はこれで落ちた
+- **MCP のアクセスキーの続き（#413、マージ済み `2c9cf955`）**：発行を本人にメールで知らせる、管理者がほかの人のキーを見て 1 つずつ消す。独立の安全性レビューは低 7 だけで、すべて直した。使い捨てのサーバーで、発行 → メール → 一覧 → 削除 → 無効化まで通した。設計書 mcp.md §2.1・§3.2・§10.5
+  - 人が付けた名前を文の中で「」でくくるときは `Notices::quoted`（画面は `quotedName`）を通す。`FormNotices.php` のページのタイトルはまだ（mail.md §24）
+- **マニュアル（#412、マージ済み）**：v0.8.1 の画面に合わせた。アクセスキーの新しい 2 つの機能は v0.8.1 に無いので書いていない。次の版（0.9.0）を出すときに 02・10・15 章へ足す
+- **画面の移動で古くなった案内とリンク**：マニュアルの作業で見つかった 7 件。別のセッションの提案にしてある（「去年の表記を探す」が準備中のエディションから開けない、下書きの続きのリンクが記事だけを開く、「ページ一覧の共通パーツ」という古い案内など）
+- **片付け**：マージ済みの作業コピー（約 170 個、約 5 GB）とローカルのブランチ。一覧を利用者に示して承認を待つ
+- **残っているもの**：英語化の段 5（サーバーの文。`Plugins::RIGHTS`＝権限の説明は、管理者が承認の前に読むので先に）と段 6（インストーラー・診断）、同梱のプラグインの英語の名前、OAuth（MCP）、`.htaccess` で `Authorization` を PHP に渡す行、実機の確認
