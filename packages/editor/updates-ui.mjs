@@ -6,7 +6,9 @@
 
 import { call, offerSignIn, said, signedOut } from './session.mjs';
 import { weighty } from './reauth.mjs';
+import { monthWords } from './operations-core.mjs';
 import { applyQuestion, eventWords, keepQuestion, policyWords, reasonWords, rollbackQuestion, statusWords } from './updates-core.mjs';
+import { words } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 20_000;
@@ -20,7 +22,7 @@ export async function updatesPanel(section) {
     // not-found: not a rental server's kit (php -S, behind a front): nothing to show.
     if (res.reason !== 'not-found') {
       section.hidden = false;
-      show('updates-state', said(res, '更新の状態を読み込めませんでした。'), 'error');
+      show('updates-state', said(res, words('updates.load-err')), 'error');
     }
     return;
   }
@@ -41,14 +43,14 @@ function show(id, text, kind = '') {
 
 function render(s) {
   current = s;
-  const words = statusWords(s);
-  show('updates-state', words.text, words.kind);
-  $('update-check').hidden = !words.buttons.check;
-  $('update-apply').hidden = !words.buttons.apply;
-  $('update-apply').textContent = s.latest?.version ? `${s.latest.version} に今すぐ更新` : '今すぐ更新';
-  $('update-rollback').hidden = !words.buttons.rollback;
-  $('update-keep').hidden = !words.buttons.keep;
-  if (s.previous) $('update-rollback').textContent = `前のバージョン（${s.previous.version}）に戻す`;
+  const state = statusWords(s);
+  show('updates-state', state.text, state.kind);
+  $('update-check').hidden = !state.buttons.check;
+  $('update-apply').hidden = !state.buttons.apply;
+  $('update-apply').textContent = s.latest?.version ? words('updates.apply-ver', { ver: s.latest.version }) : words('updates.apply');
+  $('update-rollback').hidden = !state.buttons.rollback;
+  $('update-keep').hidden = !state.buttons.keep;
+  if (s.previous) $('update-rollback').textContent = words('updates.rollback-ver', { ver: s.previous.version });
   $('updates-policy').textContent = policyWords(s.policy);
   const list = $('update-list');
   const rows = (s.history ?? []).slice(0, 10).map((h) => {
@@ -58,16 +60,16 @@ function render(s) {
     li.append(what, when);
     return li;
   });
-  list.replaceChildren(...(rows.length > 0 ? rows : [Object.assign(document.createElement('li'), { className: 'empty', textContent: 'まだ更新の履歴はありません。' })]));
+  list.replaceChildren(...(rows.length > 0 ? rows : [Object.assign(document.createElement('li'), { className: 'empty', textContent: words('updates.history.empty') })]));
   // While cron is to switch, or the new version is on trial: look again now and then.
   clearTimeout(polling);
   if (s.state === 'applying' || s.state === 'trial') polling = setTimeout(reload, POLL_MS);
 }
 
-// The browser's local time: 12月11日 9:05.
+// The browser's local time: 12月11日 9:05 (Dec 11, 9:05).
 function whenWords(ms) {
   const d = new Date(ms);
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return words('updates.hist.when', { month: monthWords(d.getMonth() + 1), day: d.getDate(), hour: d.getHours(), minute: String(d.getMinutes()).padStart(2, '0') });
 }
 
 async function reload() {
@@ -77,16 +79,16 @@ async function reload() {
 
 async function check() {
   $('update-check').disabled = true;
-  show('updates-status', '配布元を確認しています…');
+  show('updates-status', words('updates.checking'));
   const res = await call('/updates/check', {});
   $('update-check').disabled = false;
   if (res.state) render(res);
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(check);
-    show('updates-status', res.reason ? reasonWords(res.reason, res) : said(res, '確認できませんでした。'), 'error');
+    show('updates-status', res.reason ? reasonWords(res.reason, res) : said(res, words('updates.check-err')), 'error');
     return;
   }
-  show('updates-status', res.newer ? `新しいバージョン ${res.latest.version} を確認しました。` : '確認しました。最新のバージョンです。', 'ok');
+  show('updates-status', res.newer ? words('updates.found', { ver: res.latest.version }) : words('updates.check-ok'), 'ok');
 }
 
 async function apply() {
@@ -94,10 +96,10 @@ async function apply() {
   if (res.state) render(res);
   if (!res.ok) {
     if (signedOut(res)) offerSignIn();
-    show('updates-status', res.reason && res.reason !== 'reauth' ? reasonWords(res.reason, res) : said(res, '更新を予約できませんでした。'), 'error');
+    show('updates-status', res.reason && res.reason !== 'reauth' ? reasonWords(res.reason, res) : said(res, words('updates.apply-err')), 'error');
     return;
   }
-  show('updates-status', `バージョン ${current.latest?.version} への更新を予約しました。次の定期実行（cron、5 分以内）で更新します。`, 'ok');
+  show('updates-status', words('updates.apply-ok', { ver: current.latest?.version }), 'ok');
 }
 
 async function rollback() {
@@ -105,12 +107,12 @@ async function rollback() {
   if (!res.ok) {
     if (res.state) render(res);
     if (signedOut(res)) offerSignIn();
-    show('updates-status', res.reason && res.reason !== 'reauth' ? reasonWords(res.reason, res) : said(res, '前のバージョンに戻せませんでした。'), 'error');
+    show('updates-status', res.reason && res.reason !== 'reauth' ? reasonWords(res.reason, res) : said(res, words('updates.rb-err')), 'error');
     return;
   }
   // The next request is the version before's own: read again from it.
   await reload();
-  show('updates-status', `バージョン ${res.to} に戻しました。`, 'ok');
+  show('updates-status', words('updates.rb-ok', { ver: res.to }), 'ok');
 }
 
 // A version stuck on trial (failed its check, may not go back) kept by the admin's choice.
@@ -119,10 +121,10 @@ async function keep() {
   if (res.state) render(res);
   if (!res.ok) {
     if (signedOut(res)) offerSignIn();
-    show('updates-status', res.reason && res.reason !== 'reauth' ? reasonWords(res.reason, res) : said(res, '確認済みにできませんでした。'), 'error');
+    show('updates-status', res.reason && res.reason !== 'reauth' ? reasonWords(res.reason, res) : said(res, words('updates.keep-err')), 'error');
     return;
   }
-  show('updates-status', `バージョン ${current.version} を使い続けることにしました。`, 'ok');
+  show('updates-status', words('updates.keep-ok', { ver: current.version }), 'ok');
 }
 
 // Asked in a window of its own; 「キャンセル」 has the focus, so Enter does nothing weighty.
@@ -137,8 +139,8 @@ function ask(q, from, run) {
   const lines = Object.assign(document.createElement('ul'), { id: 'update-question-lines', className: 'restore-lines' });
   lines.append(...q.lines.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
   const buttons = Object.assign(document.createElement('div'), { className: 'signin-buttons' });
-  const yes = Object.assign(document.createElement('button'), { type: 'button', className: q.yes === '戻す' ? 'danger' : 'primary', textContent: q.yes });
-  const no = Object.assign(document.createElement('button'), { type: 'button', textContent: 'キャンセル' });
+  const yes = Object.assign(document.createElement('button'), { type: 'button', className: q.danger ? 'danger' : 'primary', textContent: q.yes });
+  const no = Object.assign(document.createElement('button'), { type: 'button', textContent: words('common.cancel') });
   no.addEventListener('click', () => d.close());
   yes.addEventListener('click', async () => {
     d.close();

@@ -149,6 +149,7 @@
   "posts.batch.now": "今すぐ公開",
   "posts.batch.later": "日時を指定して公開",
   "posts.batch.at-label": "公開日時",
+  "posts.batch.zone": "（{zone}）",
   "posts.batch.at-missing": "日付と時刻を入力してください。",
   "posts.batch.go": "{count} 件を公開",
   "posts.batch.go-later": "{count} 件を予約",
