@@ -48,6 +48,8 @@ class El {
       const node = typeof one === 'string' ? { data: one } : one;
       if (node instanceof El) { node.remove(); node.parentElement = this; }
       this.childNodes.push(node);
+      // As a browser: a radio button put in chosen takes the choice from the others of its name.
+      if (node instanceof El) for (const el of [node, ...node.all()]) if (el.on) el.checked = true;
     }
   }
   prepend(node) { node.remove(); node.parentElement = this; this.childNodes.unshift(node); }
@@ -168,6 +170,20 @@ const state = (lang, more = {}) => ({
   checks: [{ id: 'space', state: 'warn', title: `${lang}:space`, fix: `${lang}:fix` }], sites: [{ id: 'a', label: `${lang}:site a` }, { id: 'b', label: `${lang}:site b` }], ...more,
 });
 
+/** A server past the renaming, which keeps the place it is given as the installer does: from then on it is at its check. */
+function server(more = {}) {
+  let progress = { stage: 'site' };
+  return (said, lang) => {
+    if (more[said.do]) return more[said.do](lang);
+    if (said.do === 'diagnose') return { ok: true, notices: [{ id: 'diag-time', state: 'warn', title: `${lang}:time`, fix: `${lang}:longer` }] };
+    if (said.do === 'site') return { ok: true, progress: progress = { stage: 'check', probes: {}, site: 'x', siteUrl: said.siteUrl } };
+    if (said.do === 'checked') return { ok: false, reason: 'site-image', message: `${lang}:not that folder's` };
+    return state(lang, { proven: true, progress });
+  };
+}
+const chosen = (p) => p.find('input[name="site"]').filter((i) => i.checked).map((i) => i.value);
+const answered = (p, lang) => until('the check\'s answer', () => p.$('site-diagnosis').textContent.includes(`${lang}:`));
+
 /**
  * The languages of all the page says ("ja:…", "en:…"), shown or not, but for the switch's own two names
  * and the two the install step writes each time before it shows them.
@@ -186,7 +202,7 @@ test('the language the page opens in: the cookie\'s, else the browser\'s first o
     assert.equal(p.document.documentElement.lang, lang, JSON.stringify(options));
     assert.deepEqual(spoken(p), [lang], JSON.stringify(options));
     assert.ok(p.asked.every((one) => one.lang === lang), 'every request says it');
-    assert.equal(p.$('main').hidden, false);
+    assert.deepEqual([p.$('main').hidden, p.document.title, p.to(lang).getAttribute('aria-pressed'), p.to(lang === 'ja' ? 'en' : 'ja').getAttribute('aria-pressed')], [false, `${lang}:page.title`, 'true', 'false']);
     assert.deepEqual(p.page.cookies, [], 'nothing is kept until it is switched');
   }
 });
@@ -200,28 +216,32 @@ test('switched before the renaming: the name to rename to stays, however many th
   assert.equal(p.asked.filter((one) => one.fresh).length, 1, 'a name is asked for once');
   assert.deepEqual([p.document.documentElement.lang, spoken(p), p.$('s-ftp').hidden], ['en', ['en'], false]);
   assert.deepEqual(p.page.cookies, ['wge_lang=en; path=/cms/; max-age=31536000; samesite=lax; secure'], 'kept as the editor keeps it, for its own folder');
-  assert.equal(p.document.activeElement, p.to('en'), 'the focus is where it was');
+  assert.ok(p.document.activeElement === p.to('en'), 'the focus is where it was');
+  assert.deepEqual([p.document.title, p.to('en').getAttribute('aria-pressed'), p.to('ja').getAttribute('aria-pressed')], ['en:page.title', 'true', 'false']);
   await p.to('ja').fire('click');
   assert.deepEqual([p.$('new-name').textContent, spoken(p)], ['wge-install-1.php', ['ja']]);
 });
 
 test('switched at the site\'s place: what was chosen stays, and the server\'s words are asked for again', async () => {
-  const p = await open((said, lang) => (said.do === 'diagnose' ? { ok: true, notices: [{ id: 'diag-time', state: 'warn', title: `${lang}:time`, fix: `${lang}:longer` }] } : state(lang, { proven: true })), { proven: true });
-  await until('the check\'s answer', () => !p.$('site-diagnosis').hidden);
+  const p = await open(server(), { proven: true });
+  await answered(p, 'ja');
   p.find('input[name="site"]').forEach((input) => { input.checked = input.value === 'other'; });
   p.$('site-path').value = 'typed/here';
+  p.$('site-url').value = '';
+  await p.$('site-form').fire('submit');
+  assert.equal(p.$('site-error').textContent, 'ja:page.site.url-missing');
   p.$('site-url').value = 'https://example.com/';
   await p.to('en').fire('click');
-  await until('the check\'s answer again', () => p.$('site-diagnosis').textContent.includes('en:'));
-  assert.deepEqual(spoken(p), ['en'], 'the page, the checks, the folders and the check\'s notices');
-  assert.deepEqual([p.$('s-site').hidden, p.find('input[name="site"]').filter((i) => i.checked).map((i) => i.value), p.$('site-path').value, p.$('site-path').hidden, p.$('site-url').value], [false, ['other'], 'typed/here', false, 'https://example.com/']);
+  await answered(p, 'en');
+  assert.deepEqual(spoken(p), ['en'], 'the page, the checks, the folders and the check\'s notices; what was missing before is not said any more');
+  assert.deepEqual([p.$('s-site').hidden, chosen(p), p.$('site-path').value, p.$('site-path').hidden, p.$('site-url').value], [false, ['other'], 'typed/here', false, 'https://example.com/']);
 });
 
 test('no answer to the switch: the whole page stays in its language, with what it knew, and says so', async () => {
   let down = false;
-  const p = await open((said, lang) => (down ? null : said.do === 'diagnose' ? { ok: true, notices: [] } : said.do === 'site' ? { ok: true, progress: { stage: 'check', probes: {}, site: 'x', siteUrl: 'https://example.com/' } }
-    : said.do === 'checked' ? { ok: false, reason: 'site-image', message: `${lang}:not that folder's` } : state(lang, { proven: true })), { proven: true });
-  await until('the check\'s answer', () => p.$('site-diagnosing').hidden);
+  const up = server();
+  const p = await open((said, lang) => (down ? null : up(said, lang)), { proven: true });
+  await answered(p, 'ja');
   down = true;
   await p.to('en').fire('click');
   assert.deepEqual([p.document.documentElement.lang, spoken(p), p.page.cookies], ['ja', ['ja'], []], 'nothing in the other language, nothing kept');
@@ -232,10 +252,35 @@ test('no answer to the switch: the whole page stays in its language, with what i
   p.$('site-url').value = 'https://example.com/';
   await p.$('site-form').fire('submit');
   await until('the notice', () => !p.$('install-problem').hidden);
+  assert.equal(p.$('lang').hidden, true, 'no switch once the steps go');
   await p.$('install-resite').fire('click');
-  assert.deepEqual([p.$('s-site').hidden, p.find('input[name="site"]').length], [false, 3]);
+  assert.deepEqual([p.$('s-site').hidden, p.$('lang').hidden, p.find('input[name="site"]').length], [false, false, 3]);
+});
+
+test('switched where the place is chosen again: still there, though the server is past it, and no step goes', async () => {
+  const p = await open(server(), { proven: true });
+  await answered(p, 'ja');
+  p.$('site-url').value = 'https://example.com/';
+  await p.$('site-form').fire('submit');
+  await until('the notice', () => !p.$('install-problem').hidden);
+  await p.$('install-resite').fire('click');
+  const before = p.asked.length;
   await p.to('en').fire('click');
-  assert.deepEqual(spoken(p), ['en']);
+  await answered(p, 'en');
+  assert.deepEqual([p.$('s-site').hidden, p.$('s-install').hidden, spoken(p)], [false, true, ['en']]);
+  assert.deepEqual(p.asked.slice(before).map((one) => one.do), ['state', 'diagnose']);
+});
+
+test('a switch the server refuses, or whose cookie is gone: never two languages in sight', async () => {
+  let answer = null;
+  const p = await open(server({ state: (lang) => (answer ?? state)(lang, { proven: true }) }), { proven: true });
+  await answered(p, 'ja');
+  answer = (lang) => ({ ok: false, reason: 'request', message: `${lang}:refused` });
+  await p.to('en').fire('click');
+  assert.deepEqual([p.$('status').textContent, spoken(p), p.$('s-site').hidden], ['ja:page.check.failed', ['ja'], false]);
+  answer = (lang) => state(lang, { cookie: false });
+  await p.to('en').fire('click');
+  assert.deepEqual([p.$('status').textContent, p.find('section').every((s) => s.hidden), p.$('restart-wrap').hidden], ['en:page.cookies', true, true], 'only the way on is in sight');
 });
 
 test('a page whose first answers failed is switched all the same: what failed is said in the language asked for', async () => {

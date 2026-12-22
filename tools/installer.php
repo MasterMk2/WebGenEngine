@@ -3030,6 +3030,13 @@ summary { cursor: pointer; color: var(--accent); }
     $('h-' + step).focus();
   }
 
+  // Nothing goes on from here but reading the page again: no step stays in sight.
+  function stop(message) {
+    for (const id of order) $('s-' + id).hidden = true;
+    $('restart-wrap').hidden = true;
+    status(message, 'error');
+  }
+
   // asked: the language to be answered in, where it is not yet the page's (the switch).
   async function post(body, url, asked = lang) {
     try {
@@ -3123,22 +3130,21 @@ summary { cursor: pointer; color: var(--accent); }
       issuedName = (await post({ do: 'state', fresh: true })).name || '';
     }
     const got = await post({ do: 'state' }, here, next);
-    if (!got.ok) { status(got.message || words('page.check.failed'), 'error'); return; }
+    if (!got.ok) {
+      // The server's own refusal came in the language asked for, which the page is not in.
+      const other = got.reason && next && next !== lang;
+      status((!other && got.message) || words('page.check.failed'), 'error');
+      return;
+    }
     state = got;
     if (next && next !== lang) speak(next);
     // Over http:// the cookie (Secure) never comes back: the checks say why first.
-    if (!state.cookie && secure) {
-      status(words('page.cookies'), 'error');
-      return;
-    }
+    if (!state.cookie && secure) { stop(words('page.cookies')); return; }
     status('');
     const blocked = renderChecks(state.checks);
     if (blocked) { show('check'); return; }
     if (!state.proven) {
-      if (!issuedName) {
-        status(words('page.ftp.no-name'), 'error');
-        return;
-      }
+      if (!issuedName) { stop(words('page.ftp.no-name')); return; }
       $('current-name').textContent = decodeURIComponent(here.split('/').pop());
       $('new-name').textContent = issuedName;
       show('ftp');
