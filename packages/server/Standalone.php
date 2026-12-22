@@ -2688,11 +2688,7 @@ final class Standalone
         if ($this->notices !== null) {
             foreach ($this->accounts->users() as $user) {
                 if ($user['role'] === 'admin' && !$user['disabled']) {
-                    $this->notices->toOwner((string) $user['name'], 'backup-downloaded', 'バックアップがダウンロードされました', [
-                        "{$name} が、バックアップ（{$taken['id']}）のダウンロードを始めました。",
-                        'ダウンロードされるのは、ページ・下書き・履歴などサイトの中身です。ユーザーのパスワードのハッシュ、2 段階認証の秘密、パスキー、ユーザーとフォームの通知先のメールアドレスは入れていません。',
-                        '心当たりがなければ、ほかの管理者に確認してください。だれもダウンロードしていないときは、ログイン中の端末を確認し、パスワードを変更してください。',
-                    ]);
+                    $this->notices->backupDownloaded((string) $user['name'], $name, (string) $taken['id']);
                 }
             }
         }

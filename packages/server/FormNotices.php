@@ -14,12 +14,20 @@
 // At most perHour notices go out in an hour, so a flood of junk does not flood the recipients: past
 // it, messages wait, and the next notice (the next message once the hour has room, or cron) tells
 // of them together ("12 件届きました").
+//
+// A notice goes to addresses, which may be no user's: it is written in the language of the user who
+// confirmed the address, else in the site's main language (admin-english.md §35.3), never in the
+// visitor's nor in the request's. Only what is answered at once to the screen (REFUSALS) is in the
+// request's language.
 
 declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
 use PDO;
+
+require_once __DIR__ . '/MailWords.php';
+require_once __DIR__ . '/Words.php';
 
 final class FormNotices
 {
@@ -34,39 +42,41 @@ final class FormNotices
     /** The longest a field's value is shown in a notice, in characters (forms take 4,000 at most). */
     private const VALUE_MAX = 4000;
 
-    /** Why a change is refused, in the editor's words. */
-    private const MESSAGES = [
-        'too-many' => '宛先は ' . self::MAX_RECIPIENTS . ' 件までです',
-        'invalid-address' => '「%s」は宛先にできません。英数字と . _ + - の名前、@、ドメイン名（example.jp など）の形にしてください',
-        'address-twice' => '「%s」が 2 回入力されています',
-        'no-recipients' => '宛先を 1 件以上入力してください',
-        'notify-changed' => '通知の設定が、ほかの画面で変更されました。再読み込みしてから保存してください',
+    /** Why a change is refused, or a mail not sent, in the request's language (answered at once). */
+    private const REFUSALS = [
+        'too-many' => 'notices.form.too-many',
+        'invalid-address' => 'notices.form.invalid',
+        'address-twice' => 'notices.form.twice',
+        'no-recipients' => 'notices.form.no-recipients',
+        'notify-changed' => 'notices.form.changed',
         // The plain words first; for the server's administrator, after them, the setting （設定名: …）
         // or what PHP says （詳細: …） (wording.md, after §3.5). The four "no-…" are the editor's
         // NOT_READY (inquiries-core.mjs) as well.
-        'mail-failed' => 'サーバーのメール送信機能が、メールを受け付けませんでした。サーバー管理者に、メールを送信できる設定になっているか確認を依頼してください（詳細: PHP の mail 関数が失敗）',
-        'test-limit' => '「テストメールを送信」は 1 時間に %d 回までです。しばらくしてから、もう一度押してください',
-        'no-from' => 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（設定名: settings.php の mailFrom）',
-        'no-mail-function' => 'このサーバーでは、現在メールを送信できません。サーバーのメール送信機能が無効になっています。サーバー管理者に相談してください（詳細: PHP の mail 関数が無効）',
-        'no-sendmail' => 'このサーバーでは、現在メールを送信できません。メール送信プログラムが設定されていません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
-        'no-sendmail-program' => 'このサーバーでは、現在メールを送信できません。メール送信プログラムが見つかりません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
+        'mail-failed' => 'notices.form.mail-failed',
+        'test-limit' => 'notices.form.test-limit',
+        'no-from' => 'notices.form.no-from',
+        'no-mail-function' => 'notices.form.no-function',
+        'no-sendmail' => 'notices.form.no-sendmail',
+        'no-sendmail-program' => 'notices.form.no-program',
         // Through SMTP (mail.md §16.4): this server cannot speak it, or the SMTP server did not take the message.
-        'smtp-no-tls' => 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への送信に必要なサーバーの機能がありません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が無い）',
-        'smtp-no-socket' => 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への接続が、このサーバーで無効になっています。サーバー管理者に相談してください（詳細: PHP の stream_socket_client が無効）',
-        'smtp-connect' => '外部のメールサーバー（SMTP）に接続できませんでした。サーバー管理者に、ホスト名とポートの確認を依頼してください（設定名: settings.php の smtp）',
-        'smtp-no-starttls' => '外部のメールサーバー（SMTP）が暗号化に対応していません。サーバー管理者に、暗号化の方式とポートの確認を依頼してください（設定名: settings.php の smtp の security と port）',
-        'smtp-tls' => '外部のメールサーバー（SMTP）との暗号化に失敗しました。サーバーの証明書を確認できません。サーバー管理者に、ホスト名が証明書の名前と合っているか確認を依頼してください（設定名: settings.php の smtp の host）',
-        'smtp-auth' => '外部のメールサーバー（SMTP）の認証に失敗しました。サーバー管理者に、ユーザー名とパスワードの確認を依頼してください（設定名: settings.php の smtp の user と password）',
-        'smtp-rejected' => '外部のメールサーバー（SMTP）が、メールを受け付けませんでした（送信者か宛先のアドレスが断られました）。サーバー管理者に相談してください',
-        'smtp-timeout' => '外部のメールサーバー（SMTP）から応答がありませんでした。しばらくしてからもう一度試し、続くときはサーバー管理者に相談してください',
-        'smtp-protocol' => '外部のメールサーバー（SMTP）との通信が途中で切れました。続くときはサーバー管理者に相談してください',
-        'smtp-message' => 'メールの形式が正しくないため、送信できませんでした',
+        'smtp-no-tls' => 'notices.form.smtp-no-tls',
+        'smtp-no-socket' => 'notices.form.smtp-no-socket',
+        'smtp-connect' => 'notices.form.smtp-connect',
+        'smtp-no-starttls' => 'notices.form.smtp-no-starttls',
+        'smtp-tls' => 'notices.form.smtp-tls',
+        'smtp-auth' => 'notices.form.smtp-auth',
+        'smtp-rejected' => 'notices.form.smtp-rejected',
+        'smtp-timeout' => 'notices.form.smtp-timeout',
+        'smtp-protocol' => 'notices.form.smtp-protocol',
+        'smtp-message' => 'notices.form.smtp-message',
     ];
 
     /** @var array{perHour: int, windowMs: int, tests: int} */
     private readonly array $limits;
     /** @var \Closure(): int */
     private readonly \Closure $now;
+    /** @var (\Closure(string): ?string)|null people() */
+    private ?\Closure $langAt = null;
 
     /**
      * @param string $siteName in the subject, so that people who look after several sites tell them apart
@@ -74,6 +84,8 @@ final class FormNotices
      * @param string $timeZone the site's (Schedules), for the times a notice says
      * @param Outbox|null $outbox where a message's notice waits for the visitor's answer to be out (the
      *     entry's); null: sent at once. The test and cron send at once either way.
+     * @param string|null $siteLang the site's main language, for the addresses no user has confirmed;
+     *     null (a site of one language not said), or one WGE has no words in: Japanese
      */
     public function __construct(
         private readonly PDO $db,
@@ -84,9 +96,23 @@ final class FormNotices
         ?\Closure $now = null,
         array $limits = [],
         private readonly ?Outbox $outbox = null,
+        private readonly ?string $siteLang = null,
     ) {
         $this->limits = $limits + self::LIMITS;
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+    }
+
+    /**
+     * Who knows the users' addresses (Notices::langAt, by the entry): $langAt answers the language of
+     * the user who confirmed an address, or null. Given after this is made, and not looked up here:
+     * the people may be in another database than the site's (a site of several editions keeps them in
+     * the first one's, standalone-editions.md §2.4).
+     *
+     * @param \Closure(string): ?string $langAt
+     */
+    public function people(\Closure $langAt): void
+    {
+        $this->langAt = $langAt;
     }
 
     /**
@@ -176,7 +202,7 @@ final class FormNotices
             $before = $this->settings();
             if ($expected !== null && $expected !== self::hashOf($before)) {
                 $this->db->exec('ROLLBACK');
-                return [409, ['ok' => false, 'reason' => 'notify-changed', 'hash' => self::hashOf($before), 'message' => self::MESSAGES['notify-changed']]];
+                return [409, ['ok' => false, 'reason' => 'notify-changed', 'hash' => self::hashOf($before), 'message' => Words::say(self::REFUSALS['notify-changed'])]];
             }
             // Turned on: from the messages that come after (not every message kept so far, at once).
             $since = $on && !$before['on'] ? $this->newest() : $before['since'];
@@ -265,21 +291,21 @@ final class FormNotices
     public static function recipientsProblem(array $to, bool $on): ?array
     {
         if (count($to) > self::MAX_RECIPIENTS) {
-            return ['problem' => 'too-many', 'message' => self::MESSAGES['too-many']];
+            return ['problem' => 'too-many', 'message' => Words::say(self::REFUSALS['too-many'], ['limit' => self::MAX_RECIPIENTS])];
         }
         $seen = [];
         foreach ($to as $address) {
             if (!is_string($address) || !Mail::validAddress($address)) {
                 $shown = is_string($address) ? mb_substr((string) preg_replace('/[\x00-\x1f\x7f]/', ' ', $address), 0, 80, 'UTF-8') : '';
-                return ['problem' => 'invalid-address', 'message' => sprintf(self::MESSAGES['invalid-address'], $shown), 'address' => $shown];
+                return ['problem' => 'invalid-address', 'message' => Words::say(self::REFUSALS['invalid-address'], ['address' => $shown]), 'address' => $shown];
             }
             if (isset($seen[strtolower($address)])) {
-                return ['problem' => 'address-twice', 'message' => sprintf(self::MESSAGES['address-twice'], $address), 'address' => $address];
+                return ['problem' => 'address-twice', 'message' => Words::say(self::REFUSALS['address-twice'], ['address' => $address]), 'address' => $address];
             }
             $seen[strtolower($address)] = true;
         }
         if ($on && $to === []) {
-            return ['problem' => 'no-recipients', 'message' => self::MESSAGES['no-recipients']];
+            return ['problem' => 'no-recipients', 'message' => Words::say(self::REFUSALS['no-recipients'])];
         }
         return null;
     }
@@ -298,7 +324,7 @@ final class FormNotices
         }
         $state = $this->mail->state();
         if (!$state['ready']) {
-            return [409, ['ok' => false, 'reason' => 'mail-not-ready', 'why' => $state['reason'], 'message' => self::MESSAGES[$state['reason']] ?? self::MESSAGES['no-sendmail']]];
+            return [409, ['ok' => false, 'reason' => 'mail-not-ready', 'why' => $state['reason'], 'message' => Words::say(self::REFUSALS[$state['reason']] ?? self::REFUSALS['no-sendmail'])]];
         }
         $this->makeNotices();
         $now = ($this->now)();
@@ -306,7 +332,7 @@ final class FormNotices
         try {
             if ((int) $this->one('SELECT COUNT(*) FROM form_notices WHERE test = 1 AND at > ?', [$now - $this->limits['windowMs']]) >= $this->limits['tests']) {
                 $this->db->exec('ROLLBACK');
-                return [429, ['ok' => false, 'reason' => 'test-limit', 'message' => sprintf(self::MESSAGES['test-limit'], $this->limits['tests'])]];
+                return [429, ['ok' => false, 'reason' => 'test-limit', 'message' => Words::say(self::REFUSALS['test-limit'], ['limit' => $this->limits['tests']])]];
             }
             $this->db->prepare('INSERT INTO form_notices (at, test, first, last, count, ok, error) VALUES (?, 1, 0, 0, 0, NULL, NULL)')->execute([$now]);
             $id = (int) $this->db->lastInsertId();
@@ -316,15 +342,15 @@ final class FormNotices
             throw $e;
         }
         try {
-            $result = $this->mail->send($to, $this->subject('通知のテスト'), $this->testBody());
+            $result = $this->sendEach($to, fn (Words $words): array => [$words->t('mail-forms.test.subject', ['site' => $this->siteName]), $this->testBody($words), []]);
         } catch (\Throwable) {
             $result = 'error';
         }
         $this->settle($id, $result);
         if ($result !== true) {
             // Through SMTP, why it did not go (mail.md §16.4); else as it always was.
-            $smtp = is_string($result) && str_starts_with($result, 'smtp-') && isset(self::MESSAGES[$result]);
-            return [409, ['ok' => false, 'reason' => 'mail-failed', 'message' => self::MESSAGES[$smtp ? $result : 'mail-failed']] + ($smtp ? ['why' => $result] : [])];
+            $smtp = is_string($result) && str_starts_with($result, 'smtp-') && isset(self::REFUSALS[$result]);
+            return [409, ['ok' => false, 'reason' => 'mail-failed', 'message' => Words::say(self::REFUSALS[$smtp ? $result : 'mail-failed'])] + ($smtp ? ['why' => $result] : [])];
         }
         return [200, ['ok' => true, 'to' => $to, 'from' => $state['from']]];
     }
@@ -424,8 +450,7 @@ final class FormNotices
         }
         try {
             $last = $sent + 1 >= $this->limits['perHour'];
-            [$subject, $body, $extra] = $alone ? $this->composeRule($s, $id, $mail, $last) : $this->compose($s, $from, $id, $count, $last);
-            $result = $this->mail->send($s['to'], $subject, $body, $extra);
+            $result = $this->sendEach($s['to'], fn (Words $words): array => $alone ? $this->composeRule($words, $s, $id, $mail, $last) : $this->compose($words, $s, $from, $id, $count, $last));
         } catch (\Throwable) {
             $result = 'error';
         }
@@ -439,7 +464,8 @@ final class FormNotices
 
     /**
      * What a rule's notice would be now, for the rules' test (nothing sent): the settings, how many
-     * notices the hour has had, how many messages wait to be told of, and the subject's beginning.
+     * notices the hour has had, how many messages wait to be told of, and the subject's beginning (in
+     * the first recipient's language, or the site's with none).
      *
      * @return array{on: bool, to: list<string>, content: bool, perHour: int, ready: bool, used: int, waiting: int, prefix: string}
      */
@@ -450,7 +476,7 @@ final class FormNotices
         $used = $tables ? (int) $this->one('SELECT COUNT(*) FROM form_notices WHERE test = 0 AND at > ?', [($this->now)() - $this->limits['windowMs']]) : 0;
         $from = max($s['since'], $tables ? (int) $this->one('SELECT COALESCE(MAX(last), 0) FROM form_notices WHERE test = 0') : 0);
         $waiting = $s['on'] && $this->hasTable('form_messages') ? (int) $this->one('SELECT COUNT(*) FROM form_messages WHERE id > ?', [$from]) : 0;
-        return ['on' => $s['on'], 'to' => $s['to'], 'content' => $s['content'], 'perHour' => $this->limits['perHour'], 'ready' => $this->mail->state()['ready'], 'used' => $used, 'waiting' => $waiting, 'prefix' => $this->subject('')];
+        return ['on' => $s['on'], 'to' => $s['to'], 'content' => $s['content'], 'perHour' => $this->limits['perHour'], 'ready' => $this->mail->state()['ready'], 'used' => $used, 'waiting' => $waiting, 'prefix' => $this->subject(Words::in($this->langOf($s['to'][0] ?? '')), '')];
     }
 
     /**
@@ -502,14 +528,57 @@ final class FormNotices
             throw $e;
         }
         try {
-            [$subject, $body, $extra] = $this->compose($s, $from, $newest, $count, $sent + 1 >= $this->limits['perHour']);
-            $result = $this->mail->send($s['to'], $subject, $body, $extra);
+            $last = $sent + 1 >= $this->limits['perHour'];
+            $result = $this->sendEach($s['to'], fn (Words $words): array => $this->compose($words, $s, $from, $newest, $count, $last));
         } catch (\Throwable) {
             $result = 'error';
         }
         $this->settle($id, $result);
         $this->trim();
         return $result === true ? 'sent' : 'failed';
+    }
+
+    /**
+     * One notice handed to the mail for $to, in the language of each: one message to all of them when
+     * theirs is the same, as it always was, else one to those of each language (each in the order of
+     * $to). They count as one notice (its row, the hour's limit). $write composes the subject, the body
+     * and the extra headers in the words it is given. True when every message was taken, else why the
+     * first that was not; a server not answering is not waited for twice.
+     *
+     * @param list<string> $to
+     * @param \Closure(Words): array{0: string, 1: string, 2: array{Reply-To?: string}} $write
+     */
+    private function sendEach(array $to, \Closure $write): true|string
+    {
+        $groups = [];
+        foreach ($to as $address) {
+            $groups[$this->langOf($address)][] = $address;
+        }
+        $failed = null;
+        foreach ($groups as $lang => $addresses) {
+            [$subject, $body, $extra] = $write(Words::in($lang));
+            $result = $this->mail->send($addresses, $subject, $body, $extra);
+            $failed ??= $result === true ? null : $result;
+            if ($result === 'smtp-timeout' || $result === 'smtp-connect') {
+                break;
+            }
+        }
+        return $failed ?? true;
+    }
+
+    /**
+     * The language of a notice to $address: the user's who confirmed it, else the site's main one, else
+     * Japanese. Who has it not known now (their database not answering): the site's, never no notice.
+     */
+    private function langOf(string $address): string
+    {
+        $known = null;
+        try {
+            $known = $this->langAt === null || $address === '' ? null : ($this->langAt)($address);
+        } catch (\Throwable) {
+            error_log('wge: the language of a contact form notice could not be read');
+        }
+        return Words::langOf($known) ?? Words::langOf($this->siteLang) ?? 'ja';
     }
 
     private function settle(int $id, true|string $result): void
@@ -525,43 +594,34 @@ final class FormNotices
     }
 
     /**
-     * The subject, the body and the extra header (Reply-To) of a notice of the messages after $from
-     * up to $newest. One message: which form and when, and what was typed when the settings say so.
+     * The subject, the body and the extra header (Reply-To), in $words, of a notice of the messages after
+     * $from up to $newest. One message: which form and when, and what was typed when the settings say so.
      * More (they waited): how many, for each form, and the first and last times; never what was typed.
      *
      * @return array{0: string, 1: string, 2: array{Reply-To?: string}}
      */
-    private function compose(array $s, int $from, int $newest, int $count, bool $lastOfHour): array
+    private function compose(Words $words, array $s, int $from, int $newest, int $count, bool $lastOfHour): array
     {
+        $site = ['site' => $this->siteName];
         $lines = [];
         $extra = [];
         if ($count === 1) {
             $q = $this->db->prepare('SELECT m.id, m.page, m.form, m.at, m.fields, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page WHERE m.id > ? AND m.id <= ? LIMIT 1');
             $q->execute([$from, $newest]);
             $m = $q->fetch(PDO::FETCH_ASSOC);
-            $lines[] = "{$this->siteName}のお問い合わせフォームに、新しいお問い合わせが届きました。";
+            $lines[] = $words->t('mail-forms.new.what', $site);
             $lines[] = '';
-            $lines[] = '届いた日時：' . $this->time((int) $m['at']);
-            $lines[] = 'フォーム：' . self::where((string) $m['page'], $m['title'], (string) $m['form']);
+            $lines[] = $words->t('mail-forms.new.at', ['time' => $this->time($words, (int) $m['at'])]);
+            $lines[] = $words->t('mail-forms.new.form', self::where($words, $m));
             $link = $this->listUrl . '#i=' . (int) $m['id'];
             if ($s['content']) {
                 $fields = json_decode((string) $m['fields'], true);
-                $lines[] = '';
-                $lines[] = '―― お問い合わせの内容 ――';
-                foreach (is_array($fields) ? $fields : [] as $f) {
-                    $lines = [...$lines, ...self::field($f)];
-                }
-                // Where what was typed ends: what follows is WebGenEngine's again.
-                $lines[] = '―― ここまで ――';
-                $reply = self::replyTo(is_array($fields) ? $fields : []);
-                if ($reply !== null) {
-                    $extra['Reply-To'] = $reply;
-                }
+                $lines = [...$lines, ...self::content($words, is_array($fields) ? $fields : [], $extra)];
             }
             $lines[] = '';
-            $lines[] = $s['content'] ? '一覧でも確認できます（ログインが必要です）。' : '内容は、編集画面の「お問い合わせ」で確認できます（ログインが必要です）。';
+            $lines[] = $words->t($s['content'] ? 'mail-forms.list.also' : 'mail-forms.list.open');
             $lines[] = $link;
-            $subject = $this->subject('お問い合わせが届きました');
+            $subject = $words->t('mail-forms.new.subject', $site);
         } else {
             // MAX(t.title): a page has one title at most, and MySQL takes no column outside the
             // GROUP BY (ONLY_FULL_GROUP_BY, docs/design/mysql.md §1.3).
@@ -569,57 +629,52 @@ final class FormNotices
                 WHERE m.id > ? AND m.id <= ? GROUP BY m.page, m.form ORDER BY MIN(m.id)');
             $q->execute([$from, $newest]);
             $groups = $q->fetchAll(PDO::FETCH_ASSOC);
-            $lines[] = "{$this->siteName}のお問い合わせフォームに、前回の通知のあと、お問い合わせが {$count} 件届きました。";
+            $lines[] = $words->t('mail-forms.several.what', $site + ['count' => $count]);
             $lines[] = '';
-            $lines[] = 'いちばん古いもの：' . $this->time((int) min(array_column($groups, 'first')));
-            $lines[] = 'いちばん新しいもの：' . $this->time((int) max(array_column($groups, 'last')));
-            $lines[] = 'フォームごと：';
+            $lines[] = $words->t('mail-forms.several.oldest', ['time' => $this->time($words, (int) min(array_column($groups, 'first')))]);
+            $lines[] = $words->t('mail-forms.several.newest', ['time' => $this->time($words, (int) max(array_column($groups, 'last')))]);
+            $lines[] = $words->t('mail-forms.several.by-form');
             foreach ($groups as $g) {
-                $lines[] = '・' . self::where((string) $g['page'], $g['title'], (string) $g['form']) . '：' . (int) $g['n'] . ' 件';
+                $lines[] = $words->t('mail-forms.several.form', self::where($words, $g) + ['count' => (int) $g['n']]);
             }
             $lines[] = '';
-            $lines[] = '通知は 1 時間に ' . $this->limits['perHour'] . ' 通までのため、まとめてお知らせしています。迷惑な送信が続いている可能性があります。';
+            $lines[] = $words->t('mail-forms.several.why', ['limit' => $this->limits['perHour']]);
             $lines[] = '';
-            $lines[] = '内容は、編集画面の「お問い合わせ」で確認できます（ログインが必要です）。';
+            $lines[] = $words->t('mail-forms.list.open');
             $lines[] = $this->listUrl;
-            $subject = $this->subject("お問い合わせが {$count} 件届きました");
+            $subject = $words->t('mail-forms.several.subject', $site + ['count' => $count]);
         }
         if ($lastOfHour) {
             $lines[] = '';
-            $lines[] = 'この 1 時間に送信した通知が上限（' . $this->limits['perHour'] . ' 通）に達しました。このあとに届くお問い合わせは、上限が空いてから（およそ 1 時間のうちに）、1 通にまとめてお知らせします。';
+            $lines[] = $words->t('mail-forms.limit.on', ['limit' => $this->limits['perHour']]);
         }
-        $lines[] = '';
-        $lines[] = '――';
-        $lines[] = isset($extra['Reply-To'])
-            ? 'このメールは WebGenEngine が自動で送信しています。このメールに返信すると、お問い合わせを送信した人（' . $extra['Reply-To'] . '）に届きます。'
-            : 'このメールは WebGenEngine が自動で送信しています。このメールへの返信は受け付けていません。';
-        $lines[] = '通知の停止や宛先の変更は、お問い合わせ一覧の「通知の設定」から行えます（管理者のみ）。';
-        return [$subject, implode("\n", $lines) . "\n", $extra];
+        return [$subject, self::body($words, $lines, $extra, 'mail-forms.footer.settings'), $extra];
     }
 
     /**
-     * The notice of the one message $id in a rule's words: the rule's subject, which rule, which form
-     * and when, the drafts its rules made, and, when the settings say so, the fields the rule names
+     * The notice of the one message $id in a rule's words: the rule's subject, and in $words which rule,
+     * which form and when, the drafts its rules made, and, when the settings say so, the fields the rule names
      * (all of them when it names none). Reply-To as compose() makes it, from those fields only.
      *
      * @return array{0: string, 1: string, 2: array{Reply-To?: string}}
      */
-    private function composeRule(array $s, int $id, array $mail, bool $lastOfHour): array
+    private function composeRule(Words $words, array $s, int $id, array $mail, bool $lastOfHour): array
     {
         $q = $this->db->prepare('SELECT m.id, m.page, m.form, m.at, m.fields, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page WHERE m.id = ?');
         $q->execute([$id]);
         $m = $q->fetch(PDO::FETCH_ASSOC);
         $extra = [];
+        $rule = ['rule' => self::named($words, $mail['label'])];
         $lines = [
-            "{$this->siteName}のお問い合わせフォームに、新しいお問い合わせが届きました。",
+            $words->t('mail-forms.new.what', ['site' => $this->siteName]),
             // A plugin's rule says whose it is (nocode-plugins.md §5.9).
-            self::oneLine((isset($mail['plugin']) ? "プラグイン「{$mail['plugin']}」の" : '') . "ルール「{$mail['label']}」の条件に合ったため、このルールの件名で通知しています。"),
+            isset($mail['plugin']) ? $words->t('mail-forms.rule.plugin-why', $rule + ['plugin' => self::named($words, $mail['plugin'])]) : $words->t('mail-forms.rule.why', $rule),
             '',
-            '届いた日時：' . $this->time((int) $m['at']),
-            'フォーム：' . self::where((string) $m['page'], $m['title'], (string) $m['form']),
+            $words->t('mail-forms.new.at', ['time' => $this->time($words, (int) $m['at'])]),
+            $words->t('mail-forms.new.form', self::where($words, $m)),
         ];
         foreach ($mail['made'] as $label) {
-            $lines[] = self::oneLine("データ「{$label}」の下書きを作成しました（公開はしていません）。");
+            $lines[] = $words->t('mail-forms.rule.made', ['label' => self::named($words, $label)]);
         }
         $shown = [];
         if ($s['content']) {
@@ -628,113 +683,136 @@ final class FormNotices
             $shown = array_values(array_filter(is_array($fields) ? $fields : [], static fn (mixed $f): bool => is_array($f) && ($names === null || in_array($f['name'] ?? null, $names, true))));
         }
         if ($shown !== []) {
-            $lines[] = '';
-            $lines[] = '―― お問い合わせの内容 ――';
-            foreach ($shown as $f) {
-                $lines = [...$lines, ...self::field($f)];
-            }
-            $lines[] = '―― ここまで ――';
-            $reply = self::replyTo($shown);
-            if ($reply !== null) {
-                $extra['Reply-To'] = $reply;
-            }
+            $lines = [...$lines, ...self::content($words, $shown, $extra)];
         }
         $lines[] = '';
-        $lines[] = $shown !== [] ? '一覧でも確認できます（ログインが必要です）。' : '内容は、編集画面の「お問い合わせ」で確認できます（ログインが必要です）。';
+        $lines[] = $words->t($shown !== [] ? 'mail-forms.list.also' : 'mail-forms.list.open');
         $lines[] = $this->listUrl . '#i=' . (int) $m['id'];
         if ($lastOfHour) {
             $lines[] = '';
-            $lines[] = 'この 1 時間に送信した通知が上限（' . $this->limits['perHour'] . ' 通）に達しました。' . ($s['on']
-                ? 'このあとに届くお問い合わせは、上限が空いてから（およそ 1 時間のうちに）、1 通にまとめてお知らせします。'
-                : '上限が空くまで、ルールによるメール通知は送信しません。届いたお問い合わせは一覧で確認してください。');
+            $lines[] = $words->t($s['on'] ? 'mail-forms.limit.on' : 'mail-forms.limit.off', ['limit' => $this->limits['perHour']]);
         }
-        $lines[] = '';
-        $lines[] = '――';
-        $lines[] = isset($extra['Reply-To'])
-            ? 'このメールは WebGenEngine が自動で送信しています。このメールに返信すると、お問い合わせを送信した人（' . $extra['Reply-To'] . '）に届きます。'
-            : 'このメールは WebGenEngine が自動で送信しています。このメールへの返信は受け付けていません。';
         // A plugin's rule is not changed on the rules' screen: it is turned off there one by one (A9), or stops
         // with its plugin (nocode-plugins.md §5.9).
-        $lines[] = isset($mail['plugin'])
-            ? '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から行えます。このルールを使わないときは、「フォームのルール」の画面でこのルールを無効にするか、「プラグイン」の画面でプラグインを無効にしてください（どちらも管理者のみ）。'
-            : '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から、ルールの変更は「フォームのルール」の画面から行えます（管理者のみ）。';
-        return [$this->subject(self::oneLine($mail['subject'])), implode("\n", $lines) . "\n", $extra];
+        $settings = isset($mail['plugin']) ? 'mail-forms.footer.plugin' : 'mail-forms.footer.rule';
+        return [$this->subject($words, MailWords::oneLine($mail['subject'])), self::body($words, $lines, $extra, $settings), $extra];
     }
 
-    private function testBody(): string
+    /**
+     * What was typed, between two lines that say so (where it ends, what follows is WebGenEngine's
+     * again), and the Reply-To it gives, put in $extra.
+     *
+     * @param array{Reply-To?: string} $extra
+     * @return list<string>
+     */
+    private static function content(Words $words, array $fields, array &$extra): array
+    {
+        $lines = ['', $words->t('mail-forms.content.start')];
+        foreach ($fields as $f) {
+            $lines = [...$lines, ...self::field($f, $words)];
+        }
+        $lines[] = $words->t('mail-forms.content.end');
+        $reply = self::replyTo($fields);
+        if ($reply !== null) {
+            $extra['Reply-To'] = $reply;
+        }
+        return $lines;
+    }
+
+    // The lines, then WebGenEngine's own: automatic, whom a reply goes to if anyone, and where to change
+    // the notices ($settings, a key).
+    private static function body(Words $words, array $lines, array $extra, string $settings): string
     {
         return implode("\n", [
-            'これは、WebGenEngine の「メール通知」の「テストメールを送信」で送信したメールです。',
+            ...$lines,
             '',
-            "このメールが届いていれば、{$this->siteName}のお問い合わせフォームに届いたお問い合わせを、このアドレスにお知らせできます（通知をオンにして保存した場合）。",
-            '',
-            '送信者：' . (string) $this->mail->from(),
-            'お問い合わせ一覧：' . $this->listUrl,
-            '',
-            '迷惑メールのフォルダに入っていたときは、「迷惑メールではない」に移し、送信者のアドレスを連絡先に入れてください。',
-            '',
-            '――',
-            'このメールは WebGenEngine が自動で送信しています。このメールへの返信は受け付けていません。',
+            $words->t('mail.footer.line'),
+            isset($extra['Reply-To']) ? $words->t('mail-forms.footer.reply', ['address' => $extra['Reply-To']]) : $words->t('mail.footer.auto'),
+            $words->t($settings),
         ]) . "\n";
     }
 
-    private function subject(string $what): string
+    private function testBody(Words $words): string
     {
-        return "【{$this->siteName}】{$what}";
+        return implode("\n", [
+            $words->t('mail-forms.test.what'),
+            '',
+            $words->t('mail-forms.test.arrived', ['site' => $this->siteName]),
+            '',
+            $words->t('mail-forms.test.from', ['address' => (string) $this->mail->from()]),
+            $words->t('mail-forms.test.list', ['url' => $this->listUrl]),
+            '',
+            $words->t('mail-forms.test.spam'),
+            '',
+            $words->t('mail.footer.line'),
+            $words->t('mail.footer.auto'),
+        ]) . "\n";
     }
 
-    private function time(int $ms): string
+    private function subject(Words $words, string $what): string
     {
-        return (new \DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone(new \DateTimeZone($this->timeZone))->format('Y年n月j日 G:i');
+        return $words->t('mail.subject', ['site' => $this->siteName, 'subject' => $what]);
     }
 
-    // Which form: as the list of messages says it (Forms::shown).
-    private static function where(string $page, mixed $title, string $form): string
+    private function time(Words $words, int $ms): string
     {
-        $name = $title !== null ? (string) $title : ($page === 'top' ? 'トップページ' : $page);
-        return self::oneLine("ページ「{$name}」のフォーム {$form}");
+        return MailWords::time($words, $ms, $this->timeZone);
     }
 
-    /** @return list<string> a field as lines: "label：value", a multi-line value below its label, indented */
-    private static function field(mixed $f): array
+    /**
+     * Which form, as the list of messages says it (Forms::shown): what fills "{form}" and "{page}".
+     *
+     * @return array{page: string, form: string}
+     */
+    private static function where(Words $words, array $m): array
+    {
+        $page = (string) $m['page'];
+        return ['page' => self::named($words, $m['title'] !== null ? (string) $m['title'] : ($page === 'top' ? $words->t('mail.top-page') : $page)), 'form' => MailWords::oneLine((string) $m['form'])];
+    }
+
+    /**
+     * A name the staff gave (a page's, a rule's), for a sentence that quotes it. In English the marks
+     * in it become those within a quotation (wording-en.md §1); in Japanese it goes as it always went
+     * here, its own 「」 left.
+     */
+    private static function named(Words $words, string $name): string
+    {
+        return $words->lang() === 'ja' ? MailWords::oneLine($name) : MailWords::within($words, $name);
+    }
+
+    /**
+     * In $words, or in Japanese without them.
+     *
+     * @return list<string> a field as lines: "label：value", a multi-line value below its label, indented
+     */
+    private static function field(mixed $f, ?Words $words = null): array
     {
         if (!is_array($f)) {
             return [];
         }
-        $label = self::oneLine((string) ($f['label'] ?? $f['name'] ?? ''));
+        $words ??= Words::in('ja');
+        $label = ['label' => MailWords::oneLine((string) ($f['label'] ?? $f['name'] ?? ''))];
         $value = (string) ($f['value'] ?? '');
         if (($f['type'] ?? '') === 'checkbox') {
-            return ["{$label}：" . ($value === 'on' ? 'チェックあり' : 'チェックなし')];
+            return [$words->t($value === 'on' ? 'mail-forms.field.checked' : 'mail-forms.field.unchecked', $label)];
         }
         if ($value === '') {
-            return ["{$label}：（未入力）"];
+            return [$words->t('mail-forms.field.empty', $label)];
         }
         // A group of check boxes keeps the choices checked one to a line: on one line here (forms.md §2.2).
         if (($f['type'] ?? '') === 'checkboxes') {
-            $value = implode('、', explode("\n", $value));
+            $value = implode($words->t('mail-forms.field.separator'), explode("\n", $value));
         }
         if (mb_strlen($value, 'UTF-8') > self::VALUE_MAX) {
             $value = mb_substr($value, 0, self::VALUE_MAX, 'UTF-8') . '…';
         }
         if (($f['type'] ?? '') !== 'textarea') {
-            return ["{$label}：" . self::oneLine($value)];
+            return [$words->t('mail-forms.field.text', $label + ['value' => MailWords::oneLine($value)])];
         }
         // Each line of a long answer below its label, indented: whatever else a mail program may take
         // for the end of a line starts an indented line too.
         $value = (string) preg_replace('/\r\n?|[\x0b\x0c\x{85}\x{2028}\x{2029}]/u', "\n", mb_scrub($value, 'UTF-8'));
-        return ["{$label}：", ...array_map(static fn (string $l): string => '  ' . self::oneLine($l), explode("\n", $value))];
-    }
-
-    /**
-     * Words someone typed or wrote, on one line of a notice (2026-12-09): what a mail program may take
-     * for the end of a line (control characters, U+0085, U+2028, U+2029) becomes a space, and what turns
-     * the text round (the bidirectional marks) is taken out, so that a label or an answer never starts
-     * a line of its own that reads as WebGenEngine's, nor shows a link other than the one written.
-     */
-    private static function oneLine(string $s): string
-    {
-        $s = (string) preg_replace('/[\p{Cc}\x{2028}\x{2029}]/u', ' ', mb_scrub($s, 'UTF-8'));
-        return (string) preg_replace('/[\x{061c}\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]/u', '', $s);
+        return [$words->t('mail-forms.field.lines', $label), ...array_map(static fn (string $l): string => '  ' . MailWords::oneLine($l), explode("\n", $value))];
     }
 
     /** The first e-mail field's value, when it is plain enough to be a header (Mail::validAddress). */

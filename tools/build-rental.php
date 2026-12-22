@@ -115,6 +115,8 @@ $server = [...$server, 'Wxr.php', 'WpContent.php', 'PhpSerialized.php', 'WpData.
 $server[] = 'WpThemeParts.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php', 'SecretFile.php'];
+// What the mails to WGE's users share: their language, a time and a name in it (docs/design/admin-english.md §35).
+$server[] = 'MailWords.php';
 // The notices sent once the answer is out (mail.md §22).
 $server[] = 'Outbox.php';
 // Signing in with a passkey (docs/design/passkey.md).

@@ -988,7 +988,7 @@ $nkey = new TestAuthenticator(-7);
 $status = $add('victim', 'victim', $nkey, $named);
 $waited = $queuedAtAnswer;
 $sent = $mail();
-check($status === 200 && count($sent) === 1 && $sent[0]['to'] === 'victim@example.jp' && str_contains($sent[0]['subject'], 'パスキーが追加されました') && str_contains($sent[0]['body'], Passkeys::ADDED_NOTICE[0]) && str_contains($sent[0]['body'], 'victim') && !str_contains($sent[0]['body'], $named), 'a passkey added: victim is told by e-mail, in fixed words, never the name it was given: ' . json_encode(array_column($sent, 'subject'), JSON_UNESCAPED_UNICODE));
+check($status === 200 && count($sent) === 1 && $sent[0]['to'] === 'victim@example.jp' && str_contains($sent[0]['subject'], 'パスキーが追加されました') && str_contains($sent[0]['body'], 'このアカウントにパスキーが追加されました。パスキーがあると、パスワードと確認コードを入力せずに、その端末の指紋認証・顔認証・PIN だけでログインできます。') && str_contains($sent[0]['body'], 'victim') && !str_contains($sent[0]['body'], $named), 'a passkey added: victim is told by e-mail, in fixed words, never the name it was given: ' . json_encode(array_column($sent, 'subject'), JSON_UNESCAPED_UNICODE));
 check($waited === 1, 'and that notice waited for the answer, sent once it was out (mail.md §22)');
 check($ndb->query("SELECT kind FROM mail_notices WHERE user = 'victim' ORDER BY id DESC LIMIT 1")->fetchColumn() === 'passkey-added', 'recorded as a notice of kind passkey-added (mail.md §14.1)');
 // Signing in with the passkey from a browser not seen before: told of, and the browser gets its mark.

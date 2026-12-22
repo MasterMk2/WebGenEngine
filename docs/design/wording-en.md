@@ -360,6 +360,28 @@
 | 〜から後はインポートしていません | Nothing from here on was imported | |
 | 移せない値 | Values that could not be imported | |
 | ヘッダーは作成しません（区画が主語の文） | Header: not created, because … | 「{area}: …」の形。冠詞と数を文の中で決めない |
+### 3.x 段 5f で使った言葉（案。2026-12-22）
+
+利用者へのメールの表（`mail`・`mail-forms`）と、断りの文の表（`notices`）で使った。画面とボタンの名前は、エディタの表の言葉に合わせた。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 【サイト名】… | [Site name] … | 件名の始まり |
+| ―― | -- | 本文の区切り |
+| 編集画面 | admin interface | メールの中で。画面の名前は “Account” page のように書く |
+| 新しい端末からのログイン | Sign-in from a new device | |
+| 心当たりがない | If this was not you | 自分の操作の知らせ。アクセスキーは do not recognize |
+| メールアドレスの確認コード | Email verification code | 2 段階認証の確認コードと分ける |
+| 公開の依頼が届きました | New publish request | |
+| 差し戻されました | was sent back | |
+| セキュリティの確認が必要です | Security needs attention | 件名 |
+| セキュリティの問題が解消しました | Security problem resolved | 件名 |
+| 本体ファイルの照合 | Core file verification | |
+| お問い合わせが届きました | New inquiry | 件名 |
+| 通知のテスト | Test notification | 件名 |
+| 宛先 | Recipient | |
+| サーバー管理者 | Server administrator | WGE の管理者（administrator）と分ける |
+| 2026年12月3日 10:00 | Thu, Dec 3, 2026, 10:00 | いつも年を付ける |
 
 ## 4. 試験と見直し
 
