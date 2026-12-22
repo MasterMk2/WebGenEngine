@@ -7,7 +7,7 @@ import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { compareSlots, choiceWords, draftDiffers, fontLinks, fontsLoaded, FONTS_FAILED, goneIds, KIND_WORDS, publishedWords, SAMPLE, sampleStylesheet, SLOT_WORDS, themeFontWords, withChoice } from './design-core.mjs';
 import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
+import { applyWords, fontNames, words, wordsLang, wordsLocale } from './words.mjs';
 
 applyWords();
 
@@ -400,7 +400,7 @@ if (ping.ok === false) {
     fetchText('../source/schema.json').then(JSON.parse),
     fetchText('../source/render/base.css'),
   ]);
-  fonts = createFonts(list);
+  fonts = createFonts(fontNames(list));
   sf = createSourceFormat(schema);
   shown = samplePage();
   if (await load()) {

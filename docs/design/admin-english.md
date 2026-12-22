@@ -810,7 +810,7 @@
   2. **色・長さの読めない理由（`problem`）は句点の無い句のまま**。「名前：理由」の形で並べるため。英語も大文字で始めてピリオドを付けない
   3. **「もう一度エクスポート…」は `wp-export.again` の 1 つにし**、理由の文の後に `common.sentence.separator` でつなぐ
   4. **`KIND_LABELS` は 1 行に 1 種類の形を保つ**。`packages/server/test-theme-parts.php` が正規表現で種類の名前を読む
-  5. **データは表に入れない**：端末のフォントの日本語の名前（`DEVICE_FONTS`。`\u` で書いた）と、フォントの候補の名前と説明（`fonts.json`）。候補の名前（「ゴシック」など）は英語の画面でも日本語で出る
+  5. **データは表に入れない**：端末のフォントの日本語の名前（`DEVICE_FONTS`。`\u` で書いた）と、フォントの候補の名前と説明（`fonts.json`）。候補の名前（「ゴシック」など）の英語は、段 5 の終わりに `fonts.json` の中（`en`）に足した。画面は `words.mjs` の `fontNames` で、画面の言語の名前に替えてから使う（4 か所。日本語の画面では `fonts.json` をそのまま使う）
   6. **WordPress の画面の名前は、英語の WordPress の表記**（Tools → Export、All content、Site Editor、Additional CSS）。使った言葉は `wording-en.md`
 - `import-core.test.mjs` は、`theme-parts.mjs` の中の日本語を直接見ていた 3 か所を、日本語の表の値と「画面がその鍵を呼ぶこと」の両方を見る形に直した（見る中身は同じ）
 - **Worker（`classic-worker.mjs`）が段 2b から起動に失敗していた**：

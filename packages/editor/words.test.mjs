@@ -474,6 +474,28 @@ test('a word: filled once, its form for a number, Japanese where English lacks i
   assert.equal(ja.endSentence('終わり。'), '終わり。');
 });
 
+test('the fonts of fonts.json: each has its English, shown on a screen in English; the Japanese as the list has it', async () => {
+  const list = JSON.parse(readFileSync(new URL('../source/fonts.json', import.meta.url), 'utf8'));
+  const kept = JSON.stringify(list);
+  const [en, ja] = [await wordsWith('en', DEMO), await wordsWith('ja', DEMO)];
+  assert.equal(ja.fontNames(list), list, 'in Japanese the list itself');
+  const said = en.fontNames(list);
+  assert.equal(JSON.stringify(list), kept, 'the list is not written over');
+  assert.deepEqual(Object.keys(said.groups), Object.keys(list.groups));
+  assert.deepEqual(Object.keys(list.en.fonts), list.fonts.map((f) => f.id), 'the English of every font, and of no other');
+  for (const [i, f] of said.fonts.entries()) {
+    const { label, note, ...rest } = f;
+    const { label: ownLabel, note: ownNote, ...own } = list.fonts[i];
+    assert.deepEqual(rest, own, `${f.id}: only its name and its note`);
+    assert.ok(note !== ownNote, `${f.id}: a note in English`);
+  }
+  for (const text of [...Object.values(said.groups), ...said.fonts.flatMap((f) => [f.label, f.note])]) assert.ok(typeof text === 'string' && text !== '' && !JA.test(text), text);
+  // One of a list of another version, with no English: its own.
+  const newer = { ...list, fonts: [...list.fonts, { id: 'newer', label: '新しい書体', note: '説明' }] };
+  assert.equal(en.fontNames(newer).fonts.at(-1).label, '新しい書体');
+  assert.deepEqual([en.fontNames({ fonts: [] }), en.fontNames(null)], [{ fonts: [] }, null], 'a list with none, no list');
+});
+
 test('a table cannot reach past its own words: no __proto__, nor a form for a number that is not text', async () => {
   const odd = {
     ja: { 'demo.json': { 'demo.hello': 'こんにちは。' }, 'trap.json': JSON.parse('{"__proto__": {"demo.ghost": "ghost", "demo.hello": "replaced"}}') },

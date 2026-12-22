@@ -29,7 +29,7 @@ import { inSteps, refusalWords, sizeLabel, stepWords } from './import-core.mjs';
 import { base64Of } from './media.mjs';
 import { call, offerSignIn, signedOut } from './session.mjs';
 import { keyWords, themeFields, themeGroups } from './theme-core.mjs';
-import { endSentence, words, wordsLang } from './words.mjs';
+import { endSentence, fontNames, words, wordsLang } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
 const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
@@ -56,7 +56,7 @@ function loadAssets() {
     fetchText('../source/schema.json').then(JSON.parse),
     fetchText('../source/theme.default.json').then(JSON.parse),
     fetchText('../source/theme.json').then(JSON.parse).catch(() => null),
-    fetchText('../source/fonts.json').then((t) => JSON.parse(t).fonts ?? null).catch(() => null),
+    fetchText('../source/fonts.json').then((t) => fontNames(JSON.parse(t)).fonts ?? null).catch(() => null),
     fetchText('../source/render/base.css'),
   ]).then(([schema, defaults, theme, fonts, baseCss]) => ({ schema, defaults, current: theme ?? defaults, fonts, baseCss, sf: createSourceFormat(schema) }));
   assetsLoaded.catch(() => {

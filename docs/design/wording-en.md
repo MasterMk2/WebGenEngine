@@ -151,6 +151,7 @@
 | 変更履歴／変更を取り消す | Change history / Discard changes | 段 2a・2b |
 | 検索結果のタイトル | Search result title | 段 2a（`seo`） |
 | 端末のフォント／テーマのまま | System fonts / Theme default | 段 2a（`design`） |
+| ゴシック／丸ゴシック／明朝 | Gothic (sans-serif) / Rounded Gothic / Mincho (serif) | 日本語の書体の呼び名に、一般の呼び名を添える（`fonts.json` の `en`） |
 | 案内ページ／サーバーの設定／転送中／停止中 | Redirect page / Server config / Active / Stopped | 段 2a（`redirects`） |
 | レイアウト／記事一覧／トップ | Layout / Posts list / Top page | 段 2a（`layout`） |
 | 既定値／既定値に戻す | Default / Reset to defaults | 段 2b（`theme-ui`） |

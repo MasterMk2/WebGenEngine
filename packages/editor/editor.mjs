@@ -28,7 +28,7 @@ import { backToSaved, lostSaveFound } from './save-core.mjs';
 import { liveStateKey, liveStateOf } from './live-state-core.mjs';
 import { editorHrefOf, pageForHref } from './walk-core.mjs';
 import { oneAtATime, seoAsked, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
-import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
+import { applyWords, fontNames, words, wordsLang, wordsLocale } from './words.mjs';
 import { previewable } from './preview-share-core.mjs';
 
 applyWords();
@@ -113,7 +113,7 @@ VALUES_OF.font = { body: words('editor-parts.value.font.body'), heading: words('
 // that a front which passes the editor's files one by one, and not these yet, leaves it as it was.
 const fontsUi = await Promise.all([import('./design-core.mjs'), import('../source/js/fonts.mjs'), fetchText('../source/fonts.json')])
   .then(([ui, { createFonts }, list]) => {
-    Object.assign(VALUES_OF.font, ui.fontValueWords(createFonts(JSON.parse(list)), theme));
+    Object.assign(VALUES_OF.font, ui.fontValueWords(createFonts(fontNames(JSON.parse(list))), theme));
     return ui;
   })
   .catch(() => null);

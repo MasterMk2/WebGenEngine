@@ -128,6 +128,17 @@ export const wordsLang = () => lang;
 /** The locale dates and numbers are written in, for toLocaleString (§2.3). */
 export const wordsLocale = () => (lang === 'en' ? 'en-US' : 'ja-JP');
 
+/**
+ * fonts.json with its fonts' names and notes in the screens' language: its own are Japanese, and the
+ * others it carries itself (its "en"), as they are the list's, not the screens' words. One it has none
+ * of keeps its own. Null stays null (a front that does not pass the file on).
+ */
+export function fontNames(list) {
+  const said = lang === 'ja' ? null : list?.[lang];
+  if (!said) return list;
+  return { ...list, groups: { ...list.groups, ...said.groups }, fonts: list.fonts.map((f) => ({ ...f, ...said.fonts?.[f.id] })) };
+}
+
 /** $text as a whole sentence: with the full stop of the screen's language when it has none (the server's Japanese keeps its own, admin-english.md §5). */
 export const endSentence = (text) => (lang === 'en' ? (/[.!?。！？]$/.test(text) ? text : `${text}.`) : String(text).replace(/。?$/, '。'));
 
