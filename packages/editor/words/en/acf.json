@@ -97,8 +97,8 @@
   "acf.group.inactive": "The field group “{group}” is not imported, because it is inactive.",
   "acf.group.no-items": "The WordPress export file has no items of the post type “{type}”, which the field group “{group}” applies to. No data type is created.",
   "acf.type.limit": "“{label}” cannot be created, because there can be up to {max} data types in total. Clear the selection of another data type.",
-  "acf.type.kept": "The data type “{label}” (identifier: {id}) already exists, so the entries are added to it.",
-  "acf.type.same-id": "The identifier “{id}” belongs to a data type with different fields, so the data type “{label}” is created with the identifier “{newId}”.",
+  "acf.type.kept": "The data type “{label}” (identifier: {id}) already exists, so the entries will be added to it.",
+  "acf.type.same-id": "The identifier “{id}” belongs to a data type with different fields, so the data type “{label}” will be created with the identifier “{newId}”.",
   "acf.type.list-address": "The original list URL of the data type “{label}” ({address}) cannot be a page URL in WebGenEngine, so no list page is created.",
   "acf.group.post-table": "The values of the field group “{group}” are added as a table at the end of each post's draft. You can choose which fields the table includes.",
   "acf.group.page-table": "The values of the field group “{group}” are added as a table at the end of each page's draft. You can choose which fields the table includes.",
@@ -152,7 +152,7 @@
     "one": "Custom fields (ACF): {count} field group.",
     "other": "Custom fields (ACF): {count} field groups."
   },
-  "acf.archive.create": "A page that lists the entries is created as a draft at the original list URL ({address}).",
+  "acf.archive.create": "A page that lists the entries will be created as a draft at the original list URL ({address}).",
   "acf.archive.exists": "The page at the original list URL ({address}) was created by an earlier import.",
   "acf.archive.taken": "There is already a page at the original list URL ({address}), so no list page is created.",
   "acf.archive.invalid": "The original list URL ({address}) cannot be a page URL in WebGenEngine, so no list page is created.",
@@ -210,9 +210,9 @@
   "acf.types.groups": "Field groups: {groups}.",
   "acf.types.by-acf": "This post type was created with ACF.",
   "acf.types.no-groups": "No ACF field group applies to it (imports only: {what}).",
-  "acf.types.adds-to": "Added to the existing data type “{label}” (identifier: {id}).",
-  "acf.types.new-id": "Created with the identifier “{id}”.",
-  "acf.types.list-page": "If the original list URL ({address}) is free, a page that lists the entries is created there as a draft.",
+  "acf.types.adds-to": "The entries will be added to the existing data type “{label}” (identifier: {id}).",
+  "acf.types.new-id": "It will be created with the identifier “{id}”.",
+  "acf.types.list-page": "If the original list URL ({address}) is free, a page that lists the entries will be created there as a draft.",
   "acf.types.option": {
     "one": "“{label}” (post type {type}, {count} item)",
     "other": "“{label}” (post type {type}, {count} items)"

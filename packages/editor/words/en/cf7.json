@@ -1,5 +1,5 @@
 {
-  "cf7.to.note": "This address will receive notifications from every contact form on the site. If “Include details” is on, it also receives what was entered in the form.",
+  "cf7.to.note": "This address will receive notifications from every contact form on the site. If “Include inquiry details” is on, it also receives what was entered in the form.",
   "cf7.to.admin-note": "This was sent to the WordPress administrator's email address. The export file does not contain that address, so enter it here to add it.",
   "cf7.note.url": "The URL field became a single-line field. The format of the URL is no longer checked.",
   "cf7.note.range": "The slider (range) field became a number field.",
@@ -138,9 +138,9 @@
   "cf7.now.on": "On",
   "cf7.now.off": "Off",
   "cf7.now.open": "Open the inquiry notification settings",
-  "cf7.now.state": "Current notifications: {state} (include details: {details}). Recipients: {count}. {link}",
+  "cf7.now.state": "Current notifications: {state} (include inquiry details: {details}). Recipients: {count}. {link}",
   "cf7.to.none": "There are no recipients to add (the forms had no fixed address, or the recipient was decided by what the sender entered).",
-  "cf7.to.about": "Only the addresses you select are added. They will receive notifications from every contact form on the site. If “Include details” is on, they also receive what was entered in the form. Contact Form 7 has recipients for each form, but WebGenEngine has one list of recipients for the whole site.",
+  "cf7.to.about": "Only the addresses you select are added. They will receive notifications from every contact form on the site. If “Include inquiry details” is on, they also receive what was entered in the form. Contact Form 7 has recipients for each form, but WebGenEngine has one list of recipients for the whole site.",
   "cf7.to.forms": "(recipient of {forms})",
   "cf7.to.forms-via": "({via} of {forms})",
   "cf7.to.via": "In WordPress, this was a {via} recipient (an additional email header).",

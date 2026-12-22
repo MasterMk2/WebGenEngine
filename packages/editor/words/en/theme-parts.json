@@ -5,7 +5,7 @@
   "theme-parts.files": "Or choose files (.html files in the parts folder, .php files in the patterns folder; you can choose several)",
   "theme-parts.files-hint": "When you choose them, a preview check shows how they convert (no drafts are created yet).",
   "theme-parts.wxr": "WordPress export file (optional, .xml)",
-  "theme-parts.wxr-hint": "Templates, parts, colors and styles changed in the Site Editor, and the navigation (menus), are used before the theme’s files. The file is read in this screen; only the templates, parts and navigation are sent to the server.",
+  "theme-parts.wxr-hint": "Templates, parts, colors and styles changed in the Site Editor, and the navigation (menus), are used in preference to the theme’s files. The file is read in this screen; only the templates, parts and navigation are sent to the server.",
   "theme-parts.colors.heading": "Colors and styles",
   "theme-parts.colors.open": "Apply in “Colors & style”",
   "theme-parts.check-heading": "Preview check",
@@ -27,12 +27,12 @@
   "theme-parts.area.shared": "Shared part “{label}”",
   "theme-parts.edited.none": "The export file has no templates or parts changed in the Site Editor.",
   "theme-parts.edited.used": {
-    "one": "{count} template or part changed in the Site Editor will be used before the theme’s files.",
-    "other": "{count} templates and parts changed in the Site Editor will be used before the theme’s files."
+    "one": "{count} template or part changed in the Site Editor will be used in preference to the theme’s files.",
+    "other": "{count} templates and parts changed in the Site Editor will be used in preference to the theme’s files."
   },
   "theme-parts.edited.used-theme": {
-    "one": "{count} template or part changed in the Site Editor (theme “{theme}”) will be used before the theme’s files.",
-    "other": "{count} templates and parts changed in the Site Editor (theme “{theme}”) will be used before the theme’s files."
+    "one": "{count} template or part changed in the Site Editor (theme “{theme}”) will be used in preference to the theme’s files.",
+    "other": "{count} templates and parts changed in the Site Editor (theme “{theme}”) will be used in preference to the theme’s files."
   },
   "theme-parts.edited.others": {
     "one": "{count} that belongs to another theme will not be used.",
