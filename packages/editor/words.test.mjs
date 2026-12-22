@@ -40,11 +40,13 @@ const MOVED = {
   editor: [
     'access-keys-core.mjs', 'access-keys.mjs', 'account-mail-core.mjs', 'account-mail.mjs', 'account.html', 'account.mjs', 'admin-nav.mjs',
     'align-core.mjs', 'data-core.mjs', 'data.html', 'data.mjs', 'design-core.mjs', 'design.html', 'design.mjs', 'edition-menu.mjs', 'editor.mjs',
+    'edition-core.mjs', 'edition-page.mjs', 'editions-core.mjs', 'editions.html', 'editions.mjs',
     'entries.mjs', 'external-core.mjs', 'external.mjs', 'featured-core.mjs', 'featured-panel.mjs',
     'forms-core.mjs', 'home-core.mjs', 'home.html', 'home.mjs', 'http-store.mjs', 'index.html',
     'inquiries-core.mjs', 'inquiries.html', 'inquiries.mjs', 'insert-core.mjs', 'insert-menu.mjs',
     'keys-core.mjs', 'layout-core.mjs', 'link-core.mjs', 'list-shared.mjs', 'lists-core.mjs', 'login.html', 'login.mjs',
     'media-library-core.mjs', 'media-library.mjs', 'media-page.mjs', 'media.html', 'nav-core.mjs',
+    'operations-core.mjs', 'operations-ui.mjs', 'operations.html', 'operations.mjs',
     'pages.html', 'pages.mjs', 'palette-core.mjs', 'parts-core.mjs', 'parts-ui.mjs', 'parts.html', 'parts.mjs', 'passkey.mjs', 'placeholders-core.mjs',
     'plugin-host-core.mjs', 'plugin-host.mjs', 'plugin-ui-page.mjs', 'plugin-ui.html', 'posts.html',
     'posts.mjs', 'presence-core.mjs', 'presence.mjs', 'reauth.mjs', 'redirects-core.mjs',
@@ -54,7 +56,11 @@ const MOVED = {
     'settings.mjs', 'setup.html', 'setup.mjs', 'slots.mjs', 'source-core.mjs', 'source.html',
     'source.mjs', 'terms-core.mjs', 'terms-panel.mjs', 'terms.html', 'terms.mjs', 'theme-core.mjs',
     'theme-palette.mjs', 'theme.html', 'theme.mjs', 'types-core.mjs', 'types.html', 'types.mjs',
+    'updates-core.mjs', 'updates-ui.mjs',
     'users.html', 'users.mjs', 'words-boot.js', 'words.mjs',
+    'find-core.mjs', 'find-open.mjs', 'plugin-export-core.mjs', 'plugin-export.mjs', 'plugins-core.mjs', 'plugins.html', 'plugins.mjs',
+    'publish-batch-core.mjs', 'publish-batch.mjs', 'starter.mjs', 'first-ping.mjs', 'home-inbox-core.mjs', 'home-inbox.mjs',
+    'preview-share-core.mjs', 'preview-share.mjs', 'year-check-core.mjs', 'year-check.mjs',
   ],
   server: ['Accounts.php', 'Words.php'],
 };
@@ -396,6 +402,7 @@ test('a word: filled once, its form for a number, Japanese where English lacks i
   assert.equal(ja.wordsLocale(), 'ja-JP');
   assert.equal(en.endSentence('Done'), 'Done.');
   assert.equal(en.endSentence('Done.'), 'Done.');
+  assert.equal(en.endSentence('お試しください。'), 'お試しください。', 'the server\'s Japanese with its own full stop: no second one');
   assert.equal(ja.endSentence('終わり'), '終わり。');
   assert.equal(ja.endSentence('終わり。'), '終わり。');
 });

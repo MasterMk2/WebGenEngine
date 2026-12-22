@@ -11,13 +11,16 @@
 // #e=<id> always names an edition.
 
 import { status, text } from './admin-dom.mjs';
-import { STATE_WORDS, editable, keyHeaders } from './edition-core.mjs';
+import { editable, keyHeaders } from './edition-core.mjs';
 import { answerOf, editionAbout, manageRefusal, readList, serverRoot } from './editions-core.mjs';
 import { firstPing, isFirstPing } from './first-ping.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
+import { words, wordsLang } from './words.mjs';
 
 export const root = serverRoot(location.pathname) ?? '../';
-const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+// The screen's language, for the server's own words (admin-english.md §4.3).
+const langHeader = { 'x-wge-lang': wordsLang() };
+const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader };
 // Whether this is the site on its own: an edition's ways are then the site's own.
 let single = false;
 // Whether the editions are a server on its own's (the list's "standalone"): one being prepared has no
@@ -32,7 +35,7 @@ async function ask(url, body, key = null) {
   let code = 0;
   let data = null;
   try {
-    const res = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...keyHeaders(key) }, body: JSON.stringify(body) });
+    const res = await fetch(url, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers: { ...headers, ...keyHeaders(key) }, body: JSON.stringify(body) });
     code = res.status;
     data = await res.json().catch(() => null);
   } catch {
@@ -103,15 +106,15 @@ async function thisSite(line, what) {
   const back = document.querySelector('.toolbar a.link[href="editions.html"]');
   if (back !== null) {
     back.href = 'posts.html';
-    back.textContent = '‹ 一覧に戻る';
+    back.textContent = words('edition.back-to-list');
   }
   if (!account.can.includes('admin')) {
-    status(line, `${what}を変更できるのは管理者だけです。`, 'error');
+    status(line, words('edition.admin-only', { what }), 'error');
     return null;
   }
   const label = ping.site === true && typeof ping.siteName === 'string' && ping.siteName !== '' ? ping.siteName
-    : typeof ping.blogTitle === 'string' && ping.blogTitle !== '' ? ping.blogTitle : 'このサイト';
-  document.title = `${label}の${what} – WebGenEngine`;
+    : typeof ping.blogTitle === 'string' && ping.blogTitle !== '' ? ping.blogTitle : words('edition.this-site');
+  document.title = words('edition.page-title', { label, what });
   return { id: 'site', label, state: 'live' };
 }
 
@@ -128,17 +131,17 @@ export async function thisEdition(line, what) {
   const res = await call('/editions');
   const list = readList(res);
   if (list === null) {
-    status(line, res.reason === 'not-found' ? 'エディションがありません。' : manageRefusal(res, 'エディションの一覧を読み込めませんでした。'), 'error');
+    status(line, res.reason === 'not-found' ? words('edition.none') : manageRefusal(res, words('nav.edition.failed')), 'error');
     return null;
   }
   standalone = list.standalone === true;
   const id = editionAbout(location.hash, location.pathname) ?? list.editions.find((x) => x.state === 'live')?.id;
   const e = list.editions.find((x) => x.id === id) ?? null;
   if (e === null) {
-    status(line, `このエディションが見つかりません（削除された可能性があります）。「エディション」の一覧から開き直してください。`, 'error');
+    status(line, words('edition.not-found'), 'error');
     return null;
   }
-  document.title = `${e.label}の${what} – WebGenEngine`;
+  document.title = words('edition.page-title', { label: e.label, what });
   // The first only: read again later, the list may give another edition that took the id.
   opened ??= e;
   return e;
@@ -146,14 +149,14 @@ export async function thisEdition(line, what) {
 
 /** The line under the heading: which edition, and what saving does to it. */
 export function editionNote(e, what) {
-  if (single) return text('p', 'edition-note', '保存すると、公開中のすべてのページにすぐ反映されます。');
-  if (!editable(e)) return text('p', 'edition-note', `${STATE_WORDS.past}のエディションは編集できません。${what}は表示のみです。`);
+  if (single) return text('p', 'edition-note', words('edition.note.site'));
+  if (!editable(e)) return text('p', 'edition-note', words('edition.note.past', { what }));
   // A past one in its own folder is edited as the live one (editions.md §14.3).
-  if (e.state === 'past') return text('p', 'edition-note', `${STATE_WORDS.past}のエディションですが、フォルダ ${e.folder}/ にあるため編集できます。保存すると、このエディションの公開済みページに反映されます。`);
-  if (e.state === 'live') return text('p', 'edition-note', '公開中のエディションです。保存すると、公開中のすべてのページにすぐ反映されます。');
+  if (e.state === 'past') return text('p', 'edition-note', words('edition.note.past-folder', { folder: e.folder }));
+  if (e.state === 'live') return text('p', 'edition-note', words('edition.note.live'));
   // On its own there is no preview site: its pages wait for the switch (standalone-editions.md §2.2).
-  if (standalone) return text('p', 'edition-note', `${STATE_WORDS.preparing}のエディションです。保存すると、このエディションの公開済みページに反映されます（公開を切り替えるまで、サイトには表示されません）。`);
-  return text('p', 'edition-note', `${STATE_WORDS.preparing}のエディションです。保存すると、確認用サイトの公開済みページに反映されます。`);
+  if (standalone) return text('p', 'edition-note', words('edition.note.preparing-alone'));
+  return text('p', 'edition-note', words('edition.note.preparing'));
 }
 
 // Another edition named after # (the address changed in place): the page is opened anew for it.

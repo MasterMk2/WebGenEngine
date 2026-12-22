@@ -1,44 +1,45 @@
 <!doctype html>
-<html lang="ja" data-words-groups="posts">
+<html lang="ja" data-words-groups="posts operations updates">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>バックアップと定期実行 – WebGenEngine</title>
+<title data-words="operations.page.title">バックアップと定期実行 – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 <!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
 <script src="look-boot.js"></script>
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
 <script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">バックアップと定期実行</span>
+  <span class="page-name" data-words="operations.page.heading">バックアップと定期実行</span>
   <div class="group end"></div>
 </header>
 <main class="posts" id="operations">
   <p class="posts-status" id="page-status" role="status" aria-live="polite"></p>
   <section class="ops-section" id="cron" aria-labelledby="cron-title" hidden>
-    <h1 id="cron-title">定期実行（cron）</h1>
-    <p class="posts-hint">予約公開と毎日のバックアップは、サーバーの cron（5 分ごとの定期実行）で行います。</p>
+    <h1 id="cron-title" data-words="operations.cron.heading">定期実行（cron）</h1>
+    <p class="posts-hint" data-words="operations.cron.hint">予約公開と毎日のバックアップは、サーバーの cron（5 分ごとの定期実行）で行います。</p>
   </section>
   <section class="ops-section" id="updates" aria-labelledby="updates-title" hidden>
-    <h2 id="updates-title">WebGenEngine の更新</h2>
+    <h2 id="updates-title" data-words="updates.heading">WebGenEngine の更新</h2>
     <p class="posts-status" id="updates-state" role="status" aria-live="polite"></p>
     <div class="ops-actions">
-      <button type="button" id="update-check">今すぐ確認</button>
-      <button type="button" class="primary" id="update-apply" hidden>今すぐ更新</button>
-      <button type="button" class="danger" id="update-rollback" hidden>前のバージョンに戻す</button>
-      <button type="button" id="update-keep" hidden>このバージョンを使い続ける</button>
+      <button type="button" id="update-check" data-words="updates.check">今すぐ確認</button>
+      <button type="button" class="primary" id="update-apply" hidden data-words="updates.apply">今すぐ更新</button>
+      <button type="button" class="danger" id="update-rollback" hidden data-words="updates.rollback">前のバージョンに戻す</button>
+      <button type="button" id="update-keep" hidden data-words="updates.keep">このバージョンを使い続ける</button>
     </div>
     <p class="posts-status" id="updates-status" role="status" aria-live="polite"></p>
     <p class="posts-hint" id="updates-policy"></p>
-    <h3 id="update-history-title">更新履歴</h3>
+    <h3 id="update-history-title" data-words="updates.history.heading">更新履歴</h3>
     <ul class="post-list" id="update-list" aria-labelledby="update-history-title"></ul>
   </section>
   <section class="ops-section" id="backups" aria-labelledby="backups-title" hidden>
-    <h2 id="backups-title">バックアップ</h2>
+    <h2 id="backups-title" data-words="operations.backups.heading">バックアップ</h2>
     <div class="ops-actions">
-      <button type="button" class="primary" id="take">今すぐバックアップ</button>
+      <button type="button" class="primary" id="take" data-words="operations.backups.take">今すぐバックアップ</button>
       <span class="posts-hint" id="usage"></span>
     </div>
     <p class="posts-status" id="backups-status" role="status" aria-live="polite"></p>
@@ -50,17 +51,17 @@
     </details>
   </section>
   <section class="ops-section" id="limits" aria-labelledby="limits-title" hidden>
-    <h2 id="limits-title">PHP の上限</h2>
+    <h2 id="limits-title" data-words="operations.limits.heading">PHP の上限</h2>
     <ul class="posts-hint" id="limits-lines"></ul>
     <div class="ops-actions">
-      <button type="button" id="limits-measure">上限を測り直す</button>
+      <button type="button" id="limits-measure" data-words="operations.limits.measure">上限を測り直す</button>
     </div>
     <p class="posts-status" id="limits-status" role="status" aria-live="polite"></p>
     <p class="posts-hint" id="limits-hint"></p>
   </section>
   <section class="ops-section" id="site-checks" aria-labelledby="site-checks-title" hidden>
-    <h2 id="site-checks-title">サイト点検</h2>
-    <p class="posts-hint">去年の年号・令和・「第◯回」が残っているページを探します（何も書き換えません）。</p>
+    <h2 id="site-checks-title" data-words="operations.checks.heading">サイト点検</h2>
+    <p class="posts-hint" data-words="operations.checks.hint">去年の年号・令和・「第◯回」が残っているページを探します（何も書き換えません）。</p>
     <div class="ops-actions">
       <button type="button" id="find-years" data-words-title="posts.years.open-title" data-words="posts.years.open-button">去年の表記を探す…</button>
     </div>

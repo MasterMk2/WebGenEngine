@@ -29,6 +29,7 @@
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
 import { STATE_WORDS, keyHeaders } from './edition-core.mjs';
 import {
+  addressOf, listOf, sentences,
   LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, manageRefusal, otherNameKey, pendingWords,
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
   serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, undoDetails, undoOutcome,
@@ -40,7 +41,9 @@ import {
   NEW_ID_NOTE, changeLines, redirectNote, renameBody, renameChanges, renameDone, renameOutcome, renameProblems, renameRefusal, renameSiteNote,
   folderRedirectNote, publicFolderOf, publicFolderProblem, readFolderLook, renameProblemLines,
 } from './editions-core.mjs';
-import { wordsLang } from './words.mjs';
+import { applyWords, endSentence, words, wordsLang, wordsParts } from './words.mjs';
+
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 const root = serverRoot(location.pathname) ?? '../';
@@ -114,10 +117,10 @@ const APART = ['undo', 'top'];
 
 // ------------------------------------------------------------ what happened (a line above the list)
 
-function notify(words, tone = 'ok', details = []) {
+function notify(said, tone = 'ok', details = []) {
   const box = $('notice');
   box.className = `edition-notice ${tone}`;
-  box.replaceChildren(text('p', '', words));
+  box.replaceChildren(text('p', '', said));
   if (details.length > 0) box.append(h('ul', {}, details.map((d) => text('li', '', d))));
   box.hidden = false;
   box.focus();
@@ -146,20 +149,20 @@ function renderList() {
     const head = document.createElement('div');
     head.className = 'edition-head';
     head.append(text('h2', 'edition-name', e.label), h('span', { class: 'edition-status' }, text('span', 'edition-state', stateLine(e, view)),
-      h('span', { class: `edition-visibility v-${e.visibility}${e.state === 'live' && e.visibility === 'private' ? ' v-stopped' : ''}`, text: visibilityBadge(e), title: '公開範囲' })));
+      h('span', { class: `edition-visibility v-${e.visibility}${e.state === 'live' && e.visibility === 'private' ? ' v-stopped' : ''}`, text: visibilityBadge(e), title: words('editions.tool.visibility') })));
     li.append(head);
     const about = [
       e.id,
-      e.createdAt === null ? '' : `作成日 ${day(e.createdAt)}`,
-      e.switchedAt === null ? '' : `切り替え日 ${day(e.switchedAt)}`,
-      e.id === here ? '今開いているエディション' : '',
+      e.createdAt === null ? '' : words('editions.about.created', { date: day(e.createdAt) }),
+      e.switchedAt === null ? '' : words('editions.about.switched', { date: day(e.switchedAt) }),
+      e.id === here ? words('editions.about.here') : '',
       // Its old ids still sent on to it (edition-rename.md §3.3).
-      e.renamedFrom?.length ? `古いアドレス（${e.renamedFrom.join('、')}）から転送` : '',
-    ].filter(Boolean).join('・');
+      e.renamedFrom?.length ? words('editions.about.renamed-from', { ids: listOf(e.renamedFrom) }) : '',
+    ].filter(Boolean).join(words('editions.separator'));
     li.append(text('p', 'edition-id', about));
     const actions = document.createElement('p');
     actions.className = 'edition-actions';
-    const editor = text('a', '', editable(e) ? '編集画面を開く' : '編集画面で見る');
+    const editor = text('a', '', editable(e) ? words('editions.row.edit') : words('editions.row.look'));
     editor.href = atRootHere(e) ? `${root}editor/home.html` : `${root}e/${e.id}/editor/home.html`;
     actions.append(editor);
     // Its theme and data types (theme.html, types.html; §8.5: beside this page, the edition named after
@@ -167,14 +170,14 @@ function renderList() {
     // screen (design.md), each on a page of its own; a past one is kept as it was (one in its own
     // folder is edited as the live one, §14.3).
     if (manage && editable(e)) {
-      for (const [page, words] of [['theme', '色・スタイル'], ['design', 'フォント'], ['types', 'データの種類']]) {
-        const link = text('a', '', words);
+      for (const [page, title] of [['theme', words('theme-ui.title')], ['design', words('nav.item.fonts')], ['types', words('types.heading')]]) {
+        const link = text('a', '', title);
         link.href = atRootHere(e) ? `${root}editor/${page}.html` : page === 'design' ? `${root}e/${e.id}/editor/design.html` : editionPageHref(page, e.id);
         actions.append(link);
       }
       // Before the ledger there are no edition's settings to read (its ways answer 404): the site's own screen.
       if (e.provisional) {
-        const settings = text('a', '', 'サイト設定');
+        const settings = text('a', '', words('settings.title'));
         settings.href = `${root}editor/settings.html`;
         actions.append(settings);
       }
@@ -182,9 +185,9 @@ function renderList() {
     const shown = viewLinkOf(view, e);
     if (shown?.href) {
       // The front's way in: it lets the member in with a ticket. A new tab (never framed, server.md §6.5).
-      actions.append(h('a', { href: shown.href, target: '_blank', rel: 'noopener', class: 'edition-view', text: '関係者に見せる' }));
+      actions.append(h('a', { href: shown.href, target: '_blank', rel: 'noopener', class: 'edition-view', text: words('editions.row.team') }));
     } else if (e.url !== null) {
-      const site = text('a', '', e.state === 'preparing' ? '確認用サイトを見る' : 'サイトを見る');
+      const site = text('a', '', e.state === 'preparing' ? words('editions.row.preview-site') : words('editions.row.site'));
       site.href = e.url;
       site.target = '_blank';
       site.rel = 'noopener';
@@ -215,11 +218,11 @@ function renderList() {
   const was = from.value;
   // The first time, only the site as it is (named in the fields above).
   if (firstTime()) {
-    from.replaceChildren(h('option', { value: '', text: '今のサイト' }));
+    from.replaceChildren(h('option', { value: '', text: words('editions.create.current-site') }));
     return;
   }
   from.replaceChildren(...editions.map((e) => {
-    const option = text('option', '', `${e.label}（${STATE_WORDS[e.state]}）`);
+    const option = text('option', '', words('edition.name-state', { label: e.label, state: STATE_WORDS[e.state] }));
     option.value = e.id;
     // The key of the one shown, sent with the new one made from it (edition-rename.md §8.2).
     if (e.key) option.dataset.key = e.key;
@@ -228,8 +231,12 @@ function renderList() {
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
 }
 
-const KINDS = { settings: '設定', rename: '名前を変更', visibility: '公開範囲', switch: '公開を切り替え', remove: '一覧から外す', folders: 'フォルダに移す' };
-const KIND_WORDS = { settings: '設定', rename: '名前の変更', visibility: '公開範囲', switch: '公開の切り替え', folders: 'フォルダへの移動' };
+const KINDS = { settings: words('editions.tool.settings'), rename: words('editions.tool.rename'), visibility: words('editions.tool.visibility'), switch: words('editions.tool.switch'), remove: words('editions.tool.remove'), folders: words('editions.tool.folders') };
+// What each does, said for one edition.
+const KINDS_OF = {
+  settings: 'editions.tool.settings-of', rename: 'editions.tool.rename-of', visibility: 'editions.tool.visibility-of', switch: 'editions.tool.switch-of',
+  remove: 'editions.tool.remove-of', folders: 'editions.tool.folders-of',
+};
 
 // The buttons of a row: its settings (every one), and for one being prepared, the switch and taking it
 // off (apart, at the end: it takes the edition away). The live one at the site's top, shown, may be
@@ -247,7 +254,7 @@ function tools(e) {
       type: 'button',
       class: kind === 'remove' ? 'danger edition-remove' : null,
       'aria-expanded': String(isOpen),
-      'aria-label': kind === 'remove' ? `「${e.label}」を一覧から外す` : `「${e.label}」の${KIND_WORDS[kind]}`,
+      'aria-label': words(KINDS_OF[kind], { label: e.label }),
       'data-kind': kind,
       disabled: sending || (switching && kind !== 'settings'),
       text: KINDS[kind],
@@ -262,7 +269,7 @@ function tools(e) {
 function toggle(kind, e) {
   if (sending) return;
   const same = open !== null && open.kind === kind && open.id === (e?.id ?? null);
-  if (open !== null && open.dirty() && !window.confirm('変更が保存されていません。変更を破棄して閉じますか？')) return;
+  if (open !== null && open.dirty() && !window.confirm(words('editions.unsaved.ask'))) return;
   const was = open;
   open = null;
   was?.el.remove();
@@ -289,11 +296,11 @@ function renderLastSwitch() {
     return;
   }
   // Its words by what it was (§14.14): a switch, a move to folders, a switch between folders.
-  const words = lastSwitchWords(l, labelOf);
-  $('last-switch-title').textContent = words.title;
-  $('last-switch-line').textContent = words.line;
+  const last = lastSwitchWords(l, labelOf);
+  $('last-switch-title').textContent = last.title;
+  $('last-switch-line').textContent = last.line;
   const button = $('undo-open');
-  button.textContent = words.button;
+  button.textContent = last.button;
   button.setAttribute('aria-expanded', String(open?.kind === 'undo'));
   button.disabled = switching || sending;
   $('undo-panel').replaceChildren(...(open?.kind === 'undo' ? [open.el] : []));
@@ -328,7 +335,7 @@ let switchingTimer = null;
 function renderSwitching() {
   $('switching').hidden = !switching;
   // Making one waits too (the server would refuse it: edition-switching).
-  if ($('create').textContent === '作成') $('create').disabled = switching;
+  if ($('create').textContent === words('editions.create.button')) $('create').disabled = switching;
   clearTimeout(switchingTimer);
   if (switching) switchingTimer = setTimeout(() => refresh(), 5000);
 }
@@ -450,24 +457,24 @@ const line = (className = '') => h('p', { class: `posts-status ${className}`, ro
 // ------------------------------------------------------------ 設定 (editions.md §4)
 
 const SETTING_FIELDS = [
-  ['name', 'サイト名', 'ページのタイトルやヘッダーに表示される名前です。'],
-  ['langs', '言語', '2 つの言語を使うときは、メインの言語を先にします。'],
-  ['nameEn', 'サイト名（英語）', '英語のページに表示する名前です。空欄の場合はサイト名を使います。'],
-  ['nameJa', 'サイト名（日本語）', '日本語のページに表示する名前です。空欄の場合はサイト名を使います。'],
-  ['blogTitle', 'ブログ名', '空欄の場合は、ブログのないサイトになります。'],
-  ['icon', 'アイコン', 'サイト内の場所（例: /img/icon.png）か、https:// で始まるアドレスを入力します。'],
-  ['image', '共有用の画像', 'SNS などで共有されたときに表示される画像です。入力方法はアイコンと同じです。'],
-  ['pageType', 'ページの種類', 'SNS などに伝えるページの種類です。通常は「サイト」のままにします。'],
+  ['name', words('settings.field.name.label'), words('editions.settings.name-hint')],
+  ['langs', words('settings.field.langs.label'), words('editions.settings.langs-hint')],
+  ['nameEn', words('settings.field.name-en.label'), words('editions.settings.name-en-hint')],
+  ['nameJa', words('settings.field.name-ja.label'), words('editions.settings.name-ja-hint')],
+  ['blogTitle', words('settings.field.blog-title.label'), words('editions.settings.blog-title-hint')],
+  ['icon', words('settings.field.icon.label'), words('editions.settings.icon-hint')],
+  ['image', words('settings.field.image.label'), words('editions.settings.image-hint')],
+  ['pageType', words('editions.settings.page-type'), words('editions.settings.page-type-hint')],
   // Search Console, Google Analytics and Google Tag Manager (analytics.md, tag-manager.md): pasted as
   // Google gives them; written only while the edition is shown to everyone.
-  ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で表示されるタグを、そのまま貼り付けます（中の文字列だけを取り出します）。公開範囲が「公開」のあいだ、トップページに書き込みます。'],
-  ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、「Google タグ」のコードを貼り付けます。公開範囲が「公開」のあいだ、すべてのページに書き込みます。公開したページを開くと、閲覧者の端末が Google に接続し、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。'],
-  ['tagManager', 'Google タグ マネージャー', '「GTM-」で始まるコンテナ ID か、設置用のコードを貼り付けます（以前の形のコードでもかまいません）。公開範囲が「公開」のあいだ、すべてのページに書き込みます。Google アナリティクスとはどちらか一方だけです（Google アナリティクスはコンテナの中で設定します）。公開したページを開くと、閲覧者の端末が Google に接続し、コンテナに入れたタグが閲覧の記録を送ります。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。'],
+  ['verification', words('settings.field.verification.label'), words('editions.settings.verification-hint')],
+  ['analytics', words('settings.field.analytics.label'), words('editions.settings.analytics-hint')],
+  ['tagManager', words('settings.field.tag-manager.label'), words('editions.settings.tag-manager-hint')],
 ];
 
 function settingsPanel(e) {
-  const el = panel(`「${e.label}」の設定`);
-  const body = h('div', { class: 'edition-panel-body' }, text('p', 'posts-status', '設定を読み込んでいます…'));
+  const el = panel(words('editions.tool.settings-of', { label: e.label }));
+  const body = h('div', { class: 'edition-panel-body' }, text('p', 'posts-status', words('editions.settings.loading')));
   el.append(body);
   let loaded = null;
   let inputs = null;
@@ -476,12 +483,12 @@ function settingsPanel(e) {
   const dirty = () => loaded !== null && inputs !== null && !sameSettings(loaded.settings, draft());
 
   async function read() {
-    body.replaceChildren(text('p', 'posts-status', '設定を読み込んでいます…'));
+    body.replaceChildren(text('p', 'posts-status', words('editions.settings.loading')));
     const res = await call(`/editions/${e.id}/settings`);
     loaded = readSettings(res);
     if (loaded === null) {
       inputs = null;
-      body.replaceChildren(text('p', 'posts-status error', manageRefusal(res, '設定を読み込めませんでした。')), h('p', { class: 'edition-tools' }, h('button', { type: 'button', text: '再読み込み', onclick: read })));
+      body.replaceChildren(text('p', 'posts-status error', manageRefusal(res, words('editions.settings.load-failed'))), h('p', { class: 'edition-tools' }, h('button', { type: 'button', text: words('settings.reload'), onclick: read })));
       return;
     }
     form();
@@ -492,19 +499,19 @@ function settingsPanel(e) {
     const before = loaded.problem === null ? loaded.settings : null;
     const notes = [];
     if (loaded.atRoot) {
-      const there = text('a', '', 'サイト設定');
+      const there = text('a', '', words('settings.title'));
       there.href = `${root}editor/settings.html`;
-      notes.push(h('p', { class: 'edition-note' }, '公開中のエディションの設定は、', there, ' で変更します。'));
-    } else if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'このエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。'));
-    else if (!editable(e)) notes.push(text('p', 'edition-note', '過去のエディションは編集できません。'));
-    else if (e.state === 'past') notes.push(text('p', 'edition-note', `過去のエディションですが、フォルダ ${e.folder}/ にあるため編集できます。保存すると、このエディションの公開済みのページに反映されます。`));
-    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（詳細: ${loaded.problem}）。修正して保存すると上書きします。`));
+      notes.push(h('p', { class: 'edition-note' }, wordsParts('editions.settings.at-root', { link: there })));
+    } else if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', words('editions.settings.by-server')));
+    else if (!editable(e)) notes.push(text('p', 'edition-note', words('editions.refused.edition-past')));
+    else if (e.state === 'past') notes.push(text('p', 'edition-note', words('editions.settings.past-folder', { folder: e.folder })));
+    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', words('editions.settings.broken', { detail: loaded.problem })));
     inputs = {};
     const fields = [];
     for (const [key, label, hint] of SETTING_FIELDS) {
       let input;
       if (key === 'langs' || key === 'pageType') {
-        const choices = key === 'langs' ? LANG_CHOICES : [['', 'サイト（会社・お店の紹介など）'], ['article', '記事（読み物が中心）']];
+        const choices = key === 'langs' ? LANG_CHOICES : [['', words('settings.page-type.site')], ['article', words('settings.page-type.article')]];
         const value = loaded.settings[key];
         input = h('select', {}, choices.map(([v, w]) => h('option', { value: v, text: w })), choices.some(([v]) => v === value) ? null : h('option', { value, text: value }));
         input.value = value;
@@ -526,7 +533,7 @@ function settingsPanel(e) {
       inputs[key] = field(label, input, hint);
       fields.push(inputs[key].el);
     }
-    const fieldset = h('fieldset', { class: 'edition-fields', disabled: readOnly }, h('legend', { class: 'sr-only', text: 'サイト設定' }), fields);
+    const fieldset = h('fieldset', { class: 'edition-fields', disabled: readOnly }, h('legend', { class: 'sr-only', text: words('settings.title') }), fields);
     // What a site without a name does not use (a blog alone): not offered.
     const shown = () => {
       const langs = inputs.langs.input.value;
@@ -536,17 +543,17 @@ function settingsPanel(e) {
       inputs.nameJa.el.hidden = !named || otherNameKey(langs) !== 'nameJa';
     };
     const done = line();
-    const save = h('button', { type: 'submit', class: 'primary', text: '保存' });
-    const back = h('button', { type: 'button', text: '変更を取り消す', hidden: true });
-    const close = h('button', { type: 'button', class: 'panel-cancel', text: '閉じる', onclick: () => toggle('settings', e) });
-    const live = e.state === 'live' && !readOnly ? text('p', 'edition-note', '公開中のエディションです。保存すると、公開中のすべてのページにすぐ反映されます。') : null;
+    const save = h('button', { type: 'submit', class: 'primary', text: words('settings.save') });
+    const back = h('button', { type: 'button', text: words('settings.undo'), hidden: true });
+    const close = h('button', { type: 'button', class: 'panel-cancel', text: words('common.close'), onclick: () => toggle('settings', e) });
+    const live = e.state === 'live' && !readOnly ? text('p', 'edition-note', words('edition.note.live')) : null;
     let tried = false;
     const check = () => {
       const problems = settingsProblems(draft(), before);
       for (const [k, f] of Object.entries(inputs)) fieldNote(f.input, f.note, tried ? problems[k] ?? null : null);
       // A blog given to a site: the server allows it only while none of its pages would become a post.
       if (before !== null && before.blogTitle === '' && inputs.blogTitle.input.value.trim() !== '' && problems.blogTitle === undefined) {
-        inputs.blogTitle.note.textContent = 'ブログを追加できるのは、アドレスの無いページ（ブログを追加すると記事として扱われるもの）が無いときだけです。ある場合は保存できません。';
+        inputs.blogTitle.note.textContent = words('editions.settings.blog-note');
       }
       back.hidden = !dirty();
       return problems;
@@ -572,31 +579,31 @@ function settingsPanel(e) {
       const first = Object.keys(problems)[0];
       if (first !== undefined) {
         inputs[first].input.focus();
-        status(done, '入力内容に誤りがあります。各欄の下を確認してください。', 'error');
+        status(done, words('editions.settings.wrong'), 'error');
         return;
       }
       if (!dirty()) {
-        status(done, '変更はありません。');
+        status(done, words('settings.save.unchanged'));
         return;
       }
       const sent = draft();
       save.disabled = true;
-      save.textContent = '保存しています…';
-      status(done, live === null ? '保存しています…' : '保存して、公開中のページに反映しています…');
+      save.textContent = words('settings.save.progress');
+      status(done, live === null ? words('settings.save.progress') : words('editions.settings.saving-live'));
       const res = await call(`/editions/${e.id}/settings`, settingsBody(sent, loaded.hash), { key: e.key });
       save.disabled = false;
-      save.textContent = '保存';
+      save.textContent = words('settings.save');
       if (res.ok === true) {
         open = null;
         el.remove();
         renderList();
-        const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開済みのページ ${res.rewrote} 件を更新しました。` : '';
-        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このエディションのほかのファイルに誤りがあるため、今はエディタでこのエディションを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
-        else notify(`「${e.label}」の設定を保存しました。${rewrote}`);
+        const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? words('editions.settings.rewrote', { count: res.rewrote }) : '';
+        if (typeof res.unserved === 'string') notify(words('editions.settings.saved-unserved', { label: e.label, detail: res.unserved }), 'warn');
+        else notify(sentences(words('editions.settings.saved', { label: e.label }), rewrote));
         return;
       }
       if (res.reason === 'no-answer') {
-        status(done, 'サーバーから応答がありませんでした。保存できたかどうかを確認しています…');
+        status(done, words('editions.settings.no-answer'));
         const outcome = await settle(async (list) => {
           if (list === null) return null;
           if (list.switching) return 'running';
@@ -607,9 +614,9 @@ function settingsPanel(e) {
           open = null;
           el.remove();
           renderList();
-          notify(`「${e.label}」の設定を保存しました（応答はありませんでしたが、再読み込みして確認しました）。`);
+          notify(words('editions.settings.saved-confirmed', { label: e.label }));
         } else {
-          status(done, outcome === 'not-done' ? 'サーバーから応答がなく、設定は保存されていませんでした。もう一度「保存」を押してください。' : 'サーバーから応答がなく、保存できたかどうかを確認できませんでした。しばらくしてから「設定」を開き直して確認してください。', 'error');
+          status(done, outcome === 'not-done' ? words('editions.settings.not-saved') : words('editions.settings.unknown'), 'error');
         }
         return;
       }
@@ -618,12 +625,12 @@ function settingsPanel(e) {
         inputs[why.field].el.hidden = false;
         fieldNote(inputs[why.field].input, inputs[why.field].note, why.text);
         inputs[why.field].input.focus();
-        status(done, '保存できませんでした。各欄の下を確認してください。', 'error');
+        status(done, words('editions.settings.failed'), 'error');
         return;
       }
       status(done, why.text, 'error');
       // Another changed them first: read again (what was typed here is let go).
-      if (res.reason === 'settings-changed') done.append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
+      if (res.reason === 'settings-changed') done.append(' ', h('button', { type: 'button', text: words('settings.reload'), onclick: read }));
     }));
     body.replaceChildren(f);
     shown();
@@ -637,28 +644,28 @@ function settingsPanel(e) {
 // ------------------------------------------------------------ 外す (editions.md §8.1)
 
 function removePanel(e) {
-  const el = panel(`「${e.label}」を一覧から外す`);
-  const typed = field(`確認のため、アドレスに使う名前「${e.id}」を入力してください`, h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
-  const go = h('button', { type: 'submit', class: 'danger', text: '一覧から外す', disabled: true });
+  const el = panel(words('editions.tool.remove-of', { label: e.label }));
+  const typed = field(words('editions.remove.confirm', { id: e.id }), h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+  const go = h('button', { type: 'submit', class: 'danger', text: words('editions.tool.remove'), disabled: true });
   const done = line();
   const f = h('form', { class: 'edition-form', novalidate: '' },
-    text('p', '', 'このエディションを一覧から外します。ページ・画像・設定は削除せずサーバーに保管しますが、画面からは元に戻せません。戻すときはサーバー管理者に依頼してください。'),
+    text('p', '', words('editions.remove.lead')),
     typed.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('remove', e) }), done));
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('remove', e) }), done));
   typed.input.addEventListener('input', () => {
     go.disabled = typed.input.value.trim() !== e.id;
   });
   const gone = (to) => {
-    notify(`「${e.label}」を一覧から外しました。データは削除せずサーバーに保管しています${to ? `（保管先: サーバーのデータフォルダの ${to}）` : ''}。戻すときはサーバー管理者に依頼してください。`);
+    notify(to ? words('editions.remove.done-kept', { label: e.label, path: to }) : words('editions.remove.done', { label: e.label }));
   };
   f.addEventListener('submit', sends(async (event) => {
     event.preventDefault();
     if (typed.input.value.trim() !== e.id) return;
     go.disabled = true;
-    go.textContent = '外しています…';
-    status(done, '一覧から外しています…');
+    go.textContent = words('editions.remove.progress-button');
+    status(done, words('editions.remove.progress'));
     const res = await call(`/editions/${e.id}/remove`, { confirm: e.id }, { key: e.key });
-    go.textContent = '一覧から外す';
+    go.textContent = words('editions.tool.remove');
     if (res.ok === true) {
       open = null;
       await refresh();
@@ -666,7 +673,7 @@ function removePanel(e) {
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。外せたかどうかを一覧で確認しています…');
+      status(done, words('editions.remove.no-answer'));
       const outcome = await settle(async (list) => removeOutcome(list, e.id));
       if (outcome === 'done') {
         open = null;
@@ -675,11 +682,11 @@ function removePanel(e) {
         return;
       }
       go.disabled = false;
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、一覧から外れていませんでした。もう一度「一覧から外す」を押してください。' : 'サーバーから応答がなく、外せたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? words('editions.remove.not-done') : words('editions.remove.unknown'), 'error');
       return;
     }
     go.disabled = false;
-    status(done, manageRefusal(res, '一覧から外せませんでした。もう一度試してください。'), 'error');
+    status(done, manageRefusal(res, words('editions.remove.failed')), 'error');
   }));
   el.append(f);
   return { el, dirty: () => false };
@@ -688,36 +695,36 @@ function removePanel(e) {
 // ------------------------------------------------------------ 名前を変更 (edition-rename.md §3.5, §4.4)
 
 function renamePanel(e) {
-  const el = panel(`「${e.label}」の名前を変更`);
-  const label = field('表示名', h('input', { maxlength: '60', autocomplete: 'off', value: e.label }), '管理画面に表示される名前です。');
-  const id = field('アドレスに使う名前', h('input', { maxlength: '32', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', inputmode: 'url', value: e.id }), '英小文字・数字・ハイフンで入力します。編集画面のアドレスに使われます。');
+  const el = panel(words('editions.rename.heading', { label: e.label }));
+  const label = field(words('editions.field.label'), h('input', { maxlength: '60', autocomplete: 'off', value: e.label }), words('editions.rename.label-hint'));
+  const id = field(words('editions.field.id'), h('input', { maxlength: '32', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', inputmode: 'url', value: e.id }), words('editions.rename.id-hint'));
   const site = text('p', 'posts-hint', renameSiteNote(e));
   // Its public folder (§4.4): only one that has one (a past one at the site's root, one in its own folder).
   const folderNow = publicFolderOf(e);
-  const folder = folderNow === null ? null : field('公開フォルダ名', h('input', { maxlength: '129', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', inputmode: 'url', value: folderNow }),
-    `${e.folder ? '英小文字・数字・ハイフンの名前を 1 つ入力します' : '英小文字・数字・ハイフンの名前を 1 つか 2 つ（例: 2026、archive/2026）入力します'}。公開サイトのアドレス（${e.url ?? `サイトの ${folderNow}/`}）に使われます。`);
+  const folder = folderNow === null ? null : field(words('editions.rename.folder'), h('input', { maxlength: '129', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', inputmode: 'url', value: folderNow }),
+    words(e.folder ? 'editions.rename.folder-hint-one' : 'editions.rename.folder-hint-two', { place: e.url ?? words('editions.state.site-folder', { folder: folderNow }) }));
   // What changes, as its look says it (the server's: before → after).
   const changes = h('div', { class: 'edition-plan', 'aria-live': 'polite' });
   const keepId = newId('r');
   const keep = h('input', { type: 'checkbox', id: keepId, checked: true });
   const keepNote = text('p', 'posts-hint', redirectNote(true));
-  const keepBox = h('div', { class: 'form-field form-choices' }, h('label', { for: keepId }, keep, ' 古いアドレスを新しいアドレスへ転送する'), keepNote);
+  const keepBox = h('div', { class: 'form-field form-choices' }, h('label', { for: keepId }, keep, ' ', words('editions.rename.redirect')), keepNote);
   // The public folder's part: what its look says, whether its old address sends on, the name tag typed.
   const moveId = newId('r');
   const move = h('input', { type: 'checkbox', id: moveId, checked: true });
   const moveNote = text('p', 'posts-hint', folderRedirectNote(true, e.url));
-  const moveBox = h('div', { class: 'form-field form-choices' }, h('label', { for: moveId }, move, ' 古いアドレスを新しいアドレスへ転送する'), moveNote);
+  const moveBox = h('div', { class: 'form-field form-choices' }, h('label', { for: moveId }, move, ' ', words('editions.rename.redirect')), moveNote);
   const look = h('div', { class: 'switch-look', 'aria-live': 'polite' });
-  const confirm = field(`確認のため、エディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off' }));
+  const confirm = field(words('editions.confirm.label', { label: e.label }), h('input', { autocomplete: 'off' }));
   const folderPart = folder === null ? null : h('div', { class: 'switch-go', hidden: true },
-    text('h4', '', '公開サイトのアドレスの変更'),
-    text('p', '', '公開フォルダ名を変えると、このエディションのページ・画像を新しいフォルダに書き直します。サイトが大きいと数分かかることがあります。まず事前チェックで何が起きるかを確認します（事前チェックでは何も変更されません）。'),
+    text('h4', '', words('editions.rename.folder-heading')),
+    text('p', '', words('editions.rename.folder-lead')),
     look, moveBox, confirm.el);
-  const go = h('button', { type: 'submit', class: 'primary', text: '名前を変更', disabled: true });
+  const go = h('button', { type: 'submit', class: 'primary', text: words('editions.tool.rename'), disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
   const f = h('form', { class: 'edition-form', novalidate: '' }, label.el, id.el, site, changes, keepBox, ...(folder === null ? [] : [folder.el, folderPart]),
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('rename', e) }), done), why);
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('rename', e) }), done), why);
   const typed = () => ({ label: label.input.value, id: id.input.value.trim(), redirect: keep.checked, ...(folder === null ? {} : { folder: folder.input.value.trim(), folderRedirect: move.checked, confirm: confirm.input.value }) });
 
   let asked = 0;
@@ -731,26 +738,26 @@ function renamePanel(e) {
 
   function drawLook(res) {
     if (res.ok !== true) {
-      redraw(look, [text('p', 'plan-line problem', `事前チェックができませんでした。${renameRefusal(res).text}`)]);
+      redraw(look, [text('p', 'plan-line problem', sentences(words('editions.check-failed'), renameRefusal(res).text))]);
       return;
     }
     const p = readFolderLook(res.folder);
     const problems = renameProblemLines(res.problems);
     const parts = [];
     if (problems.length > 0) {
-      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは変更できません。'), h('ul', {}, problems.map((x) => text('li', '', x)))));
+      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', words('editions.rename.blocked')), h('ul', {}, problems.map((x) => text('li', '', x)))));
     } else if (res.ready === true) {
-      parts.push(text('p', 'posts-status ok', `変更できます。下に表示名「${e.label}」を入力してください。`));
+      parts.push(text('p', 'posts-status ok', words('editions.rename.ready', { label: e.label })));
     }
     if (p !== null && !p.private && p.redirect && p.stubs.count > 0) {
       parts.push(h('section', { class: 'switch-part' },
-        text('h4', '', `案内ページ ${p.stubs.count} 件`),
-        text('p', 'posts-hint', `古いフォルダ（${p.from}/）のページの場所に、新しいフォルダ（${p.to}/）の同じページへ案内するページを置きます。外部のリンクや検索結果から来た人が、行き止まりにならないようにするためです。`),
-        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: '置く場所の例を表示' }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', `${s.path} → ${s.to}`)))) : null));
+        text('h4', '', words('editions.stubs.heading', { count: p.stubs.count })),
+        text('p', 'posts-hint', words('editions.rename.stubs-note', { from: p.from, to: p.to })),
+        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: words('editions.stubs.sample') }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', `${s.path} → ${s.to}`)))) : null));
     }
-    if (p !== null && p.moved > 0) parts.push(text('p', 'posts-hint', `サイトのトップに置いた案内ページ ${p.moved} 件の行き先も、新しいフォルダに変更します。`));
+    if (p !== null && p.moved > 0) parts.push(text('p', 'posts-hint', words('editions.rename.stubs-moved', { count: p.moved })));
     if (p !== null && p.notes.length > 0) {
-      parts.push(h('section', { class: 'switch-part' }, text('h4', '', '変更したあとに必要なこと'), h('ul', { class: 'switch-plain' }, p.notes.map((x) => text('li', '', x.replace(/。?$/, '。'))))));
+      parts.push(h('section', { class: 'switch-part' }, text('h4', '', words('editions.rename.after')), h('ul', { class: 'switch-plain' }, p.notes.map((x) => text('li', '', endSentence(x))))));
     }
     redraw(look, parts);
   }
@@ -762,13 +769,13 @@ function renamePanel(e) {
     const wrong = problems.label !== null || problems.id !== null || (folder !== null && publicFolderProblem(t.folder, e) !== null);
     let reason = '';
     if (running) reason = '';
-    else if (switching) reason = '公開の切り替えなどの処理中です。終わるまでお待ちください。';
+    else if (switching) reason = words('editions.wait.switching');
     else if (wrong) reason = '';
-    else if (!renameChanges(e, t)) reason = folder === null ? '表示名かアドレスに使う名前を変更すると押せます。' : '表示名・アドレスに使う名前・公開フォルダ名のどれかを変更すると押せます。';
+    else if (!renameChanges(e, t)) reason = folder === null ? words('editions.rename.wait-change') : words('editions.rename.wait-change-folder');
     else if (movesFolder(t)) {
-      if (folderLook === null || lookedWith !== lookKey(t)) reason = '事前チェックが終わると押せます。';
-      else if (folderLook.ok !== true || folderLook.ready !== true) reason = '事前チェックで見つかった問題を解決すると押せます。';
-      else if (t.confirm.trim() !== e.label) reason = `表示名「${e.label}」を入力すると押せます。`;
+      if (folderLook === null || lookedWith !== lookKey(t)) reason = words('editions.rename.wait-check');
+      else if (folderLook.ok !== true || folderLook.ready !== true) reason = words('editions.rename.wait-problems');
+      else if (t.confirm.trim() !== e.label) reason = words('editions.wait.label', { label: e.label });
     }
     go.disabled = running || wrong || reason !== '' || !renameChanges(e, t);
     why.textContent = reason;
@@ -806,7 +813,7 @@ function renamePanel(e) {
     const key = lookKey(t);
     if (moved && lookedWith !== key) {
       look.classList.add('loading');
-      redraw(look, [text('p', 'posts-hint', '事前チェックしています…')]);
+      redraw(look, [text('p', 'posts-hint', words('editions.checking'))]);
     }
     setGo();
     timer = setTimeout(async () => {
@@ -820,12 +827,12 @@ function renamePanel(e) {
         drawLook(res);
       }
       if (res.ok !== true || problem) {
-        changes.replaceChildren(text('p', 'plan-line problem', problem ? `${problem.message}。` : `変わるアドレスを確認できませんでした。${renameRefusal(res).text}`));
+        changes.replaceChildren(text('p', 'plan-line problem', problem ? endSentence(problem.message) : sentences(words('editions.rename.look-failed'), renameRefusal(res).text)));
         setGo();
         return;
       }
       const lines = changeLines(res.changes);
-      changes.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', '変更すると、次のアドレスが変わります。'), h('ul', {}, lines.map((x) => text('li', '', x)))]));
+      changes.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', words('editions.rename.changes')), h('ul', {}, lines.map((x) => text('li', '', x)))]));
       setGo();
     }, moved ? 300 : 200);
   }
@@ -848,10 +855,10 @@ function renamePanel(e) {
     const moved = movesFolder(t);
     running = true;
     setGo();
-    go.textContent = '変更しています…';
-    status(done, moved ? '公開フォルダ名を変更しています。サイトが大きいと数分かかることがあります。この画面を閉じても、処理は最後まで続きます。' : '名前を変更しています…');
+    go.textContent = words('editions.changing');
+    status(done, moved ? words('editions.rename.progress-folder') : words('editions.rename.progress'));
     const res = await call(`/editions/${e.id}/rename`, renameBody(e, t), { key: e.key });
-    go.textContent = '名前を変更';
+    go.textContent = words('editions.tool.rename');
     running = false;
     const finished = async (details = []) => {
       // The page opened at its old address goes on at the new one (reloaded, it is there).
@@ -862,34 +869,34 @@ function renamePanel(e) {
       open = null;
       await refresh();
       // A private one's pages not written again with its new view (the server said why): said too.
-      const unwritten = typeof res.notRewritten === 'string' && typeof res.message === 'string' ? `${res.message}。` : null;
-      notify(unwritten === null ? renameDone(e, t) : `${renameDone(e, t)}${unwritten}`, unwritten === null ? 'ok' : 'warn', details);
+      const unwritten = typeof res.notRewritten === 'string' && typeof res.message === 'string' ? endSentence(res.message) : null;
+      notify(sentences(renameDone(e, t), unwritten), unwritten === null ? 'ok' : 'warn', details);
     };
     if (res.ok === true) {
       const left = Array.isArray(res.leftInFolder) ? res.leftInFolder.filter((x) => typeof x === 'string') : [];
       await finished([
-        left.length > 0 ? `古いフォルダ（${folderNow}/）には、WebGenEngine 以外で置かれたファイルを残しました: ${left.slice(0, 5).join('、')}${left.length > 5 ? ' ほか' : ''}` : '',
-        typeof res.rootNotWritten === 'string' ? `サイトのトップの .htaccess とフォームのページを書き直せませんでした（${res.rootNotWritten}）。サーバー管理者に連絡してください。` : '',
+        left.length > 0 ? words('editions.rename.left', { folder: folderNow, items: listOf(left.slice(0, 5), left.length > 5) }) : '',
+        typeof res.rootNotWritten === 'string' ? words('editions.rename.root-not-written', { detail: res.rootNotWritten }) : '',
       ].filter(Boolean));
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。変更できたかどうかを一覧で確認しています…');
-      const outcome = await settle(async (list) => renameOutcome(list, t), () => status(done, '公開の切り替えなどの処理中です。終わるのを待っています…'));
+      status(done, words('editions.no-answer.changing'));
+      const outcome = await settle(async (list) => renameOutcome(list, t), () => status(done, words('editions.wait.running')));
       if (outcome === 'done') {
         await finished();
         return;
       }
       gate();
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、名前は変更されていませんでした。もう一度押してください。' : 'サーバーから応答がなく、変更できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? words('editions.rename.not-done') : words('editions.no-answer.changed-unknown'), 'error');
       return;
     }
     if (res.reason === 'rename-failed') {
       open = null;
       await refresh();
       notify(res.recovered === true
-        ? `公開フォルダ名の変更に失敗しました。途中までの変更は元に戻したため、「${e.label}」は ${folderNow}/ にあるままです。サーバー管理者に連絡してください。`
-        : '公開フォルダ名の変更に失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+        ? words('editions.rename.reverted', { label: e.label, folder: folderNow })
+        : words('editions.rename.broken'), 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
       return;
     }
     if (res.reason === 'not-ready') {
@@ -918,10 +925,10 @@ function renamePanel(e) {
     const rows = olds.map((old) => h('li', {},
       text('span', '', `${shown(old)} `),
       h('button', {
-        type: 'button', 'data-kind': 'drop', text: '転送を削除', 'aria-label': `「${old}」からの転送を削除`, disabled: sending || switching,
+        type: 'button', 'data-kind': 'drop', text: words('editions.redirect.drop'), 'aria-label': words('editions.redirect.drop-of', { name: old }), disabled: sending || switching,
         onclick: sends(async () => {
           if (!window.confirm(asked(old))) return;
-          status(out, '転送を削除しています…');
+          status(out, words('editions.redirect.dropping'));
           const res = await call(`/editions/${e.id}/rename`, bodyOf(old), { key: e.key });
           if (res.ok === true) {
             open = null;
@@ -930,23 +937,23 @@ function renamePanel(e) {
             return;
           }
           status(out, res.reason === 'no-answer'
-            ? 'サーバーから応答がありませんでした。一覧を再読み込みして、転送が残っているか確認してください。'
+            ? words('editions.redirect.no-answer')
             : renameRefusal(res).text, 'error');
         }),
       })));
     return h('section', { class: 'edition-private-tools' }, text('h4', '', title), text('p', 'posts-hint', hint), h('ul', { class: 'edition-renamed-from' }, rows), out);
   };
   if ((e.renamedFrom ?? []).length > 0) {
-    el.append(dropList('古いアドレスからの転送', '次の古いアドレスを開くと、このエディションの同じページに移動します。転送を削除すると、古いアドレスはリンク切れになります。', e.renamedFrom,
+    el.append(dropList(words('editions.redirect.ids-heading'), words('editions.redirect.ids-hint'), e.renamedFrom,
       (old) => `${root}e/${old}/editor/`, (old) => ({ dropRedirect: old }),
-      (old) => `「${old}」からの転送を削除しますか？古いアドレスはリンク切れになり、「${old}」はほかのエディションに使えるようになります。`,
-      (old) => `「${old}」からの転送を削除しました。古いアドレスはリンク切れになります。`));
+      (old) => words('editions.redirect.id-ask', { name: old }),
+      (old) => words('editions.redirect.id-done', { name: old })));
   }
   if ((e.folderRenamedFrom ?? []).length > 0) {
-    el.append(dropList('公開サイトの古いアドレスからの転送', `次の古いフォルダのページには、このエディションの同じページへ案内するページを置いています。転送を削除すると、案内するページを削除し、古いアドレスはリンク切れになります。`, e.folderRenamedFrom,
-      (old) => `サイトの ${old}/`, (old) => ({ dropFolderRedirect: old }),
-      (old) => `サイトの ${old}/ からの転送を削除しますか？案内するページを削除し、古いアドレスはリンク切れになります。${old} はほかのエディションの公開フォルダ名に使えるようになります。`,
-      (old, res) => `サイトの ${old}/ からの転送を削除しました。古いアドレスはリンク切れになります。${Array.isArray(res.leftInFolder) && res.leftInFolder.length > 0 ? `${old}/ には、WebGenEngine 以外で置かれたファイルが残っています。` : ''}`));
+    el.append(dropList(words('editions.redirect.folders-heading'), words('editions.redirect.folders-hint'), e.folderRenamedFrom,
+      (old) => words('editions.state.site-folder', { folder: old }), (old) => ({ dropFolderRedirect: old }),
+      (old) => words('editions.redirect.folder-ask', { folder: old }),
+      (old, res) => sentences(words('editions.redirect.folder-done', { folder: old }), Array.isArray(res.leftInFolder) && res.leftInFolder.length > 0 && words('editions.redirect.folder-left', { folder: old }))));
   }
   return { el, dirty: () => renameChanges(e, typed()), first: label.input };
 }
@@ -957,40 +964,41 @@ function visibilityPanel(e) {
   // Its name tag typed before it is made private: the live one stopped, and the one the site's top
   // sends to (§14.14: the top then says the site is stopped).
   const stopping = (to) => needsConfirm(e, to, view);
-  const el = panel(`「${e.label}」の公開範囲`);
-  el.append(text('p', '', `現在の公開範囲は「${visibilityBadge(e)}」です。`));
+  const el = panel(words('editions.tool.visibility-of', { label: e.label }));
+  el.append(text('p', '', words('editions.visibility.now', { visibility: visibilityBadge(e) })));
   const name = newId('v');
-  const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '公開範囲を選択' }));
+  const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: words('editions.visibility.choose') }));
   for (const c of visibilityChoices(e, view)) {
+    const marks = [c.value === e.visibility && words('editions.current'), c.own && words('editions.visibility.own')].filter(Boolean).join(words('editions.separator'));
     choices.append(h('label', {},
       h('input', { type: 'radio', name, value: c.value, checked: c.value === e.visibility }),
-      ` ${c.label}${c.value === e.visibility || c.own ? `（${[c.value === e.visibility && '現在', c.own && '標準'].filter(Boolean).join('・')}）` : ''} `,
+      ' ', c.label, marks !== '' && words('editions.visibility.marks', { marks }), ' ',
       text('span', 'choice-note', c.note)));
   }
   const chosen = () => choices.querySelector('input:checked')?.value ?? e.visibility;
   const effects = h('div', { class: 'edition-plan', 'aria-live': 'polite' });
-  const typed = field(`確認のため、${e.state === 'live' ? '公開中の' : ''}エディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off', spellcheck: 'false' }));
+  const typed = field(words(e.state === 'live' ? 'editions.confirm.live' : 'editions.confirm.label', { label: e.label }), h('input', { autocomplete: 'off', spellcheck: 'false' }));
   typed.el.hidden = true;
-  const go = h('button', { type: 'submit', class: 'primary', text: '公開範囲を変更', disabled: true });
+  const go = h('button', { type: 'submit', class: 'primary', text: words('editions.visibility.change'), disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
   const f = h('form', { class: 'edition-form', novalidate: '' }, choices, effects, typed.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('visibility', e) }), done), why);
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('visibility', e) }), done), why);
 
   // What changing it does, said before it is sent; the button says what it does, and why it waits.
   function gate() {
     const to = chosen();
     const lines = visibilityEffects(e, to, view);
-    effects.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', '変更すると、次のようになります。'), h('ul', {}, lines.map((x) => text('li', '', x)))]));
+    effects.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', words('editions.visibility.effects')), h('ul', {}, lines.map((x) => text('li', '', x)))]));
     typed.el.hidden = !stopping(to);
     go.className = stopping(to) ? 'danger' : 'primary';
-    go.textContent = stopping(to) ? (e.state === 'live' ? '公開を停止' : '非公開にする') : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? '公開を再開' : '公開範囲を変更';
-    const reason = to === e.visibility ? '現在の公開範囲と同じです。別の公開範囲を選んでください。'
-      : stopping(to) && typed.input.value.trim() !== e.label ? '表示名を入力すると押せます。' : '';
+    go.textContent = stopping(to) ? (e.state === 'live' ? words('editions.visibility.stop') : words('editions.visibility.make-private')) : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? words('editions.visibility.resume') : words('editions.visibility.change');
+    const reason = to === e.visibility ? words('editions.visibility.wait-same')
+      : stopping(to) && typed.input.value.trim() !== e.label ? words('editions.wait.label-any') : '';
     // While one is sent the button is held by the send itself (sends() refuses a second one): after a
     // refusal it is ready again at once.
     go.disabled = reason !== '' || switching;
-    why.textContent = switching ? '公開の切り替えなどの処理中です。終わるまでお待ちください。' : reason;
+    why.textContent = switching ? words('editions.wait.switching') : reason;
   }
   choices.addEventListener('change', () => {
     status(done, '');
@@ -1005,8 +1013,8 @@ function visibilityPanel(e) {
     if (to === e.visibility || (stopping(to) && typed.input.value.trim() !== e.label)) return;
     go.disabled = true;
     const was = go.textContent;
-    go.textContent = '変更しています…';
-    status(done, 'ページを更新しています。ページが多いと時間がかかることがあります…');
+    go.textContent = words('editions.changing');
+    status(done, words('editions.visibility.progress'));
     const res = await call(`/editions/${e.id}/visibility`, visibilityBody(to, stopping(to) ? typed.input.value.trim() : ''), { key: e.key });
     go.textContent = was;
     if (res.ok === true) {
@@ -1017,8 +1025,8 @@ function visibilityPanel(e) {
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。変更できたかどうかを一覧で確認しています…');
-      const outcome = await settle(async (list) => visibilityOutcome(list, e.id, to), () => status(done, '公開の切り替えなどの処理中です。終わるのを待っています…'));
+      status(done, words('editions.no-answer.changing'));
+      const outcome = await settle(async (list) => visibilityOutcome(list, e.id, to), () => status(done, words('editions.wait.running')));
       if (outcome === 'done') {
         open = null;
         renderList();
@@ -1026,7 +1034,7 @@ function visibilityPanel(e) {
         return;
       }
       gate();
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、公開範囲は変更されていませんでした。もう一度押してください。' : 'サーバーから応答がなく、変更できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? words('editions.visibility.not-done') : words('editions.no-answer.changed-unknown'), 'error');
       return;
     }
     gate();
@@ -1038,7 +1046,7 @@ function visibilityPanel(e) {
   if (e.visibility === 'private') {
     const said = line();
     const ask = (body, okWords) => sends(async () => {
-      status(said, '送信しています…');
+      status(said, words('editions.private.sending'));
       const res = await call(`/editions/${e.id}/visibility`, { visibility: 'private', ...body }, { key: e.key });
       if (res.ok === true) {
         const out = okWords(res);
@@ -1048,18 +1056,18 @@ function visibilityPanel(e) {
         return;
       }
       status(said, res.reason === 'no-answer'
-        ? 'サーバーから応答がありませんでした。もう一度押してください（繰り返し押しても結果は変わりません）。'
-        : manageRefusal(res, '処理できませんでした。もう一度試してください。'), 'error');
+        ? words('editions.private.no-answer')
+        : manageRefusal(res, words('editions.refused.failed')), 'error');
     });
     el.append(h('section', { class: 'edition-private-tools' },
-      text('h4', '', '非公開中の操作'),
+      text('h4', '', words('editions.private.heading')),
       h('div', { class: 'tool-row' },
-        h('button', { type: 'button', 'data-kind': 'sweep', text: '残ったファイルを削除', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e, view)) }),
-        text('p', 'posts-hint', `${e.folder ? `フォルダ ${e.folder}/` : e.state === 'live' ? 'サイトのトップ' : '以前公開していた場所'}に残った、WebGenEngine が作成したファイルを削除します。WebGenEngine 以外で置かれたファイルや、変更されたファイルは削除しません（ある場合はファイル名を表示します）。`)),
+        h('button', { type: 'button', 'data-kind': 'sweep', text: words('editions.private.sweep'), disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e, view)) }),
+        text('p', 'posts-hint', e.folder ? words('editions.private.sweep-folder', { folder: e.folder }) : words(e.state === 'live' ? 'editions.private.sweep-top' : 'editions.private.sweep-before'))),
       // A server on its own lets in whoever is signed in: signing out or a stopped account ends it.
       standalone ? '' : h('div', { class: 'tool-row' },
-        h('button', { type: 'button', 'data-kind': 'revoke', text: '閲覧を取り消す', disabled: sending || switching, onclick: ask({ revoke: true }, (res) => ({ words: revokeDone(res, e), details: [] })) }),
-        text('p', 'posts-hint', 'これまでに「関係者に見せる」から開いた人が、見られなくなります。もう一度見るには、ポータルから開き直します。')),
+        h('button', { type: 'button', 'data-kind': 'revoke', text: words('editions.private.revoke'), disabled: sending || switching, onclick: ask({ revoke: true }, (res) => ({ words: revokeDone(res, e), details: [] })) }),
+        text('p', 'posts-hint', words('editions.private.revoke-note'))),
       said));
   }
   return { el, dirty: () => chosen() !== e.visibility || typed.input.value.trim() !== '', first: choices.querySelector('input:checked') };
@@ -1069,43 +1077,43 @@ function visibilityPanel(e) {
 
 // Where a switch or the move to folders puts what is chosen: the past one's folder, or its own.
 const PAST_FOLDER = {
-  copy: '過去のフォルダへコピー',
-  retire: '過去のフォルダへ移動',
-  hint: 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「過去のフォルダへ移動」を選ぶと、過去のフォルダへコピーしてからサイトのトップから外します（切り替えを取り消すと元の場所に戻ります）。',
+  copy: words('editions.files.past-copy'),
+  retire: words('editions.files.past-retire'),
+  hint: words('editions.files.past-hint'),
 };
 const OWN_FOLDER = {
-  copy: 'フォルダへコピー',
-  retire: 'フォルダへ移動',
-  hint: 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものはフォルダへコピーしないと、フォルダに移したページからリンク切れになります。「フォルダへ移動」を選ぶと、フォルダへコピーしてからサイトのトップから外します（この操作を取り消すと元の場所に戻ります）。',
+  copy: words('editions.files.own-copy'),
+  retire: words('editions.files.own-retire'),
+  hint: words('editions.files.own-hint'),
 };
 
 /**
  * The files and folders the server did not write (the look's rootOther and outside), each with its
  * choice: not copied, copied, or copied and taken off the root; and, when there are too many to list,
  * a path typed by hand. $state: { key (the panel's), files (per path), extra (paths typed), ask (the
- * look asked again) }; $words: where they go.
+ * look asked again) }; $into: the words of where they go.
  */
-function fileSection(p, state, words) {
+function fileSection(p, state, into) {
   const { key, files, extra, ask } = state;
   const rows = fileRows(p);
   const typedRows = extra.filter((x) => !rows.some((r) => r.path === x));
   const fileRow = (r, typed) => {
     const notes = [];
-    if (r.kind === 'dir') notes.push('（フォルダ）');
-    if (!r.exists) notes.push('（サイトに無いファイル）');
-    if (r.referenced === false) notes.push('どのページからもリンクされていません');
-    if (r.pages.length > 0) notes.push(`リンク元のページ: ${r.pages.join('、')}`);
-    if (r.inside.length > 0) notes.push(`この中でリンクされているもの: ${r.inside.map((x) => x.path).join('、')}`);
+    if (r.kind === 'dir') notes.push(words('editions.files.dir'));
+    if (!r.exists) notes.push(words('editions.files.absent'));
+    if (r.referenced === false) notes.push(words('editions.files.unlinked'));
+    if (r.pages.length > 0) notes.push(words('editions.files.linked-from', { items: listOf(r.pages) }));
+    if (r.inside.length > 0) notes.push(words('editions.files.linked-inside', { items: listOf(r.inside.map((x) => x.path)) }));
     const li = h('li', { class: 'switch-item', 'data-path': r.path }, h('span', { class: 'switch-path' }, r.path, notes.map((n) => text('span', 'switch-note', n))));
     if (!r.exists) {
-      li.append(text('span', 'switch-note', 'サイトに無いため、コピーできません。'));
+      li.append(text('span', 'switch-note', words('editions.files.absent-note')));
       return li;
     }
-    const choices = typed ? [['copy', words.copy], ['retire', words.retire]] : [['none', 'コピーしない'], ['copy', words.copy], ['retire', words.retire]];
-    const group = h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': `${r.path} をどうするか` },
+    const choices = [...(typed ? [] : [['none', words('editions.files.none')]]), ['copy', into.copy], ['retire', into.retire]];
+    const group = h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': words('editions.files.choose', { path: r.path }) },
       choices.map(([v, w]) => h('label', {}, h('input', { type: 'radio', name: `file-${key}-${r.path}`, value: v, checked: (files[r.path] ?? 'none') === v, onchange: () => { files[r.path] = v; ask(); } }), ` ${w}`)));
     if (typed) {
-      group.append(h('button', { type: 'button', text: '一覧から除く', 'data-key': `drop-${r.path}`, onclick: () => {
+      group.append(h('button', { type: 'button', text: words('editions.files.leave-out'), 'data-key': `drop-${r.path}`, onclick: () => {
         extra.splice(extra.indexOf(r.path), 1);
         delete files[r.path];
         ask(0);
@@ -1118,16 +1126,16 @@ function fileSection(p, state, words) {
   for (const r of rows) fileList.append(fileRow(r, false));
   for (const x of typedRows) fileList.append(fileRow({ path: x, kind: null, exists: true, referenced: null, pages: [], inside: [] }, true));
   const section = h('section', { class: 'switch-part' },
-    text('h4', '', 'WebGenEngine 以外で置かれたファイルとフォルダ'),
-    text('p', 'posts-hint', words.hint),
-    rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', 'ありません。') : fileList);
+    text('h4', '', words('editions.files.heading')),
+    text('p', 'posts-hint', into.hint),
+    rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', words('editions.files.empty')) : fileList);
   if (p.rootOtherTruncated) {
-    const typed = field('ほかにコピー・移動するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');
-    const add = h('button', { type: 'button', text: '追加', 'data-key': 'typed-add' });
+    const typed = field(words('editions.files.more'), h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), words('editions.files.more-hint'));
+    const add = h('button', { type: 'button', text: words('editions.files.add'), 'data-key': 'typed-add' });
     add.addEventListener('click', () => {
       const path = rootPathOf(typed.input.value);
       if (path === null) {
-        fieldNote(typed.input, typed.note, 'サイト内の場所を、英数字と . _ - / で入力してください（例: check.html）。');
+        fieldNote(typed.input, typed.note, words('editions.files.path-form'));
         return;
       }
       if (!extra.includes(path) && !rows.some((r) => r.path === path)) extra.push(path);
@@ -1161,22 +1169,22 @@ function switchPanel(e) {
   // The live one in its own folder (§14.7, §14.12): the new one goes to a folder of its own, named here
   // (its id at first); the live one stays in its folder as it is, and no post moves.
   const between = Boolean(live.folder);
-  const el = panel(`「${e.label}」に公開を切り替え`);
+  const el = panel(words('editions.switch.heading', { label: e.label }));
   el.append(text('p', '', between
-    ? `現在公開中の「${live.label}」は過去のエディションになり、フォルダ ${live.folder}/ にそのまま残ります（アドレスは変わりません）。「${e.label}」は新しいフォルダに公開し、サイトのトップの転送先も「${e.label}」に変更します。まず事前チェックで何が起きるかを確認します（事前チェックでは何も変更されません）。`
-    : `現在公開中の「${live.label}」は過去のエディションになり、サイト内のフォルダに残ります。まず事前チェックで何が起きるかを確認し、必要な項目を選びます（事前チェックでは何も変更されません）。`));
+    ? words('editions.switch.lead-between', { live: live.label, folder: live.folder, label: e.label })
+    : words('editions.switch.lead', { live: live.label })));
   const taken = between ? foldersTaken(editions, e.id) : editions.filter((x) => x.state === 'past' && x.archivePath).map((x) => x.archivePath.split('/')[0]);
   const pathProblem = (path) => (between ? folderProblem(path, taken) : archivePathProblem(path, taken));
-  const archive = field(between ? '公開するフォルダ名' : '現在のサイトを残すフォルダ名', h('input', { value: between ? e.id : live.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+  const archive = field(between ? words('editions.switch.folder') : words('editions.switch.archive'), h('input', { value: between ? e.id : live.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
   // The site's address: the live one's without its folder.
   const siteUrl = between && live.url?.endsWith(`/${live.folder}/`) ? live.url.slice(0, -live.folder.length - 1) : null;
   const archiveHint = () => {
     const path = archive.input.value.trim();
-    if (between) return siteUrl ? `切り替え後、「${e.label}」は ${siteUrl}${path}/ で見られます。` : `切り替え後、「${e.label}」はサイト内の ${path}/ で見られます。`;
-    return live.url ? `切り替え後、現在のサイトは ${live.url.replace(/\/?$/, '/')}${path}/ で見られます。` : `切り替え後、現在のサイトはサイト内の ${path}/ で見られます。`;
+    if (between) return siteUrl ? words('editions.switch.seen-at', { label: e.label, url: `${siteUrl}${path}/` }) : words('editions.switch.seen-in', { label: e.label, folder: path });
+    return live.url ? words('editions.switch.kept-at', { url: `${live.url.replace(/\/?$/, '/')}${path}/` }) : words('editions.switch.kept-in', { folder: path });
   };
   archive.note.textContent = archiveHint();
-  const again = h('button', { type: 'button', text: '再チェック' });
+  const again = h('button', { type: 'button', text: words('editions.check-again') });
   const lookLine = line();
   const look = h('div', { class: 'switch-look' });
   el.append(archive.el, h('p', { class: 'edition-tools' }, again), lookLine, look);
@@ -1194,26 +1202,26 @@ function switchPanel(e) {
   const fresh = () => preview !== null && previewedWith === JSON.stringify(body());
 
   // The last part: the new live one's name tag typed, then the switch.
-  const confirm = field(`確認のため、公開するエディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off' }));
-  const go = h('button', { type: 'button', class: 'primary', text: '公開を切り替え', disabled: true });
+  const confirm = field(words('editions.confirm.next', { label: e.label }), h('input', { autocomplete: 'off' }));
+  const go = h('button', { type: 'button', class: 'primary', text: words('editions.tool.switch'), disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
   el.append(h('div', { class: 'switch-go' },
-    text('h4', '', '公開の切り替え'),
-    text('p', '', `切り替えると、公開中のサイトがすぐに「${e.label}」になります。数分かかることがあります。あとから「この切り替えを取り消す」で元に戻せます。`),
+    text('h4', '', words('editions.switch.go-heading')),
+    text('p', '', words('editions.switch.go-note', { label: e.label })),
     confirm.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('switch', e) })),
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('switch', e) })),
     why, done));
 
   // Whether the switch may be pressed, and why not.
   function gate() {
     let reason = '';
     if (running) reason = '';
-    else if (pathProblem(archive.input.value.trim()) !== null) reason = 'フォルダ名を修正すると、事前チェックをします。';
-    else if (preview === null) reason = '事前チェックが終わると、切り替えられます。';
-    else if (!fresh()) reason = '選択が変わったため、事前チェックをやり直しています…';
-    else if (!preview.ready) reason = '事前チェックで見つかった問題を解決すると、切り替えられます。';
-    else if (confirm.input.value.trim() !== e.label) reason = `表示名「${e.label}」を入力すると押せます。`;
+    else if (pathProblem(archive.input.value.trim()) !== null) reason = words('editions.wait.folder');
+    else if (preview === null) reason = words('editions.switch.wait-check');
+    else if (!fresh()) reason = words('editions.wait.stale');
+    else if (!preview.ready) reason = words('editions.switch.wait-problems');
+    else if (confirm.input.value.trim() !== e.label) reason = words('editions.wait.label', { label: e.label });
     go.disabled = running || reason !== '';
     why.textContent = reason;
   }
@@ -1240,7 +1248,7 @@ function switchPanel(e) {
       const n = ++asked;
       const sent = body();
       look.classList.add('loading');
-      status(lookLine, '事前チェックしています…');
+      status(lookLine, words('editions.checking'));
       const res = await call(`/editions/${e.id}/switch/preview`, sent, { key: e.key });
       if (n !== asked) return;
       look.classList.remove('loading');
@@ -1248,7 +1256,7 @@ function switchPanel(e) {
       if (p === null) {
         preview = null;
         look.replaceChildren();
-        status(lookLine, res.reason === 'no-answer' ? '事前チェックの応答がありませんでした。「再チェック」を押してください。' : manageRefusal(res, '事前チェックができませんでした。'), 'error');
+        status(lookLine, res.reason === 'no-answer' ? words('editions.check-no-answer') : manageRefusal(res, words('editions.check-failed')), 'error');
         gate();
         return;
       }
@@ -1270,30 +1278,30 @@ function switchPanel(e) {
     const from = p.from?.label ?? live.label;
     if (between) {
       const folder = p.folder?.name ?? archive.input.value.trim();
-      parts.push(text('p', '', `「${p.to?.label ?? e.label}」をフォルダ ${folder}/${p.folder?.url ? `（${p.folder.url}）` : ''} に公開し、「${from}」は過去のエディションとしてフォルダ ${live.folder}/ に残します。`));
+      parts.push(text('p', '', words('editions.switch.plan-between', { label: p.to?.label ?? e.label, folder, address: addressOf(p.folder?.url), from, archive: live.folder })));
     } else {
-      parts.push(text('p', '', `「${p.to?.label ?? e.label}」を公開中にし、「${from}」を過去のフォルダ ${p.archive?.path ?? archive.input.value.trim()}/${p.archive?.url ? `（${p.archive.url}）` : ''} に残します。`));
+      parts.push(text('p', '', words('editions.switch.plan', { label: p.to?.label ?? e.label, from, archive: p.archive?.path ?? archive.input.value.trim(), address: addressOf(p.archive?.url) })));
     }
     // How the two are shown after it (§9.3), when either is not as its state's own.
-    if (p.visibilityNotes.length > 0) parts.push(h('div', { class: 'switch-part visibility-notes' }, text('h4', '', '公開範囲'), h('ul', {}, p.visibilityNotes.map((x) => text('li', '', x)))));
+    if (p.visibilityNotes.length > 0) parts.push(h('div', { class: 'switch-part visibility-notes' }, text('h4', '', words('editions.tool.visibility')), h('ul', {}, p.visibilityNotes.map((x) => text('li', '', x)))));
     if (p.problems.length > 0) {
-      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは切り替えられません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x, between ? 'folder-switch' : null))))));
+      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', words('editions.switch.blocked')), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x, between ? 'folder-switch' : null))))));
     } else if (p.ready) {
-      parts.push(text('p', 'posts-status ok', '切り替えられます。下の「公開の切り替え」で表示名を入力してください。'));
+      parts.push(text('p', 'posts-status ok', words('editions.switch.ready')));
     }
     if (!p.opened) return parts;
 
     if (between) {
       // Where the site's top sends, before and after (§14.6), and the server's notes.
-      const name = (t) => (t === null ? null : `「${labelOf(t.id)}」${t.url ? `（${t.url}）` : ''}`);
+      const name = (t) => (t === null ? null : words('editions.quoted', { name: labelOf(t.id) }) + addressOf(t.url));
       const topNow = name(p.top?.now ?? null);
       const topAfter = name(p.top?.after ?? null);
       const topLines = [
-        topNow !== null && `現在の転送先: ${topNow}`,
-        topAfter !== null && `切り替え後の転送先: ${topAfter}`,
-        ...(p.notes ?? []).map((x) => `${x}。`),
+        topNow !== null && words('editions.switch.top-now', { target: topNow }),
+        topAfter !== null && words('editions.switch.top-after', { target: topAfter }),
+        ...(p.notes ?? []).map(endSentence),
       ].filter(Boolean);
-      if (topLines.length > 0) parts.push(h('section', { class: 'switch-part' }, text('h4', '', 'サイトのトップの転送'), h('ul', { class: 'switch-plain' }, topLines.map((x) => text('li', '', x)))));
+      if (topLines.length > 0) parts.push(h('section', { class: 'switch-part' }, text('h4', '', words('editions.switch.top-heading')), h('ul', { class: 'switch-plain' }, topLines.map((x) => text('li', '', x)))));
     } else {
       // The files and folders the server did not write.
       parts.push(fileSection(p, { key: e.id, files, extra, ask }, PAST_FOLDER));
@@ -1304,32 +1312,32 @@ function switchPanel(e) {
     const deleted = p.prepared.filter((x) => x.deleted);
     const left = choose.filter((x) => posts[x.id] !== 'keep' && posts[x.id] !== 'drop').length;
     const postSection = h('section', { class: 'switch-part' },
-      text('h4', '', 'ブログの記事'),
+      text('h4', '', words('editions.switch.posts-heading')),
       text('p', 'posts-hint', between
-        ? `記事は移しません。「${from}」の記事は、フォルダ ${live.folder}/ のブログにそのまま残ります（各エディションのブログは、それぞれのフォルダにあります）。`
-        : `現在のサイトの記事 ${p.move.length} 件は、そのまま新しい公開中のサイトへ移ります（記事のアドレスは変わりません）。`));
+        ? words('editions.switch.posts-between', { from, folder: live.folder })
+        : words('editions.switch.posts', { count: p.move.length })));
     if (choose.length > 0) {
-      postSection.append(text('p', '', `「${e.label}」で書いた記事です。テスト用の記事がそのまま公開されないよう、1 件ずつ「残す」（${between ? `「${e.label}」のブログで公開` : '公開中のブログに追加'}）か「削除」かを選んでください。${left > 0 ? `あと ${left} 件です。` : ''}`));
+      postSection.append(text('p', '', sentences(words(between ? 'editions.switch.choose-between' : 'editions.switch.choose', { label: e.label }), left > 0 && words('editions.switch.posts-left', { count: left }))));
       postSection.append(h('ul', { class: 'switch-list' }, choose.map((post) => h('li', { class: 'switch-item' },
-        h('span', { class: 'switch-path' }, post.title, text('span', 'switch-note', post.published ? (view.standalone ? '（このエディションで公開済み）' : '（確認用サイトに公開中）') : '（下書き）')),
-        h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': `記事「${post.title}」をどうするか` },
-          [['keep', '残す'], ['drop', '削除（ゴミ箱へ）']].map(([v, w]) => h('label', {},
+        h('span', { class: 'switch-path' }, post.title, text('span', 'switch-note', post.published ? (view.standalone ? words('editions.switch.post-published') : words('editions.switch.post-preview')) : words('editions.switch.post-draft'))),
+        h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': words('editions.switch.post-choose', { title: post.title }) },
+          [['keep', words('editions.switch.keep')], ['drop', words('editions.switch.drop')]].map(([v, w]) => h('label', {},
             h('input', { type: 'radio', name: `post-${e.id}-${post.id}`, value: v, checked: posts[post.id] === v, onchange: () => { posts[post.id] = v; ask(); } }), ` ${w}`)))))));
     }
-    if (deleted.length > 0) postSection.append(text('p', 'posts-hint', `「${e.label}」で削除した記事 ${deleted.length} 件は、「削除」として扱います。`));
+    if (deleted.length > 0) postSection.append(text('p', 'posts-hint', words('editions.switch.posts-deleted', { label: e.label, count: deleted.length })));
     parts.push(postSection);
 
     const waits = [[p.from?.label ?? live.label, pendingWords(p.pending.from)], [p.to?.label ?? e.label, pendingWords(p.pending.to)]].filter(([, w]) => w !== '');
     if (waits.length > 0) {
       parts.push(h('section', { class: 'switch-part' },
-        text('h4', '', '未完了の作業（残っていても切り替えられます）'),
-        h('ul', { class: 'switch-plain' }, waits.map(([label, words]) => text('li', '', `「${label}」: ${words}`)))));
+        text('h4', '', words('editions.switch.pending')),
+        h('ul', { class: 'switch-plain' }, waits.map(([label, items]) => text('li', '', words('editions.switch.pending-of', { label, items }))))));
     }
     if (p.stubs.count > 0) {
       parts.push(h('section', { class: 'switch-part' },
-        text('h4', '', `案内ページ ${p.stubs.count} 件`),
-        text('p', 'posts-hint', '新しいエディションに無いページの場所には、過去のフォルダの同じページへの案内ページを置きます。外部のリンクや検索結果から来た人が、行き止まりにならないようにするためです。'),
-        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: '置く場所の例を表示' }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', s)))) : null));
+        text('h4', '', words('editions.stubs.heading', { count: p.stubs.count })),
+        text('p', 'posts-hint', words('editions.switch.stubs-note')),
+        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: words('editions.stubs.sample') }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', s)))) : null));
     }
     return parts;
   }
@@ -1342,15 +1350,15 @@ function switchPanel(e) {
     const kept = preview.archive;
     running = true;
     gate();
-    go.textContent = '切り替えています…';
-    status(done, '公開を切り替えています。サイトが大きいと数分かかることがあります。この画面を閉じても、処理は最後まで続きます。');
+    go.textContent = words('editions.switch.progress-button');
+    status(done, words('editions.switch.progress'));
     const said = (a) => (between
-      ? `公開を切り替えました。「${e.label}」がフォルダ ${sent.folder}/ で公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${live.folder}/ に残っています。`
-      : `公開を切り替えました。「${e.label}」が公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${a?.path ?? sent.archivePath}/${a?.url ? `（${a.url}）` : ''} に残りました。`);
+      ? words('editions.switch.done-between', { label: e.label, folder: sent.folder, from: fromLabel, archive: live.folder })
+      : words('editions.switch.done', { label: e.label, from: fromLabel, archive: a?.path ?? sent.archivePath, address: addressOf(a?.url) }));
     const res = await call(`/editions/${e.id}/switch`, sent, { key: e.key });
     const finish = () => {
       running = false;
-      go.textContent = '公開を切り替え';
+      go.textContent = words('editions.tool.switch');
       gate();
     };
     if (res.ok === true) {
@@ -1366,33 +1374,33 @@ function switchPanel(e) {
       previewedWith = JSON.stringify(sent);
       drawLook();
       gate();
-      status(done, '公開を切り替える準備ができていません。事前チェックで見つかった問題を解決してください。', 'error');
+      status(done, words('editions.refused.not-ready'), 'error');
       return;
     }
     if (res.reason === 'switch-failed') {
       open = null;
       await refresh();
       notify(res.recovered === true
-        ? `公開の切り替えに失敗しました。途中までの変更は元に戻したため、公開中は「${fromLabel}」のままです。サーバー管理者に連絡してください。`
-        : '公開の切り替えに失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+        ? words('editions.switch.reverted', { from: fromLabel })
+        : words('editions.switch.broken'), 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。切り替えが終わったかどうかを一覧で確認しています…（数分かかることがあります）');
-      const outcome = await settle((list) => switchOutcome(before, list, e.id), () => status(done, '公開を切り替えています。終わるまで待っています。この画面を閉じても、処理は最後まで続きます…'));
+      status(done, words('editions.switch.no-answer'));
+      const outcome = await settle((list) => switchOutcome(before, list, e.id), () => status(done, words('editions.switch.running')));
       if (outcome === 'done') {
         open = null;
         el.remove();
         renderList();
-        notify(`${said(kept)}（応答はありませんでしたが、一覧を再読み込みして確認しました）`);
+        notify(words('editions.confirmed', { text: said(kept) }));
         return;
       }
       finish();
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、公開は切り替わっていませんでした。「再チェック」を押してから、もう一度試してください。' : 'サーバーから応答がなく、切り替えが終わったかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? words('editions.switch.not-done') : words('editions.switch.unknown'), 'error');
       return;
     }
     finish();
-    status(done, manageRefusal(res, '公開を切り替えられませんでした。もう一度試してください。'), 'error');
+    status(done, manageRefusal(res, words('editions.switch.failed')), 'error');
   }));
 
   ask(0);
@@ -1408,40 +1416,40 @@ function undoPanel() {
   const to = labelOf(l.to);
   // Its words by what it was (§14.14): a switch, a move to folders, a switch between folders.
   const kind = l.kind ?? null;
-  const words = lastSwitchWords(l, labelOf);
-  const el = panel(words.panelTitle);
-  el.append(text('p', '', words.intro));
+  const last = lastSwitchWords(l, labelOf);
+  const el = panel(last.panelTitle);
+  el.append(text('p', '', last.intro));
   const lookLine = line();
   const look = h('div', { class: 'switch-look' });
-  const go = h('button', { type: 'button', class: 'danger', text: '取り消す', disabled: true });
+  const go = h('button', { type: 'button', class: 'danger', text: words('editions.undo.button'), disabled: true });
   const done = line();
-  el.append(lookLine, look, h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('undo') }), done));
+  el.append(lookLine, look, h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('undo') }), done));
 
   const draw = (u) => {
     look.replaceChildren(h('ul', { class: 'switch-plain' }, undoLines(u, kind, from, to, view.top?.id === l.to).map((x) => text('li', '', x))));
-    if (u.problems.length > 0) look.append(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは取り消せません。'), h('ul', {}, u.problems.map((x) => text('li', '', problemWords(x, kind))))));
+    if (u.problems.length > 0) look.append(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', words('editions.undo.blocked')), h('ul', {}, u.problems.map((x) => text('li', '', problemWords(x, kind))))));
     go.disabled = !u.ready;
   };
 
   (async () => {
-    status(lookLine, '取り消しの事前チェックをしています…');
+    status(lookLine, words('editions.undo.checking'));
     const res = await call('/editions/undo-switch', { dryRun: true });
     const u = res.ok === true ? readUndoLook(res) : null;
     if (u === null) {
-      status(lookLine, res.reason === 'no-answer' ? '事前チェックの応答がありませんでした。閉じて開き直してください。' : manageRefusal(res, '取り消しの事前チェックができませんでした。'), 'error');
+      status(lookLine, res.reason === 'no-answer' ? words('editions.undo.check-no-answer') : manageRefusal(res, words('editions.undo.check-failed')), 'error');
       return;
     }
     status(lookLine, '');
     draw(u);
   })();
 
-  const undone = words.done;
+  const undone = last.done;
   go.addEventListener('click', sends(async () => {
     go.disabled = true;
-    go.textContent = '取り消しています…';
-    status(done, '取り消しています。数分かかることがあります。この画面を閉じても、処理は最後まで続きます。');
+    go.textContent = words('editions.undo.progress-button');
+    status(done, words('editions.undo.progress'));
     const res = await call('/editions/undo-switch', {});
-    go.textContent = '取り消す';
+    go.textContent = words('editions.undo.button');
     if (res.ok === true) {
       open = null;
       await refresh();
@@ -1451,30 +1459,30 @@ function undoPanel() {
     if (res.reason === 'not-ready') {
       const u = readUndoLook(res);
       if (u !== null) draw(u);
-      status(done, '取り消しの準備ができていません。下の問題を解決してください。', 'error');
+      status(done, words('editions.undo.not-ready'), 'error');
       return;
     }
     if (res.reason === 'undo-failed') {
       open = null;
       await refresh();
-      notify(words.failed(res.recovered === true), 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+      notify(last.failed(res.recovered === true), 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。取り消せたかどうかを一覧で確認しています…（数分かかることがあります）');
-      const outcome = await settle((list) => undoOutcome(l, list), () => status(done, '取り消しています。終わるまで待っています…'));
+      status(done, words('editions.undo.no-answer'));
+      const outcome = await settle((list) => undoOutcome(l, list), () => status(done, words('editions.undo.running')));
       if (outcome === 'done') {
         open = null;
         renderLastSwitch();
-        notify(`${undone}（応答はありませんでしたが、一覧を再読み込みして確認しました）`);
+        notify(words('editions.confirmed', { text: undone }));
         return;
       }
       go.disabled = false;
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、取り消しは行われていませんでした。もう一度試してください。' : 'サーバーから応答がなく、取り消せたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? words('editions.undo.not-done') : words('editions.undo.unknown'), 'error');
       return;
     }
     go.disabled = false;
-    status(done, manageRefusal(res, '取り消せませんでした。もう一度試してください。'), 'error');
+    status(done, manageRefusal(res, words('editions.undo.failed')), 'error');
   }));
   return { el, dirty: () => false };
 }
@@ -1482,16 +1490,16 @@ function undoPanel() {
 // ------------------------------------------------------------ フォルダに移す (editions.md §14.4, §14.12)
 
 function foldersPanel(e) {
-  const el = panel(`「${e.label}」をフォルダに移す`);
-  el.append(text('p', '', `「${e.label}」のページ・ブログ・画像をサイトのトップからフォルダに移し、サイトのトップ（index.html）には、そのフォルダへ転送するページを置きます。移したあとは、公開を切り替えてもエディションのアドレスは変わらず、サイトのトップの転送先だけが変わります。まず事前チェックで何が起きるかを確認します（事前チェックでは何も変更されません）。`));
+  const el = panel(words('editions.folders.heading', { label: e.label }));
+  el.append(text('p', '', words('editions.folders.lead', { label: e.label })));
   const taken = foldersTaken(editions, e.id);
-  const folder = field('移すフォルダ名', h('input', { value: e.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+  const folder = field(words('editions.folders.folder'), h('input', { value: e.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
   const folderHint = () => {
     const name = folder.input.value.trim();
-    return e.url ? `移したあと、「${e.label}」は ${e.url.replace(/\/?$/, '/')}${name}/ で見られます。` : `移したあと、「${e.label}」はサイト内の ${name}/ で見られます。`;
+    return e.url ? words('editions.folders.seen-at', { label: e.label, url: `${e.url.replace(/\/?$/, '/')}${name}/` }) : words('editions.folders.seen-in', { label: e.label, folder: name });
   };
   folder.note.textContent = folderHint();
-  const again = h('button', { type: 'button', text: '再チェック' });
+  const again = h('button', { type: 'button', text: words('editions.check-again') });
   const lookLine = line();
   const look = h('div', { class: 'switch-look' });
   el.append(folder.el, h('p', { class: 'edition-tools' }, again), lookLine, look);
@@ -1508,25 +1516,25 @@ function foldersPanel(e) {
   const fresh = () => preview !== null && previewedWith === JSON.stringify(body());
 
   // The last part: the live one's name tag typed (the site's top changes), then the move.
-  const confirm = field(`確認のため、公開中のエディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off' }));
-  const go = h('button', { type: 'button', class: 'primary', text: 'フォルダに移して転送を開始', disabled: true });
+  const confirm = field(words('editions.confirm.live', { label: e.label }), h('input', { autocomplete: 'off' }));
+  const go = h('button', { type: 'button', class: 'primary', text: words('editions.folders.go'), disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
   el.append(h('div', { class: 'switch-go' },
-    text('h4', '', 'フォルダへの移動'),
-    text('p', '', 'フォルダに移すと、サイトのトップはすぐにフォルダへの転送に変わります。数分かかることがあります。この操作のあとは、サイトのトップに置く形には戻せません（この操作の直後に「フォルダへの移動を取り消す」で取り消す場合を除きます）。'),
+    text('h4', '', words('editions.folders.go-heading')),
+    text('p', '', words('editions.folders.go-note')),
     confirm.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('folders', e) })),
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('folders', e) })),
     why, done));
 
   function gate() {
     let reason = '';
     if (running) reason = '';
-    else if (folderProblem(folder.input.value.trim(), taken) !== null) reason = 'フォルダ名を修正すると、事前チェックをします。';
-    else if (preview === null) reason = '事前チェックが終わると、フォルダに移せます。';
-    else if (!fresh()) reason = '選択が変わったため、事前チェックをやり直しています…';
-    else if (!preview.ready) reason = '事前チェックで見つかった問題を解決すると、フォルダに移せます。';
-    else if (confirm.input.value.trim() !== e.label) reason = `表示名「${e.label}」を入力すると押せます。`;
+    else if (folderProblem(folder.input.value.trim(), taken) !== null) reason = words('editions.wait.folder');
+    else if (preview === null) reason = words('editions.folders.wait-check');
+    else if (!fresh()) reason = words('editions.wait.stale');
+    else if (!preview.ready) reason = words('editions.folders.wait-problems');
+    else if (confirm.input.value.trim() !== e.label) reason = words('editions.wait.label', { label: e.label });
     go.disabled = running || reason !== '';
     why.textContent = reason;
   }
@@ -1552,7 +1560,7 @@ function foldersPanel(e) {
       const n = ++asked;
       const sent = body();
       look.classList.add('loading');
-      status(lookLine, '事前チェックしています…');
+      status(lookLine, words('editions.checking'));
       const res = await call('/editions/folders', sent);
       if (n !== asked) return;
       look.classList.remove('loading');
@@ -1560,7 +1568,7 @@ function foldersPanel(e) {
       if (p === null) {
         preview = null;
         look.replaceChildren();
-        status(lookLine, res.reason === 'no-answer' ? '事前チェックの応答がありませんでした。「再チェック」を押してください。' : relayRefusal(res, '事前チェックができませんでした。'), 'error');
+        status(lookLine, res.reason === 'no-answer' ? words('editions.check-no-answer') : relayRefusal(res, words('editions.check-failed')), 'error');
         gate();
         return;
       }
@@ -1580,21 +1588,21 @@ function foldersPanel(e) {
     const p = preview;
     const parts = [];
     const name = p.folder?.name ?? folder.input.value.trim();
-    parts.push(text('p', '', `「${e.label}」をフォルダ ${name}/${p.folder?.url ? `（${p.folder.url}）` : ''} に移し、サイトのトップ${p.top?.url ? `（${p.top.url}）` : ''}から ${name}/ へ転送します。`));
+    parts.push(text('p', '', words('editions.folders.plan', { label: e.label, folder: name, address: addressOf(p.folder?.url), top: addressOf(p.top?.url) })));
     if (p.problems.length > 0) {
-      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままではフォルダに移せません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x, 'folders'))))));
+      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', words('editions.folders.blocked')), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x, 'folders'))))));
     } else if (p.ready) {
-      parts.push(text('p', 'posts-status ok', 'フォルダに移せます。下の「フォルダへの移動」で表示名を入力してください。'));
+      parts.push(text('p', 'posts-status ok', words('editions.folders.ready')));
     }
     if (!p.opened) return parts;
     if (p.notes.length > 0) {
-      parts.push(h('section', { class: 'switch-part' }, text('h4', '', '移したあとに必要なこと'), h('ul', { class: 'switch-plain' }, p.notes.map((x) => text('li', '', `${x}。`)))));
+      parts.push(h('section', { class: 'switch-part' }, text('h4', '', words('editions.folders.after')), h('ul', { class: 'switch-plain' }, p.notes.map((x) => text('li', '', endSentence(x))))));
     }
     if (p.stubs.count > 0) {
       parts.push(h('section', { class: 'switch-part' },
-        text('h4', '', `案内ページ ${p.stubs.count} 件`),
-        text('p', 'posts-hint', `サイトのトップにあったページの場所には、${name}/ の同じページへの案内ページを置きます。外部のリンクや検索結果から来た人が、行き止まりにならないようにするためです。これらのアドレスは、以後の切り替えでも ${name}/ のページへ案内します（変わりません）。`),
-        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: '置く場所の例を表示' }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', `${s.path} → ${s.to}`)))) : null));
+        text('h4', '', words('editions.stubs.heading', { count: p.stubs.count })),
+        text('p', 'posts-hint', words('editions.folders.stubs-note', { folder: name })),
+        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: words('editions.stubs.sample') }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', `${s.path} → ${s.to}`)))) : null));
     }
     parts.push(fileSection(p, { key: `folders-${e.id}`, files, extra, ask }, OWN_FOLDER));
     return parts;
@@ -1609,12 +1617,12 @@ function foldersPanel(e) {
     sent.confirm = confirm.input.value.trim();
     running = true;
     gate();
-    go.textContent = '移しています…';
-    status(done, 'フォルダに移しています。サイトが大きいと数分かかることがあります。この画面を閉じても、処理は最後まで続きます。');
+    go.textContent = words('editions.folders.progress-button');
+    status(done, words('editions.folders.progress'));
     const res = await call('/editions/folders', sent);
     const finish = () => {
       running = false;
-      go.textContent = 'フォルダに移して転送を開始';
+      go.textContent = words('editions.folders.go');
       gate();
     };
     if (res.ok === true) {
@@ -1631,35 +1639,35 @@ function foldersPanel(e) {
       previewedWith = looked;
       if (preview !== null) drawLook();
       gate();
-      status(done, 'フォルダに移す準備ができていません。事前チェックで見つかった問題を解決してください。', 'error');
+      status(done, words('editions.folders.not-ready'), 'error');
       return;
     }
     if (res.reason === 'folders-failed') {
       open = null;
       await refresh();
       notify(res.recovered === true
-        ? `フォルダへの移動に失敗しました。途中までの変更は元に戻したため、「${e.label}」はサイトのトップにあるままです。サーバー管理者に連絡してください。`
-        : 'フォルダへの移動に失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+        ? words('editions.folders.reverted', { label: e.label })
+        : words('editions.folders.broken'), 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。フォルダに移せたかどうかを一覧で確認しています…（数分かかることがあります）');
-      const outcome = await settle((list) => foldersOutcome(list, sent.folder), () => status(done, 'フォルダに移しています。終わるまで待っています。この画面を閉じても、処理は最後まで続きます…'));
+      status(done, words('editions.folders.no-answer'));
+      const outcome = await settle((list) => foldersOutcome(list, sent.folder), () => status(done, words('editions.folders.running')));
       if (outcome === 'done') {
         open = null;
         el.remove();
         renderList();
-        notify(`${foldersDone({ folder: { name: sent.folder } }, e.label).words}（応答はありませんでしたが、一覧を再読み込みして確認しました）`);
+        notify(words('editions.confirmed', { text: foldersDone({ folder: { name: sent.folder } }, e.label).words }));
         return;
       }
       finish();
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、フォルダには移っていませんでした。「再チェック」を押してから、もう一度試してください。' : 'サーバーから応答がなく、フォルダに移せたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? words('editions.folders.not-done') : words('editions.folders.unknown'), 'error');
       return;
     }
     finish();
     status(done, res.reason === 'confirm-needed'
-      ? `確認のために入力した表示名が違います。公開中のエディションの表示名「${e.label}」をそのまま入力してください（何も変更していません）。`
-      : relayRefusal(res, 'フォルダに移せませんでした。もう一度試してください。'), 'error');
+      ? words('editions.vis-refused.confirm-live', { label: e.label })
+      : relayRefusal(res, words('editions.folders.failed')), 'error');
   }));
 
   ask(0);
@@ -1670,33 +1678,33 @@ function foldersPanel(e) {
 
 function topPanel() {
   const top = view.top;
-  const el = panel('サイトのトップの転送先');
-  el.append(text('p', '', 'サイトのトップ（index.html）が転送する先のエディションを選びます。選べるのは、フォルダにあり、公開範囲が非公開でないエディションです（過去のエディションも選べます）。公開を切り替えると、転送先は新しく公開したエディションに変わります。'));
+  const el = panel(words('editions.top.heading'));
+  el.append(text('p', '', words('editions.top.lead')));
   const name = newId('t');
-  const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '転送先' }));
+  const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: words('editions.top.choices') }));
   const targets = topTargets(editions);
   // The key of each as the panel shows it (edition-rename.md §8.2).
   const keyOf = (id) => targets.find((t) => t.id === id)?.key ?? null;
   for (const t of targets) {
     choices.append(h('label', {},
       h('input', { type: 'radio', name, value: t.id, checked: t.id === top?.id }),
-      ` ${t.label}（${STATE_WORDS[t.state]}・${t.folder}/）${t.id === top?.id ? '（現在）' : ''} `,
-      text('span', 'choice-note', t.url ?? `サイト内の ${t.folder}/`)));
+      ' ', words(t.id === top?.id ? 'editions.top.choice-current' : 'editions.top.choice', { label: t.label, state: STATE_WORDS[t.state], folder: t.folder }), ' ',
+      text('span', 'choice-note', t.url ?? words('editions.top.in-site', { folder: t.folder }))));
   }
-  if (targets.length === 0) choices.append(text('p', 'posts-hint', '選べるエディションがありません。'));
+  if (targets.length === 0) choices.append(text('p', 'posts-hint', words('editions.top.none')));
   const chosen = () => choices.querySelector('input:checked')?.value ?? null;
   // The same one again puts it back where it is not as it was put (taken away, or stopped).
   const same = (id) => id === top?.id && top.kind === 'redirect' && top.state === 'ok';
-  const go = h('button', { type: 'submit', class: 'primary', text: '転送先を変更', disabled: true });
+  const go = h('button', { type: 'submit', class: 'primary', text: words('editions.top.change'), disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
   const f = h('form', { class: 'edition-form', novalidate: '' }, choices,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('top') }), done), why);
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('top') }), done), why);
   function gate() {
     const id = chosen();
-    const reason = id === null ? '転送先を選ぶと押せます。' : same(id) ? '現在の転送先と同じです。別のエディションを選んでください。' : '';
+    const reason = id === null ? words('editions.top.wait-choose') : same(id) ? words('editions.top.wait-same') : '';
     go.disabled = reason !== '' || switching;
-    why.textContent = switching ? '公開の切り替えなどの処理中です。終わるまでお待ちください。' : reason;
+    why.textContent = switching ? words('editions.wait.switching') : reason;
   }
   choices.addEventListener('change', () => {
     status(done, '');
@@ -1709,33 +1717,33 @@ function topPanel() {
     if (id === null || same(id)) return;
     const label = labelOf(id);
     go.disabled = true;
-    go.textContent = '変更しています…';
-    status(done, '変更しています…');
+    go.textContent = words('editions.changing');
+    status(done, words('editions.changing'));
     const res = await call('/editions/top', { id }, { key: keyOf(id) });
-    go.textContent = '転送先を変更';
+    go.textContent = words('editions.top.change');
     if (res.ok === true) {
       open = null;
       await refresh();
-      notify(res.changed === false ? `サイトのトップの転送先は「${label}」のままです（何も変更していません）。` : `サイトのトップの転送先を「${label}」に変更しました。`);
+      notify(res.changed === false ? words('editions.top.done-same', { label }) : words('editions.top.done', { label }));
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。変更できたかどうかを一覧で確認しています…');
-      const outcome = await settle(async (list) => topOutcome(list, id), () => status(done, '公開の切り替えなどの処理中です。終わるのを待っています…'));
+      status(done, words('editions.no-answer.changing'));
+      const outcome = await settle(async (list) => topOutcome(list, id), () => status(done, words('editions.wait.running')));
       if (outcome === 'done') {
         open = null;
         renderTop();
-        notify(`サイトのトップの転送先を「${label}」に変更しました（応答はありませんでしたが、一覧を再読み込みして確認しました）。`);
+        notify(words('editions.top.done-confirmed', { label }));
         return;
       }
       gate();
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、転送先は変更されていませんでした。もう一度押してください。' : 'サーバーから応答がなく、変更できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? words('editions.top.not-done') : words('editions.no-answer.changed-unknown'), 'error');
       return;
     }
     gate();
     status(done, res.reason === 'storage'
-      ? (res.restored === false ? 'サイトのトップを書き換えられず、元に戻しきれませんでした。すぐにサーバー管理者に連絡してください。' : 'サイトのトップを書き換えられなかったため、元に戻しました（何も変わっていません）。もう一度押すか、サーバー管理者に連絡してください。')
-      : relayRefusal(res, '転送先を変更できませんでした。もう一度試してください。'), 'error');
+      ? (res.restored === false ? words('editions.top.broken') : words('editions.top.reverted'))
+      : relayRefusal(res, words('editions.top.failed')), 'error');
   }));
   el.append(f);
   return { el, dirty: () => chosen() !== null && chosen() !== top?.id, first: choices.querySelector('input:checked') ?? choices.querySelector('input') };
@@ -1841,13 +1849,13 @@ function renderTypes(plan) {
         else entriesChosen.delete(e.type);
         refreshPlan();
       });
-      label.append(input, ` ${e.label}（${e.items} 件）`);
+      label.append(input, ' ', words('editions.create.type-count', { label: e.label, count: e.items }));
       return label;
     }));
   }
   field.hidden = plan.entries.length === 0;
   for (const input of box.querySelectorAll('input')) input.disabled = !look;
-  fieldNote(null, $('entry-types-note'), look ? null : '見た目をコピーしない場合、データはコピーできません（データの形はデータの種類で決まるため）。');
+  fieldNote(null, $('entry-types-note'), look ? null : words('editions.create.entries-need-look'));
   $('entry-types-note').classList.remove('problem');
 }
 
@@ -1862,7 +1870,7 @@ function refreshPlan() {
   // (The same name as the next one's is no matter for what a copy takes.)
   const named = c.first === null ? { label: null, id: null } : firstProblems(c.first, '');
   if (c.first !== null && (named.label !== null || named.id !== null)) {
-    box.replaceChildren(text('p', 'plan-line', '今のサイトの表示名とアドレスに使う名前を入力すると、コピーする内容が表示されます。'));
+    box.replaceChildren(text('p', 'plan-line', words('editions.create.plan-first')));
     return;
   }
   if (c.from === '') return;
@@ -1876,7 +1884,7 @@ function refreshPlan() {
     // One the front does not let manage the site cannot make one either: said here, and not offered.
     $('create').disabled = res.reason === 'forbidden' || switching;
     if (plan === null) {
-      box.replaceChildren(text('p', 'plan-line problem', `コピーする内容を確認できませんでした。${refusal(res).text}`));
+      box.replaceChildren(text('p', 'plan-line problem', sentences(words('editions.create.plan-failed'), refusal(res).text)));
       return;
     }
     renderTypes(plan);
@@ -1927,11 +1935,11 @@ form.addEventListener('submit', async (event) => {
   }
   const button = $('create');
   button.disabled = true;
-  button.textContent = '作成しています…';
-  status(done, c.way === 'copy' ? '作成しています。ページや画像が多いと、時間がかかることがあります。' : '作成しています…');
+  button.textContent = words('editions.create.progress');
+  status(done, c.way === 'copy' ? words('editions.create.progress-copy') : words('editions.create.progress'));
   const res = await call('/editions', createBody(c), { key: fromKey(c) });
   const made = () => {
-    const openIt = text('a', '', '編集画面を開く');
+    const openIt = text('a', '', words('editions.row.edit'));
     openIt.href = `${root}e/${c.id}/editor/home.html`;
     $('new-label').value = '';
     $('new-id').value = '';
@@ -1939,28 +1947,28 @@ form.addEventListener('submit', async (event) => {
   };
   if (res.ok === true) {
     button.disabled = false;
-    button.textContent = '作成';
+    button.textContent = words('editions.create.button');
     await refresh();
-    status(done, `「${c.label.trim()}」を作成しました（準備中）。`, 'ok');
+    status(done, words('editions.create.done', { label: c.label.trim() }), 'ok');
     done.append(' ', made());
     return;
   }
   // The answer may not have reached here while the server went on (editions.md §6): the list again.
   if (res.reason === 'no-answer') {
-    status(done, 'サーバーから応答がありませんでした。作成できたかどうかを一覧で確認しています…');
+    status(done, words('editions.create.no-answer'));
     const outcome = await settle((list) => createOutcome(list, c.id));
     button.disabled = false;
-    button.textContent = '作成';
+    button.textContent = words('editions.create.button');
     if (outcome === 'done') {
-      status(done, `「${c.label.trim()}」を作成しました（準備中。応答はありませんでしたが、一覧を再読み込みして確認しました）。`, 'ok');
+      status(done, words('editions.create.done-confirmed', { label: c.label.trim() }), 'ok');
       done.append(' ', made());
     } else {
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、エディションは作成されていませんでした。もう一度「作成」を押してください。' : 'サーバーから応答がなく、作成できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? words('editions.create.not-done') : words('editions.create.unknown'), 'error');
     }
     return;
   }
   button.disabled = false;
-  button.textContent = '作成';
+  button.textContent = words('editions.create.button');
   const why = refusal(res);
   // The next one named as the site at the root (the server's check of the same): said at its field.
   if (res.reason === 'edition-exists' && c.first !== null && c.first.id === c.id) {
@@ -1995,10 +2003,10 @@ async function load() {
   const res = await call('/editions');
   const list = readList(res);
   if (list === null) {
-    const words = res.reason === 'not-found'
-      ? 'エディションはまだありません。最初のエディションはサーバー管理者が作成します。'
-      : res.reason === 'no-answer' ? 'サーバーに接続できません。しばらくしてから開き直してください。' : 'エディションの一覧を読み込めませんでした。';
-    status($('status'), words, res.reason === 'not-found' ? '' : 'error');
+    const said = res.reason === 'not-found'
+      ? words('editions.none-by-server')
+      : res.reason === 'no-answer' ? words('editions.unreachable') : words('nav.edition.failed');
+    status($('status'), said, res.reason === 'not-found' ? '' : 'error');
     return;
   }
   editions = list.editions;
@@ -2011,9 +2019,9 @@ async function load() {
   }
   // Before the ledger the site at the root is the list's one row (named by default); a server before
   // that said none, and the fields of its name are open and empty (fillFirst).
-  if (firstTime() && current === null) status($('status'), 'エディションはまだありません。下で今のサイトと次のエディションに名前を付けて作成します。今のサイトは公開中のエディションになり、URL は変わりません。');
+  if (firstTime() && current === null) status($('status'), words('editions.none-first'));
   if (!manage) {
-    status($('status'), 'エディションの作成・設定・公開の切り替えは、サイトの管理者だけが行えます。');
+    status($('status'), words('editions.admin-only'));
     return;
   }
   $('new-section').hidden = false;

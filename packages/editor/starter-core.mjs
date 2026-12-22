@@ -2,10 +2,15 @@
 // pages, header and footer as drafts, built from the patterns (patterns.mjs). Apart from the DOM so
 // that node can test it; starter.mjs shows it in the list of pages and makes them with the API the
 // list uses (load, and draft for what nobody has written in yet). Nothing is published.
+// What it says on the screen (the kinds, why a page is left) is the table's (words/<language>/starter.json,
+// admin-english.md §26), looked up when asked: the editor reads this module too, without that table. The
+// pages' titles, menus and words are the site's, not the screen's: Japanese, as the sites started here are
+// (startable), whatever language the screen is in.
 
 import { FOOTER, HEADER, pageHref, partTemplate, postTemplate, sourceText } from './posts-core.mjs';
 import { FORM_TEMPLATES } from './forms-core.mjs';
 import { joinSections, sections as s } from './patterns.mjs';
+import { words } from './words.mjs';
 
 const t = sourceText;
 
@@ -35,12 +40,15 @@ const PAGES = {
   ],
 };
 
-/** The kinds offered, in the order shown, with a line on what each is for. */
-export const KINDS = [
-  { id: 'company', label: '会社・事業所', hint: '事業の紹介・会社概要・お問い合わせが中心' },
-  { id: 'shop', label: 'お店・飲食', hint: 'メニュー・お店の様子・アクセスが中心' },
-  { id: 'school', label: '教室・サロン', hint: 'コースと料金・講師の紹介・体験の申し込みが中心' },
-];
+/** The kinds offered, in the order shown. */
+export const KINDS = [{ id: 'company' }, { id: 'shop' }, { id: 'school' }];
+
+/** A kind's name on the screen, with a line on what it is for: { label, hint }. */
+export const kindWords = (kind) => ({
+  company: { label: words('starter.kind.company'), hint: words('starter.kind.company-hint') },
+  shop: { label: words('starter.kind.shop'), hint: words('starter.kind.shop-hint') },
+  school: { label: words('starter.kind.school'), hint: words('starter.kind.school-hint') },
+}[kind]);
 
 /** The blog's item in the menus, in a site with its blog (site.md §9). */
 export const BLOG_NAV = { key: 'blog', path: null, href: '/blog/', nav: 'お知らせ（ブログ）' };
@@ -136,13 +144,15 @@ function accessSections(ctx, page) {
   ];
 }
 
-// The form the menu's 「お問い合わせフォーム」 makes (forms-core.mjs), as source lines.
+// The form the menu's 「お問い合わせフォーム」 makes (forms-core.mjs), as source lines. Its words there are
+// in the screen's language (admin-english.md §21.2 の 3); the page's are the site's, so they are said here.
+const FORM_LABELS = { name: 'お名前', email: 'メールアドレス', message: 'お問い合わせの内容' };
 function formLines() {
   const form = FORM_TEMPLATES.ContactForm;
-  const field = (f) => `<Field${Object.entries(f.props).map(([k, v]) => ` ${k}="${t(v)}"`).join('')} />`;
+  const field = (f) => `<Field${Object.entries({ ...f.props, label: FORM_LABELS[f.props.name] }).map(([k, v]) => ` ${k}="${t(v)}"`).join('')} />`;
   return [
     `<Form name="${form.props.name}" aria-label="お問い合わせ">`,
-    ...form.children.map((c) => `  ${c.type === 'Field' ? field(c) : `<Submit>${t(c.children[0].value)}</Submit>`}`),
+    ...form.children.map((c) => `  ${c.type === 'Field' ? field(c) : '<Submit>送信する</Submit>'}`),
     '</Form>',
   ];
 }
@@ -213,6 +223,9 @@ export function untouchedSources(siteName) {
   };
 }
 
+/** The top page (`top`), the header or the footer, as a noun within a sentence of the screen. */
+export const partNoun = (id) => ({ top: words('starter.noun.top'), [HEADER]: words('starter.noun.header'), [FOOTER]: words('starter.noun.footer') })[id];
+
 /**
  * What making the kind's site would do now, from GET /api/pages (`listed`): a step for each page and
  * the header and footer ({ key, kind: 'page' | 'part', id?, path?, title, action, reason }).
@@ -220,21 +233,22 @@ export function untouchedSources(siteName) {
  * in: the editor made it on opening; checked again when made), 'skip' (there, with why).
  */
 export function planStarter(kind, listed) {
+  const kept = (there, part) => words(there.published ? 'starter.reason.published' : 'starter.reason.draft', { part });
   const pages = (Array.isArray(listed?.sitePages) ? listed.sitePages : listed?.pages ?? []).filter((p) => typeof p?.path === 'string');
   const parts = Array.isArray(listed?.parts) ? listed.parts : [];
   const steps = [];
   for (const page of pagesOf(kind)) {
     const there = page.key === 'top' ? pages.find((p) => p.id === 'top') : pages.find((p) => p.path === page.path || p.livePath === page.path);
     if (!there) steps.push({ ...page, kind: 'page', action: 'create', reason: '' });
-    else if (page.key === 'top' && !there.published && there.savedAt == null) steps.push({ ...page, kind: 'page', action: 'replace', reason: '開いただけで何も入力していなければ置き換えます（内容があれば、そのままにします）' });
-    else if (page.key === 'top') steps.push({ ...page, kind: 'page', action: 'skip', reason: there.published ? '公開中のトップページがあるため、そのままにします' : '編集中のトップページがあるため、そのままにします' });
-    else steps.push({ ...page, kind: 'page', action: 'skip', reason: `同じアドレスに「${there.title}」があるため作成しません。メニューにはそのページへのリンクを追加します` });
+    else if (page.key === 'top' && !there.published && there.savedAt == null) steps.push({ ...page, kind: 'page', action: 'replace', reason: words('starter.reason.replace') });
+    else if (page.key === 'top') steps.push({ ...page, kind: 'page', action: 'skip', reason: kept(there, partNoun('top')) });
+    else steps.push({ ...page, kind: 'page', action: 'skip', reason: words('starter.reason.address-taken', { title: there.title }) });
   }
-  for (const [id, title] of [[HEADER, 'ヘッダー'], [FOOTER, 'フッター']]) {
+  for (const [id, title] of [[HEADER, words('starter.part.header')], [FOOTER, words('starter.part.footer')]]) {
     const part = parts.find((p) => p.id === id);
     if (!part || !part.loaded) steps.push({ key: id, kind: 'part', id, title, action: 'create', reason: '' });
-    else if (!part.published && part.savedAt == null) steps.push({ key: id, kind: 'part', id, title, action: 'replace', reason: '開いただけで何も入力していなければ置き換えます（内容があれば、そのままにします）' });
-    else steps.push({ key: id, kind: 'part', id, title, action: 'skip', reason: part.published ? `公開中の${title}があるため、そのままにします` : `編集中の${title}があるため、そのままにします` });
+    else if (!part.published && part.savedAt == null) steps.push({ key: id, kind: 'part', id, title, action: 'replace', reason: words('starter.reason.replace') });
+    else steps.push({ key: id, kind: 'part', id, title, action: 'skip', reason: kept(part, partNoun(id)) });
   }
   return steps;
 }
