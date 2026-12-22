@@ -487,6 +487,19 @@ check($outbox === [], 'again from that browser: known (its mark taken at begin),
 $outbox = [];
 $noticed('laptop');
 check(count($outbox) === 1, 'another browser: told of');
+// The language of their screens (the cookie; the way back has no header of WGE's) is kept for their
+// mail, after this sign-in is told of in the one used before (admin-english.md §35.2).
+$noticedIn = static function (string $as, string $lang) use ($req, $sn, $pn, $backFrom): void {
+    [, , $b] = $req($sn, 'POST', '/api/login/external/begin', [], $as);
+    $back = $backFrom($as);
+    $req($sn, 'GET', '/api/login/external/callback?' . $pn->authorize((string) $b['url'], ['sub' => 'person-n']), null, $as, ['cookie' => $back['cookie'] . '; wge_lang=' . $lang, 'accept-language' => 'fr']);
+};
+$outbox = [];
+$noticedIn('tablet', 'en');
+$first = $outbox;
+$outbox = [];
+$noticedIn('desktop', 'ja');
+check(count($first) === 1 && str_contains($first[0], '新しい端末') && count($outbox) === 1 && str_contains($outbox[0], 'Sign-in from a new device'), 'signed in at the provider with the screens in English: told of in Japanese, used before; the next, in English: ' . json_encode([$first, $outbox], JSON_UNESCAPED_UNICODE));
 $sn = $dbN = $notN = null;
 
 // ------------------------------------------------- part 5: each check of the ID token, spoilt

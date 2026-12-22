@@ -360,6 +360,7 @@ final class ImportSteps
     private function parts(): array
     {
         $records = [];
+        $sentences = [];
         for ($i = 0; $i < $this->meta['parts']; $i++) {
             $file = $this->folder() . '/' . sprintf(self::PART, $i);
             $bytes = is_link($file) ? false : @file_get_contents($file);
@@ -370,6 +371,14 @@ final class ImportSteps
             foreach ($part as $n => $r) {
                 if (!is_int($n) || $n < 0 || isset($records[$n]) || !self::record($r)) {
                     throw new \RuntimeException('a part of an import in steps is not as written');
+                }
+                // A note's sentence with nothing of the old site's in it: one array for all that say it, as
+                // the converter makes them (WpContent::note(); a site has thousands).
+                foreach ($r['outcome']['made']['notes'] ?? [] as $at => $note) {
+                    $kept = $note['message'] ?? null;
+                    if (is_array($kept) && is_string($kept['word'] ?? null) && ($kept['with'] ?? null) === [] && $kept === ($sentences[$kept['word']] ??= $kept)) {
+                        $r['outcome']['made']['notes'][$at]['message'] = $sentences[$kept['word']];
+                    }
                 }
                 $records[$n] = $r;
             }
@@ -996,6 +1005,12 @@ final class WpImport
      * ran out under 128M. A file past it would stop PHP in the middle (nothing written, but no answer).
      */
     private const MEMORY_FACTOR = 20;
+    /**
+     * The form a report is kept in: 2, its sentences as Words::keep makes them (1: as text, before
+     * 2026-12-22). An import in steps begun under another is not gone on with (ImportSteps::begin), so
+     * that no report holds the two: changed with the form.
+     */
+    private const KEPT_FORM = 2;
     /** What was taken in: WordPress's item → the page made (put back with the pages by a restore). */
     public const ITEMS = 'wp_import_items';
     /** Each import and its report (kept by a restore, as the record of what was done). */
@@ -1574,7 +1589,7 @@ final class WpImport
         $q = $this->db->prepare('SELECT report FROM ' . self::RUNS . ' WHERE id = ?');
         $q->execute([$run]);
         $report = json_decode((string) $q->fetchColumn(), true);
-        if (!is_array($report)) {
+        if (!is_array($report) || !is_array($report['items'] ?? null)) {
             return [404, ['ok' => false, 'reason' => 'not-found']];
         }
         $here = array_fill_keys(array_map('strval', $this->db->query('SELECT id FROM pages')->fetchAll(PDO::FETCH_COLUMN)), true);
@@ -2446,10 +2461,10 @@ final class WpImport
         // In steps (§13): the pages converted by the requests before are taken as they were made, while
         // all that decides how they are made is as it was then (the site's pages, addresses and ids,
         // what was taken in before, the layout, the data types, the file and what came with it, as
-        // planned above); else the import is refused, to be started again. Not memory_limit nor the
+        // planned above, and the form its report is kept in: KEPT_FORM); else the import is refused, to be started again. Not memory_limit nor the
         // day: the first request's are every request's (stepMemory, stepAt; §13.1).
         $steps = $extras['steps'] ?? null;
-        $steps?->begin(hash('sha256', serialize([$site, $known, $knownKind, $topAsMade, $postsInLayout, $this->api->dataTypes(), $entries, $map, $via, $ids, $paths, $linked, array_diff_key($extras, ['steps' => true])])),
+        $steps?->begin(hash('sha256', serialize([self::KEPT_FORM, $site, $known, $knownKind, $topAsMade, $postsInLayout, $this->api->dataTypes(), $entries, $map, $via, $ids, $paths, $linked, array_diff_key($extras, ['steps' => true])])),
             count(array_filter($entries, static fn (array $e): bool => $e['action'] === 'create')));
         foreach ($entries as $n => $e) {
             if ($e['action'] === 'exists' && $e['kind'] === 'post') {
@@ -3987,11 +4002,15 @@ final class WpImport
     private static function said(array $report): array
     {
         $words = Words::now();
-        $line = static function (array $line) use ($words): array {
+        // (A line not of the form it is written in is answered as it is.)
+        $line = static function (mixed $line) use ($words): mixed {
+            if (!is_array($line)) {
+                return $line;
+            }
             if (is_array($line['message'] ?? null)) {
                 $line['message'] = $words->read($line['message']);
             }
-            if (($line['notes'] ?? []) !== []) {
+            if (is_array($line['notes'] ?? null)) {
                 $line['notes'] = WpContent::said($line['notes']);
             }
             return $line;
@@ -4001,7 +4020,7 @@ final class WpImport
         }
         $report['items'] = array_map($line, $report['items']);
         foreach (['types', 'entries'] as $list) {
-            if (isset($report['acf'][$list])) {
+            if (is_array($report['acf'][$list] ?? null)) {
                 $report['acf'][$list] = array_map($line, $report['acf'][$list]);
             }
         }

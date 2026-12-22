@@ -619,6 +619,8 @@ final class PluginFiles
         $servedBefore = array_keys(array_filter($now['parts'], static fn (array $p): bool => $p['plugin'] === $id));
         $servedAfter = array_keys(array_filter($tried['parts'], static fn (array $p): bool => $p['plugin'] === $id));
         $gone = $wasOn ? array_values(array_diff($servedBefore, $servedAfter)) : [];
+        $stopping = fn (): array => $this->api->pagesUsingParts(array_map('strval', $gone));
+        $stops = $stopping();
         // Turned on later as the newest approval: what would keep it off (said, as enable() refuses it).
         $clashing = fn (): array => $after === 'on' ? [] : $this->plugins->clashesFor($id, $candidate);
         $clashes = $clashing();
@@ -657,7 +659,7 @@ final class PluginFiles
             'previous' => $before === null || $before['manifest'] === null ? null : ['name' => $before['manifest']['name'], 'version' => $before['manifest']['pluginVersion'] ?? ''],
             'after' => $after,
             'clashes' => $clashes,
-            'stops' => $this->api->pagesUsingParts(array_map('strval', $gone)),
+            'stops' => $stops,
             'offToo' => $offToo,
             'ignored' => $ignored,
         ] + ($rules === null ? [] : ['ruleNotes' => $ruleNotes]) + ($ruleOffs === null ? [] : ['ruleOffs' => $ruleOffs]);
@@ -665,8 +667,8 @@ final class PluginFiles
         // and its rules turned off (an admin may turn one meanwhile). Without rules, and without any turned
         // off, the fingerprint is as before. Its sentences in Japanese whatever the language of the request,
         // so that a check asked in one language and its adding in another agree (admin-english.md §31).
-        [$clashesAsJudged, $notesAsJudged] = Words::now()->lang() === 'ja' ? [$clashes, $ruleNotes] : self::inJapanese(static fn (): array => [$clashing(), $noting()]);
-        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashesAsJudged, $plan['stops'], $offToo]
+        [$clashesAsJudged, $notesAsJudged, $stopsAsJudged] = Words::now()->lang() === 'ja' ? [$clashes, $ruleNotes, $stops] : self::inJapanese(static fn (): array => [$clashing(), $noting(), $stopping()]);
+        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashesAsJudged, $stopsAsJudged, $offToo]
             + ($rules === null ? [] : [9 => $notesAsJudged]) + ($ruleOffs === null ? [] : [10 => $ruleOffs]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         $plan['parts'] = $parts;
         $plan['displays'] = $displays;

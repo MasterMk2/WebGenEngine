@@ -3316,6 +3316,26 @@ if ($hasSteps35) {
     [$s, $r] = $impM35->handle('POST', '/api/import/steps/' . $markN35, '', 'chief');
     check($s === 409 && ($r['reason'] ?? null) === 'import-busy' && $sessions35() === [] && (int) $dbM35->query("SELECT COUNT(*) FROM pages WHERE id <> 'made-meanwhile'")->fetchColumn() === 0, 'the site changed between two requests: refused, nothing written, what was kept gone: ' . json_encode([$s, $r['reason'] ?? null]));
 
+    // What the requests before kept, read back: a sentence with nothing of the old site's in it is one
+    // array for all the notes that say it, as the converter makes them (the review of stage 5e: each its
+    // own took 128 MB where there was room before). And an update between two requests that changes the
+    // form a report is kept in refuses the rest: the form is in what they are compared by.
+    $session35 = \WebGenEngine\Server\ImportSteps::start($stepsDir35, '{}', 'chief', $now, 20.0, null, '128M');
+    $meta35 = new \ReflectionProperty($session35, 'meta');
+    $meta35->setValue($session35, ['parts' => 1, 'done' => 1, 'total' => 1] + $meta35->getValue($session35));
+    $many35 = json_encode([['id' => 'a', 'key' => 'a', 'outcome' => ['tableLeft' => false, 'made' => ['source' => '', 'images' => [], 'notes' => array_fill(0, 20_000, ['kind' => 'shortcode', 'message' => Words::keep('import-content.note.shortcode'), 'detail' => '', 'near' => ''])]]]]);
+    file_put_contents($stepsDir35 . '/' . $session35->id() . '/part-0.bin', $many35);
+    $usedAt35 = memory_get_usage();
+    $plain35 = json_decode($many35, true);
+    $plainBytes35 = memory_get_usage() - $usedAt35;
+    $usedAt35 = memory_get_usage();
+    $back35 = (new \ReflectionMethod($session35, 'parts'))->invoke($session35);
+    $backBytes35 = memory_get_usage() - $usedAt35;
+    check($back35 === $plain35 && $backBytes35 < 0.7 * $plainBytes35, "20,000 notes of one sentence read back: the same, the sentence in memory once ({$backBytes35} bytes, {$plainBytes35} as JSON makes them)");
+    $session35->end();
+    unset($session35, $many35, $plain35, $back35);
+    check(str_contains((string) file_get_contents(__DIR__ . '/WpImport.php'), 'serialize([self::KEPT_FORM, $site,') && (new \ReflectionClassConstant(WpImport::class, 'KEPT_FORM'))->getValue() === 2, 'the form a report is kept in is part of what an import in steps goes on with');
+
     // The browser closed halfway: nothing written; what was kept is gone after a while (when the
     // screen is next opened, or another import starts), and its mark with it.
     [$dbB35, , $impB35] = $stepper35('steps-closed');
@@ -3590,6 +3610,17 @@ foreach ($kinds36 as $what36 => [$siteOf36, $body36, $dry36]) {
             $db36->prepare('UPDATE wp_imports SET report = ?, file = ?')->execute([json_encode($old36, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), '（名前なし）']);
             check($read36('ja') === $old36 && $read36('en') === $old36, 'a report of before 2026-12-22 (its sentences text, in Japanese) is shown as it is, in either language');
             check($in36('en', static fn (): array => $imp36->handle('GET', '/api/import', '', 'chief'))[1]['runs'][0]['file'] === '（名前なし）', 'and the name of its file as it was kept');
+            // One not of the form a report has (a row changed by hand): not found, or as it is; never an error.
+            $broken36 = [];
+            foreach (['{"counts":{}}', '{"items":null}', '{"items":"x"}', '[]', '[1,2]', '{"items":["x"]}', '{"items":[{"id":"x","notes":"x"}]}', '{"items":[{"id":"x","notes":["x"]}]}', '{"items":[],"acf":{"types":null,"entries":"x"}}'] as $row36) {
+                $db36->prepare('UPDATE wp_imports SET report = ?')->execute([$row36]);
+                try {
+                    $broken36[$row36] = $in36('en', static fn (): array => $imp36->handle('GET', '/api/import/runs/' . ($done36['run'] ?? 0), '', 'chief'))[0];
+                } catch (\Throwable $e) {
+                    $broken36[$row36] = get_class($e);
+                }
+            }
+            check(array_values($broken36) === [404, 404, 404, 404, 404, 200, 200, 200, 200], 'a report not of its form: ' . json_encode($broken36));
         }
         [$db36, $imp36] = [null, null];
     }

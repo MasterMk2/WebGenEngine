@@ -20,7 +20,7 @@
   "rules.notify-twice": "A rule can only have one email notification action",
   "rules.fields": "Must be an array [ ] of up to {max} field identifiers",
   "rules.type": "Must be a data type ID (up to 16 lowercase letters and numbers, starting with a lowercase letter)",
-  "rules.map": "Must be an object { } mapping 1 to {max} form fields to entry fields",
+  "rules.map": "Must be an object { } mapping 1 to {max} entry fields to form fields",
   "rules.item": "Must be a field key (starting with a lowercase letter, using lowercase letters, numbers, and _, up to 32 characters)",
   "rules.ref.no-form": "Form “{form}” is not on any published page. This rule will not run until a page with it is published",
   "rules.ref.no-field": "Form “{form}” does not have field “{name}”",

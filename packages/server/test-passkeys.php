@@ -1046,6 +1046,20 @@ $holdQueue = false;
 $laters[spl_object_id($sa)]->run();
 $laptopMark = explode('.', (string) ($jar['victim-laptop']['wge-device'] ?? ''))[0];
 check($status === 200 && $status2 === 200 && $waited === 1 && count($mail()) === 1 && $laptopMark !== '' && (int) $ndb->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', $laptopMark) . "'")->fetchColumn() === 0, 'a passkey sign-in whose session ended while its notice waited: told of, and that browser is not known after');
+// Told of in the language used before the sign-in, not the one of whoever signs in (admin-english.md
+// §35.2), with the password and with a passkey alike; theirs from then on, while it is auto.
+foreach (['password' => null, 'passkey' => $laterKey] as $way => $key) {
+    foreach ([['ja', 'en', '【合成の祭】新しい端末からログインしました'], ['en', 'ja', '[合成の祭] Sign-in from a new device']] as [$used, $now2, $subject]) {
+        $clock += 3_600_001;
+        $naccounts->noteLang('victim', $used);
+        $mail();
+        $as = "victim-{$way}-{$now2}";
+        $jar[$as] = ['wge_lang' => $now2];
+        [$status] = $key === null ? $in('victim', $as) : $signIn($as, $key, $handles['victim']);
+        $got = array_column($mail(), 'subject');
+        check($status === 200 && $got === [$subject] && $naccounts->lastLangOf('victim') === $now2, "signed in with the {$way} on a screen in {$now2}, {$used} used before: told of in {$used}, {$now2} noted: " . json_encode([$status, $got, $naccounts->lastLangOf('victim')], JSON_UNESCAPED_UNICODE));
+    }
+}
 
 // ------------------------------------------------- part 10: a site where no one ever registered one
 

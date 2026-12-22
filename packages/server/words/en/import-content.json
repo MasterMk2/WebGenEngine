@@ -4,7 +4,7 @@
   "import-content.note.code": "Code or preformatted text became an “HTML” block, whose content cannot be edited in the editor.",
   "import-content.note.list-complex": "A nested list, or a list with images or tables in it, became an “HTML” block, whose content cannot be edited in the editor.",
   "import-content.note.table-complex": "A table with merged cells, or with lists or images in its cells, became an “HTML” block, whose content cannot be edited in the editor.",
-  "import-content.note.dl": "The definition list became an “HTML” block, whose content cannot be edited in the editor.",
+  "import-content.note.dl": "The description list became an “HTML” block, whose content cannot be edited in the editor.",
   "import-content.note.dynamic": "Blocks that WordPress makes each time the page is shown (latest posts, archives, search and so on) cannot be imported. If needed, create them with blocks in the editor.",
   "import-content.note.plugin-block": "For a block of a plugin, only the text and images in it were imported. It looks different.",
   "import-content.note.reusable": "The content of the reusable block was put in this place.",

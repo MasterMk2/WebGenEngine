@@ -3061,7 +3061,7 @@ $pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, 
         [$status, , $out] = $raw($method, $target, $body, $as);
         return [$status, json_decode($out, true)];
     };
-    return ['dir' => $dir, 'db' => $db, 'plugins' => $plugins, 'api' => $api, 'raw' => $raw, 'req' => $req, 'added' => "{$dir}/data/" . Plugins::ADDED];
+    return ['dir' => $dir, 'db' => $db, 'plugins' => $plugins, 'api' => $api, 'raw' => $raw, 'req' => $req, 'files' => $files, 'added' => "{$dir}/data/" . Plugins::ADDED];
 };
 $pzPng = "\x89PNG\r\n\x1A\n" . str_repeat("\5", 40);
 $pzStall = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]];
@@ -3435,6 +3435,20 @@ foreach (['en' => 'ja', 'ja' => 'en'] as $first => $second) {
     check((($first === 'en' ? $one : $other)['clashes'] ?? null) === ['The shared part “card” has the same name as a shared part of the plugin “Kit”. The one enabled first has priority, so this plugin cannot be enabled.']
         && (($first === 'en' ? $other : $one)['clashes'] ?? null) === ['共通パーツ「card」は、プラグイン「Kit」の共通パーツと同じ名前です。先に有効なほうが優先されるため、このプラグインは有効にできません。'] && $one['plan'] === $other['plan'], "a name taken, in each language, one fingerprint (first {$first}): " . json_encode([$one, $other], JSON_UNESCAPED_UNICODE));
     check($pzIn($el, $second, '/api/plugin-files/import', ['zip' => $pzCardOf('two', 'card', 'Two'), 'plan' => $one['plan'] ?? ''])[0] === 200, "checked in {$first}, added in {$second}, its name taken");
+    // An update that takes a part away from where it stands: the header, called so in each language, in
+    // the fingerprint too (the review of stage 5b).
+    [$status] = $el['req']('POST', '/api/pages/part-header/load', ['initialSource' => "<Part name=\"card\" />\n"]);
+    [, $one] = $pzIn($el, $first, '/api/plugin-files/check', ['zip' => $pzCardOf('kit', 'other')]);
+    [, $other] = $pzIn($el, $second, '/api/plugin-files/check', ['zip' => $pzCardOf('kit', 'other')]);
+    check($status === 200 && array_column(($first === 'en' ? $one : $other)['stops'] ?? [], 'title') === ['Header'] && array_column(($first === 'en' ? $other : $one)['stops'] ?? [], 'title') === ['ヘッダー'] && $one['plan'] === $other['plan'], "a part taken from the header, in each language, one fingerprint (first {$first}): " . json_encode([$status, $one, $other], JSON_UNESCAPED_UNICODE));
+    // What is said after the fingerprint was made is in the language asked again.
+    $pzWas = Words::speak(Words::in($first));
+    [$status] = $el['files']->handle('POST', 'check', null, (string) json_encode(['zip' => $pzCardOf('kit', 'other')]), []);
+    $pzAfter = Words::speak($pzWas)->lang();
+    check($status === 200 && $pzAfter === $first && Words::now()->lang() === 'ja', "a check asked in {$first} leaves its language as it was: {$pzAfter}");
+    [$status, $reply] = $pzIn($el, $second, '/api/plugin-files/import', ['zip' => $pzCardOf('kit', 'other'), 'plan' => $one['plan'] ?? '']);
+    check($status === 200, "checked in {$first}, added in {$second}, a part taken from the header: " . json_encode([$status, $reply['reason'] ?? null]));
+    check($pzImport($el, $pzCardOf('kit'))[0] === 200 && $el['plugins']->resolve()['parts']['card']['plugin'] === 'kit', 'kit as it was');
 }
 // Each refusal of a zip, of an export and of deleting, in English to who asks in English; Japanese next.
 check($pzImport($el, $pzCardOf('three', 'other', 'Three'))[0] === 200 && $el['req']('POST', '/api/plugins/three/enable', ['permissions' => ['parts']])[0] === 200, 'three is on');

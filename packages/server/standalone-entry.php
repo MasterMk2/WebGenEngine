@@ -488,8 +488,12 @@ try {
     http_response_code(503);
     header('Cache-Control: no-store, private');
     header('Retry-After: 60');
-    $words = Words::say('site.database.unreachable', ['code' => $code]);
-    if (str_contains((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH), '/api/')) {
+    $asked = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+    // The site's visitors (a form sent, a page's link to look at): in Japanese, as before; what they are
+    // told is not in the language of a request (admin-english.md §30.2).
+    $said = str_contains($asked, '/api/forms/') || str_contains($asked, '/preview/') ? Words::in('ja') : Words::now();
+    $words = $said->t('site.database.unreachable', ['code' => $code]);
+    if (str_contains($asked, '/api/')) {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['ok' => false, 'reason' => 'database-unreachable', 'message' => $words], JSON_UNESCAPED_UNICODE), "\n";
     } else {

@@ -1603,8 +1603,9 @@ final class Standalone
         $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($result['token']) !== null, hash('sha256', $result['token']));
         // Passkeys added lately are told of at every sign-in for a while (passkey.md §2.8); none, no key.
         $recent = $this->passkeys?->recentFor($result['account']['name']) ?? [];
-        // The language the sign-in page was in, kept for the mail sent while theirs is auto; the one
-        // they chose said, for the screens to follow (admin-english.md §4.1, §4.4).
+        // The language the sign-in page was in, kept for the mail sent while theirs is auto (after the
+        // notice, which is in the one used before; §35.2); the one they chose said, for the screens to
+        // follow (admin-english.md §4.1, §4.4).
         $this->accounts->noteLang($result['account']['name'], $this->words?->lang() ?? '');
         $result['account'] += $this->chosenLang($result['account']['name']);
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []) + ($recent === [] ? [] : ['newPasskeys' => $recent]), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
@@ -1655,9 +1656,8 @@ final class Standalone
         $reply = $r['body'] + ($reason !== '' && (($r['body']['ok'] ?? false) === false || isset(Passkeys::MESSAGES[$reason])) ? $this->messageFor($reason) : []);
         $cookie = [];
         if (isset($r['session'])) {
-            // Signed in: the language the screen was in noted, and the one chosen said (as signing in with the password).
+            // Signed in: the language chosen said (as signing in with the password).
             $signedIn = (string) $r['body']['account']['name'];
-            $this->accounts->noteLang($signedIn, $this->words?->lang() ?? '');
             $reply['account'] += $this->chosenLang($signedIn);
             if ($token !== null) {
                 $this->accounts->signOut($token);
@@ -1669,6 +1669,9 @@ final class Standalone
             $passkeySession = (string) $r['session'];
             $device = $this->notices?->signedIn((string) $r['body']['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($passkeySession) !== null, hash('sha256', $passkeySession));
             $cookie = ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]];
+            // The language the screen was in, noted after: told of in the one used before this sign-in,
+            // whoever it was (mail in an unknown visitor's language would not be read; admin-english.md §35.2).
+            $this->accounts->noteLang($signedIn, $this->words?->lang() ?? '');
         } elseif (isset($r['binding'])) {
             $cookie = ['Set-Cookie' => $bound . '=' . $r['binding'] . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . intdiv(Passkeys::CHALLENGE_MS, 1000)];
         }
@@ -1786,6 +1789,9 @@ final class Standalone
         // A browser not seen before is told of by e-mail, as at the other ways of signing in (mail.md §13):
         // its marks as begin's request brought them (the way back from another site brings no Strict cookie).
         $device = $this->notices?->signedIn($user, $flow['device'] ?? $this->deviceOf($headers), $agent, fn (): bool => $this->accounts->session($session) !== null, hash('sha256', $session));
+        // The language their screens are in, noted after it as at the other ways: this request comes from
+        // the provider's site with no header of WGE's, but with the screens' cookie (words.mjs, Lax).
+        $this->accounts->noteLang($user, $this->words?->lang() ?? '');
         return $back(ExternalLogin::page($flow['next']), $device === null ? [$this->cookieFor($session)] : [$this->cookieFor($session), $this->deviceCookieFor($device)]);
     }
 

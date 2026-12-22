@@ -542,8 +542,10 @@ final class FormNotices
      * One notice handed to the mail for $to, in the language of each: one message to all of them when
      * theirs is the same, as it always was, else one to those of each language (each in the order of
      * $to). They count as one notice (its row, the hour's limit). $write composes the subject, the body
-     * and the extra headers in the words it is given. True when every message was taken, else why the
-     * first that was not; a server not answering is not waited for twice.
+     * and the extra headers in the words it is given: all of them before any is handed over, so that
+     * what is told of deleted meanwhile takes no one's from them. True when every message was taken,
+     * else why the first that was not; a server that does not answer, or takes no one's sign-in, is not
+     * tried again for the next.
      *
      * @param list<string> $to
      * @param \Closure(Words): array{0: string, 1: string, 2: array{Reply-To?: string}} $write
@@ -554,12 +556,16 @@ final class FormNotices
         foreach ($to as $address) {
             $groups[$this->langOf($address)][] = $address;
         }
+        $written = [];
+        foreach (array_keys($groups) as $lang) {
+            $written[$lang] = $write(Words::in($lang));
+        }
         $failed = null;
         foreach ($groups as $lang => $addresses) {
-            [$subject, $body, $extra] = $write(Words::in($lang));
+            [$subject, $body, $extra] = $written[$lang];
             $result = $this->mail->send($addresses, $subject, $body, $extra);
             $failed ??= $result === true ? null : $result;
-            if ($result === 'smtp-timeout' || $result === 'smtp-connect') {
+            if (in_array($result, ['smtp-timeout', 'smtp-connect', 'smtp-no-starttls', 'smtp-tls', 'smtp-auth'], true)) {
                 break;
             }
         }

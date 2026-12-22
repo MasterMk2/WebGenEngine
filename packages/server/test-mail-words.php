@@ -516,6 +516,18 @@ $kept = [];
 $form->tell();
 check(count($kept) === 1 && $rows($db) === [[1, 0, 'smtp-timeout']], 'a server not answering is not waited for twice');
 $kept = [];
+[$db, $form] = $formSite($two, null, keeper($kept, 'smtp-auth'));
+$form->tell();
+check(count($kept) === 1 && $rows($db) === [[1, 0, 'smtp-auth']], 'nor is a wrong password given twice');
+// The message deleted while the first is handed over: the second was written before, and goes too.
+$kept = [];
+[$db, $form] = $formSite($two, null, keeper($kept, static function () use (&$db): bool {
+    $db->exec('DELETE FROM form_messages');
+    return true;
+}));
+$form->tell();
+check(count($kept) === 2 && str_contains($kept[1]['body'] ?? '', 'hanako@example.com') && $rows($db) === [[1, 1, null]], 'a message deleted while the first language\'s mail is sent: told of in the second as well: ' . json_encode([count($kept), $rows($db)]));
+$kept = [];
 [$db, $form] = $formSite($two, null, keeper($kept, static fn (string $to): bool|string => $to === 'eng@example.com' ? 'smtp-auth' : true));
 [$status, $body] = $form->manage('POST', '/api/inquiries/notify/test', ['to' => $two]);
 check($status === 409 && $body['why'] === 'smtp-auth' && count($kept) === 2, 'the test\'s button: one of the two not taken is said, with why');
