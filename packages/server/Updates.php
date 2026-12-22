@@ -1226,6 +1226,10 @@ final class Updates
             return $checked;
         }
         $this->locked(function (): array {
+            // Switched by cron since this run began (movedTo()): not asked for once more; apply() says "changed".
+            if ($this->movedTo() !== null) {
+                return ['ok' => false, 'reason' => 'changed'];
+            }
             $state = $this->state();
             if (is_array($state['latest'])) {
                 $state['requested'] = ['version' => (string) $state['latest']['version'], 'by' => '#command-line', 'at' => ($this->now)()];

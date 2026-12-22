@@ -1833,6 +1833,9 @@ $old->cronStep();
 $after = stateOf($data);
 check(is_file("{$new}/packages/server/standalone-entry.php") && $after['failed'] === [] && $after['tried'] === $before['tried'] && $after['history'] === $before['history'] && $after['trial'] === $trial, 'part 18: a cron run begun before the switch: nothing taken away, nothing said: ' . json_encode([versionFolders($home), $after['failed'], $after['tried'], $eventsOf($data)]));
 check(!$old->onTrial(), 'part 18: the published pages are the version before\'s while the new one is on trial: it may write them');
+// Nor does the operator's --update, begun before cron switched: the version is not asked for once more.
+$late = $old->now();
+check($late === ['ok' => false, 'reason' => 'changed'] && stateOf($data)['requested'] === null && stateOf($data)['failed'] === [] && stateOf($data)['trial'] === $trial, 'part 18: an --update begun before the switch: "changed", nothing asked for: ' . json_encode([$late, stateOf($data)['requested']]));
 // Where the web's index.php cannot be told (a file of php.ini's auto_prepend_file came first), nothing is taken away either.
 $blind = updatesFor($fx, $home, $public, $data, ['program' => (string) realpath($home), 'version' => '0.1.0', 'index' => null]);
 $blind->handle('GET', '/api/updates', '', 'chief');
