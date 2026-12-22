@@ -98,6 +98,13 @@
 
 declare(strict_types=1);
 
+// The language of what is answered (admin-english.md §4.3, §30), as standalone-entry.php sets it: the
+// front passes x-wge-lang on; a command's is WGE_LANG.
+require_once __DIR__ . '/Words.php';
+\WebGenEngine\Server\Words::speak(PHP_SAPI === 'cli'
+    ? \WebGenEngine\Server\Words::in((string) getenv('WGE_LANG'))
+    : \WebGenEngine\Server\Words::forServer($_SERVER));
+
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';

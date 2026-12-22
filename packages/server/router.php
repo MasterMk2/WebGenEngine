@@ -11,6 +11,10 @@
 
 declare(strict_types=1);
 
+// The language of what is answered, as standalone-entry.php sets it (admin-english.md §30).
+require_once __DIR__ . '/Words.php';
+\WebGenEngine\Server\Words::speak(\WebGenEngine\Server\Words::forServer($_SERVER));
+
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';

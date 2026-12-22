@@ -25,6 +25,7 @@ use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Source\SourceFormat;
 
 $failures = [];
@@ -1038,7 +1039,7 @@ check(($answers['looks']['ok'] ?? null) === true && ($answers['looks']['import']
     'a plugin with a display: read, imported with its definition and picture (no file said not read), not behind a front: ' . json_encode([$answers['looks']['notes'] ?? null, $answers['looks']['plain'] ?? null], JSON_UNESCAPED_UNICODE));
 $hello = $answers['hello'];
 check($hello['import']['ok'] === true && $hello['plain']['ok'] === false && $hello['plugin']['parts'] === [['name' => 'hello', 'label' => 'あいさつ', 'slots' => [['name' => 'message', 'label' => 'あいさつの文']], 'media' => [], 'external' => []]]
-    && array_column($hello['plugin']['permissions'], 'label', 'id') === ['parts' => Plugins::RIGHTS['parts']] && count($hello['notes']) === 1 && str_contains($hello['notes'][0], 'README.txt'),
+    && array_column($hello['plugin']['permissions'], 'label', 'id') === ['parts' => Words::say(Plugins::RIGHTS['parts'])] && count($hello['notes']) === 1 && str_contains($hello['notes'][0], 'README.txt'),
     'the starter: read, may be added from the screen, not behind a front; its part and slot, its right in WGE\'s words, the file not read: ' . json_encode($hello, JSON_UNESCAPED_UNICODE));
 $richAnswer = $answers['rich'];
 check($richAnswer['import']['ok'] === true && ($richAnswer['plugin']['parts'][0]['media'] ?? null) === [$pngName] && ($richAnswer['plugin']['parts'][0]['external'] ?? null) === ['other.example']
@@ -1052,15 +1053,15 @@ check($answers['nav-menu']['import']['ok'] === false && count($answers['nav-menu
 check(count(array_filter($answers['elsewhere']['notes'], static fn (string $n): bool => str_contains($n, 'inquiry'))) === 1, 'a rule\'s draft into a data type the plugin does not declare is noted');
 $cafe = $answers['cafe'];
 check($cafe['import']['reasons'] === [\WebGenEngine\Server\PluginFiles::MESSAGES['styles']] && $cafe['plain']['ok'] === false && ($cafe['plugin']['styleFiles'] ?? null) === ['card.css']
-    && ($cafe['plugin']['styles'] ?? null) === [Plugins::checkStyles(".wge-button { border-radius: 999px }")[0]] && array_column($cafe['plugin']['permissions'], 'label', 'id') === ['styles' => Plugins::RIGHTS['styles']] && $cafe['notes'] === [],
+    && ($cafe['plugin']['styles'] ?? null) === [Plugins::checkStyles(".wge-button { border-radius: 999px }")[0]] && array_column($cafe['plugin']['permissions'], 'label', 'id') === ['styles' => Words::say(Plugins::RIGHTS['styles'])] && $cafe['notes'] === [],
     'a plugin with styles: read and written again as the site would, not added from the screen, not read behind a front, its right in WGE\'s words: ' . json_encode($cafe, JSON_UNESCAPED_UNICODE));
 check(($answers['cafe-bad']['problem']['key'] ?? null) === 'styles[0].file' && str_contains($answers['cafe-bad']['problem']['message'] ?? '', 'card.css の 2 行目'), 'one whose styles load from elsewhere: refused, the file and line said: ' . json_encode($answers['cafe-bad']['problem'] ?? null, JSON_UNESCAPED_UNICODE));
 [$exit, $out] = tool("{$base}/cafe");
-check($exit === 0 && str_contains($out, 'スタイル（CSS）: card.css') && str_contains($out, Plugins::RIGHTS['styles']), 'styles said as text: ' . $out);
+check($exit === 0 && str_contains($out, 'スタイル（CSS）: card.css') && str_contains($out, Words::say(Plugins::RIGHTS['styles'])), 'styles said as text: ' . $out);
 check($answers['made']['import']['ok'] === true && $answers['made']['notes'] === [] && count($answers['made']['plugin']['parts']) === 1, 'the starter new-plugin made: read, may be added from the screen, nothing to note');
 // Said as text, the same.
 [$exit, $out] = tool("{$base}/hello");
-check($exit === 0 && str_contains($out, 'hello「あいさつ」は読めます') && str_contains($out, '差し込み口: message「あいさつの文」') && str_contains($out, Plugins::RIGHTS['parts']) && str_contains($out, 'README.txt'), 'said as text: ' . $out);
+check($exit === 0 && str_contains($out, 'hello「あいさつ」は読めます') && str_contains($out, '差し込み口: message「あいさつの文」') && str_contains($out, Words::say(Plugins::RIGHTS['parts'])) && str_contains($out, 'README.txt'), 'said as text: ' . $out);
 [$exit, $out] = tool("{$base}/named");
 check($exit === 1 && str_contains($out, 'named は読めません') && str_contains($out, 'plugin.json の id: ' . $server['named']['problem']['message']), 'a problem said as text: ' . $out);
 // What it cannot check: no such folder, a file, a folder the server never reads, no folder given, a word not known.

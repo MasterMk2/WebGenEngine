@@ -13,6 +13,8 @@ namespace WebGenEngine\Server;
 require_once __DIR__ . '/PreviewLinks.php';
 // Last year still written in the pages, for a new year's site (YearCheck, editor-ux.md §3.18).
 require_once __DIR__ . '/YearCheck.php';
+// The words of its answers, in the language of the request (Words, admin-english.md §30).
+require_once __DIR__ . '/Words.php';
 
 use PDO;
 use WebGenEngine\Source\Displays;
@@ -2995,6 +2997,10 @@ final class Api
         $this->layoutTable = null;
         $this->titlesTable = null;
         $this->notSaved = [];
+        // The language its editor names (x-wge-lang, admin-english.md §4.3), where it names one; else
+        // what the entry set for this request (its cookie's, its browser's).
+        $named = Words::langOf($headers[Words::HEADER] ?? null);
+        $said = $named === null ? null : Words::speak(Words::in($named));
         try {
             $reply = $this->route($method, $path, $body, $headers);
             // Done, but a file of the site could not be written whole (the folder full, say): each is
@@ -3012,6 +3018,10 @@ final class Api
             return self::reply(404, ['ok' => false, 'reason' => 'not-loaded']);
         } catch (\PDOException) {
             return self::reply(500, ['ok' => false, 'reason' => 'storage']);
+        } finally {
+            if ($named !== null) {
+                Words::speak($said);
+            }
         }
     }
 

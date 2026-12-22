@@ -55,6 +55,7 @@ use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Limits;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -3046,8 +3047,8 @@ $pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, 
     $sa = new Standalone($accounts, $api, $db, $packages, "{$dir}/site", ['http://127.0.0.1:8770'], null, $now, copySamples: false, viewerScripts: true, plugins: $plugins, pluginFiles: $files);
     $jar = [];
     // $body: what is sent as JSON, or a body as it is (a string).
-    $raw = static function (string $method, string $target, array|string|null $body, string $as) use ($sa, &$jar, $json, $host): array {
-        $h = ['host' => $host] + ($method === 'POST' ? $json : []) + (isset($jar[$as]) ? ['cookie' => 'wge-session=' . $jar[$as]] : []);
+    $raw = static function (string $method, string $target, array|string|null $body, string $as, string $cookie = '') use ($sa, &$jar, $json, $host): array {
+        $h = ['host' => $host] + ($method === 'POST' ? $json : []) + (isset($jar[$as]) ? ['cookie' => 'wge-session=' . $jar[$as] . $cookie] : []);
         [$status, $headers, $out] = $sa->handle($method, $target, $body === null ? '' : (is_string($body) ? $body : json_encode($body, JSON_UNESCAPED_UNICODE)), $h);
         if (preg_match('/^wge-session=([^;]+)/', $headers['Set-Cookie'] ?? '', $m) === 1) {
             $jar[$as] = $m[1];
@@ -3103,8 +3104,11 @@ file_put_contents("{$b['dir']}/data/plugins/ticker/plugin.json", json_encode(['v
 $b['plugins']->reread();
 $pzZip = base64_encode($zip);
 check($b['req']('POST', '/api/plugin-files/check', ['zip' => $pzZip], 'editor')[0] === 403, 'an editor checks no plugin');
+// In the language of the admin's cookie (admin-english.md §4.3, §30), for that request only.
+$english = json_decode($b['raw']('POST', '/api/plugin-files/check', ['zip' => $pzZip], 'admin', '; wge_lang=en')[2], true)['plugin']['permissions'] ?? null;
+check($english === [['id' => 'data-types', 'label' => Words::in('en')->t('plugins.right.data-types')], ['id' => 'parts', 'label' => Words::in('en')->t('plugins.right.parts')]] && Words::now()->lang() === 'ja', 'an admin reading in English is told its rights in English: ' . json_encode($english));
 [$status, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzZip]);
-check($status === 200 && ($checked['plugin']['id'] ?? null) === 'staff' && ($checked['plugin']['permissions'] ?? null) === [['id' => 'data-types', 'label' => Plugins::RIGHTS['data-types']], ['id' => 'parts', 'label' => Plugins::RIGHTS['parts']]]
+check($status === 200 && ($checked['plugin']['id'] ?? null) === 'staff' && ($checked['plugin']['permissions'] ?? null) === [['id' => 'data-types', 'label' => Words::say(Plugins::RIGHTS['data-types'])], ['id' => 'parts', 'label' => Words::say(Plugins::RIGHTS['parts'])]]
     && array_column($checked['plugin']['parts'] ?? [], 'name') === ['staff-card'] && ($checked['plugin']['types'] ?? null) === [['id' => 'stall', 'label' => '出展']] && ($checked['plugin']['media'] ?? null) === 1
     && ($checked['after'] ?? null) === 'off' && ($checked['update'] ?? null) === false && ($checked['clashes'] ?? null) === [] && ($checked['ignored'] ?? null) === [] && is_string($checked['plan'] ?? null), 'the check says the plugin, its rights in WGE\'s words, its parts and types, that it stays off: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
 check(!is_dir("{$b['added']}/staff"), 'and writes nothing');
@@ -3335,7 +3339,7 @@ check($status === 200 && !file_exists("{$f1['added']}/x"), 'a request opened bef
 [, $checked] = $d['req']('POST', '/api/plugin-files/check', ['zip' => $pzBuild('outer', ['name' => '外の画像', 'permissions' => ['parts'], 'parts' => [['name' => 'outer', 'label' => 'x', 'file' => 'outer.wge']]],
     ['outer/outer.wge' => "<Stack>\n  <Image src=\"https://img.example.com/a.png\" alt=\"\" />\n  <Button href=\"https://example.org/x\">x</Button>\n  <Html><img src=\"https://cdn.example.net/b.png\" alt=\"\"></Html>\n</Stack>\n"])]);
 check(($checked['plugin']['external'] ?? null) === ['cdn.example.net', 'example.org', 'img.example.com'], 'the hosts of other sites its parts show or link to are said: ' . json_encode($checked['plugin'] ?? $checked, JSON_UNESCAPED_UNICODE));
-check(str_contains(Plugins::RIGHTS['parts'], 'ほかのサイト'), 'the words of the right say a part may show what is on other sites');
+check(str_contains(Words::say(Plugins::RIGHTS['parts']), 'ほかのサイト'), 'the words of the right say a part may show what is on other sites');
 // The host a browser goes to is the one said: after the last "@", "\" read as "/"; a name that cannot be
 // shown, and those past the first 30, are counted, never left out in silence.
 $pzOuter = static function (string $id, string $images) use ($pzBuild, $d): array {
@@ -3373,7 +3377,7 @@ $pzElse = ['id' => 'else', 'label' => '別のフォーム', 'on' => ['form' => '
 $pzRuled = static fn (array $rules, array $rights, string $version = '1.0.0', string $id = 'rules'): string => $pzBuild($id, ['name' => '申し込みのルール', 'pluginVersion' => $version, 'permissions' => $rights, 'rules' => $rules], []);
 $pzV1 = $pzRuled([$pzTell, $pzKeep], ['rule-mail', 'rule-entries']);
 [$status, $checked] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzV1]);
-check($status === 200 && ($checked['plugin']['permissions'] ?? null) === [['id' => 'rule-mail', 'label' => Plugins::RIGHTS['rule-mail']], ['id' => 'rule-entries', 'label' => Plugins::RIGHTS['rule-entries']]] && ($checked['after'] ?? null) === 'off' && ($checked['plugin']['parts'] ?? null) === [], 'a plugin of rules alone is checked: its rights in WGE\'s words, off until turned on: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
+check($status === 200 && ($checked['plugin']['permissions'] ?? null) === [['id' => 'rule-mail', 'label' => Words::say(Plugins::RIGHTS['rule-mail'])], ['id' => 'rule-entries', 'label' => Words::say(Plugins::RIGHTS['rule-entries'])]] && ($checked['after'] ?? null) === 'off' && ($checked['plugin']['parts'] ?? null) === [], 'a plugin of rules alone is checked: its rights in WGE\'s words, off until turned on: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
 check(($checked['plugin']['rules'][0] ?? null) === $pzTell && ($checked['plugin']['rules'][1]['do'][0] ?? null) === ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'email'], 'typeLabel' => '出展', 'typeFrom' => 'site'], 'each rule is said as declared (the form, the subject, what is copied where), the data type by its name and whose it is');
 // The review of ⑤b (7, PoC D4): a condition that reads an e-mail address or a telephone number field is said.
 [, $pzProbe] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([['id' => 'probe', 'label' => '判定', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'email', 'is' => 'contains', 'value' => '@example.org']]], 'do' => [['action' => 'notify', 'subject' => '判定']]]], ['rule-mail'], '1.0.0', 'probe')]);
@@ -3603,7 +3607,7 @@ foreach ([
 }
 $pzLooksZip = $pzBuild('looks', $pzLooks, ['looks/stall-card.wge' => $pzLooksDef, "looks/media/{$pzPngName}" => $pzPng]);
 [$status, $checked] = $k['req']('POST', '/api/plugin-files/check', ['zip' => $pzLooksZip]);
-check($status === 200 && ($checked['plugin']['displays'] ?? null) === [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall']] && in_array(['id' => 'displays', 'label' => Plugins::RIGHTS['displays']], $checked['plugin']['permissions'] ?? [], true)
+check($status === 200 && ($checked['plugin']['displays'] ?? null) === [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall']] && in_array(['id' => 'displays', 'label' => Words::say(Plugins::RIGHTS['displays'])], $checked['plugin']['permissions'] ?? [], true)
     && ($checked['plugin']['external'] ?? null) === ['map.fest.example'] && ($checked['plugin']['media'] ?? null) === 1, 'the check says its displays, its right in WGE\'s words, the other site it links to, its picture: ' . json_encode($checked['plugin'] ?? $checked, JSON_UNESCAPED_UNICODE));
 [$status, $reply] = $k['req']('POST', '/api/plugin-files/import', ['zip' => $pzLooksZip, 'plan' => $checked['plan'] ?? '']);
 $pzKept = json_decode((string) @file_get_contents("{$k['added']}/looks/" . Plugins::CHECKED), true);

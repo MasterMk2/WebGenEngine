@@ -15,6 +15,9 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+// The words of its rights and its refusals, in the language of the request (admin-english.md §30).
+require_once __DIR__ . '/Words.php';
+
 use PDO;
 use WebGenEngine\Source\Displays;
 use WebGenEngine\Source\Document;
@@ -160,30 +163,42 @@ final class Plugins
     /**
      * The rights a plugin may ask for, in the words the admin reads before turning it on. The
      * words are WGE's, never the plugin's, so a plugin cannot describe its rights as less than they are.
+     * Each names its words (words/<language>/plugins.json), said in the reader's language by rights().
      */
     public const RIGHTS = [
-        'data-types' => '独自のデータの種類を追加し、画面でデータを 1 件ずつ入力して公開できるようにします。データの種類を追加するだけで、ほかのデータは読みません',
-        'viewer-script' => 'サイトを見る人のブラウザで、このプラグインのスクリプトを動かします。スクリプトはそのページの内容を読み書きでき、ログインしている人が公開ページを開いたときにも動きます。読み込めるのは、このプラグインのファイルだけです',
+        'data-types' => 'plugins.right.data-types',
+        'viewer-script' => 'plugins.right.viewer-script',
         // A script on every page (plugins.md §8.6): asked besides viewer-script, so that a version going
         // from some pages to all of them is approved again (changed).
-        'viewer-script-all-pages' => 'このプラグインのスクリプトを、サイトのすべてのページ（ブログの記事・一覧を含みます。フォームを送信したあとのページは除きます）で動かします。お問い合わせフォームのあるページでは、入力中の内容も読めます。すべてのページにスクリプトの読み込み元の決まりが入るため、Google タグ マネージャーのカスタム HTML タグなど、ほかの場所から読み込むスクリプトはサイト全体で動かなくなります',
-        'parts' => 'ページに置ける共通パーツを追加します。共通パーツはこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトは含みません。共通パーツが使う画像は、サイトの画像に追加されます。ほかのサイトの画像や埋め込みを表示したり、ほかのサイトへリンクしたりすることがあります',
+        'viewer-script-all-pages' => 'plugins.right.viewer-script-all-pages',
+        'parts' => 'plugins.right.parts',
         // The rules (nocode-plugins.md §5.9): they attach to the site's forms by their names, as a site's own rule does.
-        'rule-mail' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、管理者が決めた宛先（お問い合わせの通知の設定の宛先）にメールで知らせます。宛先はプラグインでは決められません。件名と、含める欄はプラグインが決め、その送信では組み込みの通知の代わりになります（1 回の送信でメールは 1 通まで。サイトのルールが先です）。お問い合わせのメール通知がオフでも送信します。内容を含めるかは通知の設定に従います',
+        'rule-mail' => 'plugins.right.rule-mail',
         // As the rules screen says it (rules-core.mjs's PRIVACY_NOTE; the review of ⑤b, 低-4), and the limits shared (低-3).
-        'rule-entries' =>'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。下書きの数の上限（1 時間・1 日・未確認の全体）はサイトのルールと共有し、プラグインのルールが使えるのはそれぞれの半分までです',
+        'rule-entries' => 'plugins.right.rule-entries',
         // The styles (plugins.md §12.1): every page's, not scoped; nothing loaded from elsewhere (the checker).
-        'styles' => '公開サイトのすべてのページに、このプラグインのスタイルシート（CSS）を追加します。サイト全体の色・大きさ・配置などの見た目を変えるほか、ページの内容を隠したり、文字を追加したり、ページ全体を覆ったりすることもできます。ほかのサイトからは何も読み込みません（画像・フォントの読み込みと @import は、WebGenEngine が使えないようにしています）',
+        'styles' => 'plugins.right.styles',
         // The displays (display-templates.md §4): no script, no picture nor embed of another site (§6), but
         // links may lead out, as a part's (the review of #272, I-3).
-        'displays' => 'データ一覧の表示の形を追加します。表示の形はこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトを含まず、ほかのサイトの画像や埋め込みも表示しません。表示の形が使う画像は、サイトの画像に追加されます。ほかのサイトへリンクすることがあります。ページのデータ一覧で選んだときだけ使われます',
+        'displays' => 'plugins.right.displays',
         // A screen in the admin (plugin-admin-ui.md §2.4): what it reads may leave the site (WebRTC is
         // open), the visitors' words the forms' rules copy into its types too; who may open it, beside admins.
-        'admin-ui' => '管理画面に、このプラグインの画面を追加します。画面はこのプラグインのスクリプトで動きます。WebGenEngine の画面とは切り離して動き、ログインの情報や、ほかの画面には触れられません。画面を開いた人の権限の範囲で、サイトの名前と、このプラグインのデータの種類の件を読めます。読んだ内容は、プラグインがサイトの外へ送れます。このプラグインのデータの種類に、フォームのルールがコピーした訪問者の内容が入ると、それも読めて、サイトの外へ送れます',
-        'admin-ui-drafts' => 'このプラグインの画面から、このプラグインのデータの種類の件を、下書きとして作成・保存します。公開・削除はしません',
-        'admin-ui-publish' => 'このプラグインの画面を、管理者に加えて編集者も開けます。画面のスクリプトは、開いた人のブラウザで、その人の権限の範囲で動きます',
-        'admin-ui-edit' => 'このプラグインの画面を、管理者に加えて編集者と書き手も開けます。画面のスクリプトは、開いた人のブラウザで、その人の権限の範囲で動きます',
+        'admin-ui' => 'plugins.right.admin-ui',
+        'admin-ui-drafts' => 'plugins.right.admin-ui-drafts',
+        'admin-ui-publish' => 'plugins.right.admin-ui-publish',
+        'admin-ui-edit' => 'plugins.right.admin-ui-edit',
     ];
+
+    /**
+     * The rights as the screens are given them, in the language of now.
+     *
+     * @param list<string> $ids of RIGHTS
+     * @return list<array{id: string, label: string}>
+     */
+    public static function rights(array $ids): array
+    {
+        return array_map(static fn (string $r): array => ['id' => $r, 'label' => Words::say(self::RIGHTS[$r])], $ids);
+    }
 
     /**
      * The plugins that come with WGE (packages/plugins/<id>/, plugins.md §9): the SHA-256 of each of
@@ -2058,7 +2073,7 @@ final class Plugins
                 'name' => $m['name'],
                 'description' => $m['description'] ?? '',
                 'version' => $m['pluginVersion'] ?? '',
-                'permissions' => array_map(static fn (string $r): array => ['id' => $r, 'label' => self::RIGHTS[$r]], $m['permissions']),
+                'permissions' => self::rights($m['permissions']),
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $m['types'] ?? []),
                 'scripts' => array_map(static fn (array $s): array => ['file' => $s['file'], 'on' => $s['on']], $m['scripts'] ?? []),
             ] + (isset($m['parts']) ? ['parts' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label']], array_values($p['parts']))] : [])
@@ -2328,7 +2343,7 @@ final class Plugins
             return [409, ['ok' => false, 'reason' => 'same-origin']];
         }
         if (!self::sameRights($rights, $declared)) {
-            return [409, ['ok' => false, 'reason' => 'permissions', 'permissions' => array_map(static fn (string $r): array => ['id' => $r, 'label' => self::RIGHTS[$r]], $declared)]];
+            return [409, ['ok' => false, 'reason' => 'permissions', 'permissions' => self::rights($declared)]];
         }
         $tried = $this->resolve([$id => $declared] + $this->approved(), null, $id);
         foreach ($tried['list'] as $row) {

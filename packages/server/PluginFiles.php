@@ -637,7 +637,7 @@ final class PluginFiles
                 'name' => $manifest['name'],
                 'description' => $manifest['description'] ?? '',
                 'version' => $manifest['pluginVersion'] ?? '',
-                'permissions' => array_map(static fn (string $r): array => ['id' => $r, 'label' => Plugins::RIGHTS[$r]], $manifest['permissions']),
+                'permissions' => Plugins::rights($manifest['permissions']),
                 'parts' => array_map(static fn (array $p): array => ['name' => $p['name'], 'label' => $p['label'], 'slots' => $p['slots']], array_values($parts)),
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $manifest['types'] ?? []),
                 'media' => count(array_filter(array_keys($write), static fn (string $n): bool => str_starts_with($n, 'media/'))),

@@ -65,7 +65,11 @@ const MOVED = {
     'preview-share-core.mjs', 'preview-share.mjs', 'year-check-core.mjs', 'year-check.mjs',
     'theme-import.mjs', 'theme-parts-core.mjs', 'theme-parts.mjs', 'wp-export-core.mjs', 'wp-global-styles-core.mjs', 'wp-theme-core.mjs',
   ],
-  server: ['Accounts.php', 'Words.php'],
+  // One a line, by stage 5's parts (admin-english.md §30).
+  server: [
+    'Accounts.php',
+    'Words.php',
+  ],
 };
 const NOT_YET = {};
 
@@ -150,7 +154,7 @@ function composed(file, source) {
   const found = [];
   for (const m of source.matchAll(/\b(?:words|wordsParts)\(\s*(`[^`]*`|'[^']*'\s*\+|[A-Za-z_$][\w$.[\]]*\s*\+)/g)) found.push(m[0]);
   if (file.endsWith('.php')) {
-    for (const m of source.matchAll(/->(?:t|html)\(\s*('[^']*'\s*\.|"[^"]*\$[^"]*"|\$[\w>-]+\s*\.)/g)) found.push(m[0]);
+    for (const m of source.matchAll(/(?:->(?:t|html)|::(?:say|keep))\(\s*('[^']*'\s*\.|"[^"]*\$[^"]*"|\$[\w>-]+\s*\.)/g)) found.push(m[0]);
   }
   return found;
 }
@@ -204,10 +208,17 @@ for (const [side, { tables: root }] of Object.entries(SIDES)) {
 
 test('server: a refusal\'s words end a sentence in each language (the screens put theirs after them)', () => {
   const t = tablesOf(SIDES.server.tables);
-  // A button's words (…-label) are not a sentence.
-  const sentences = (table) => Object.entries(flat(table)).filter(([key]) => !key.endsWith('-label'));
+  // A button's words (…-label) are not a sentence. (The sign-in's group, whose words are all refusals.)
+  const sentences = (table) => Object.entries(table['auth.json']).filter(([key]) => !key.endsWith('-label'));
   for (const [key, value] of sentences(t.ja)) assert.ok(value.endsWith('。'), `${key} ends with 「。」`);
   for (const [key, value] of sentences(t.en)) assert.ok(/[.]$/.test(value), `${key} ends with "."`);
+  // The other groups have words a screen ends itself ("{problem}. {fix}"): ended in both languages, or in neither.
+  const en = flat(t.en);
+  for (const [key, value] of Object.entries(flat(t.ja))) {
+    for (const form of typeof en[key] === 'string' ? [en[key]] : Object.values(en[key])) {
+      assert.equal(form.endsWith('.'), value.endsWith('。'), `${key}: ended in both languages, or in neither: ${form.slice(-40)}`);
+    }
+  }
 });
 
 // ------------------------------------------------------------ the code's keys
@@ -348,6 +359,8 @@ test('the key checks find what they are for', () => {
   assert.equal(composed('a.php', "\$w->t('auth.' . \$r)").length, 1);
   assert.equal(composed('a.php', '$w->t("auth.{$r}")').length, 1);
   assert.equal(composed('a.php', '$w->t(self::MESSAGES[$r])').length, 0);
+  assert.equal(composed('a.php', "Words::say('auth.' . \$r)").length + composed('a.php', 'Words::keep("auth.{$r}")').length, 2);
+  assert.equal(composed('a.php', 'Words::say(self::RIGHTS[$r])').length, 0);
 });
 
 test('editor.mjs puts the shared parts\' names into the preview\'s HTML escaped (§3.1)', () => {
