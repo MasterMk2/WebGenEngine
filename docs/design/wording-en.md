@@ -406,6 +406,31 @@
 | 言語切り替え | Language switcher | |
 | 読み込み元（スクリプトの） | Source | |
 
+### 3.x 段 6 で使った言葉（案。2026-12-23）
+
+`tools/installer.php` の `wgi_table()` と `tools/diagnose.php` の `wge_table()` で使った。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| インストーラー | Installer | |
+| インストール（画面の名前） | Install | |
+| 設置・設置する | Installation / Install | 「設置を始める」→ “Start installation” |
+| 環境の確認 | Server check | 診断（サーバー診断）も “server check” |
+| 診断スクリプト | Check script | |
+| 要対応 | To fix | |
+| 注意（確認・診断の結果） | Warning | |
+| NG（診断の結果） | Failed | |
+| 参考（診断の結果） | Info | |
+| 公開フォルダ・公開ディレクトリ | Public folder | |
+| サーバー会社 | Hosting provider | |
+| サーバーの管理画面 | Hosting control panel | |
+| ファイルマネージャー | File manager | |
+| テーブル接頭辞 | Table prefix | |
+| 照合順序 | Collation | |
+| 後片付け | Clean up | |
+| 最初からやり直す | Start over | |
+| 代わりの方法 | Another way | |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること
