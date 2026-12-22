@@ -42,7 +42,7 @@ final class PreviewLinks
         $this->made = true;
     }
 
-    private static function hashOf(string $token): string
+    private static function hashOf(#[\SensitiveParameter] string $token): string
     {
         return hash('sha256', 'wge-preview/v1' . "\n" . $token);
     }
@@ -112,7 +112,7 @@ final class PreviewLinks
     }
 
     /** The page an open link's $token is for, with the link's end; null for any other token. */
-    public function pageOf(string $token): ?array
+    public function pageOf(#[\SensitiveParameter] string $token): ?array
     {
         if (preg_match('/^' . self::TOKEN . '$/D', $token) !== 1) {
             return null;

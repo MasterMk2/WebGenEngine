@@ -1898,9 +1898,13 @@ final class Plugins
             return;
         }
         $own = !$this->db->inTransaction();
+        // What was begun here, kept by hand: PDO of PHP 8.3 does not know of one begun by exec()
+        // (inTransaction() says false), and it would stay open to the request's end (operations.md §8.2.2).
+        $begun = false;
         try {
             if ($own) {
                 $this->db->exec('BEGIN IMMEDIATE');
+                $begun = true;
             }
             // The folders as read: each approval's manifest then, and as it is on the disk now.
             $read = [];
@@ -1909,7 +1913,8 @@ final class Plugins
             }
             foreach (array_keys($now) as $id) {
                 if (json_encode($read[$id] ?? null) !== json_encode($this->manifestOnDisk($id))) {
-                    if ($own) {
+                    if ($begun) {
+                        $begun = false;
                         $this->db->exec('ROLLBACK');
                     }
                     return;
@@ -1919,12 +1924,16 @@ final class Plugins
             foreach ($changed as $id => $n) {
                 $q->execute([$n, $id]);
             }
-            if ($own) {
+            if ($begun) {
                 $this->db->exec('COMMIT');
             }
         } catch (\Throwable $e) {
-            if ($own && $this->db->inTransaction()) {
-                $this->db->exec('ROLLBACK');
+            if ($begun) {
+                try {
+                    $this->db->exec('ROLLBACK');
+                } catch (\Throwable) {
+                    // The engine took it back itself (the disk full, say): the first error is the one to say.
+                }
             }
             error_log('wge: the plugins\' counts of scripts were not written: ' . $e->getMessage());
         }

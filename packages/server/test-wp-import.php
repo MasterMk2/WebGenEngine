@@ -3297,7 +3297,7 @@ if ($hasSteps35) {
     [$s, $r] = $impM35->handle('POST', '/api/import/steps/' . $markM35, '', 'chief');
     flock($lock35, LOCK_UN);
     fclose($lock35);
-    check($s === 409 && ($r['reason'] ?? null) === 'import-running', 'while another request of an import runs, the next is refused: ' . json_encode([$s, $r['reason'] ?? null]));
+    check($s === 409 && ($r['reason'] ?? null) === 'import-running' && !str_contains((string) ($r['message'] ?? ''), 'ほかの管理者'), 'while another request of an import runs, the next is refused, not as another admin\'s: ' . json_encode([$s, $r['reason'] ?? null, $r['message'] ?? null], JSON_UNESCAPED_UNICODE));
     [$s, $r] = $impM35->handle('POST', '/api/import/steps/' . $markM35, '', 'chief');
     check($s === 200 && ($r['more'] ?? null) === true && ($r['done'] ?? null) === 4, 'and goes on once it is free: ' . json_encode([$s, $r['reason'] ?? null, $r['done'] ?? null]));
     // The same admin starting again (the screen opened anew): the one before is given up.
@@ -3370,6 +3370,19 @@ if ($hasSteps35) {
     $raisedR35 = json_decode($out, true);
     check($code === 0 && is_array($raisedR35) && $raisedR35[0] === 200 && $raisedR35[1] === 1 && $raisedR35[2] >= 5 && $raisedR35[3] === ['256M'] && $raisedR35[4] === 12,
         'memory_limit 128M in each request, 256M to be had: every request of the import raises it, and it goes on to the end: ' . $code . ' ' . mb_substr($out, 0, 300));
+    // The first's cannot be had in a next request (here, kept as no limit at all PHP reads): refused,
+    // said why, nothing written, what was kept gone.
+    [$dbN35, , $impN35] = $stepper35('steps-memory-none');
+    $tablesN35 = tablesOf($dbN35);
+    $memoryN35 = (string) ini_get('memory_limit');
+    @ini_set('memory_limit', '512M');
+    [$s, $r] = $impN35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    $metaN35 = $stepsDir35 . '/' . ($r['step'] ?? 'x') . '/step.json';
+    file_put_contents($metaN35, json_encode(['memory' => 'not to be had'] + (array) json_decode((string) @file_get_contents($metaN35), true)));
+    [$s2, $r2] = $impN35->handle('POST', '/api/import/steps/' . ($r['step'] ?? ''), '', 'chief');
+    @ini_set('memory_limit', $memoryN35);
+    check($s === 200 && $s2 === 409 && ($r2['reason'] ?? null) === 'import-memory' && str_contains((string) ($r2['message'] ?? ''), 'memory_limit') && $sessions35() === [] && tablesOf($dbN35) === $tablesN35 && (int) $dbN35->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0,
+        'a next request whose PHP cannot have the first\'s memory_limit: refused, nothing written: ' . json_encode([$s, $s2, $r2['reason'] ?? null, $sessions35()]));
     // Another memory_limit in a next request (another PHP of the server): the first's is asked for and
     // its values used, not refused as a change of the site.
     [, , $impT35] = $stepper35('steps-memory');
