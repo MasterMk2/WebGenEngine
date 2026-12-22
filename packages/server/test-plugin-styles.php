@@ -79,6 +79,25 @@ $psEnd = "/* plugin cafe */\n{$psWritten}\n";
 check($psRead('style.css') === substr($psSiteCss, 0, -1) . "\n" . $psEnd && $psRead('blog/style.css') === substr($psBlogCss, 0, -1) . "\n" . $psEnd, 'styles: on, the site\'s and the blog\'s style.css end with it as WGE wrote it again: ' . json_encode(substr($psRead('style.css'), -200)));
 check($psRead('about.html') === $psAbout, 'styles: the pages themselves are as they were (no class, no link of its own)');
 check(($ps('GET', '/api/pages')[1]['pluginStyles'] ?? null) === [['id' => 'cafe', 'css' => $psWritten]], 'styles: the preview has it as style.css does');
+// The same by an admin reading in English (the site opened in English too, as the entry opens it): turned
+// off and on, and a page published, what is written is the same to the byte (admin-english.md §30.2, §31).
+$psWrittenAll = static function () use ($psDir): array {
+    $out = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($psDir . '/site', FilesystemIterator::SKIP_DOTS)) as $f) {
+        $out[substr($f->getPathname(), strlen($psDir))] = hash_file('sha256', $f->getPathname());
+    }
+    ksort($out);
+    return $out;
+};
+$ps('POST', '/api/pages/about/publish', ['revision' => 0]);
+$psJapanese = $psWrittenAll();
+$psWas = Words::speak(Words::in('en'));
+try {
+    $psSaid = [$ps('POST', '/api/plugins/cafe/disable', [])[0], $ps('POST', '/api/plugins/cafe/enable', ['permissions' => ['styles']])[0], $ps('POST', '/api/pages/about/publish', ['revision' => 0])[0]];
+} finally {
+    Words::speak($psWas);
+}
+check($psSaid === [200, 200, 200] && $psWrittenAll() === $psJapanese && count($psJapanese) > 3, 'styles: turned on and published in English, the site is the same to the byte: ' . json_encode([$psSaid, array_diff_assoc($psWrittenAll(), $psJapanese)]));
 // Off: both style.css as they were, to the byte.
 check($ps('POST', '/api/plugins/cafe/disable', [])[0] === 200, 'styles: turned off');
 check($psRead('style.css') === $psSiteCss && $psRead('blog/style.css') === $psBlogCss, 'styles: off, both style.css as before, to the byte');

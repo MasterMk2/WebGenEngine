@@ -69,6 +69,7 @@ use WebGenEngine\Server\Data;
 use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\PluginFiles;
 use WebGenEngine\Server\Plugins;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Source\Node;
 use WebGenEngine\Source\Parts;
 use WebGenEngine\Source\Renderer;
@@ -574,7 +575,7 @@ if ($problem === null) {
     // the id of one of WebGenEngine's own; its definitions and files within the limits.
     [, $refused] = Plugins::decode($id, $text, true, true);
     if ($refused !== null) {
-        $out['import']['reasons'][] = in_array($refused[0], ['scripts', 'styles'], true) ? PluginFiles::MESSAGES[$refused[0]] : "plugin.json の {$refused[0]}: {$refused[1]}";
+        $out['import']['reasons'][] = in_array($refused[0], ['scripts', 'styles'], true) ? Words::say(PluginFiles::MESSAGES[$refused[0]]) : "plugin.json の {$refused[0]}: {$refused[1]}";
     }
     if (isset(Plugins::BUNDLED[$id])) {
         $out['import']['reasons'][] = 'WebGenEngine に同梱のプラグインと同じ id のため、画面からはインポートできません。';

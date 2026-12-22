@@ -356,6 +356,8 @@ function asObjects(string $text): mixed
 /** What the server says of plugin.json $text in a folder named $id (where the site on its own reads rules): null when it reads it. */
 function serverOn(string $id, string $text): ?array
 {
+    // Said again in English at the end (part 9).
+    $GLOBALS['decoded'][hash('sha256', $id . "\n" . $text)] = [$id, $text];
     return Plugins::decode($id, $text, false, true)[1];
 }
 
@@ -1048,11 +1050,11 @@ check($richAnswer['import']['ok'] === true && ($richAnswer['plugin']['parts'][0]
     && count(array_filter($richAnswer['notes'], static fn (string $n): bool => str_contains($n, 'other.example'))) === 1,
     'a plugin with every part: its picture, the other site its part shows, its types and rules (a draft into its own type named), the picture not used: ' . json_encode($richAnswer['notes'], JSON_UNESCAPED_UNICODE));
 check($answers['nav-menu']['import']['ok'] === false && count($answers['nav-menu']['import']['reasons']) === 2 && $answers['nav-menu']['plain']['ok'] === true
-    && $answers['my-menu']['import']['reasons'] === [\WebGenEngine\Server\PluginFiles::MESSAGES['scripts']],
+    && $answers['my-menu']['import']['reasons'] === [Words::say(\WebGenEngine\Server\PluginFiles::MESSAGES['scripts'])],
     'a plugin with scripts is not added from the screen (nor one of WebGenEngine\'s own ids), and is read behind a front: ' . json_encode($answers['nav-menu']['import'], JSON_UNESCAPED_UNICODE));
 check(count(array_filter($answers['elsewhere']['notes'], static fn (string $n): bool => str_contains($n, 'inquiry'))) === 1, 'a rule\'s draft into a data type the plugin does not declare is noted');
 $cafe = $answers['cafe'];
-check($cafe['import']['reasons'] === [\WebGenEngine\Server\PluginFiles::MESSAGES['styles']] && $cafe['plain']['ok'] === false && ($cafe['plugin']['styleFiles'] ?? null) === ['card.css']
+check($cafe['import']['reasons'] === [Words::say(\WebGenEngine\Server\PluginFiles::MESSAGES['styles'])] && $cafe['plain']['ok'] === false && ($cafe['plugin']['styleFiles'] ?? null) === ['card.css']
     && ($cafe['plugin']['styles'] ?? null) === [Plugins::checkStyles(".wge-button { border-radius: 999px }")[0]] && array_column($cafe['plugin']['permissions'], 'label', 'id') === ['styles' => Words::say(Plugins::RIGHTS['styles'])] && $cafe['notes'] === [],
     'a plugin with styles: read and written again as the site would, not added from the screen, not read behind a front, its right in WGE\'s words: ' . json_encode($cafe, JSON_UNESCAPED_UNICODE));
 check(($answers['cafe-bad']['problem']['key'] ?? null) === 'styles[0].file' && str_contains($answers['cafe-bad']['problem']['message'] ?? '', 'card.css の 2 行目'), 'one whose styles load from elsewhere: refused, the file and line said: ' . json_encode($answers['cafe-bad']['problem'] ?? null, JSON_UNESCAPED_UNICODE));
@@ -1582,6 +1584,136 @@ if (TestDb::sqliteOnly('plugin styles under another write lock')) {
     $sDb = null;
     removeTree($sBase);
 }
+
+// ------------------------------------------------- part 9: what the server says of a plugin, in English (admin-english.md §31)
+
+$inEnglish = static function (Closure $do): mixed {
+    $before = Words::speak(Words::in('en'));
+    try {
+        return $do();
+    } finally {
+        Words::speak($before);
+    }
+};
+$isJapanese = static fn (string $s): bool => preg_match('/[\x{3000}-\x{30ff}\x{4e00}-\x{9fff}\x{ff01}-\x{ff60}]/u', $s) === 1;
+// Every plugin.json asked of above, and those the screen does not take: refused at the same place, in
+// English for who reads in English. The data types' and the rules' own words are Data's and FormRules'.
+$wordsOf = [Words::say('plugins.words.direction'), Words::say('plugins.words.hidden'), Words::say('plugins.words.none'), Words::say('plugins.rules.count', ['max' => Plugins::MAX_RULES])];
+$ours = 0;
+$wrong = [];
+$cases = array_map(static fn (array $c): array => [...$c, false, true], array_values($decoded));
+foreach (['scripts' => '[{"file": "a.js", "on": "nav"}]', 'styles' => '[{"file": "a.css"}]', 'adminUi' => '{}', 'rules' => '[]'] as $key => $value) {
+    $cases[] = ['x', "{\"version\": 1, \"id\": \"x\", \"{$key}\": {$value}}", true, false];
+}
+foreach (["{\"name\": \"\xff\"}", '{', '[]', '"x"'] as $text) {
+    $cases[] = ['x', $text, false, true];
+}
+foreach ($cases as [$id, $text, $added, $withRules]) {
+    [$manifest, $ja] = Plugins::decode($id, $text, $added, $withRules);
+    [$sameManifest, $en] = $inEnglish(static fn (): array => Plugins::decode($id, $text, $added, $withRules));
+    if ($manifest !== $sameManifest || ($ja[0] ?? null) !== ($en[0] ?? null)) {
+        $wrong[] = [$ja, $en];
+    }
+    if ($ja === null || (preg_match('/^(types|rules)(\[|$)/', $ja[0]) === 1 && $withRules && !in_array($ja[1], $wordsOf, true))) {
+        continue;
+    }
+    $ours++;
+    if ($en === null || $isJapanese($en[1]) || !$isJapanese($ja[1])) {
+        $wrong[] = [$ja, $en];
+    }
+}
+check($wrong === [] && $ours > 90, "each refusal of a plugin.json is said in English to who reads in English ({$ours} of them): " . json_encode(array_slice($wrong, 0, 5), JSON_UNESCAPED_UNICODE));
+
+// The folders: files not there, too large, not readable; the names taken; the scripts past what a page loads.
+// Their own names in English letters, so that nothing of Japanese may be left.
+$enBase = sys_get_temp_dir() . '/wge-test-plugins-english-' . bin2hex(random_bytes(4));
+$enPart = '"parts": [{"name": "card", "label": "Card", "file": "card.wge", "slots": [{"name": "title", "label": "Title"}]}]';
+$enType = '"types": [{"id": "stall", "label": "Stall", "title": "name", "fields": [{"name": "name", "label": "Name", "type": "text"}]}]';
+$enDisplay = '"displays": [{"name": "look", "label": "Look", "type": "stall", "file": "look.wge", "fields": {"name": "name"}}]';
+$enCard = "<Section>\n  <Heading level=\"2\" slot=\"title\">Title</Heading>\n</Section>\n";
+$enLook = "<Heading level=\"3\" slot=\"name\">a</Heading>\n";
+$enPut = static function (string $id, string $rights, string $rest, array $files = []) use ($enBase): void {
+    $files += ['plugin.json' => "{\"version\": 1, \"id\": \"{$id}\", \"name\": \"The {$id}\", \"permissions\": [{$rights}], {$rest}}"];
+    foreach ($files as $file => $bytes) {
+        @mkdir(dirname("{$enBase}/{$id}/{$file}"), 0775, true);
+        file_put_contents("{$enBase}/{$id}/{$file}", $bytes);
+    }
+};
+$enPut('Not_A_Name', '', '"x": 1');
+$enPut('empty', '', '', ['plugin.json' => str_repeat(' ', 65_537)]);
+mkdir($enBase . '/nothing');
+$enPut('js-none', '"viewer-script"', '"scripts": [{"file": "a.js", "on": "nav"}]');
+$enPut('js-large', '"viewer-script"', '"scripts": [{"file": "a.js", "on": "nav"}]', ['a.js' => str_repeat(' ', 262_145)]);
+$enPut('ui-none', '"admin-ui"', '"adminUi": {"label": "Map", "scripts": ["a.mjs"]}');
+$enPut('ui-large', '"admin-ui"', '"adminUi": {"label": "Map", "scripts": ["a.mjs"]}', ['a.mjs' => str_repeat(' ', 262_145)]);
+$enPut('css-none', '"styles"', '"styles": [{"file": "a.css"}]');
+$enPut('css-large', '"styles"', '"styles": [{"file": "a.css"}]', ['a.css' => str_repeat(' ', 65_537)]);
+$enPut('css-bad', '"styles"', '"styles": [{"file": "a.css"}]', ['a.css' => 'a{background:url(x)}']);
+foreach (range(1, 5) as $i) {
+    $enPut("css-total-{$i}", '"styles"', '"styles": [{"file": "a.css"}]', ['a.css' => str_repeat(' ', 65_000)]);
+}
+$enPut('wge-none', '"parts"', $enPart);
+$enPut('wge-large', '"parts"', $enPart, ['card.wge' => str_repeat(' ', 262_145)]);
+$enPut('wge-bytes', '"parts"', $enPart, ['card.wge' => "\xff"]);
+$enPut('wge-no-slot', '"parts"', $enPart, ['card.wge' => "<Section>\n  <Text>a</Text>\n</Section>\n"]);
+$enPut('wge-slots', '"parts"', $enPart, ['card.wge' => "<Section>\n  <Text slot=\"a\">a</Text>\n  <Text slot=\"b\">a</Text>\n</Section>\n"]);
+$enWebp = 'RIFF' . pack('V', 999) . 'WEBPVP8 ' . str_repeat("\1", 40);
+$enWide = "\x89PNG\r\n\x1A\n\0\0\0\rIHDR" . pack('NN', 30_000, 10) . str_repeat("\3", 40);
+$enNamed = static fn (string $bytes, string $ext): string => substr(hash('sha256', $bytes), 0, 16) . ".{$ext}";
+$enWith = static fn (array $names): string => str_replace('</Section>', implode('', array_map(static fn (string $n): string => "  <Image src=\"../media/{$n}\" alt=\"\" />\n", $names)) . '</Section>', $enCard);
+foreach (['none' => ['0000000000000000.png', null], 'empty' => ['0000000000000000.png', ''], 'webp' => [$enNamed($enWebp, 'webp'), $enWebp], 'kind' => [$enNamed($png, 'jpg'), $png], 'hash' => ['0000000000000000.png', $png], 'wide' => [$enNamed($enWide, 'png'), $enWide]] as $what => [$name, $bytes]) {
+    $enPut("media-{$what}", '"parts"', $enPart, ['card.wge' => $enWith([$name])] + ($bytes === null ? [] : ["media/{$name}" => $bytes]));
+}
+$enMany = [];
+for ($i = 0; $i <= Plugins::MAX_MEDIA; $i++) {
+    $enMany[$enNamed($png . $i, 'png')] = $png . $i;
+}
+$enPut('media-many', '"parts"', $enPart, ['card.wge' => $enWith(array_keys($enMany))] + array_combine(array_map(static fn (string $n): string => "media/{$n}", array_keys($enMany)), $enMany));
+$enPut('take-a', '"data-types", "parts", "displays"', "{$enType}, {$enPart}, {$enDisplay}", ['card.wge' => $enCard, 'look.wge' => $enLook]);
+$enPut('take-types', '"data-types"', $enType);
+$enPut('take-parts', '"parts"', $enPart, ['card.wge' => $enCard]);
+$enPut('take-shows', '"data-types", "displays"', str_replace('"stall"', '"shop"', "{$enType}, {$enDisplay}"), ['look.wge' => $enLook]);
+$enPut('a-first', '"data-types"', $enType);
+$enScripts = implode(', ', array_map(static fn (int $i): string => "{\"file\": \"s{$i}.js\", \"on\": \"nav\"}", range(1, 4)));
+foreach (['run-1', 'run-2', 'run-3'] as $id) {
+    $enPut($id, '"viewer-script"', "\"scripts\": [{$enScripts}]", array_fill_keys(['s1.js', 's2.js', 's3.js', 's4.js'], '//'));
+}
+$enBoth = static fn (Closure $said): array => [$said(), $inEnglish($said)];
+$enSay = static function (array $pair, string $what, ?string $starts = null) use ($isJapanese): void {
+    [$ja, $en] = $pair;
+    check(is_string($ja) && is_string($en) && $isJapanese($ja) && !$isJapanese($en) && ($starts === null || str_starts_with($en, $starts)), "{$what} is said in English: " . json_encode($pair, JSON_UNESCAPED_UNICODE));
+};
+$enDb = new PDO('sqlite::memory:');
+$enOpen = static fn (?array $types = null, bool $whole = true): Plugins => Plugins::open($enDb, $enBase, $types, null, false, null, $whole ? $format : null, $whole, $whole);
+$enRows = static fn (?array $types = null, bool $whole = true): array => array_column($enOpen($types, $whole)->resolve()['list'], null, 'id');
+[$jaRows, $enSaid] = $enBoth($enRows);
+foreach (['Not_A_Name', 'empty', 'nothing', 'js-none', 'js-large', 'ui-none', 'ui-large', 'css-none', 'css-large', 'css-bad', 'css-total-5', 'wge-none', 'wge-large', 'wge-bytes', 'wge-no-slot', 'wge-slots', 'media-none', 'media-empty', 'media-webp', 'media-kind', 'media-hash', 'media-wide', 'media-many'] as $id) {
+    check(($enSaid[$id]['state'] ?? null) === 'broken' && $enSaid[$id]['problem']['key'] === ($jaRows[$id]['problem']['key'] ?? null), "{$id} is broken in both languages, at the same place");
+    $enSay([$jaRows[$id]['problem']['message'] ?? null, $enSaid[$id]['problem']['message'] ?? null], "what is wrong with {$id}");
+}
+[$jaRows, $enSaid] = $enBoth(static fn (): array => $enRows(null, false));
+foreach (['take-parts', 'take-shows', 'css-none'] as $id) {
+    $enSay([$jaRows[$id]['problem']['message'] ?? null, $enSaid[$id]['problem']['message'] ?? null], "{$id} not read behind a front");
+}
+// The names taken: refused when turned on, listed when the site's own has the name.
+check($enOpen()->enable('take-a', ['data-types', 'parts', 'displays'], 1) === null, 'take-a is on');
+foreach (['take-types' => [['data-types'], 'The data type “stall” has the same name as a data type of the plugin “The take-a”'], 'take-parts' => [['parts'], 'The shared part “card” has the same name as a shared part of the plugin “The take-a”'],
+    'take-shows' => [['data-types', 'displays'], 'The display “look” has the same name as a display of the plugin “The take-a”'], 'a-first' => [['data-types'], 'If you enable it, the plugin “The take-a”, which was enabled first, will stop (']] as $id => [$rights, $starts]) {
+    $enSay($enBoth(static fn (): ?string => $enOpen()->enable($id, $rights, 2)[1]['problem']['message'] ?? null), "why {$id} is not turned on", $starts);
+}
+$enSite = ['version' => 1, 'types' => [['id' => 'stall', 'label' => 'Stall', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => 'Name', 'type' => 'text']]]]];
+$enSay($enBoth(static fn (): ?string => $enRows($enSite)['take-a']['problem']['message'] ?? null), 'a type of types.json taken', 'The data type “stall” has the same name as a data type in types.json');
+$enOpen()->disable('take-a');
+// The scripts past a page's: one turned on, one grown, one come back, one never counted.
+check($enOpen()->enable('run-1', ['viewer-script'], 1) === null && $enOpen()->enable('run-2', ['viewer-script'], 2) === null, 'eight scripts are on');
+$enSay($enBoth(static fn (): ?string => $enOpen()->enable('run-3', ['viewer-script'], 3)[1]['problem']['message'] ?? null), 'scripts past a page\'s', 'If you enable it, the enabled plugins will have 12 scripts in total');
+foreach ([2 => 'The number of scripts in this plugin went from 2 to 4', 0 => 'With this plugin, ', -1 => 'The enabled plugins would have 12 scripts'] as $was => $starts) {
+    $enDb->exec("DELETE FROM plugin_state WHERE id = 'run-3'");
+    $enDb->prepare('INSERT INTO plugin_state (id, permissions, approved_at, scripts) VALUES (?, ?, 3, ?)')->execute(['run-3', '["viewer-script"]', $was < 0 ? null : $was]);
+    $enSay($enBoth(static fn (): ?string => $enRows()['run-3']['problem']['message'] ?? null), "a plugin waiting for its scripts ({$was} before)", $starts);
+}
+$enDb = null;
+removeTree($enBase);
 
 foreach ($failures as $f) {
     echo "FAIL: {$f}\n";

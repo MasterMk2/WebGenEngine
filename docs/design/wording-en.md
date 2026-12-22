@@ -287,6 +287,25 @@
 | この内容を反映 | Apply this content | 「保存」（Save）までサイトは変わらない |
 | インポートできなかった項目 | Items that could not be imported | |
 
+### 3.x 段 5b で使った言葉（案。2026-12-22）
+
+サーバーが返すプラグインの文の表（`packages/server/words/<言語>/plugins.json`・`plugin-files.json`）で使った。`plugin.json` の項目の名前（`types`・`parts`・`slots` など）は訳さず、そのまま書く。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 〜にしてください（値の形） | Must be … / Use … / List … | 欄の名前のうしろに続く文なので、主語を置かない |
+| この置き方では | in this setup | WGE の置き方（前段の後ろなど） |
+| 画面から追加・インポート | from the admin screens | |
+| 1〜5 個、[ ] で囲んで並べてください | List 1 to 5 …, enclosed in [ ] | |
+| 重なる（名前が） | has the same name as … / clash | |
+| 止まる（プラグインが） | stop | 「有効だが動いていない」は is not running |
+| 先に有効な | enabled first | |
+| 動作していません | is not running | |
+| 定義（共通パーツの） | definition | `*.wge` の中身 |
+| 注釈（CSS の） | comment | |
+| 規則／宣言（CSS の） | rule / declaration | フォームのルールは form rule |
+| 版 | version | |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること

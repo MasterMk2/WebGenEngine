@@ -60,7 +60,7 @@ final class Plugins
         'Home', 'Posts', 'Pages', 'Data', 'Media', 'Inquiries', 'Parts & layouts', 'Theme & fonts', 'Colors & style', 'Fonts', 'Plugins', 'Users', 'Security', 'Site settings', 'System & tools', 'Editions', 'Redirects', 'Backups & scheduled tasks', 'Export & import', 'Import from WordPress',
         'Content', 'Design', 'Admin', 'Admin menu', 'Account', 'Sign in', 'Setup', 'Confirm it’s you', 'Plugin screen', 'AI agent connections (MCP)'];
     /** Why a plugin with styles does not read where they are not written (behind a front, router.php; plugins.md §12.1). */
-    private const NO_STYLES_HERE = 'この置き方では、スタイル（CSS）を持つプラグインは使えません';
+    private const NO_STYLES_HERE = 'plugins.here.no-styles';
     /** The styles of all the plugins read, at most (plugins.md §12.3): checking them takes a request's time. */
     private const MAX_STYLES_ALL = 262_144;
     /** A plugin's rules for the site's forms (nocode-plugins.md §5.9): as rules.json's, this many at most. */
@@ -68,7 +68,7 @@ final class Plugins
     /** The right each action of a rule needs (nocode-plugins.md §4.2). */
     private const RULE_RIGHTS = ['notify' => 'rule-mail', 'entry' => 'rule-entries'];
     /** Why a plugin with rules does not read where rules are not read (behind a front, router.php: no forms there). */
-    private const NO_RULES_HERE = 'この置き方では、ルールを持つプラグインは使えません';
+    private const NO_RULES_HERE = 'plugins.here.no-rules';
     /**
      * What may never be in the words a plugin shows before it is approved (its name and description, a
      * rule's label, subject and a condition's value; the review of ⑤b, 低-1): what turns or hides the text
@@ -121,20 +121,20 @@ final class Plugins
     ];
     /** The pseudo-classes with a list a selector may use (after ":"). */
     private const STYLE_PSEUDO = ['not', 'is', 'where', 'has', 'nth-child', 'nth-last-child', 'nth-of-type', 'nth-last-of-type', 'lang', 'dir'];
-    /** Why a stylesheet is refused, by the code checkStyles gives (fixtures/plugin-styles.json). */
+    /** Why a stylesheet is refused, by the code checkStyles gives (fixtures/plugin-styles.json): each its words' key. */
     private const STYLE_WORDS = [
-        'escape' => 'バックスラッシュ（\\）は使えません',
-        'character' => '使えない文字があります（<、制御文字、文字列の外の英数字と記号以外の文字など）',
-        'comment' => '注釈（/* … */）が閉じていません',
-        'string' => '文字列は閉じてください。中には改行と、記号の { } ; ( ) * < > @ \\ と引用符は書けません',
-        'at-rule' => '@ で始まる規則は @media だけです（@import・@font-face などは使えません。@media の中に @media は書けません）',
-        'function' => '使えない関数があります。使えるのは色・計算・グラデーション・グリッド・変形・フィルターなどの関数だけです（url など、ほかの場所から読み込むものは使えません）',
-        'parenthesis' => 'かっこは関数の中だけに書き、閉じてください',
-        'selector' => 'セレクタに使えないものがあります（入れ子の &、;、関数でないかっこ、閉じていない [ ] など）',
-        'declaration' => '「名前: 値;」の形にしてください（名前は英小文字とハイフン、値に { } : [ ] > は書けません。!important は最後に 1 つだけ）',
-        'block' => '{ } の数が合いません',
-        'rules' => '規則は 1 つのファイルに 500 個までにしてください',
-        'size' => '64 KB までにしてください',
+        'escape' => 'plugins.style.escape',
+        'character' => 'plugins.style.character',
+        'comment' => 'plugins.style.comment',
+        'string' => 'plugins.style.string',
+        'at-rule' => 'plugins.style.at-rule',
+        'function' => 'plugins.style.function',
+        'parenthesis' => 'plugins.style.parenthesis',
+        'selector' => 'plugins.style.selector',
+        'declaration' => 'plugins.style.declaration',
+        'block' => 'plugins.style.block',
+        'rules' => 'plugins.style.rules',
+        'size' => 'plugins.style.size',
     ];
 
     /** A part's definition: a .wge file in the plugin's own folder (nocode-plugins.md §4.2). */
@@ -156,7 +156,7 @@ final class Plugins
     public const MAX_DISPLAYS = 20;
     private const DISPLAY_KEYS = ['name', 'label', 'type', 'file', 'fields'];
     /** Why a plugin with displays does not read where definitions are not read (behind a front, router.php). */
-    private const NO_DISPLAYS_HERE = 'この置き方では、表示の形を持つプラグインは使えません';
+    private const NO_DISPLAYS_HERE = 'plugins.here.no-displays';
     /** Where the plugins admins added from the screen are kept, beside the operator's plugins/. */
     public const ADDED = 'plugins-added';
 
@@ -299,7 +299,9 @@ final class Plugins
      * 280 ms). Never beside the plugin's files: what a plugin's folder holds is never taken as checked. A
      * bytes' change, or a checker changed, is a new key, so checked again. An answer is used for 30 days
      * from when it was worked out, read or not (the second review of #263, low 1), then worked out again.
-     * A row that does not read as one checkStyles() gives is checked again too.
+     * A row that does not read as one checkStyles() gives is checked again too. Why one is refused is kept
+     * as Words::keep makes it and said in the reader's language (admin-english.md §31): one row, whoever
+     * reads it. One kept before that is a sentence (Japanese), given as it is.
      *
      * @return array{0: ?string, 1: ?array{0: string, 1: string, 2: int}}
      */
@@ -320,10 +322,10 @@ final class Plugins
             return [$kept['css'], null];
         }
         if (is_array($kept) && array_keys($kept) === ['problem'] && is_array($kept['problem']) && count($kept['problem']) === 3
-            && is_string($kept['problem'][0]) && is_string($kept['problem'][1]) && is_int($kept['problem'][2])) {
-            return [null, $kept['problem']];
+            && is_string($kept['problem'][0]) && (is_string($kept['problem'][1]) || self::isKept($kept['problem'][1])) && is_int($kept['problem'][2])) {
+            return [null, self::styleSaid($kept['problem'])];
         }
-        $result = self::checkStyles($bytes);
+        $result = self::checkStylesKept($bytes);
         try {
             $this->db->prepare('INSERT OR REPLACE INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')
                 ->execute([$key, json_encode($result[0] !== null ? ['css' => $result[0]] : ['problem' => $result[1]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $now]);
@@ -332,7 +334,24 @@ final class Plugins
         } catch (\PDOException) {
             // Not kept (a database read only): checked again next time, as before.
         }
-        return $result;
+        return [$result[0], $result[1] === null ? null : self::styleSaid($result[1])];
+    }
+
+    /** Whether $v is words as Words::keep() makes them. */
+    private static function isKept(mixed $v): bool
+    {
+        return is_array($v) && array_keys($v) === ['word', 'with'] && is_string($v['word']) && is_array($v['with']);
+    }
+
+    /**
+     * Why a stylesheet is refused, its words as kept said in the language of now.
+     *
+     * @param array{0: string, 1: string|array{word: string, with: array<string, mixed>}, 2: int} $why
+     * @return array{0: string, 1: string, 2: int}
+     */
+    private static function styleSaid(array $why): array
+    {
+        return [$why[0], Words::now()->read($why[1]), $why[2]];
     }
 
     /**
@@ -712,17 +731,17 @@ final class Plugins
     {
         $broken = static fn (string $key, string $message): array => ['id' => $name, 'manifest' => null, 'problem' => ['key' => $key, 'message' => $message]];
         if (preg_match('/^' . self::ID . '$/D', $name) !== 1) {
-            return $broken('id', 'フォルダの名前は、英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください');
+            return $broken('id', Words::say('plugins.folder.name'));
         }
         if (is_link($dir . '/' . $name)) {
-            return $broken('id', 'リンクではなく、フォルダそのものを置いてください');
+            return $broken('id', Words::say('plugins.folder.link'));
         }
         $file = $dir . '/' . $name . '/plugin.json';
         if (!is_file($file) || is_link($file)) {
-            return $broken('plugin.json', 'plugin.json がありません');
+            return $broken('plugin.json', Words::say('plugins.file.missing', ['file' => 'plugin.json']));
         }
         if (filesize($file) > self::MAX_MANIFEST) {
-            return $broken('plugin.json', '64 KB までにしてください');
+            return $broken('plugin.json', Words::say('plugins.file.size', ['size' => '64 KB']));
         }
         $text = (string) file_get_contents($file);
         [$manifest, $problem] = self::decode($name, $text, $from === 'added', $this->rules);
@@ -733,22 +752,22 @@ final class Plugins
         foreach ($manifest['scripts'] ?? [] as $i => $script) {
             $path = $dir . '/' . $name . '/' . $script['file'];
             if (!is_file($path) || is_link($path)) {
-                return $broken("scripts[{$i}].file", "{$script['file']} がありません");
+                return $broken("scripts[{$i}].file", Words::say('plugins.file.missing', ['file' => $script['file']]));
             }
             if (filesize($path) > self::MAX_SCRIPT_BYTES) {
-                return $broken("scripts[{$i}].file", '256 KB までにしてください');
+                return $broken("scripts[{$i}].file", Words::say('plugins.file.size', ['size' => '256 KB']));
             }
         }
         // A screen's modules and stylesheets (plugin-admin-ui.md §2.5): files of the folder itself, as
         // large as a viewer's script and the site's stylesheets at most. Given as they are, in its frame only.
-        foreach (['scripts' => [self::MAX_SCRIPT_BYTES, '256 KB'], 'styles' => [self::MAX_STYLE_BYTES, '64 KB']] as $key => [$max, $words]) {
+        foreach (['scripts' => [self::MAX_SCRIPT_BYTES, '256 KB'], 'styles' => [self::MAX_STYLE_BYTES, '64 KB']] as $key => [$max, $size]) {
             foreach ($manifest['adminUi'][$key] ?? [] as $i => $file) {
                 $path = $dir . '/' . $name . '/' . $file;
                 if (!is_file($path) || is_link($path)) {
-                    return $broken("adminUi.{$key}[{$i}]", "{$file} がありません");
+                    return $broken("adminUi.{$key}[{$i}]", Words::say('plugins.file.missing', ['file' => $file]));
                 }
                 if (filesize($path) > $max) {
-                    return $broken("adminUi.{$key}[{$i}]", "{$file}：{$words} までにしてください");
+                    return $broken("adminUi.{$key}[{$i}]", Words::say('plugins.file.size-of', ['file' => $file, 'size' => $size]));
                 }
             }
         }
@@ -757,25 +776,25 @@ final class Plugins
         $css = null;
         if (isset($manifest['styles'])) {
             if (!$this->styles) {
-                return $broken('styles', self::NO_STYLES_HERE);
+                return $broken('styles', Words::say(self::NO_STYLES_HERE));
             }
             $written = [];
             foreach ($manifest['styles'] as $i => $style) {
                 $path = $dir . '/' . $name . '/' . $style['file'];
                 if (!is_file($path) || is_link($path)) {
-                    return $broken("styles[{$i}].file", "{$style['file']} がありません");
+                    return $broken("styles[{$i}].file", Words::say('plugins.file.missing', ['file' => $style['file']]));
                 }
                 $size = (int) filesize($path);
                 if ($size > self::MAX_STYLE_BYTES) {
-                    return $broken("styles[{$i}].file", "{$style['file']}：64 KB までにしてください");
+                    return $broken("styles[{$i}].file", Words::say('plugins.file.size-of', ['file' => $style['file'], 'size' => '64 KB']));
                 }
                 $this->styleBytes += $size;
                 if ($this->styleBytes > self::MAX_STYLES_ALL) {
-                    return $broken('styles', 'プラグインの CSS の合計が 256 KB を超えるため、使えません（ほかのプラグインの CSS を減らしてください）');
+                    return $broken('styles', Words::say('plugins.styles.total'));
                 }
                 [$one, $why] = $this->checkedStyles((string) file_get_contents($path));
                 if ($one === null) {
-                    return $broken("styles[{$i}].file", "{$style['file']} の {$why[2]} 行目：{$why[1]}");
+                    return $broken("styles[{$i}].file", Words::say('plugins.styles.at', ['file' => $style['file'], 'line' => $why[2], 'problem' => $why[1]]));
                 }
                 if ($one !== '') {
                     $written[] = $one;
@@ -787,7 +806,7 @@ final class Plugins
         $displays = [];
         if (isset($manifest['parts']) || isset($manifest['displays'])) {
             if ($this->format === null) {
-                return isset($manifest['parts']) ? $broken('parts', 'この置き方では、共通パーツを持つプラグインは使えません') : $broken('displays', self::NO_DISPLAYS_HERE);
+                return isset($manifest['parts']) ? $broken('parts', Words::say('plugins.here.no-parts')) : $broken('displays', Words::say(self::NO_DISPLAYS_HERE));
             }
             // One added from the screen as it was checked then, its files not read again (the review
             // of 2026-12-11); else read whole, its definitions kept as their hashes only (partSource).
@@ -822,28 +841,28 @@ final class Plugins
     public static function decode(string $folder, string $text, bool $added, bool $rules = false): array
     {
         if (!mb_check_encoding($text, 'UTF-8')) {
-            return [null, ['plugin.json', 'UTF-8 で書いてください']];
+            return [null, ['plugin.json', Words::say('plugins.file.utf-8')]];
         }
         try {
             $manifest = json_decode($text, true, 64, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            return [null, ['plugin.json', 'JSON として読めません']];
+            return [null, ['plugin.json', Words::say('plugins.manifest.not-json')]];
         }
         if ($added && is_array($manifest) && array_key_exists('scripts', $manifest)) {
-            return [null, ['scripts', 'スクリプトを含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
+            return [null, ['scripts', Words::say('plugins.added.no-scripts')]];
         }
         // Nor styles (plugins.md §12.1): they change every page's look, with the checker alone to guard.
         if ($added && is_array($manifest) && array_key_exists('styles', $manifest)) {
-            return [null, ['styles', 'スタイル（CSS）を含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
+            return [null, ['styles', Words::say('plugins.added.no-styles')]];
         }
         // Nor a screen in the admin (plugin-admin-ui.md §4.1): its scripts run in the browsers of those signed in.
         if ($added && is_array($manifest) && array_key_exists('adminUi', $manifest)) {
-            return [null, ['adminUi', 'スクリプトを含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
+            return [null, ['adminUi', Words::say('plugins.added.no-scripts')]];
         }
         $raw = null;
         if (is_array($manifest) && array_key_exists('rules', $manifest)) {
             if (!$rules) {
-                return [null, ['rules', self::NO_RULES_HERE]];
+                return [null, ['rules', Words::say(self::NO_RULES_HERE)]];
             }
             $object = json_decode($text, false, 64);
             $raw = $object instanceof \stdClass && property_exists($object, 'rules') ? $object->rules : null;
@@ -863,18 +882,18 @@ final class Plugins
     public static function check(string $folder, mixed $m, mixed $rawRules = null): ?array
     {
         if (!is_array($m) || array_is_list($m)) {
-            return ['plugin.json', '全体を { } で囲んだ形にしてください'];
+            return ['plugin.json', Words::say('plugins.manifest.object')];
         }
         foreach (array_keys($m) as $k) {
             if (!in_array($k, self::KEYS, true)) {
-                return [(string) $k, '使えない項目です'];
+                return [(string) $k, Words::say('plugins.manifest.unknown')];
             }
         }
         if (($m['version'] ?? null) !== 1) {
-            return ['version', '1 にしてください'];
+            return ['version', Words::say('plugins.manifest.version')];
         }
         if (($m['id'] ?? null) !== $folder) {
-            return ['id', "フォルダの名前（{$folder}）と同じにしてください"];
+            return ['id', Words::say('plugins.folder.same', ['folder' => $folder])];
         }
         foreach (['name' => true, 'description' => false] as $key => $needed) {
             if (($needed || array_key_exists($key, $m)) && is_string($m[$key] ?? null) && ($problem = self::wordsProblem($m[$key])) !== null) {
@@ -882,25 +901,25 @@ final class Plugins
             }
         }
         if (!self::oneLine($m['name'] ?? null, self::MAX_NAME)) {
-            return ['name', '1 行で ' . self::MAX_NAME . ' 文字までにしてください'];
+            return ['name', Words::say('plugins.manifest.one-line', ['max' => self::MAX_NAME])];
         }
         if (array_key_exists('description', $m) && !self::oneLine($m['description'], self::MAX_DESCRIPTION)) {
-            return ['description', '1 行で ' . self::MAX_DESCRIPTION . ' 文字までにしてください'];
+            return ['description', Words::say('plugins.manifest.one-line', ['max' => self::MAX_DESCRIPTION])];
         }
         if (array_key_exists('pluginVersion', $m) && (!is_string($m['pluginVersion']) || preg_match(self::VERSION, $m['pluginVersion']) !== 1)) {
-            return ['pluginVersion', '英数字と . + - で 32 文字までにしてください（例: 1.0.0）'];
+            return ['pluginVersion', Words::say('plugins.manifest.plugin-version')];
         }
         $asked = $m['permissions'] ?? null;
         if (!is_array($asked) || !array_is_list($asked) || count(array_unique($asked, SORT_REGULAR)) !== count($asked)) {
-            return ['permissions', '権限の名前を重ねずに並べてください'];
+            return ['permissions', Words::say('plugins.manifest.permissions')];
         }
         foreach ($asked as $i => $right) {
             if (!is_string($right) || !array_key_exists($right, self::RIGHTS)) {
-                return ["permissions[{$i}]", implode('・', array_keys(self::RIGHTS)) . ' のどれかにしてください'];
+                return ["permissions[{$i}]", Words::say('plugins.manifest.one-of', ['list' => implode(Words::say('plugins.list.separator'), array_keys(self::RIGHTS))])];
             }
         }
         if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m) && !array_key_exists('styles', $m) && !array_key_exists('displays', $m) && !array_key_exists('adminUi', $m)) {
-            return ['types', '追加するもの（types・scripts・parts・rules・styles・displays・adminUi のどれか）がありません'];
+            return ['types', Words::say('plugins.manifest.nothing')];
         }
         if (array_key_exists('adminUi', $m) && ($problem = self::checkAdminUi($m['adminUi'], array_key_exists('types', $m))) !== null) {
             return $problem;
@@ -908,24 +927,24 @@ final class Plugins
         if (array_key_exists('styles', $m)) {
             $styles = $m['styles'];
             if (!is_array($styles) || !array_is_list($styles) || $styles === [] || count($styles) > self::MAX_STYLES) {
-                return ['styles', 'スタイルシートを 1〜' . self::MAX_STYLES . ' 個、[ ] で囲んで並べてください'];
+                return ['styles', Words::say('plugins.styles.count', ['max' => self::MAX_STYLES])];
             }
             $files = [];
             foreach ($styles as $i => $style) {
                 if (!is_array($style) || array_is_list($style)) {
-                    return ["styles[{$i}]", '{ } で囲んだ形にしてください'];
+                    return ["styles[{$i}]", Words::say('plugins.manifest.braces')];
                 }
                 foreach (array_keys($style) as $k) {
                     if ($k !== 'file') {
-                        return ["styles[{$i}].{$k}", '使えない項目です'];
+                        return ["styles[{$i}].{$k}", Words::say('plugins.manifest.unknown')];
                     }
                 }
                 $file = $style['file'] ?? null;
                 if (!is_string($file) || preg_match(self::STYLE_FILE, $file) !== 1) {
-                    return ["styles[{$i}].file", 'プラグインのフォルダの中の .css の名前（英小文字・数字・_・- で 64 文字まで）にしてください'];
+                    return ["styles[{$i}].file", Words::say('plugins.styles.name')];
                 }
                 if (in_array($file, $files, true)) {
-                    return ["styles[{$i}].file", "{$file} が 2 つあります"];
+                    return ["styles[{$i}].file", Words::say('plugins.manifest.twice', ['name' => $file])];
                 }
                 $files[] = $file;
             }
@@ -964,28 +983,28 @@ final class Plugins
         if (array_key_exists('scripts', $m)) {
             $scripts = $m['scripts'];
             if (!is_array($scripts) || !array_is_list($scripts) || $scripts === [] || count($scripts) > self::MAX_SCRIPTS) {
-                return ['scripts', 'スクリプトを 1〜' . self::MAX_SCRIPTS . ' 個、[ ] で囲んで並べてください'];
+                return ['scripts', Words::say('plugins.scripts.count', ['max' => self::MAX_SCRIPTS])];
             }
             $files = [];
             foreach ($scripts as $i => $script) {
                 if (!is_array($script) || array_is_list($script)) {
-                    return ["scripts[{$i}]", '{ } で囲んだ形にしてください'];
+                    return ["scripts[{$i}]", Words::say('plugins.manifest.braces')];
                 }
                 foreach (array_keys($script) as $k) {
                     if ($k !== 'file' && $k !== 'on') {
-                        return ["scripts[{$i}].{$k}", '使えない項目です'];
+                        return ["scripts[{$i}].{$k}", Words::say('plugins.manifest.unknown')];
                     }
                 }
                 $file = $script['file'] ?? null;
                 if (!is_string($file) || preg_match(self::SCRIPT_FILE, $file) !== 1) {
-                    return ["scripts[{$i}].file", 'プラグインのフォルダの中の .js の名前（英小文字・数字・_・- で 64 文字まで）にしてください'];
+                    return ["scripts[{$i}].file", Words::say('plugins.scripts.name')];
                 }
                 if (in_array($file, $files, true)) {
-                    return ["scripts[{$i}].file", "{$file} が 2 つあります"];
+                    return ["scripts[{$i}].file", Words::say('plugins.manifest.twice', ['name' => $file])];
                 }
                 $files[] = $file;
                 if (!in_array($script['on'] ?? null, self::SCRIPT_ON, true)) {
-                    return ["scripts[{$i}].on", implode('・', self::SCRIPT_ON) . ' にしてください'];
+                    return ["scripts[{$i}].on", Words::say('plugins.scripts.on', ['list' => implode(Words::say('plugins.list.separator'), self::SCRIPT_ON)])];
                 }
             }
         }
@@ -1011,12 +1030,12 @@ final class Plugins
             array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))), array_key_exists('styles', $m) ? ['styles'] : [], array_key_exists('displays', $m) ? ['displays'] : [], $uiNeeds);
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
-                return ['permissions', "使う機能に必要な権限 {$right} がありません"];
+                return ['permissions', Words::say('plugins.manifest.right-missing', ['right' => $right])];
             }
         }
         foreach ($asked as $right) {
             if (!in_array($right, $needs, true)) {
-                return ['permissions', "使わない権限 {$right} があります"];
+                return ['permissions', Words::say('plugins.manifest.right-unused', ['right' => $right])];
             }
         }
         return null;
@@ -1034,11 +1053,11 @@ final class Plugins
     private static function checkAdminUi(mixed $ui, bool $types): ?array
     {
         if (!is_array($ui) || array_is_list($ui)) {
-            return ['adminUi', '{ } で囲んだ形にしてください（画面は 1 つです）'];
+            return ['adminUi', Words::say('plugins.screen.braces')];
         }
         foreach (array_keys($ui) as $k) {
             if (!in_array($k, self::ADMIN_UI_KEYS, true)) {
-                return ["adminUi.{$k}", '使えない項目です'];
+                return ["adminUi.{$k}", Words::say('plugins.manifest.unknown')];
             }
         }
         $label = $ui['label'] ?? null;
@@ -1046,7 +1065,7 @@ final class Plugins
             return ['adminUi.label', $problem];
         }
         if (!self::oneLine($label, self::MAX_LABEL)) {
-            return ['adminUi.label', '1 行で ' . self::MAX_LABEL . ' 文字までにしてください'];
+            return ['adminUi.label', Words::say('plugins.manifest.one-line', ['max' => self::MAX_LABEL])];
         }
         // A WGE screen's name, or one followed by a bracket as the menu's items with a count are (「セキュリ
         // ティ（要対応 1）」: screenName() makes the full-width bracket a plain one).
@@ -1054,37 +1073,37 @@ final class Plugins
         foreach (self::SCREEN_NAMES as $taken) {
             $name = self::screenName($taken);
             if ($asShown === $name || str_starts_with($asShown, $name . '(')) {
-                return ['adminUi.label', 'WebGenEngine の画面と同じ名前は使えません'];
+                return ['adminUi.label', Words::say('plugins.screen.taken')];
             }
         }
         if (array_key_exists('who', $ui) && !array_key_exists((string) (is_string($ui['who']) ? $ui['who'] : ''), self::ADMIN_UI_WHO)) {
-            return ['adminUi.who', 'admin・publish・edit のどれかにしてください'];
+            return ['adminUi.who', Words::say('plugins.manifest.one-of', ['list' => implode(Words::say('plugins.list.separator'), array_keys(self::ADMIN_UI_WHO))])];
         }
         $scripts = $ui['scripts'] ?? null;
         if (!is_array($scripts) || !array_is_list($scripts) || $scripts === [] || count($scripts) > self::ADMIN_UI_MAX_SCRIPTS) {
-            return ['adminUi.scripts', 'スクリプトを 1〜' . self::ADMIN_UI_MAX_SCRIPTS . ' 個、[ ] で囲んで並べてください'];
+            return ['adminUi.scripts', Words::say('plugins.scripts.count', ['max' => self::ADMIN_UI_MAX_SCRIPTS])];
         }
         $styles = $ui['styles'] ?? [];
         if (!is_array($styles) || !array_is_list($styles) || count($styles) > self::ADMIN_UI_MAX_STYLES) {
-            return ['adminUi.styles', 'スタイルシートを 0〜' . self::ADMIN_UI_MAX_STYLES . ' 個、[ ] で囲んで並べてください'];
+            return ['adminUi.styles', Words::say('plugins.screen.styles', ['max' => self::ADMIN_UI_MAX_STYLES])];
         }
-        foreach (['scripts' => [$scripts, self::ADMIN_UI_SCRIPT, '.mjs か .js'], 'styles' => [$styles, self::STYLE_FILE, '.css']] as $key => [$files, $pattern, $kind]) {
+        foreach (['scripts' => [$scripts, self::ADMIN_UI_SCRIPT, 'plugins.screen.module'], 'styles' => [$styles, self::STYLE_FILE, 'plugins.styles.name']] as $key => [$files, $pattern, $word]) {
             $seen = [];
             foreach ($files as $i => $file) {
                 if (!is_string($file) || preg_match($pattern, $file) !== 1) {
-                    return ["adminUi.{$key}[{$i}]", "プラグインのフォルダの中の {$kind} の名前（英小文字・数字・_・- で 64 文字まで）にしてください"];
+                    return ["adminUi.{$key}[{$i}]", Words::say($word)];
                 }
                 if (in_array($file, $seen, true)) {
-                    return ["adminUi.{$key}[{$i}]", "{$file} が 2 つあります"];
+                    return ["adminUi.{$key}[{$i}]", Words::say('plugins.manifest.twice', ['name' => $file])];
                 }
                 $seen[] = $file;
             }
         }
         if (array_key_exists('drafts', $ui) && !is_bool($ui['drafts'])) {
-            return ['adminUi.drafts', 'true か false にしてください'];
+            return ['adminUi.drafts', Words::say('plugins.manifest.true-false')];
         }
         if (($ui['drafts'] ?? false) === true && !$types) {
-            return ['adminUi.drafts', '下書きを書くデータの種類（types）がありません'];
+            return ['adminUi.drafts', Words::say('plugins.screen.no-types')];
         }
         return null;
     }
@@ -1100,51 +1119,51 @@ final class Plugins
     private static function checkParts(mixed $parts): ?array
     {
         if (!is_array($parts) || !array_is_list($parts) || $parts === [] || count($parts) > self::MAX_PARTS) {
-            return ['parts', '共通パーツを 1〜' . self::MAX_PARTS . ' 個、[ ] で囲んで並べてください'];
+            return ['parts', Words::say('plugins.parts.count', ['max' => self::MAX_PARTS])];
         }
         $names = [];
         foreach ($parts as $i => $part) {
             if (!is_array($part) || array_is_list($part)) {
-                return ["parts[{$i}]", '{ } で囲んだ形にしてください'];
+                return ["parts[{$i}]", Words::say('plugins.manifest.braces')];
             }
             foreach (array_keys($part) as $k) {
                 if (!in_array($k, ['name', 'label', 'file', 'slots'], true)) {
-                    return ["parts[{$i}].{$k}", '使えない項目です'];
+                    return ["parts[{$i}].{$k}", Words::say('plugins.manifest.unknown')];
                 }
             }
             $name = $part['name'] ?? null;
             if (!is_string($name) || !Site::isUserPart(Site::PART_PREFIX . $name)) {
-                return ["parts[{$i}].name", '英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください（header・footer・post・posts・page・front と、header-・footer- で始まる名前は使えません）'];
+                return ["parts[{$i}].name", Words::say('plugins.parts.name')];
             }
             if (isset($names[$name])) {
-                return ["parts[{$i}].name", "{$name} が 2 つあります"];
+                return ["parts[{$i}].name", Words::say('plugins.manifest.twice', ['name' => $name])];
             }
             $names[$name] = true;
             if (!self::oneLine($part['label'] ?? null, self::MAX_PART_LABEL)) {
-                return ["parts[{$i}].label", '1 行で ' . self::MAX_PART_LABEL . ' 文字までにしてください'];
+                return ["parts[{$i}].label", Words::say('plugins.manifest.one-line', ['max' => self::MAX_PART_LABEL])];
             }
             if (!is_string($part['file'] ?? null) || preg_match(self::PART_FILE, $part['file']) !== 1) {
-                return ["parts[{$i}].file", 'プラグインのフォルダの中の .wge の名前（英小文字・数字・_・- で 64 文字まで）にしてください'];
+                return ["parts[{$i}].file", Words::say('plugins.parts.file')];
             }
             $slots = $part['slots'] ?? [];
             if (!is_array($slots) || !array_is_list($slots) || count($slots) > self::MAX_SLOTS) {
-                return ["parts[{$i}].slots", '差し込み口を ' . self::MAX_SLOTS . ' 個まで、[ ] で囲んで並べてください'];
+                return ["parts[{$i}].slots", Words::say('plugins.parts.slot-count', ['max' => self::MAX_SLOTS])];
             }
             $seen = [];
             foreach ($slots as $j => $slot) {
                 if (!is_array($slot) || array_is_list($slot) || array_diff(array_keys($slot), ['name', 'label']) !== []) {
-                    return ["parts[{$i}].slots[{$j}]", '{ "name": …, "label": … } の形にしてください'];
+                    return ["parts[{$i}].slots[{$j}]", Words::say('plugins.parts.slot-form')];
                 }
                 $slotName = $slot['name'] ?? null;
                 if (!is_string($slotName) || strlen($slotName) > SourceFormat::MAX_IDENT || preg_match(SourceFormat::IDENT, $slotName) !== 1) {
-                    return ["parts[{$i}].slots[{$j}].name", '英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください'];
+                    return ["parts[{$i}].slots[{$j}].name", Words::say('plugins.manifest.name')];
                 }
                 if (isset($seen[$slotName])) {
-                    return ["parts[{$i}].slots[{$j}].name", "{$slotName} が 2 つあります"];
+                    return ["parts[{$i}].slots[{$j}].name", Words::say('plugins.manifest.twice', ['name' => $slotName])];
                 }
                 $seen[$slotName] = true;
                 if (!self::oneLine($slot['label'] ?? null, self::MAX_PART_LABEL)) {
-                    return ["parts[{$i}].slots[{$j}].label", '1 行で ' . self::MAX_PART_LABEL . ' 文字までにしてください'];
+                    return ["parts[{$i}].slots[{$j}].label", Words::say('plugins.manifest.one-line', ['max' => self::MAX_PART_LABEL])];
                 }
             }
         }
@@ -1164,34 +1183,34 @@ final class Plugins
     private static function checkDisplays(mixed $displays): ?array
     {
         if (!is_array($displays) || !array_is_list($displays) || $displays === [] || count($displays) > self::MAX_DISPLAYS) {
-            return ['displays', '表示の形を 1〜' . self::MAX_DISPLAYS . ' 個、[ ] で囲んで並べてください'];
+            return ['displays', Words::say('plugins.displays.count', ['max' => self::MAX_DISPLAYS])];
         }
         $names = [];
         foreach ($displays as $i => $display) {
             if (!is_array($display) || array_is_list($display)) {
-                return ["displays[{$i}]", '{ } で囲んだ形にしてください'];
+                return ["displays[{$i}]", Words::say('plugins.manifest.braces')];
             }
             foreach (array_keys($display) as $k) {
                 if (!in_array($k, self::DISPLAY_KEYS, true)) {
-                    return ["displays[{$i}].{$k}", '使えない項目です'];
+                    return ["displays[{$i}].{$k}", Words::say('plugins.manifest.unknown')];
                 }
             }
             $name = $display['name'] ?? null;
             if (!is_string($name) || strlen($name) > SourceFormat::MAX_IDENT || preg_match(SourceFormat::IDENT, $name) !== 1) {
-                return ["displays[{$i}].name", '英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください'];
+                return ["displays[{$i}].name", Words::say('plugins.manifest.name')];
             }
             if (isset($names[$name])) {
-                return ["displays[{$i}].name", "{$name} が 2 つあります"];
+                return ["displays[{$i}].name", Words::say('plugins.manifest.twice', ['name' => $name])];
             }
             $names[$name] = true;
             if (!self::oneLine($display['label'] ?? null, self::MAX_PART_LABEL)) {
-                return ["displays[{$i}].label", '1 行で ' . self::MAX_PART_LABEL . ' 文字までにしてください'];
+                return ["displays[{$i}].label", Words::say('plugins.manifest.one-line', ['max' => self::MAX_PART_LABEL])];
             }
             if (!is_string($display['type'] ?? null) || preg_match(Data::TYPE_ID, $display['type']) !== 1) {
-                return ["displays[{$i}].type", 'データの種類の id（英小文字で始まる英小文字・数字 16 文字まで）にしてください'];
+                return ["displays[{$i}].type", Words::say('plugins.displays.type')];
             }
             if (!is_string($display['file'] ?? null) || preg_match(self::PART_FILE, $display['file']) !== 1) {
-                return ["displays[{$i}].file", 'プラグインのフォルダの中の .wge の名前（英小文字・数字・_・- で 64 文字まで）にしてください'];
+                return ["displays[{$i}].file", Words::say('plugins.parts.file')];
             }
             // An object of slot => field ({} decodes as []); a slot as a source's (an ident), a field as a type's.
             $fields = $display['fields'] ?? null;
@@ -1200,7 +1219,7 @@ final class Plugins
                 $shaped = $shaped && is_string($slot) && strlen($slot) <= SourceFormat::MAX_IDENT && preg_match(SourceFormat::IDENT, $slot) === 1 && is_string($field) && preg_match(Data::FIELD_NAME, $field) === 1;
             }
             if (!$shaped) {
-                return ["displays[{$i}].fields", '{ "差し込み口の名前": "項目の名前", … } の形で、' . self::MAX_SLOTS . ' 個までにしてください（差し込み口は英小文字で始まる英小文字・数字・ハイフン、項目はデータの種類の項目の名前）'];
+                return ["displays[{$i}].fields", Words::say('plugins.displays.fields', ['max' => self::MAX_SLOTS])];
             }
         }
         return null;
@@ -1222,10 +1241,10 @@ final class Plugins
             $raw = $json === false ? null : json_decode($json, false, 64);
         }
         if (!is_array($raw) || !is_array($rules) || !array_is_list($rules) || $raw === [] || count($raw) > self::MAX_RULES) {
-            return ['rules', 'ルールを 1〜' . self::MAX_RULES . ' 個、[ ] で囲んで並べてください'];
+            return ['rules', Words::say('plugins.rules.count', ['max' => self::MAX_RULES])];
         }
         if (!class_exists(FormRules::class, false)) {
-            return ['rules', self::NO_RULES_HERE];
+            return ['rules', Words::say(self::NO_RULES_HERE)];
         }
         $problem = FormRules::checkEach($raw, 'rules');
         if ($problem !== null) {
@@ -1280,13 +1299,13 @@ final class Plugins
     public static function wordsProblem(string $s): ?string
     {
         if (preg_match(self::SPOOF, $s) === 1) {
-            return '書字方向を変える制御文字、改行に当たる文字、C1 制御文字は使えません';
+            return Words::say('plugins.words.direction');
         }
         if (preg_match(self::HIDDEN, $s) === 1) {
-            return '表示されない文字（ゼロ幅の文字・タグ文字・ソフトハイフン・異体字セレクタ・ハングルの埋め字など）は使えません';
+            return Words::say('plugins.words.hidden');
         }
         if (preg_match('/[\p{L}\p{N}\p{P}\p{S}]/u', str_replace("\u{2800}", '', $s)) !== 1) {
-            return '見える文字を含めてください';
+            return Words::say('plugins.words.none');
         }
         return null;
     }
@@ -1318,23 +1337,22 @@ final class Plugins
             $where = "parts[{$i}].file";
             $bytes = $read($file);
             if ($bytes === null) {
-                return [[$where, "{$file} がありません"], [], []];
+                return [[$where, Words::say('plugins.file.missing', ['file' => $file])], [], []];
             }
             if ($bytes === false || strlen($bytes) > self::MAX_PART_BYTES) {
-                return [[$where, "{$file}: 256 KB までにしてください"], [], []];
+                return [[$where, Words::say('plugins.definition.size', ['file' => $file, 'size' => '256 KB'])], [], []];
             }
             if (!mb_check_encoding($bytes, 'UTF-8')) {
-                return [[$where, "{$file}: UTF-8 で書いてください"], [], []];
+                return [[$where, Words::say('plugins.definition.utf-8', ['file' => $file])], [], []];
             }
             try {
                 $doc = $format->parse($bytes);
             } catch (SourceError $e) {
-                return [[$where, "{$file} {$e->sourceLine} 行 {$e->sourceColumn} 列: " . preg_replace('/^\S+ \(\d+:\d+\) /', '', $e->getMessage())], [], []];
+                return [[$where, self::definitionProblem($file, $e->sourceLine, $e->sourceColumn, (string) preg_replace('/^\S+ \(\d+:\d+\) /', '', $e->getMessage()))], [], []];
             }
             $problem = $parts->definitionProblem($doc);
             if ($problem !== null) {
-                $at = $problem['line'] === null ? '' : " {$problem['line']} 行 {$problem['column']} 列";
-                return [[$where, "{$file}{$at}: {$problem['message']}"], [], []];
+                return [[$where, self::definitionProblem($file, $problem['line'], $problem['column'], $problem['message'])], [], []];
             }
             // The slots plugin.json names are exactly those the definition marks: none missing, none more.
             $marked = [];
@@ -1345,7 +1363,7 @@ final class Plugins
             sort($sortedMarked, SORT_STRING);
             sort($sortedNamed, SORT_STRING);
             if ($sortedMarked !== $sortedNamed) {
-                return [["parts[{$i}].slots", "{$file} の差し込み口（slot）は " . ($marked === [] ? 'ありません' : implode('・', $marked)) . '。slots にはそれと同じ名前を並べてください'], [], []];
+                return [["parts[{$i}].slots", $marked === [] ? Words::say('plugins.parts.slots-none', ['file' => $file]) : Words::say('plugins.parts.slots-marked', ['file' => $file, 'list' => implode(Words::say('plugins.list.separator'), $marked)])], [], []];
             }
             $used = [];
             self::linksIn($doc, $links, $used);
@@ -1353,11 +1371,11 @@ final class Plugins
                 $name = (string) $name;
                 if (!isset($media[$name])) {
                     if (count($media) >= self::MAX_MEDIA) {
-                        return [[$where, '共通パーツが使う画像・PDF は、プラグイン全体で ' . self::MAX_MEDIA . ' 個までにしてください'], [], []];
+                        return [[$where, Words::say('plugins.parts.media-count', ['max' => self::MAX_MEDIA])], [], []];
                     }
                     $problem = self::mediaProblem($name, $read('media/' . $name));
                     if ($problem !== null) {
-                        return [[$where, "{$file} が使う media/{$name}: {$problem}"], [], []];
+                        return [[$where, Words::say('plugins.media.at', ['file' => $file, 'name' => $name, 'problem' => $problem])], [], []];
                     }
                     $media[$name] = true;
                 }
@@ -1384,25 +1402,24 @@ final class Plugins
             $where = "displays[{$i}].file";
             $bytes = $read($file);
             if ($bytes === null) {
-                return [[$where, "{$file} がありません"], [], []];
+                return [[$where, Words::say('plugins.file.missing', ['file' => $file])], [], []];
             }
             if ($bytes === false || strlen($bytes) > self::MAX_PART_BYTES) {
-                return [[$where, "{$file}: 256 KB までにしてください"], [], []];
+                return [[$where, Words::say('plugins.definition.size', ['file' => $file, 'size' => '256 KB'])], [], []];
             }
             if (!mb_check_encoding($bytes, 'UTF-8')) {
-                return [[$where, "{$file}: UTF-8 で書いてください"], [], []];
+                return [[$where, Words::say('plugins.definition.utf-8', ['file' => $file])], [], []];
             }
             try {
                 $doc = $format->parse($bytes);
             } catch (SourceError $e) {
-                return [[$where, "{$file} {$e->sourceLine} 行 {$e->sourceColumn} 列: " . preg_replace('/^\S+ \(\d+:\d+\) /', '', $e->getMessage())], [], []];
+                return [[$where, self::definitionProblem($file, $e->sourceLine, $e->sourceColumn, (string) preg_replace('/^\S+ \(\d+:\d+\) /', '', $e->getMessage()))], [], []];
             }
             $declaration = isset($own[$display['type']]) ? array_column($own[$display['type']]['fields'], null, 'name') : null;
             $problem = $check->displayProblem($doc, $display['fields'], $declaration);
             if ($problem !== null) {
-                $at = $problem['line'] === null ? '' : " {$problem['line']} 行 {$problem['column']} 列";
                 $key = str_starts_with($problem['code'], 'display-field') ? "displays[{$i}].fields" : $where;
-                return [[$key, "{$file}{$at}: {$problem['message']}"], [], []];
+                return [[$key, self::definitionProblem($file, $problem['line'], $problem['column'], $problem['message'])], [], []];
             }
             $used = [];
             self::linksIn($doc, $links, $used);
@@ -1410,11 +1427,11 @@ final class Plugins
                 $name = (string) $name;
                 if (!isset($media[$name])) {
                     if (count($media) >= self::MAX_MEDIA) {
-                        return [[$where, '共通パーツと表示の形が使う画像・PDF は、プラグイン全体で ' . self::MAX_MEDIA . ' 個までにしてください'], [], []];
+                        return [[$where, Words::say('plugins.displays.media-count', ['max' => self::MAX_MEDIA])], [], []];
                     }
                     $problem = self::mediaProblem($name, $read('media/' . $name));
                     if ($problem !== null) {
-                        return [[$where, "{$file} が使う media/{$name}: {$problem}"], [], []];
+                        return [[$where, Words::say('plugins.media.at', ['file' => $file, 'name' => $name, 'problem' => $problem])], [], []];
                     }
                     $media[$name] = true;
                 }
@@ -1431,6 +1448,13 @@ final class Plugins
             ];
         }
         return [null, $out, $displays];
+    }
+
+    /** What is wrong with a definition, where in it when that is known: the parser's words, and the definitions' rules', as they say it. */
+    private static function definitionProblem(string $file, ?int $line, ?int $column, string $problem): string
+    {
+        return $line === null ? Words::say('plugins.definition.problem', ['file' => $file, 'problem' => $problem])
+            : Words::say('plugins.definition.at', ['file' => $file, 'line' => $line, 'column' => $column, 'problem' => $problem]);
     }
 
     /**
@@ -1648,32 +1672,32 @@ final class Plugins
     public static function mediaProblem(string $name, string|false|null $bytes): ?string
     {
         if ($bytes === null) {
-            return 'ありません';
+            return Words::say('plugins.media.missing');
         }
         if ($bytes === false || strlen($bytes) > Api::MAX_IMAGE || $bytes === '') {
-            return '空か、2.5 MB を超えています';
+            return Words::say('plugins.media.size');
         }
         $ext = substr($name, 17);
         $kind = $ext === 'pdf' ? Api::documentType($bytes) : Api::imageType($bytes);
         // A WebP Api::imageType no longer takes (made firm in D15, media.md §10.2 の 7): said as such,
         // so a plugin made before says why it stopped reading.
         if ($ext === 'webp' && $kind === null && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
-            return 'WebP の形が正しくありません（RIFF の長さがファイルの長さと合わないか、後ろに別のものが付いているか、最初のかたまりが絵のものでありません）';
+            return Words::say('plugins.media.webp');
         }
         if ($kind !== $ext) {
-            return '名前の拡張子と中身の種類が違います（使えるのは JPEG・PNG・GIF・WebP の画像と PDF です）';
+            return Words::say('plugins.media.kind');
         }
         if (substr(hash('sha256', $bytes), 0, 16) !== substr($name, 0, 16)) {
-            return '名前が中身の SHA-256 の先頭 16 桁と違います';
+            return Words::say('plugins.media.hash');
         }
         // As an upload is held to (Api::headProblem): put in the site's media/ as one, so refused here
         // first, not when it is put (the review of #260, low 2).
         $head = $ext === 'pdf' ? null : Api::headProblem($bytes, $ext);
         if ($head === 'too-many-pixels') {
-            return '縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）';
+            return Words::say('plugins.media.pixels');
         }
         if ($head !== null) {
-            return '画像の先頭の情報（縦横）を読めません';
+            return Words::say('plugins.media.head');
         }
         return null;
     }
@@ -2008,9 +2032,9 @@ final class Plugins
             }
             // Why, as the list says it: grown by a new version; counted as none (not on when another was
             // turned on); or by the second rule.
-            $out[$id] = (!isset($grown[$id]) ? '' : ($grown[$id] > 0 ? "新しいバージョンでスクリプトが {$grown[$id]} 個から {$of[$id]} 個に増え、" : 'このプラグインを加えると、'))
-                . "有効なプラグインのスクリプトが合わせて {$total} 個になり、1 ページに読み込める " . self::MAX_PAGE_SCRIPTS . ' 個を超えるため、'
-                . (isset($grown[$id]) ? '' : 'あとから有効にした') . 'このプラグインは動作していません';
+            $sums = ['total' => $total, 'max' => self::MAX_PAGE_SCRIPTS];
+            $out[$id] = !isset($grown[$id]) ? Words::say('plugins.cap.later', $sums)
+                : ($grown[$id] > 0 ? Words::say('plugins.cap.grown', ['was' => $grown[$id], 'now' => $of[$id]] + $sums) : Words::say('plugins.cap.added', $sums));
             $left -= $of[$id];
         }
         return $out;
@@ -2044,17 +2068,15 @@ final class Plugins
         $stylesOf = [];
         $screensOf = [];
         $displaysOf = [];
+        // Whose each name taken is: a plugin's by its name, null the site's (types.json, its own parts).
         $displayFrom = [];
-        $from = [];
-        foreach ($this->base as $t) {
-            $from[$t['id']] = 'types.json';
-        }
+        $typeFrom = array_fill_keys(array_column($this->base, 'id'), null);
         // Which plugin took each type (a rule's draft says whose type it goes in).
         $typeOwner = [];
         $partFrom = [];
         $anyParts = array_filter($found, static fn (array $p): bool => ($p['parts'] ?? []) !== []) !== [];
         foreach ($anyParts ? $this->siteParts() : [] as $name) {
-            $partFrom[$name] = 'サイトの共通パーツ';
+            $partFrom[$name] = null;
         }
         $list = [];
         $rules = [];
@@ -2115,8 +2137,9 @@ final class Plugins
             }
             $clash = null;
             foreach ($m['types'] ?? [] as $t) {
-                if (isset($from[$t['id']])) {
-                    $clash = ['key' => 'types', 'message' => "データの種類「{$t['id']}」は、{$from[$t['id']]} のデータの種類と同じ名前です"];
+                if (array_key_exists($t['id'], $typeFrom)) {
+                    $clash = ['key' => 'types', 'message' => $typeFrom[$t['id']] === null ? Words::say('plugins.clash.type-site', ['type' => $t['id']])
+                        : Words::say('plugins.clash.type-plugin', ['type' => $t['id'], 'plugin' => $typeFrom[$t['id']]])];
                     break;
                 }
             }
@@ -2127,19 +2150,20 @@ final class Plugins
                     $owners = array_map(static fn (array $o): string => $o['id'], $typeOwner) + array_fill_keys(array_column($m['types'], 'id'), $p['id']);
                     Data::fromDeclaration(['version' => 1, 'types' => array_merge($types, $m['types'])], $owners);
                 } catch (DataError $e) {
-                    $clash = ['key' => 'types', 'message' => 'ほかのデータの種類と合わせると、' . $e->getMessage()];
+                    $clash = ['key' => 'types', 'message' => Words::say('plugins.clash.types', ['problem' => $e->getMessage()])];
                 }
             }
             foreach ($clash === null ? $p['parts'] : [] as $name => $part) {
-                if (isset($partFrom[$name])) {
-                    $clash = ['key' => 'parts', 'message' => "共通パーツ「{$name}」は、{$partFrom[$name]}と同じ名前です"];
+                if (array_key_exists($name, $partFrom)) {
+                    $clash = ['key' => 'parts', 'message' => $partFrom[$name] === null ? Words::say('plugins.clash.part-site', ['part' => $name])
+                        : Words::say('plugins.clash.part-plugin', ['part' => $name, 'plugin' => $partFrom[$name]])];
                     break;
                 }
             }
             // A display's name is taken by the plugin on first, as a part's (display-templates.md §2.1).
             foreach ($clash === null ? ($p['displays'] ?? []) : [] as $name => $display) {
                 if (isset($displayFrom[$name])) {
-                    $clash = ['key' => 'displays', 'message' => "表示の形「{$name}」は、{$displayFrom[$name]}と同じ名前です"];
+                    $clash = ['key' => 'displays', 'message' => Words::say('plugins.clash.display', ['display' => $name, 'plugin' => $displayFrom[$name]])];
                     break;
                 }
             }
@@ -2148,7 +2172,7 @@ final class Plugins
                 continue;
             }
             foreach ($m['types'] ?? [] as $t) {
-                $from[$t['id']] = "プラグイン「{$m['name']}」";
+                $typeFrom[$t['id']] = $m['name'];
                 $typeOwner[$t['id']] = ['id' => $p['id'], 'name' => $m['name']];
             }
             $types = array_merge($types, $m['types'] ?? []);
@@ -2161,11 +2185,11 @@ final class Plugins
                 $stylesOf[$p['id']] = ['id' => $p['id'], 'css' => $p['css']];
             }
             foreach ($p['parts'] as $name => $part) {
-                $partFrom[$name] = "プラグイン「{$m['name']}」の共通パーツ";
+                $partFrom[$name] = $m['name'];
                 $partsOf[$p['id']][$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($part, ['file' => true, 'source' => true]) + ['dir' => $p['dir']];
             }
             foreach ($p['displays'] ?? [] as $name => $display) {
-                $displayFrom[$name] = "プラグイン「{$m['name']}」の表示の形";
+                $displayFrom[$name] = $m['name'];
                 $displaysOf[$p['id']][$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($display, ['file' => true, 'source' => true]) + ['dir' => $p['dir']];
             }
             // Its rules, in the order the plugins take names; each action only with its right approved.
@@ -2207,7 +2231,7 @@ final class Plugins
                     }
                     $owner = $typeOwner[$a['type']] ?? null;
                     $list[$id]['rules'][$i]['do'][$k]['typeLabel'] = $labelOf[$a['type']];
-                    $list[$id]['rules'][$i]['do'][$k]['typeFrom'] = ($from[$a['type']] ?? null) === 'types.json' ? 'site'
+                    $list[$id]['rules'][$i]['do'][$k]['typeFrom'] = array_key_exists($a['type'], $typeFrom) && $typeFrom[$a['type']] === null ? 'site'
                         : ($owner === null || $owner['id'] === $id ? 'self' : ['plugin' => $owner['name']]);
                 }
             }
@@ -2307,11 +2331,11 @@ final class Plugins
         $out = [];
         foreach ($tried['list'] as $row) {
             if ($row['id'] === $id && $row['state'] === 'clash') {
-                $out[] = $row['problem']['message'] . '。先に有効なほうが優先されるため、このプラグインは有効にできません。';
+                $out[] = Words::say('plugins.clash.first', ['problem' => $row['problem']['message']]);
             }
         }
         foreach (self::stopped($this->resolve(), $tried, $id) as $stop) {
-            $out[] = "有効にすると、プラグイン「{$stop['name']}」が止まるため、このプラグインは有効にできません（{$stop['problem']['message']}）。";
+            $out[] = Words::say('plugins.clash.stops', ['plugin' => $stop['name'], 'problem' => $stop['problem']['message']]);
         }
         return $out;
     }
@@ -2360,11 +2384,11 @@ final class Plugins
         foreach ($tried['list'] as $row) {
             if (($row['reason'] ?? null) === 'scripts-many' && ($row['id'] === $id || !in_array($row['id'], $waitingBefore, true))) {
                 $wanted = array_sum(array_map(static fn (array $r): int => $r['state'] === 'on' || ($r['reason'] ?? null) === 'scripts-many' ? count($r['scripts'] ?? []) : 0, $tried['list']));
-                return [409, ['ok' => false, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => "有効にすると、有効なプラグインのスクリプトが合わせて {$wanted} 個になり、1 ページに読み込める " . self::MAX_PAGE_SCRIPTS . ' 個を超えます。ほかのスクリプトのプラグインを無効にしてから有効にしてください']]];
+                return [409, ['ok' => false, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => Words::say('plugins.cap.enable', ['total' => $wanted, 'max' => self::MAX_PAGE_SCRIPTS])]]];
             }
         }
         foreach (self::stopped($before, $tried, $id) as $stop) {
-            return [409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $stop['problem']['key'], 'message' => "有効にすると、先に有効なプラグイン「{$stop['name']}」が止まります（{$stop['problem']['message']}）"]]];
+            return [409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $stop['problem']['key'], 'message' => Words::say('plugins.clash.stops-on', ['plugin' => $stop['name'], 'problem' => $stop['problem']['message']])]]];
         }
         $sorted = $declared;
         sort($sorted, SORT_STRING);
@@ -2481,26 +2505,37 @@ final class Plugins
      */
     public static function checkStyles(string $css): array
     {
+        [$out, $why] = self::checkStylesKept($css);
+        return [$out, $why === null ? null : self::styleSaid($why)];
+    }
+
+    /**
+     * checkStyles(), its message as Words::keep() makes it: what checkedStyles() keeps.
+     *
+     * @return array{0: ?string, 1: ?array{0: string, 1: array{word: string, with: array<string, mixed>}, 2: int}}
+     */
+    private static function checkStylesKept(string $css): array
+    {
         if (strlen($css) > self::MAX_STYLE_BYTES) {
-            return [null, ['size', '64 KB までにしてください', 1]];
+            return [null, ['size', Words::keep(self::STYLE_WORDS['size']), 1]];
         }
         // A byte order mark at the start (an editor of Windows' may write one) is no character of the CSS.
         if (str_starts_with($css, "\xEF\xBB\xBF")) {
             $css = substr($css, 3);
         }
         if (!mb_check_encoding($css, 'UTF-8')) {
-            return [null, ['character', 'UTF-8 で書いてください', 1]];
+            return [null, ['character', Words::keep('plugins.file.utf-8'), 1]];
         }
         try {
             $tokens = self::styleTokens($css);
             $out = self::styleRules($tokens);
         } catch (\UnexpectedValueException $e) {
             [$code, $line] = explode(':', $e->getMessage(), 2) + [1 => '1'];
-            return [null, [$code, self::STYLE_WORDS[$code] ?? self::STYLE_WORDS['character'], (int) $line]];
+            return [null, [$code, Words::keep(self::STYLE_WORDS[$code] ?? self::STYLE_WORDS['character']), (int) $line]];
         }
         // Written again, no comment may open or close (a "/" by a "*"): checked, never assumed.
         if (str_contains($out, '/*') || str_contains($out, '*/')) {
-            return [null, ['comment', self::STYLE_WORDS['comment'], 1]];
+            return [null, ['comment', Words::keep(self::STYLE_WORDS['comment']), 1]];
         }
         return [$out, null];
     }
