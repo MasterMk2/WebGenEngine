@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createRenderer } from '../source/js/render.mjs';
-import { almostEmpty, footerSource, formsCanSend, headerSource, KINDS, linksOf, MAKE_ORDER, navItems, pageSource, pagesOf, planStarter, startable, untouchedSources } from './starter-core.mjs';
+import { almostEmpty, footerSource, formsCanSend, headerSource, KINDS, kindWords, linksOf, MAKE_ORDER, navItems, pageSource, pagesOf, planStarter, startable, untouchedSources } from './starter-core.mjs';
+import { FORM_TEMPLATES } from './forms-core.mjs';
 import { PLACEHOLDER_IMAGE, placeholdersIn } from './patterns.mjs';
 import { FOOTER, HEADER, pageHref, partTemplate, postTemplate } from './posts-core.mjs';
 
@@ -172,6 +174,35 @@ test('what is made, what is put in place of a first source nobody wrote in, and 
   assert.deepEqual([...MAKE_ORDER].sort(), pagesOf('school').map((p) => p.key).sort());
   assert.equal(MAKE_ORDER[0], 'contact');
   assert.equal(MAKE_ORDER.at(-1), 'top');
+});
+
+// The site's words are not the screen's (admin-english.md §12, §26): the pages, the header and the footer
+// made from an English screen are the Japanese ones, the form's labels too (the menu's are in the screen's).
+test('what is made is the same whatever the language of the screen; only what the screen says of it changes', () => {
+  const print = `
+    import { footerSource, headerSource, KINDS, kindWords, linksOf, pageSource, pagesOf, planStarter } from ${JSON.stringify(new URL('./starter-core.mjs', import.meta.url).href)};
+    const made = KINDS.flatMap(({ id: kind }) => [true, false].flatMap((forms) => {
+      const ctx = { kind, forms, blog: true, siteName: '合成の店', year: '2026', links: linksOf(kind, new Set(pagesOf(kind).map((p) => p.key))) };
+      return [...pagesOf(kind).map((p) => pageSource(ctx, p)), headerSource(ctx), footerSource(ctx)];
+    }));
+    const plan = planStarter('company', { ok: true, pages: [{ id: 'top', path: 'index.html', title: 'x', published: true, savedAt: 1 }], parts: [] });
+    console.log(JSON.stringify({ made, said: [...KINDS.map((k) => kindWords(k.id)), plan.map((s) => s.reason ?? '')] }));`;
+  const [ja, en] = ['ja', 'en'].map((lang) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', print], { env: { ...process.env, WGE_LANG: lang }, encoding: 'utf8' })));
+  assert.equal(ja.made.length, KINDS.length * 2 * 7);
+  assert.deepEqual(en.made, ja.made);
+  assert.ok(ja.made.some((source) => source.includes('label="メールアドレス"') && source.includes('<Submit>送信する</Submit>')));
+  assert.deepEqual(ja.said.slice(0, KINDS.length), KINDS.map((k) => kindWords(k.id)));
+  assert.match(JSON.stringify(ja.said), /公開中のトップページがあるため/);
+  assert.match(JSON.stringify(en.said), /There is a published top page/);
+  assert.doesNotMatch(JSON.stringify(en.said), /[ぁ-んァ-ヶ一-龠]/);
+});
+
+test('the contact page’s form is the one the menu makes in Japanese: its labels are kept beside it', () => {
+  const ctx = { kind: 'company', forms: true, blog: false, siteName: '合成の店', year: '2026', links: linksOf('company', everyPage('company')) };
+  const form = of(sf.parse(pageSource(ctx, pagesOf('company').find((p) => p.key === 'contact'))), 'Form')[0];
+  const fields = FORM_TEMPLATES.ContactForm.children;
+  assert.deepEqual(form.children.filter((c) => c.type === 'Field').map((c) => c.props), fields.filter((c) => c.type === 'Field').map((c) => c.props));
+  assert.equal(form.children.find((c) => c.type === 'Submit').children[0].value, fields.find((c) => c.type === 'Submit').children[0].value);
 });
 
 test('the panel is open first while the site has no page but a first page nobody wrote in', () => {
