@@ -152,5 +152,8 @@
   "theme-ui.restore-refused.version-unknown": "This version could not be found. Please reload the history.",
   "theme-ui.restore-refused.theme-invalid": "This version cannot be restored because it does not match the current colors & style rules.",
   "theme-ui.restore-refused.theme-stylesheet": "This version uses a different font stylesheet and cannot be restored from this screen. Choose fonts on the “Fonts” screen.",
-  "theme-ui.restore-refused.failed": "Could not restore. Please try again."
+  "theme-ui.restore-refused.failed": "Could not restore. Please try again.",
+  "theme-ui.handed.value": "{value} (setting: {key})",
+  "theme-ui.handed.why": "It could not be made a theme value of WebGenEngine",
+  "theme-ui.handed.next": "Enter it in “Advanced settings”."
 }

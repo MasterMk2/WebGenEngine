@@ -39,6 +39,8 @@ const SIDES = {
 const MOVED = {
   editor: [
     'access-keys-core.mjs', 'access-keys.mjs', 'account-mail-core.mjs', 'account-mail.mjs', 'account.html', 'account.mjs', 'admin-nav.mjs',
+    'acf-core.mjs', 'acf-import-core.mjs', 'acf-import.mjs', 'cf7-core.mjs', 'cf7-import-core.mjs', 'cf7-import.mjs',
+    'classic-handoff-core.mjs', 'classic-import-core.mjs', 'classic-import.mjs', 'classic-theme-core.mjs', 'classic-work-core.mjs', 'classic-worker.mjs',
     'align-core.mjs', 'data-core.mjs', 'data.html', 'data.mjs', 'design-core.mjs', 'design.html', 'design.mjs', 'edition-menu.mjs', 'editor.mjs',
     'entries.mjs', 'external-core.mjs', 'external.mjs', 'featured-core.mjs', 'featured-panel.mjs',
     'forms-core.mjs', 'home-core.mjs', 'home.html', 'home.mjs', 'http-store.mjs', 'index.html',

@@ -2005,7 +2005,7 @@ zip を開く所（`openExport`：ファイルの展開・SHA-256・JSON の読�
     - `prepare`：仕事そのもの（zip を開く → 推定 → 画面に渡す形にする）。Worker の中でも主スレッドでも、この同じ関数を通る
     - `answerRequest`：Worker の側（受けた 1 通に答える）。`answerOnPort`：要求と一緒に渡された口（`port`）で `answerRequest` の答えを返す（口が無い要求には答えない）。`startWork`：画面の側（Worker を作り、進み具合を受け、答えを確かめ、取り消し、失敗したら主スレッドでやり直す）
     - `answerOf`：Worker の答えの形の確かめ。`forScreen`：画面に渡す形
-  - `packages/editor/classic-worker.mjs`（新規）：Worker の入口。最初の文で、専用の Worker の中でなければ止まる（`DedicatedWorkerGlobalScope` の守り）。そのあと `self` の `message` を聞いて `answerOnPort` に渡すだけ
+  - `packages/editor/classic-worker.mjs`（新規）：Worker の入口。最初の文で、専用の Worker の中でなければ止まる（`DedicatedWorkerGlobalScope` の守り）。そのあと `self` の `message` を聞いて `answerOnPort` に渡すだけ（2026-12-22 から、`classic-work-core.mjs` は要求が来てから `import()` で読む。先頭で読むと、言葉の表を待つ間に届いた要求が失われるため。読めなければ `failed` と答える。admin-english.md §28.3）
   - `classic-import.mjs`：`startWork` で変換する。取り消し（`cancelCheck`）を足した
   - `import.mjs`：ファイルを選び直すと、前の変換を止める。変換の間もファイルの欄を使える
   - `classic-theme-core.mjs`（`inferClassicTheme`）・`wp-export-core.mjs`（`checkExport`）・`classic-import-core.mjs`（`openExport`）：進み具合を知らせる任意の `onProgress`・`onCheck` を足した。答えは変わらない（渡したときと渡さないときの答えが同じことを試験で見た）
@@ -2043,7 +2043,7 @@ zip を開く所（`openExport`：ファイルの展開・SHA-256・JSON の読�
   - 形の違う進み具合は、失敗とせず、表示しないだけ
   - zip そのものの断り（目録と合わない・zip でないなど）は、主スレッドでやり直さず、そのまま出す
 - 窓の `message` を聞かない決まり（plugin-admin-ui.md §2.1 の 3、`no-window-message.test.mjs`）との合わせ方
-  - Worker の側：`message` を聞くのは `classic-worker.mjs` だけ。その最初の文（`import` の後）は、専用の Worker の中でなければ例外で止まる守り（`if (typeof DedicatedWorkerGlobalScope !== 'function' || !(self instanceof DedicatedWorkerGlobalScope)) throw …`）。どの経路で窓に読み込まれても、聞く前に止まる。試験はこのファイルも読み、守りが最初の文であることと、守りの後に `self.addEventListener('message', …)` がちょうど 1 つで、ほかに聞く所が無いことを縛る。重ねて、どこからも読み込まれず（`import`・`<script src>`）、`new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' })` の形でだけ名前が出ること、`-worker.mjs` のファイルが `classic-worker.mjs` だけであることも縛る（2026-12-13、独立レビューの低-4。前は、このファイルを丸ごと試験から外していたため、組み立てた名前などで窓に読み込ませられた）
+  - Worker の側：`message` を聞くのは `classic-worker.mjs` だけ。その最初の文（`import` の後）は、専用の Worker の中でなければ例外で止まる守り（`if (typeof DedicatedWorkerGlobalScope !== 'function' || !(self instanceof DedicatedWorkerGlobalScope)) throw …`）。どの経路で窓に読み込まれても、聞く前に止まる。試験はこのファイルも読み、守りが最初の文であることと、守りの後に `self.addEventListener('message', …)` がちょうど 1 つで、ほかに聞く所が無いことを縛る。重ねて、どこからも読み込まれず（`import`・`<script src>`）、`new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' })` の形（2026-12-22 から、画面の言語を渡す `name: wordsLang()` が付く形も）でだけ名前が出ること、`-worker.mjs` のファイルが `classic-worker.mjs` だけであることも縛る（2026-12-13、独立レビューの低-4。前は、このファイルを丸ごと試験から外していたため、組み立てた名前などで窓に読み込ませられた）
   - 画面の側：自分で作った Worker の答えは、`MessageChannel` の `port1` の `onmessage`・`onmessageerror` で受ける。`port2` は最初の要求（`{ file, opts, port }`）と一緒に Worker へ渡す（transfer）。答えは `port2` を受けた Worker からしか来ない。試験が許すのは口の名前（`port`・`port1`・`port2`）だけ（2026-12-13、独立レビューの低-5。前は変数 `worker` の `onmessage` を許していたが、`const worker = window` も通った）。Worker の `error` は `message` ではないので `addEventListener` のまま。止めるときは、Worker を `terminate` し、`port1` を閉じる
 - CSP は変えていない
   - 方針は `script-src 'self'` で、`worker-src`・`child-src` は無い。Worker のスクリプトは `script-src` に従うので、同じオリジンの `classic-worker.mjs` は読める

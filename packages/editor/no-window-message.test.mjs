@@ -8,7 +8,7 @@
 // a dedicated Worker (in a window), and after it, one self.addEventListener('message', …). However it is
 // loaded, in a window it stops before it listens (the review of B15, 低-4). Besides, it is held that no
 // module nor page imports it (from, import(), a page's <script src>) and that it is named only as
-// new Worker(new URL('./…-worker.mjs', import.meta.url), { type: 'module' }).
+// new Worker(new URL('./…-worker.mjs', import.meta.url), { type: 'module' }), its name none or wordsLang().
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -237,15 +237,16 @@ test('the check finds what is wrong in a Worker\'s entry file', () => {
 
 const WORKER_NAME = '[\\w.-]*-worker\\.mjs';
 // The one way a Worker's entry may be named: new Worker(new URL('./…-worker.mjs', import.meta.url),
-// { type: 'module' }) (spaces aside).
-const AS_WORKER = new RegExp(`new\\s+Worker\\s*\\(\\s*new\\s+URL\\s*\\(\\s*(['"\`])\\./(${WORKER_NAME})\\1\\s*,\\s*import\\.meta\\.url\\s*\\)\\s*,\\s*\\{\\s*type\\s*:\\s*(['"\`])module\\3\\s*,?\\s*\\}\\s*\\)`, 'g');
+// { type: 'module' }), or with the screen's language for its name, { type: 'module', name: wordsLang() }
+// (words.mjs reads it there; no other name, admin-english.md §28) (spaces aside).
+const AS_WORKER = new RegExp(`new\\s+Worker\\s*\\(\\s*new\\s+URL\\s*\\(\\s*(['"\`])\\./(${WORKER_NAME})\\1\\s*,\\s*import\\.meta\\.url\\s*\\)\\s*,\\s*\\{\\s*type\\s*:\\s*(['"\`])module\\3\\s*(?:,\\s*name\\s*:\\s*wordsLang\\(\\)\\s*)?,?\\s*\\}\\s*\\)`, 'g');
 
 /**
  * How a text reaches Workers' entry files. imports: imported (from '…', import '…', import('…')) or
  * loaded as a page's script (<script … src="…">), read in the text as it is (a comment too); made: the
- * names in new Worker(new URL('./…', import.meta.url), { type: 'module' }); others: any other naming of
- * one (a classic Worker, a SharedWorker, importScripts, a link, a string kept for later), read with the
- * comments taken away.
+ * names in new Worker(new URL('./…', import.meta.url), { type: 'module' }) (AS_WORKER: named by the
+ * screen's language or not at all); others: any other naming of one (a classic Worker, a SharedWorker,
+ * importScripts, a link, a string kept for later), read with the comments taken away.
  */
 function workerUses(text) {
   const imports = [];
@@ -265,18 +266,21 @@ function workerUses(text) {
 
 test('the check finds how a Worker\'s entry file is reached', () => {
   const made = "new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' })";
+  const named = (name) => `new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module', name: ${name} })`;
   for (const bad of ["import { answerRequest } from './classic-worker.mjs';", "import './classic-worker.mjs';", "export * from './classic-worker.mjs';", "const m = await import('./classic-worker.mjs');", "import ( `./sub/a-worker.mjs` )",
     '<script type="module" src="classic-worker.mjs"></script>', "<script src='./classic-worker.mjs' type=module>", '<SCRIPT TYPE="module" SRC=classic-worker.mjs>']) {
     assert.ok(workerUses(bad).imports.length > 0, bad);
   }
-  for (const other of ["new Worker('./classic-worker.mjs', { type: 'module' })", "new Worker(new URL('./classic-worker.mjs', import.meta.url))", "new SharedWorker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' })", "importScripts('classic-worker.mjs')", '<link rel="modulepreload" href="classic-worker.mjs">', "const url = './classic-worker.mjs';", `${made}; new Worker('a-worker.mjs')`]) {
+  for (const other of ["new Worker('./classic-worker.mjs', { type: 'module' })", "new Worker(new URL('./classic-worker.mjs', import.meta.url))", "new SharedWorker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' })", "importScripts('classic-worker.mjs')", '<link rel="modulepreload" href="classic-worker.mjs">', "const url = './classic-worker.mjs';", `${made}; new Worker('a-worker.mjs')`,
+    // Its name: the screen's language, and nothing else.
+    named("'ja'"), named('lang'), named('wordsLang'), named("wordsLang() + 'x'"), named("wordsLang('en')"), named("wordsLang(), credentials: 'include'")]) {
     assert.ok(workerUses(other).others.length > 0, other);
   }
   // The review of B15, 低-4: a "/*", "*/" or "//" in a string is no comment.
   for (const other of ["const a = '/*'; const u = './classic-worker.mjs'; const b = '*/';", "const sep = '//', u = './classic-worker.mjs';", "input.accept = 'image/*';\nconst loader = './classic-worker.mjs';\nconst headers = { Accept: '*/*' };", 'const a = "/*", u = `./classic-worker.mjs`, b = "*/";', "const t = `${'/*'}`; const u = './classic-worker.mjs'; const b = '*/';"]) {
     assert.ok(workerUses(other).others.length > 0, other);
   }
-  for (const fine of [made, `new Worker( new URL( "./classic-worker.mjs" , import.meta.url ) , { type : "module", } )`, `const w = () => ${made};`, `// classic-worker.mjs, made a module Worker of here\n${made}`]) {
+  for (const fine of [made, `new Worker( new URL( "./classic-worker.mjs" , import.meta.url ) , { type : "module", } )`, named('wordsLang()'), named(' wordsLang() ,'), `const w = () => ${made};`, `// classic-worker.mjs, made a module Worker of here\n${made}`]) {
     const got = workerUses(fine);
     assert.deepEqual([got.imports, got.others, got.made], [[], [], ['classic-worker.mjs']], fine);
   }

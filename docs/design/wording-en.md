@@ -196,6 +196,22 @@
 | 項目名と値の組 | Label-and-value pairs | カードの `meta` |
 | 詳細設定（項目の） | Advanced | |
 
+### 3.x 段 4b で使った言葉（案。2026-12-22）
+
+移行用プラグインの zip の表（`classic`・`acf`・`cf7`）で使った。WordPress・Contact Form 7・ACF の画面の名前は、それぞれの英語版の表記にする。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 変換できなかった箇所 | Could not be converted | 見出し。数は `(12)` |
+| 推定／近い値／未変換 | Estimated / Nearest value / Not converted | 報告の行の札 |
+| 旧サイトのアドレス／アドレスの対応表 | URL / the table of old and new URLs | 「アドレス」は、メールアドレスと区別して URL |
+| 仮の写真 | Placeholder photo | |
+| 今の下書きを置き換える | Replace the current draft | |
+| フィールドグループ／繰り返し／柔軟コンテンツ／クローン／ギャラリー | Field group / Repeater / Flexible content / Clone / Gallery | ACF の英語版 |
+| 表示の条件／条件つきの表示／オプションページ | Location rules / Conditional logic / Options page | ACF の英語版 |
+| 投稿タイプ／ショートコード | Post type / Shortcode | WordPress の英語版 |
+| フォームのルール（通知の） | Notification rule | Contact Form 7 のメールから作るもの |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること

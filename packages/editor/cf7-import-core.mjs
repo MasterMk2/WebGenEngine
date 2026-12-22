@@ -7,10 +7,11 @@
 // shows it as text only.
 
 import { ADMIN_NOTE, convertCf7, RECIPIENT_NOTE, toImport } from './cf7-core.mjs';
-import { plainLabel } from './classic-theme-core.mjs';
+import { shownLabel } from './classic-theme-core.mjs';
 import { FORM_VALUES, NAME_MAX, nameAmong } from './forms-core.mjs';
 import { MAX_RECIPIENTS, validAddress } from './inquiries-core.mjs';
 import { checkRules, MAX_RULES } from './rules-core.mjs';
+import { words } from './words.mjs';
 
 export { ADMIN_NOTE, RECIPIENT_NOTE };
 
@@ -18,8 +19,9 @@ export { ADMIN_NOTE, RECIPIENT_NOTE };
  * plugins/cf7.json of a checked export converted: null without one; { ok: false, why } when it cannot be
  * read; else convertCf7's result with `send` (toImport: what goes to the server) and, on each form,
  * `shown`: its title as the screen says it, nothing in it that turns or hides the words around it and
- * none of the screens' brackets (plainLabel, as the rules' label and subject: cf7-core.mjs ruleOf; the
- * review of D2c, low-2), its name when nothing is left. What goes to the server (toImport) is as it was.
+ * none of the screens' brackets (shownLabel; the rules' label and subject, plainLabel: cf7-core.mjs
+ * ruleOf; the review of D2c, low-2), its name when nothing is left. What goes to the server (toImport)
+ * is as it was.
  */
 export function cf7Of(checked, schema) {
   const cf7 = checked?.plugins?.cf7 ?? null;
@@ -28,10 +30,10 @@ export function cf7Of(checked, schema) {
   try {
     conv = convertCf7(cf7, { schema });
   } catch {
-    return { ok: false, why: 'Contact Form 7 のフォームを変換できませんでした。' };
+    return { ok: false, why: words('cf7.export.not-converted') };
   }
   if (!conv.ok) return { ok: false, why: conv.why };
-  const forms = conv.forms.map((f) => ({ ...f, shown: plainLabel(f.title) || f.name }));
+  const forms = conv.forms.map((f) => ({ ...f, shown: shownLabel(f.title) || f.name }));
   return { ...conv, forms, send: toImport(conv) };
 }
 
@@ -99,19 +101,21 @@ export function formsSummary(cf7, across) {
   const put = made.filter((f) => placeOf(across.get(f.id)) === 'put');
   const before = made.filter((f) => placeOf(across.get(f.id)) === 'before');
   const pages = new Set(put.flatMap((f) => across.get(f.id).pages.map((p) => p.id)));
-  const parts = [`お問い合わせフォーム（Contact Form 7）：${total} 件。`];
-  if (put.length > 0) parts.push(`${put.length} 件はページに置かれます（${pages.size} ページ）。`);
-  if (before.length > 0) parts.push(`${before.length} 件は前のインポートでページに置いています。`);
-  if (made.length - put.length - before.length > 0) parts.push(`${made.length - put.length - before.length} 件はどのページにも置かれません。`);
-  if (total - made.length > 0) parts.push(`${total - made.length} 件は作成できません（理由はフォームごとの報告にあります）。`);
-  return parts.join('');
+  const parts = [words('cf7.summary.total', { count: total })];
+  if (put.length > 0) parts.push(words('cf7.summary.placed', { count: put.length, pages: pages.size }));
+  if (before.length > 0) parts.push(words('cf7.summary.placed-before', { count: before.length }));
+  if (made.length - put.length - before.length > 0) parts.push(words('cf7.summary.not-placed', { count: made.length - put.length - before.length }));
+  if (total - made.length > 0) parts.push(words('cf7.summary.not-made', { count: total - made.length }));
+  return parts.join(words('common.sentence.separator'));
 }
+
+const toOf = (label, kind, required) => (required ? words('cf7.field.to-required', { label, kind }) : words('cf7.field.to', { label, kind }));
 
 /** The words of a form's field: the old one (Contact Form 7's kind and name) and WebGenEngine's. */
 export function fieldRows(form) {
   return (form.fields ?? []).map((f) => ({
-    from: `${f.tag ?? ''}${f.from ? ` ${f.from}` : ''}`.trim() || '（なし）',
-    to: `${f.label ?? ''}（${FORM_VALUES.type[f.type] ?? f.type}${f.required ? '・必須' : ''}）`,
+    from: `${f.tag ?? ''}${f.from ? ` ${f.from}` : ''}`.trim() || words('cf7.field.none'),
+    to: toOf(f.label ?? '', FORM_VALUES.type[f.type] ?? f.type, f.required),
   }));
 }
 
@@ -132,10 +136,10 @@ export function rulePlans(cf7, across, current = []) {
   for (const f of cf7.forms) {
     if (f.rule === null || f.source === null) continue;
     const m = across.get(f.id);
-    const shown = f.shown ?? (plainLabel(f.title) || f.name);
+    const shown = f.shown ?? (shownLabel(f.title) || f.name);
     const base = { formId: f.id, title: shown, checked: false, note: '' };
     if (placeOf(m) === 'none') {
-      out.push({ ...base, state: 'unplaced', why: 'どのページにも置かれないため、通知のルールは作成しません。' });
+      out.push({ ...base, state: 'unplaced', why: words('cf7.rule.unplaced') });
       continue;
     }
     const subject = f.rule.rule.do[0]?.subject;
@@ -143,11 +147,11 @@ export function rulePlans(cf7, across, current = []) {
     // D2c, low-3): an export's words in the site's notices are the admin's to choose, not the default.
     const addressed = ADDRESS.test(subject ?? '');
     if (current.some((r) => r?.on?.form === m.name && r?.do?.some((d) => d?.action === 'notify' && d.subject === subject))) {
-      out.push({ ...base, state: 'same', why: '同じ件名で通知するルールが、このフォームにすでにあります。' });
+      out.push({ ...base, state: 'same', why: words('cf7.rule.same') });
       continue;
     }
     if (count >= MAX_RULES) {
-      out.push({ ...base, state: 'full', why: `フォームのルールは ${MAX_RULES} 個までのため、作成できません。` });
+      out.push({ ...base, state: 'full', why: words('cf7.rule.full', { max: MAX_RULES }) });
       continue;
     }
     const id = nameAmong(`wp-${m.name}`.slice(0, NAME_MAX).replace(/-+$/, ''), ids);
@@ -155,21 +159,21 @@ export function rulePlans(cf7, across, current = []) {
     count += 1;
     const rule = { ...f.rule.rule, id, on: { form: m.name } };
     if (checkRules({ version: 1, rules: [rule] }) !== null) {
-      out.push({ ...base, state: 'full', why: '通知のルールを作成できません。' });
+      out.push({ ...base, state: 'full', why: words('cf7.rule.not-made') });
       continue;
     }
-    const note = addressed ? '件名にアドレス（URL・メールアドレス）があるため、選択していません。件名を確認してから選択してください。' : '';
+    const note = addressed ? words('cf7.rule.address-note') : '';
     out.push({ ...base, state: 'new', checked: f.rule.checked && !addressed, rule, why: '', note });
   }
   return out;
 }
 
-/** Said where the forms are off for want of the site's address (the server's 404 says "no-site-url"): what is not made, and what to ask. */
-const noSiteUrl = (what) => `公開サイトのアドレスが設定されていないため、${what}。サーバー管理者に、公開サイトのアドレスの設定を依頼してください（設定名: settings.php の siteUrl）。`;
-
-/** Why the recipients cannot be added, from GET /api/inquiries/notify ('' when they can, or when the reason is not known). */
+/**
+ * Why the recipients cannot be added, from GET /api/inquiries/notify ('' when they can, or when the reason
+ * is not known): the forms are off for want of the site's address (the server's 404 says "no-site-url").
+ */
 export function notifyOff(res) {
-  return res?.ok === false && res.reason === 'no-site-url' ? noSiteUrl('通知の宛先は追加しません') : '';
+  return res?.ok === false && res.reason === 'no-site-url' ? words('cf7.no-site-url.recipients') : '';
 }
 
 /**
@@ -180,9 +184,9 @@ export function notifyOff(res) {
 export function rulesThere(res) {
   // Without the site's address the forms, their rules and notices are off (standalone; the server says
   // so: classic-theme-import.md §3.12, 5).
-  if (res?.ok === false && res.reason === 'no-site-url') return { ok: false, why: noSiteUrl('フォームのルールは作成しません') };
-  if (!res?.ok) return { ok: false, why: 'フォームのルールを読めませんでした。' };
-  if (res.problem) return { ok: false, why: 'フォームのルールのファイル（rules.json）を読み込めないため、ルールは作成しません。フォームのルールの画面で確認してから作成してください。' };
+  if (res?.ok === false && res.reason === 'no-site-url') return { ok: false, why: words('cf7.no-site-url.rules') };
+  if (!res?.ok) return { ok: false, why: words('cf7.rules.unreadable') };
+  if (res.problem) return { ok: false, why: words('cf7.rules.broken') };
   return { ok: true, rules: Array.isArray(res.rules?.rules) ? res.rules.rules : [], hash: res.hash ?? null };
 }
 
@@ -195,7 +199,7 @@ export function rulesToSave(current, plans, chosen) {
   if (added.length === 0) return { ok: true, doc: null, added: [] };
   const doc = { version: 1, rules: [...current, ...added] };
   const problem = checkRules(doc);
-  if (problem !== null) return { ok: false, why: '通知のルールを保存できません（今のルールと合わせると、ルールの決まりに合いません）。フォームのルールの画面で確認してください。' };
+  if (problem !== null) return { ok: false, why: words('cf7.rules.conflict') };
   return { ok: true, doc, added };
 }
 
@@ -218,14 +222,14 @@ export function recipientChoices(cf7, notify) {
   }
   const viaOf = (r) => {
     const v = vias.get(keyOf(r)) ?? new Set(['to']);
-    return v.has('to') ? '' : [v.has('cc') ? 'Cc' : '', v.has('bcc') ? 'Bcc' : ''].filter(Boolean).join('・');
+    return v.has('to') ? '' : [v.has('cc') ? 'Cc' : '', v.has('bcc') ? 'Bcc' : ''].filter(Boolean).join(words('cf7.names.separator'));
   };
   return cf7.recipients.map((r, i) => {
     const forms = r.forms.map((id) => titleOf.get(id) ?? String(id));
     const via = viaOf(r);
     if (r.kind === 'admin') return { key: `admin-${i}`, kind: 'admin', address: null, forms, via, state: 'new', note: ADMIN_NOTE };
     const already = have.has(r.address.toLowerCase());
-    return { key: `address-${i}`, kind: 'address', address: r.address, forms, via, state: already ? 'already' : 'new', note: already ? '今の通知の宛先にすでにあります。' : RECIPIENT_NOTE };
+    return { key: `address-${i}`, kind: 'address', address: r.address, forms, via, state: already ? 'already' : 'new', note: already ? words('cf7.to.already') : RECIPIENT_NOTE };
   });
 }
 
@@ -244,16 +248,16 @@ export function notifyAfter(notify, chosen) {
   for (const raw of chosen) {
     const a = String(raw).trim();
     if (a === '') continue;
-    if (!validAddress(a)) return { ok: false, why: `「${a}」はメールアドレスの形ではありません。` };
+    if (!validAddress(a)) return { ok: false, why: words('cf7.to.not-address', { address: a }) };
     if (have.has(a.toLowerCase())) continue;
     have.add(a.toLowerCase());
     added.push(a);
   }
   if (added.length === 0) return { ok: true, body: null, added };
-  if (there.length + added.length > MAX_RECIPIENTS) return { ok: false, why: `通知の宛先は ${MAX_RECIPIENTS} 件までです（今の宛先が ${there.length} 件あります）。` };
+  if (there.length + added.length > MAX_RECIPIENTS) return { ok: false, why: words('cf7.to.too-many', { max: MAX_RECIPIENTS, count: there.length }) };
   return { ok: true, body: { to: added }, added };
 }
 
 /** What the server says when the forms sent do not match the converter's (422 code forms): the screen's own mistake. */
 export const isFormsRefusal = (res) => res?.reason === 'import-invalid' && res?.code === 'forms';
-export const FORMS_REFUSAL = 'Contact Form 7 のフォームのデータが、サーバーの検査と合いませんでした。画面を再読み込みしてから、もう一度 zip を選択してください。何も作成していません。';
+export const FORMS_REFUSAL = words('cf7.export.refused');

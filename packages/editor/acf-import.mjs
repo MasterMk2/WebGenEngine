@@ -4,19 +4,20 @@
 // among their alternatives), the fields of the posts' and the pages' tables, what is not taken; before
 // the WXR files are imported, the declaration saved (POST /api/types: a dry run, then with the hash
 // read again); after, what was made. Every word read from the export is set as text (and through
-// plainLabel or plainWords: acf-import-core.mjs). The work without the DOM is acf-import-core.mjs's.
+// shownLabel or plainWords: acf-import-core.mjs). The work without the DOM is acf-import-core.mjs's.
 
 import { h, text } from './admin-dom.mjs';
 import {
-  acfReports, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, entryNotes, entryWords, factWords, fieldRows, kindWords, limitLines,
-  markLines, movesWords, nameWords, otherLines, savedWhy, saveTypes, sectionName, sentence, tableRows, typeLines, typesThere,
+  acfReports, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, counted, entryNotes, entryWords, factWords, fieldRows, kindWords, limitLines,
+  markLines, movesWords, nameWords, otherLines, savedWhy, saveTypes, sectionName, sentence, sentences, tableRows, typeLines, typesThere,
 } from './acf-import-core.mjs';
 import { call } from './session.mjs';
+import { words } from './words.mjs';
 
 // What the section says of when and how its things are made (the words checked by the tests: wording.md).
-export const SECTION_HINT = 'データの種類とデータ、記事・固定ページの表は、「記事とページ」をインポートするときに作成します。データは下書きです。データの種類はインポートの前に保存します（保存すると公開中のページが更新されますが、見た目は変わりません。データは、ページにデータの一覧を置くまで公開ページに表示されません）。';
+export const SECTION_HINT = words('acf.check.about');
 // The same for a site without ACF (wp-plugin-data.md §10.5): its post types registered for the public.
-export const SECTION_HINT_NO_ACF = 'WordPress に登録された投稿タイプ（記事と固定ページのほか）を、データの種類にできます。データの種類とデータは、「記事とページ」をインポートするときに作成します。データは下書きです。データの種類はインポートの前に保存します（保存すると公開中のページが更新されますが、見た目は変わりません。データは、ページにデータの一覧を置くまで公開ページに表示されません）。';
+export const SECTION_HINT_NO_ACF = words('acf.check.about-no-acf');
 
 /** The site's data types (GET /api/types), read before the section is drawn (and again before they are saved: saveTypes). */
 export const readTypes = async () => typesThere(await call('/types'));
@@ -34,24 +35,27 @@ export function checkNodes(state, change) {
   out.push(text('p', 'posts-hint', state.noAcf === true ? SECTION_HINT_NO_ACF : SECTION_HINT));
   if (!site.ok) out.push(text('p', 'posts-status warn', facts?.refused?.message ? sentence(facts.refused.message) : site.why));
   else if (facts?.refused?.message) out.push(text('p', 'posts-status warn', sentence(facts.refused.message)));
-  if (state.factsWhy) out.push(text('p', 'posts-status warn', `データの件数を事前チェックできませんでした：${state.factsWhy}`));
+  if (state.factsWhy) out.push(text('p', 'posts-status warn', words('acf.check.not-counted', { why: state.factsWhy })));
   for (const l of limitLines(plan)) out.push(text('p', 'posts-status warn', sentence(l)));
-  if (state.tooLarge.length > 0) out.push(text('p', 'posts-status error', state.noAcf === true ? `${state.tooLarge.join('・')} は、選択した投稿タイプの項目と合わせると大きすぎるため、インポートできないことがあります。選択する投稿タイプや項目を減らしてください。` : `${state.tooLarge.join('・')} は、選択したカスタムフィールドの項目と合わせると大きすぎるため、インポートできないことがあります。選択する投稿タイプや項目を減らしてください。`));
+  const tooLarge = state.tooLarge.join(words('acf.names.separator'));
+  if (state.tooLarge.length > 0) out.push(text('p', 'posts-status error', state.noAcf === true ? words('acf.check.too-large-types', { files: tooLarge }) : words('acf.check.too-large', { files: tooLarge })));
   const making = site.ok && site.existing === null && plan.types.some((t) => t.use && !t.kept);
   if (making && facts?.dataPages) out.push(dataPagesNodes(facts.dataPages, 'check', state));
   // The second check failed: whether a first declaration would close pages is known when it is saved.
-  else if (making && facts === null) out.push(text('p', 'posts-status warn', '識別名が「data-」で始まるページがあるかは、インポートのときに確認します。あれば、データの種類は保存せず、記事とページ・表だけを作成します（そのページは、データの種類を初めて保存するとエディタで開けなくなるためです）。'));
+  else if (making && facts === null) out.push(text('p', 'posts-status warn', words('acf.pages.unknown')));
   out.push(typesNodes(state, change));
   for (const dest of ['post', 'page']) {
     if (plan.posts[dest].fields.length > 0) out.push(tableNodes(state, dest, change));
   }
   const others = otherLines(plan);
   if (others.length > 0) {
-    out.push(h('details', { class: 'wpi-more', id: 'acf-others' }, text('summary', '', `移さないもの・注意（${others.length} 件）`),
+    out.push(h('details', { class: 'wpi-more', id: 'acf-others' }, text('summary', '', words('acf.check.others', { count: others.length })),
       h('ul', { class: 'wpi-notes' }, others.map((r) => text('li', r.level === 'warn' ? 'problem' : '', sentence(r.text))))));
   }
   return out;
 }
+
+const pageLine = (page, id) => words('acf.pages.line', { page, id });
 
 /**
  * The pages a first declaration closes (data.md §7): their number, and up to 20 of them. `when`:
@@ -60,29 +64,29 @@ export function checkNodes(state, change) {
  */
 function dataPagesNodes(dp, when, state = null) {
   const lead = {
-    check: `データの種類を初めて保存すると、識別名が「data-」で始まるページ ${dp.count} 件は、エディタで開けなくなります。内容が要るページは、インポートの前に識別名を変えるか、内容を控えてください。`,
-    done: `データの種類を初めて保存したため、識別名が「data-」で始まるページ ${dp.count} 件は、エディタで開けなくなりました。`,
-    kept: `データの種類を初めて保存すると、識別名が「data-」で始まるページ ${dp.count} 件がエディタで開けなくなるため、データの種類は保存していません。新しいデータの種類のデータも作成していません。内容が要るページの識別名を変えるか内容を控えてから、もう一度 zip を選択し、事前チェックでこの注意を確認してインポートしてください（インポート済みの記事とページは作成しません）。`,
+    check: words('acf.pages.check', { count: dp.count }),
+    done: words('acf.pages.done', { count: dp.count }),
+    kept: words('acf.pages.kept', { count: dp.count }),
   }[when];
   const box = when === 'check'
     ? h('label', { class: 'wpi-confirm acf-close-ok', for: 'acf-close-ok' },
       h('input', { type: 'checkbox', id: 'acf-close-ok', checked: state?.closeOk === true, onchange: (e) => { state.closeOk = e.target.checked; } }),
-      text('span', '', 'これらのページが開けなくなることを確認しました（選択しないと、データの種類は保存しません。記事とページ・表は作成します）'))
+      text('span', '', words('acf.pages.confirm')))
     : null;
   return h('div', { class: 'acf-data-pages' }, text('p', when === 'done' ? 'posts-status warn' : 'posts-status error', lead),
-    h('ul', { class: 'wpi-notes' }, dp.pages.map((p) => text('li', '', `${nameWords(p.title, '（タイトルなし）')}（識別名 ${sentence(p.id)}）`))),
-    dp.count > dp.pages.length ? text('p', 'wpi-detail', `ほか ${dp.count - dp.pages.length} 件`) : null, box);
+    h('ul', { class: 'wpi-notes' }, dp.pages.map((p) => text('li', '', pageLine(nameWords(p.title, words('acf.names.no-title')), sentence(p.id))))),
+    dp.count > dp.pages.length ? text('p', 'wpi-detail', words('acf.pages.more', { count: dp.count - dp.pages.length })) : null, box);
 }
 
 /** The post types offered as data types: a check box each; under one chosen, its fields. */
 function typesNodes(state, change) {
   const { plan, site, facts, choices } = state;
-  const box = h('fieldset', { class: 'wpi-part acf-types' }, h('legend', { text: 'データの種類にする投稿タイプ' }));
+  const box = h('fieldset', { class: 'wpi-part acf-types' }, h('legend', { text: words('acf.types.legend') }));
   if (plan.candidates.length === 0) {
-    box.append(text('p', 'posts-hint', 'データの種類にできる投稿タイプはありません（記事と固定ページのほかに、投稿タイプがありません）。'));
+    box.append(text('p', 'posts-hint', words('acf.types.none')));
     return box;
   }
-  box.append(text('p', 'posts-hint', '選択した投稿タイプを、データの種類にします。その投稿タイプの投稿は、データの下書きになります。注文・会員のように個人情報を含むと思われるものは、選択していません。'));
+  box.append(text('p', 'posts-hint', words('acf.types.about')));
   plan.candidates.forEach((cand, i) => {
     const id = `acf-type-${i}`;
     const type = plan.types.find((t) => t.cpt === cand.type) ?? null;
@@ -95,17 +99,18 @@ function typesNodes(state, change) {
     const fact = facts?.types.get(cand.type);
     const about = [];
     const moves = movesWords(state.summaries.find((s) => s.type === cand.type));
-    about.push(state.noAcf === true ? `${moves}を移します。` : cand.groups.length > 0 ? `フィールドグループ：${cand.groups.map((g) => `「${nameWords(g)}」`).join('・')}。` : cand.acf ? 'ACF で作成した投稿タイプです。' : `ACF のフィールドグループは付いていません（${moves}だけを移します）。`);
+    const groups = cand.groups.map((g) => words('acf.names.quoted', { text: nameWords(g) })).join(words('acf.names.separator'));
+    about.push(state.noAcf === true ? words('acf.types.moves', { what: moves }) : cand.groups.length > 0 ? words('acf.types.groups', { groups }) : cand.acf ? words('acf.types.by-acf') : words('acf.types.no-groups', { what: moves }));
     if (fact) about.push(factWords(fact));
-    if (type?.use && type.kept) about.push(`作成済みのデータの種類「${nameWords(type.label)}」（識別名 ${type.id}）に追加します。`);
-    else if (type?.use) about.push(`識別名 ${type.id} で作成します。`);
+    if (type?.use && type.kept) about.push(words('acf.types.adds-to', { label: nameWords(type.label), id: type.id }));
+    else if (type?.use) about.push(words('acf.types.new-id', { id: type.id }));
     if (type?.use && fact?.archive) about.push(archiveWords(fact.archive));
-    else if (type?.use && type.archive) about.push(`元の一覧のアドレス（${sentence(type.archive.path)}）が空いていれば、データの一覧のページを下書きで作成します。`);
-    lines.push(h('p', { class: 'wpi-detail', id: `${id}-why` }, about.join('')));
+    else if (type?.use && type.archive) about.push(words('acf.types.list-page', { address: sentence(type.archive.path) }));
+    lines.push(h('p', { class: 'wpi-detail', id: `${id}-why` }, sentences(about)));
     // What a limit undid (past 30 fields, past 20 types) or changed (its id taken), said by its check box.
     for (const l of typeLines(plan, cand.type)) lines.push(text('p', 'posts-status warn', sentence(l)));
     const row = h('div', { class: 'cti-take acf-type' },
-      h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', `「${nameWords(cand.label)}」（投稿タイプ ${sentence(cand.type)}・${cand.count.toLocaleString('en-US')} 件）`)), ...lines);
+      h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', words('acf.types.option', { label: nameWords(cand.label), type: sentence(cand.type), count: counted(cand.count) }))), ...lines);
     if (type?.use) row.append(fieldsNodes(state, type, i, change));
     box.append(row);
   });
@@ -120,44 +125,49 @@ function fieldsNodes(state, type, i, change) {
   rows.forEach((r, j) => {
     const fid = `acf-field-${i}-${j}`;
     const use = h('input', {
-      type: 'checkbox', id: fid, checked: r.use, disabled: r.locked, 'aria-label': `「${nameWords(r.label)}」を使う`,
+      type: 'checkbox', id: fid, checked: r.use, disabled: r.locked, 'aria-label': words('acf.fields.use-label', { field: nameWords(r.label) }),
       onchange: (e) => change(chooseField(state.choices, type.cpt, r.key, e.target.checked), fid),
     });
     let kind = text('span', '', kindWords(r.kind));
     if (r.kinds.length > 1) {
       const kid = `acf-kind-${i}-${j}`;
-      kind = h('select', { id: kid, 'aria-label': `「${nameWords(r.label)}」の入力形式`, onchange: (e) => change(chooseKind(state.choices, type.cpt, r.key, e.target.value), kid) },
+      kind = h('select', { id: kid, 'aria-label': words('acf.fields.kind-label', { field: nameWords(r.label) }), onchange: (e) => change(chooseKind(state.choices, type.cpt, r.key, e.target.value), kid) },
         r.kinds.map((k) => h('option', { value: k, selected: k === r.kind, text: kindWords(k) })));
     }
     body.append(h('tr', {},
-      h('td', { 'data-label': '使う' }, h('label', { class: 'acf-use' }, use)),
-      h('td', { 'data-label': 'WordPress の項目', text: nameWords(r.label) }),
-      h('td', { 'data-label': '入力形式' }, kind),
-      h('td', { 'data-label': '注意', text: r.locked ? 'データのタイトルです。いつも使います。' : r.notes.map(sentence).join('') })));
+      h('td', { 'data-label': words('acf.fields.use') }, h('label', { class: 'acf-use' }, use)),
+      h('td', { 'data-label': words('acf.fields.from'), text: nameWords(r.label) }),
+      h('td', { 'data-label': words('acf.fields.kind') }, kind),
+      h('td', { 'data-label': words('acf.fields.notes'), text: r.locked ? words('acf.fields.locked') : sentences(r.notes.map(sentence)) })));
   });
   const did = `acf-fields-${i}`;
   return h('details', { class: 'wpi-more acf-fields', id: did, open: state.open.has(did), ontoggle: (e) => (e.target.open ? state.open.add(did) : state.open.delete(did)) },
-    text('summary', '', `項目（${rows.length} 個のうち ${used} 個を使う。30 個まで）`),
+    text('summary', '', words('acf.fields.summary', { count: rows.length, used })),
     h('div', { class: 'wpi-scroll' }, h('table', { class: 'wpi-table acf-field-table' },
-      h('thead', {}, h('tr', {}, ...['使う', 'WordPress の項目', '入力形式', '注意'].map((t) => h('th', { scope: 'col', text: t })))), body)));
+      h('thead', {}, h('tr', {}, ...[words('acf.fields.use'), words('acf.fields.from'), words('acf.fields.kind'), words('acf.fields.notes')].map((t) => h('th', { scope: 'col', text: t })))), body)));
 }
 
 /** The fields of the posts' (post) or the pages' (page) table: a check box each (the pictures listed, never in it). */
 function tableNodes(state, dest, change) {
-  const words = dest === 'post' ? '記事' : '固定ページ';
-  const box = h('fieldset', { class: 'wpi-part acf-table' }, h('legend', { text: `${words}の表に含める項目` }));
-  box.append(text('p', 'posts-hint', `選択した項目の値を、${words}ごとに、下書きの本文の最後に表として追加します。メールアドレス・アドレス（URL）・ファイルの項目は、選択していません。画像は表に入れず、元の画像のアドレスを一覧に表示します。`));
+  const ofPosts = dest === 'post';
+  const box = h('fieldset', { class: 'wpi-part acf-table' }, h('legend', { text: ofPosts ? words('acf.table.posts-legend') : words('acf.table.pages-legend') }));
+  box.append(text('p', 'posts-hint', ofPosts
+    ? words('acf.table.posts-about')
+    : words('acf.table.pages-about')));
   tableRows(state.plan.posts[dest], state.plan.report).forEach((r, j) => {
     const id = `acf-table-${dest}-${j}`;
     const input = h('input', {
       type: 'checkbox', id, checked: r.use, disabled: r.picture, 'data-acf-table': dest, 'aria-describedby': `${id}-why`,
       onchange: (e) => change(chooseTable(state.choices, dest, r.key, e.target.checked), id),
     });
-    const note = [r.group ? `フィールドグループ「${nameWords(r.group)}」。` : '', r.picture ? '画像の項目は表に入れません。' : '', ...r.notes.map(sentence)].join('');
-    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', `「${nameWords(r.label)}」`)), h('p', { class: 'wpi-detail', id: `${id}-why`, text: note })));
+    const note = sentences([r.group ? words('acf.table.group', { group: nameWords(r.group) }) : '', r.picture ? words('acf.table.picture') : '', ...r.notes.map(sentence)]);
+    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', words('acf.names.quoted', { text: nameWords(r.label) }))), h('p', { class: 'wpi-detail', id: `${id}-why`, text: note })));
   });
   return box;
 }
+
+/** A picture of an item, not taken in: its address and the field it was in. */
+const imageLine = (address, field) => words('acf.done.image', { address, field });
 
 /** Before the WXR files: the new data types saved (acf-import-core.mjs saveTypes). */
 export const beforeImport = (state) => saveTypes(state, call);
@@ -167,34 +177,36 @@ export function resultNodes(done, reports, noAcf = false) {
   const out = [text('h3', 'wpi-sub', sectionName(noAcf))];
   const all = acfReports(reports);
   const lines = [];
-  if (done.added.length > 0) lines.push(text('li', '', `データの種類 ${done.added.map((l) => `「${nameWords(l)}」`).join('')}を保存しました。`));
+  const added = done.added.map((l) => words('acf.names.quoted', { text: nameWords(l) })).join(words('acf.names.run-separator'));
+  if (done.added.length > 0) lines.push(text('li', '', words('acf.done.saved', { types: added })));
   // (Not saved for the pages of data- ids it would close: said with them, under the list.)
   if (done.why && !done.dataPages) lines.push(h('li', { class: 'problem', text: savedWhy(done.why) }));
   if (all.refused?.message) lines.push(h('li', { class: 'problem', text: sentence(all.refused.message) }));
   for (const [, t] of all.types) {
     if (t.state === 'refused') {
-      lines.push(h('li', { class: 'problem', text: `「${nameWords(t.label)}」：${sentence(t.message)}` }));
+      lines.push(h('li', { class: 'problem', text: words('acf.entry.why', { entry: nameWords(t.label), why: sentence(t.message) }) }));
       continue;
     }
-    const parts = [`「${nameWords(t.label)}」：${t.create.toLocaleString('en-US')} 件のデータを下書きで作成しました`];
-    if (t.exists > 0) parts.push(`（インポート済み ${t.exists.toLocaleString('en-US')} 件）`);
-    if (t.skip > 0) parts.push(`（作成できなかったもの ${t.skip.toLocaleString('en-US')} 件）`);
-    lines.push(text('li', '', `${parts.join('')}。${archiveWords(t.archive, true)}`));
+    const more = [];
+    if (t.exists > 0) more.push(words('acf.done.exists', { count: counted(t.exists) }));
+    if (t.skip > 0) more.push(words('acf.done.skip', { count: counted(t.skip) }));
+    const label = nameWords(t.label);
+    lines.push(text('li', '', sentences([words('acf.done.made', { type: label, count: counted(t.create), more: more.join('') }), archiveWords(t.archive, true)])));
   }
-  if (all.counts.tables > 0) lines.push(text('li', '', `記事・固定ページ ${all.counts.tables.toLocaleString('en-US')} 件の下書きに、カスタムフィールドの値の表を追加しました。`));
-  if (lines.length === 0) lines.push(text('li', '', '作成したデータの種類・データ・表はありません。'));
+  if (all.counts.tables > 0) lines.push(text('li', '', words('acf.done.tables', { count: counted(all.counts.tables) })));
+  if (lines.length === 0) lines.push(text('li', '', words('acf.done.nothing')));
   out.push(h('ul', { class: 'wpi-summary' }, lines));
   if (done.dataPages) out.push(dataPagesNodes(done.dataPages, done.why ? 'kept' : 'done'));
   const noted = all.entries.filter((e) => e.action !== 'create' || (Array.isArray(e.notes) && e.notes.length > 0) || (Array.isArray(e.images) && e.images.length > 0));
   if (noted.length > 0) {
-    out.push(h('details', { class: 'wpi-more' }, text('summary', '', `確認が要るデータ（${noted.length} 件${all.entriesTrimmed ? '。報告が大きいため一部' : ''}）`),
+    out.push(h('details', { class: 'wpi-more' }, text('summary', '', all.entriesTrimmed ? words('acf.done.noted-some', { count: noted.length }) : words('acf.done.noted', { count: noted.length })),
       h('ul', { class: 'wpi-notes' }, noted.map((e) => h('li', {}, text('span', '', entryWords(e)),
-        h('ul', {}, [...entryNotes(e).map((l) => text('li', '', l)), ...(Array.isArray(e.images) ? e.images : []).map((img) => text('li', '', `画像（移していません）：${sentence(img?.url) || '（アドレスなし）'}（項目「${nameWords(img?.near, '項目')}」）`))]))))));
+        h('ul', {}, [...entryNotes(e).map((l) => text('li', '', l)), ...(Array.isArray(e.images) ? e.images : []).map((img) => text('li', '', imageLine(sentence(img?.url) || words('acf.done.no-address'), nameWords(img?.near, words('acf.entry.field')))))]))))));
   }
   const links = [];
-  if (done.added.length > 0 || [...all.types.values()].some((t) => t.create > 0)) links.push(h('a', { class: 'link', href: 'types.html', text: 'データの種類を開く' }));
+  if (done.added.length > 0 || [...all.types.values()].some((t) => t.create > 0)) links.push(h('a', { class: 'link', href: 'types.html', text: words('acf.done.open-types') }));
   for (const [, t] of all.types) {
-    if (t.archive?.state === 'create' && t.archive.id) links.push(h('a', { class: 'link', href: `index.html#p=${encodeURIComponent(t.archive.id)}`, text: `「${nameWords(t.label)}」の一覧のページをエディタで開く` }));
+    if (t.archive?.state === 'create' && t.archive.id) links.push(h('a', { class: 'link', href: `index.html#p=${encodeURIComponent(t.archive.id)}`, text: words('acf.done.open-list', { type: nameWords(t.label) }) }));
   }
   if (links.length > 0) out.push(h('div', { class: 'wpi-actions wpi-open' }, links));
   return out;

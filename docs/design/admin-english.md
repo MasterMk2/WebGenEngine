@@ -712,3 +712,67 @@
   - `node --test packages/editor/words.test.mjs`（18/18 通過）
   - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
   - `WGE_LANG=en` で `home-core.mjs`・`account-mail-core.mjs`・`security-core.mjs` の代表 40 値を調べ、段 3a 範囲の文言に日本語・二重空白・未解決の鍵が無いことを確かめた
+
+## 28. 段 4b：従来型テーマの変換・ACF・Contact Form 7 の取り込み（2026-12-22）
+
+移行用プラグインの zip を受ける部分（`import.html` に `import()` で読まれる `classic-*`・`acf-*`・`cf7-*`）。`import.html` と `import*`・`theme-*`・`wp-*` は段 4a（§27）。`import.html` の `data-words-groups` に `classic acf cf7` を足すのと、`words.mjs` が Worker の中で表を読むようにするのは 4a。4b だけでも画面は日英とも動く（表は 1 本にまとめた `words/<言語>.json` で読まれ、Worker は `failed` と答えて主スレッドの道になる）が、まとめた表が読めないときの予備と、Worker の道は、4a と合わさってから働く。
+
+### 28.1 移したもの
+
+- 表へ移したファイル（12。`words.test.mjs` の `MOVED` に入れた）：
+  - `classic`（503 鍵）：`classic-theme-core.mjs`・`classic-import-core.mjs`・`classic-import.mjs`・`classic-work-core.mjs`・`classic-worker.mjs`（文は無い）
+  - `acf`（178 鍵）：`acf-core.mjs`・`acf-import-core.mjs`・`acf-import.mjs`
+  - `cf7`（149 鍵）：`cf7-core.mjs`・`cf7-import-core.mjs`・`cf7-import.mjs`
+  - `theme-ui`（3 鍵を足した）：`classic-handoff-core.mjs`。この 1 つだけは `theme.html`（色・スタイル）が読み、そこでは `classic` の表を読まないので、`ALWAYS` にある `theme-ui` に置いた。`theme-import.mjs` が「{why}。{next}」とつなぐので、`theme-ui.handed.why` は日英とも文末の句点を付けない
+- 日本語の文は移す前と 1 字も変えていない
+
+### 28.2 サイトに残る文は移さない（`import-site-words.mjs`）
+
+取り込みが下書き・テーマの部品・`rules.json`・`types.json` に書き込む文は、画面の言語ではなくサイトの言語（D11、§4.6）に従うべきなので、表に入れず、新しいファイル `import-site-words.mjs` に集めた（日本語のまま。`MOVED` には入れない）。サイトの言語を決めるとき（D11）に、ここだけを見ればよい。
+
+| 元 | 残した文 | 書き込む先 |
+|---|---|---|
+| Contact Form 7 | 送信ボタン「送信」、件名「フォーム「…」の送信」、ルールの名前「…の通知」 | ページの下書き、`rules.json` |
+| ACF | 項目の見出し「タイトル」「本文」「アイキャッチ画像」「分類」「項目」、種類の名前「データ」、「はい」「いいえ」 | `types.json`、データの下書き |
+| 従来型テーマ | メニューの読み上げの名前「メインメニュー」「フッターのメニュー」、「本文へ移動」、「サイドバー」、ソースの先頭と仮の写真の前の注釈 | ヘッダー・フッター・レイアウト・共通パーツの下書き |
+
+同じファイルに、書き込まないが画面の文でもないもの（日本語のサイトの投稿タイプや項目の名前から個人情報を見つける語「注文」「会員」「メール」「住所」など）も置いた。日本語のサイトを英語の画面で取り込んでも、同じように見つける必要があるため。日本語の日付と見出しを読む正規表現は、元のファイルに残した。
+
+### 28.3 Worker（zip を開いて推定する所）
+
+- 分担：`words.mjs` は、Worker の名前（`self.name`）が `ja`・`en` のときだけ、その言語の表（`words/<言語>.json`）を読む（段 4a）。ここでは、`classic-import.mjs` が `new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module', name: wordsLang() })` と、画面の言語を名前で渡す。`no-window-message.test.mjs` の `AS_WORKER` は、名前なしと `name: wordsLang()` の 2 通りだけを受ける（ほかの名前・ほかの引数は落ちる。落ちる例も足した）
+- **`classic-worker.mjs` は `classic-work-core.mjs` を先頭で読まず、要求が来てから `import()` で読む**。`words.mjs` は最上位の `await` で表を読む。先頭で読むと、その間に届いた要求の `message` は聞き手がまだ無いので失われ、答えも `error` も来ない（Chromium 1255 で 6 秒待って確かめた）。画面は待ち続け、主スレッドの道にも落ちない。先に聞き、あとで読めば届く。読めなかったとき（表が無い、名前が違う）は渡された口へ `failed` と答え、画面が主スレッドでやり直す
+- 入口の守り（最初の文、`message` を 1 つだけ）は変えていない
+- main の Worker は、段 2b で `theme-core.mjs` が `words.mjs` を読むようになってから起動に失敗し（`node:fs` を読もうとする）、いつも主スレッドの道で動いていた。画面の答えは同じなので気付きにくい。4a と 4b で Worker の道に戻る
+- 迷ったこと：画面が表をメッセージで Worker に渡す形も考えた。Worker の中で表を取りに行かずに済むが、`words.mjs` に受け口がもう 1 つ要り、表が届く前にモジュールの先頭で引く語（`WORDS` の組み立て）があるので順番も縛られる。表は 1 本でブラウザのキャッシュも効くので、名前で渡す 4a の形にした
+
+### 28.4 推奨で決定したこと（推奨は担当が書いた）
+
+1. **文をつなぐ所は、つなぎ方も表に置く**：`classic.clause.separator`（「。」／空白）・`classic.names.separator`（「・」／「, 」）など。「A。B」の形でつなぐ関数は、英語では文末の `.` を付けた文を空白でつなぐ
+2. **判定を画面の文に頼らない**：`notMadeWords`（作っていないレイアウトの理由）は、報告の題名「レイアウト（…・…）」を切り分けて種類を読んでいた。英語では形が違うので、`no-layout` の報告の行に種類（`kinds`）を持たせ、それを見る。日本語の答えは同じ
+3. **差し込む名前の引用符**：英語の文は名前を “…” で囲むので、名前の中の “ ” は ‘ ’ に替える（`quotable`。英語のときだけ）。日本語で「」を『』に替える `plainLabel` と、そのほかの始末（制御文字・書字方向の文字を除く、長さを切る）は前と同じ所で同じにしている。`innerHTML` は増やしていない
+4. **「アドレス」は URL と訳す**（メールアドレスと紛れるため。段 4a と同じ）
+5. `acf.becomes.html` は、表の試験が拡張子と読むので `acf.becomes.rich-text` にした
+6. `acf-import-core.test.mjs` の、画面の文字列に古い言葉が無いことを見る試験は、`acf-import.mjs` の代わりに `words/ja/acf.json` を読む（見る言葉は変えていない）
+
+### 28.5 残ること
+
+- 英語の画面にまだ日本語で出るもの：サーバーの文（段 5。`WpImport.php`・`WpData.php`・`WpThemeParts.php` の報告、`{why}` に入る断りの文、移行用プラグインが `manifest.json` に書く注意）
+- 英語のネイティブの見直し
+- サイトの言語（D11）が決まったら、`import-site-words.mjs`
+
+### 28.6 確かめたこと（2026-12-22）
+
+- `packages/editor` の node の試験：1,498 件すべて通過、失敗 0（90 ファイルで 1,494 件、別に回した `plugin-host-screen.test.mjs` が 4 件）
+- 日本語が main と同じこと：
+  - `classic-theme-core`・`classic-import-core`・`acf-core`・`acf-import-core`・`cf7-core`・`cf7-import-core` の試験が呼ぶ関数を、main と作業コピーの両方で同じ引数で呼び、答えを丸ごと比べた。3,478 回で違い 0（`no-layout` の行に足した `kinds` を除く）
+  - 本物のサーバー（php:8.3-apache の `php -S`、一時の独立版）と Chromium 1255（Playwright、一時プロファイル）で、main と、4a の作業中のファイルを合わせた写しに同じ zip を通し、`#zip-check`・`#zip-result` の文字・`aria-label`・`title`・プレビューの中身を比べた（事前チェック、4 ページ × 2 幅、「場所」、選択なし・全部、インポートの結果、同じ zip をもう一度）。見本の zip、ACF・Contact Form 7 の見本を足した zip、両方のデータの無い zip の 3 つで、違い 0（38,280 個の文字列）
+- 英語（`WGE_LANG=en`、`wge_lang=en`）：同じ試験の呼び出しの英語の答え 965 通りと、画面の通し 2 回で、未解決の鍵・二重空白は 0。残った日本語は、サイトの中身の名前とサーバーの文だけ
+- Worker の道：4a と合わせた写しで、日英とも Worker から `done` が届いた（main では `error` のあと主スレッド）
+- 4b だけの形（この枝のまま）：同じサーバーで、日本語は ACF・Contact Form 7 の見本を足した zip で main と違い 0（14,289 個）、英語の事前チェックで未解決の鍵 0。Worker は `failed` と答え、主スレッドで終わる
+
+### 28.7 確かめていないこと
+
+- 4a の最終の形と合わせた通し（写しは 4a の作業の途中のもの）
+- 画面に出せなかった文（大きすぎるファイル、段に分けた事前チェック、保存の失敗など。main のソースの文と、差し込む値の対応は目で見た）
+- Firefox・Safari、375px の画面の幅
