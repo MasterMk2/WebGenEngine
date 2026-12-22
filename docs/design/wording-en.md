@@ -196,6 +196,23 @@
 | 項目名と値の組 | Label-and-value pairs | カードの `meta` |
 | 詳細設定（項目の） | Advanced | |
 
+### 3.x 段 3b で使った言葉（案。2026-12-22）
+
+バックアップと定期実行・更新の表（`operations`・`updates`）で使った。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 日時を指定して公開 | Schedule / Schedule publishing | ボタン / 窓の見出し |
+| 予約を取り消す | Cancel schedule | |
+| 今すぐバックアップ | Back up now | |
+| この時点に復元 | Restore to this point | |
+| 復元前 / 更新前（バックアップの種類） | Before restore / Before update | |
+| PHP の上限 / 上限を測り直す | PHP limits / Measure limits again | |
+| サイト点検 | Site checks | |
+| 今すぐ確認 / 今すぐ更新 | Check now / Update now | |
+| 前のバージョンに戻す | Roll back to the previous version | |
+| 配布元（更新の） | Update server | |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること

@@ -173,7 +173,7 @@ export function itemWords(item, now, thisYear = null) {
     case 'updates': {
       // The published pages not all written again yet by the version running (site.md §3.3), after.
       const itemText = updatesWords(item, now);
-      return { ...itemText, text: itemText.text + rewriteWords(item.rewrite) };
+      return { ...itemText, text: [itemText.text, rewriteWords(item.rewrite)].filter((t) => t !== '').join(words('common.sentence.separator')) };
     }
     case 'unused-settings': {
       // The keys this version does not use, by file (updates.md §11): names from the files, cut by the server.

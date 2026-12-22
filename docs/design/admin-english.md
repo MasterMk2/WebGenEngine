@@ -712,3 +712,28 @@
   - `node --test packages/editor/words.test.mjs`（18/18 通過）
   - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
   - `WGE_LANG=en` で `home-core.mjs`・`account-mail-core.mjs`・`security-core.mjs` の代表 40 値を調べ、段 3a 範囲の文言に日本語・二重空白・未解決の鍵が無いことを確かめた
+
+## 24. 段 3b：バックアップと定期実行・更新（2026-12-22）
+
+- 移したファイル（6）：
+  - バックアップと定期実行・日時を指定して公開：`operations.html`・`operations.mjs`・`operations-ui.mjs`・`operations-core.mjs`（172 鍵：`words/<言語>/operations.json`）
+  - 更新：`updates-core.mjs`・`updates-ui.mjs`（111 鍵：`words/<言語>/updates.json`）
+- 決めたこと：
+  - `words.mjs` の `ALWAYS` に `'operations'` と `'updates'` を足した。`cronPanel` はセットアップとアカウントの画面、予約の部品はエディタとデータの画面、`ago`・`localLabel`・`rewriteWords` はセキュリティの状態からも読まれるため。これで §14 の 12 に書いた「セットアップの最後の定期実行の欄は英語の画面でも日本語」は無くなった
+  - 日時は §2.3 のとおり `Intl` を使わず、曜日と月の名前を表に置いた（`Thu, Dec 3, 10:00`、ほかの年は `Thu, Dec 3, 2026, 10:00`）。PHP の上限の「測った日時」だけは、もともと `toLocaleString` なので `wordsLocale()` で書く
+  - 文は 1 つの文を 1 つの鍵にし、文と文は `common.sentence.separator`（日本語は空、英語は空白）、並びは `common.list.separator` でつなぐ。文の途中だけの鍵は、括弧の補足（`updates.checked.ago`・`operations.lim.ext-yes` など）に限る
+  - サーバーが返す符号（断った理由、行った人、方針）から鍵を引く所は、`operations-core.mjs` の `wordOf(鍵の表, 符号)` を通す。表が自分で持つ名前だけを見るので、`constructor` のような利用者名でも壊れない
+  - 前のバージョンに戻す確認のボタンを赤くするかは、ボタンの文字「戻す」との比較ではなく、`rollbackQuestion` が返す `danger: true` で決める（文字で比べると英語で効かない）
+  - 予約の「開くボタン」（`operations.sched.open`：Schedule）と「窓の見出し」（`operations.sched.dialog-title`：Schedule publishing）は、日本語が同じでも鍵を分けた
+  - `.title` の鍵は画面の名前の `operations.page.title` だけにした（§23 と同じ理由）。確かめる窓の見出しは `operations.rq.heading`。ナビと同じ言葉の所は `nav.item.operations` を使う
+  - `security-core.mjs` の 1 行だけを直した。更新の項目の文のあとに `rewriteWords` の文を続ける所で、英語では間の空白が抜けるため `common.sentence.separator` でつないだ（日本語は同じ）
+- 残ること：
+  - サーバーが作って返す文（`said()` で出す断りの文、ダウンロードの時間の注記 `timeLimit.note`、定期実行の前回の問題 `lastRun.errors`）は、段 5 まで日本語のまま
+  - `publish-batch.mjs` は `zoneWords()` を全角の括弧で囲む。そのファイルを移すときに直す
+  - 配布元の英語が表で分かれている（`security.json` は update source・release server、`updates.json` は update server）。用語の見直しのときにそろえる
+- 確かめたこと：
+  - `node --test packages/editor/*.test.mjs`（1493/1493 通過、`plugin-host-screen.test.mjs` は別に回して 4/4 通過）。`operations-core.test.mjs`・`updates-core.test.mjs`・`security-core.test.mjs` は変えていない
+  - 日本語の文が変わっていないこと：移す前と後の `operations-core`・`updates-core`・`security-core` に同じ 1152 通りの入力を渡し、結果がすべて一致した。`operations.html` と予約・定期実行の部品も、簡易の DOM と偽の API で 9 場面 79 段を動かし、画面の文・属性・送った要求がすべて一致した
+  - `WGE_LANG=en` で同じ入力と場面を動かし、日本語・二重空白・未解決の鍵・埋まらない `{name}` が無いこと（理由や回数の無い、サーバーが返さない形の入力は除く）
+  - `packages/server/test.php`（PHP 8.3）：2448 通過・0 失敗
+- 確かめていないこと：実際のブラウザでの表示と折り返し、英語を母語にする人の見直し
