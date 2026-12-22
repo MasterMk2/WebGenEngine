@@ -966,11 +966,11 @@ final class Notices
      * or answered by publishing the page, $open), tells whoever asked. $actor is who did it, never
      * told of their own doing. Who and what are settled now; the messages go once the answer is out,
      * one after the other (mail.md §22): the record failing stops the rest, said in one fixed line.
-     * $thingTitle names a thing of a data type by the version asked for (Api::entryTitle: its type's name
-     * and title, null for anything else): such a request is said to be of data, and its way back is its
-     * form. Never throws.
+     * $thingTitle names a thing of a data type by the version asked for, in the words of whoever is told
+     * (Api::entryTitle: its type's name and title, null for anything else): such a request is said to be
+     * of data, and its way back is its form. Never throws.
      *
-     * @param (\Closure(string, ?int): ?string)|null $thingTitle
+     * @param (\Closure(string, ?int, Words): ?string)|null $thingTitle
      */
     public function afterApi(string $target, int $status, array $reply, ?array $open, string $actor, ?\Closure $thingTitle = null): void
     {
@@ -981,7 +981,7 @@ final class Notices
             [, $page, $what] = $m;
             $review = is_array($reply['review'] ?? null) ? $reply['review'] : null;
             // Named as asked for: the draft may have been retitled since, by anyone who edits it.
-            $thingOf = static fn (array $r): ?string => $thingTitle === null ? null : $thingTitle($page, isset($r['version']) ? (int) $r['version'] : null);
+            $thingOf = static fn (array $r): \Closure => static fn (Words $words): ?string => $thingTitle === null ? null : $thingTitle($page, isset($r['version']) ? (int) $r['version'] : null, $words);
             $letters = [];
             if ($what === 'request' && $review !== null && $review['state'] === 'open') {
                 $letters = $this->toPublishers($page, $review, $actor, $thingOf($review));
@@ -1011,9 +1011,10 @@ final class Notices
     /**
      * The editors and admins who take review notices, not the one asking: one message each, in their language.
      *
+     * @param \Closure(Words): ?string $thingIn a thing of a data type as each language names it, null for a page
      * @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}> what send() takes, a message each
      */
-    private function toPublishers(string $page, array $review, string $actor, ?string $thing): array
+    private function toPublishers(string $page, array $review, string $actor, \Closure $thingIn): array
     {
         $by = (string) ($review['by'] ?? '');
         $q = $this->db->prepare("SELECT u.name, m.address FROM users u JOIN user_mail m ON m.user = u.name
@@ -1022,8 +1023,11 @@ final class Notices
         $q->execute([$by, $actor]);
         $at = (int) ($review['at'] ?? ($this->now)());
         $letters = [];
+        $things = [];
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $p) {
             $words = $this->wordsOf((string) $p['name']);
+            $things += array_key_exists($words->lang(), $things) ? [] : [$words->lang() => $thingIn($words)];
+            $thing = $things[$words->lang()];
             $letters[] = ['review-request', (string) $p['name'], (string) $p['address'], $page, $words->t('mail.request.subject', ['site' => $this->siteName]), $this->body($words, [
                 $words->t('mail.request.what', ['site' => $this->siteName, 'name' => self::name($by)]),
                 '',
@@ -1042,9 +1046,10 @@ final class Notices
      * Whoever asked, in their language, when they gave an address and take review notices (and did not
      * answer it themselves).
      *
+     * @param \Closure(Words): ?string $thingIn a thing of a data type as their language names it, null for a page
      * @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}>
      */
-    private function toAsker(string $kind, string $page, array $review, string $actor, ?string $thing): array
+    private function toAsker(string $kind, string $page, array $review, string $actor, \Closure $thingIn): array
     {
         $by = (string) ($review['by'] ?? '');
         if ($by === '' || $by === $actor) {
@@ -1057,6 +1062,7 @@ final class Notices
             return [];
         }
         $words = $this->wordsOf($by);
+        $thing = $thingIn($words);
         $site = ['site' => $this->siteName];
         $who = ['name' => self::name((string) ($review['decidedBy'] ?? $actor) ?: $actor)];
         // A page, or a thing of a data type (opened from its form, posts.html#e=…, review.md §4.7).

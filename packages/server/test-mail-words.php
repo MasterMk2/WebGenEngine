@@ -380,6 +380,20 @@ foreach (['ja', 'en'] as $acting) {
     $kept = [];
     $notices->afterApi('/api/pages/about/request', 200, ['review' => ['state' => 'open', 'by' => 'someone', 'at' => AT]], null, 'someone');
     check(count($kept) === 5 && $langsOf($kept) === $expected, "a request to publish told to five, the request in {$acting}: each in their own language: " . json_encode($langsOf($kept)));
+    // A thing of a data type named in the words of whoever is told (Api::entryTitle: one with no title), and asked for its name once a language.
+    $kept = [];
+    $asked = [];
+    $untitled = static function (string $page, ?int $version, Words $words) use (&$asked): string {
+        $asked[] = $words->lang();
+        return $words->t('api.entry.no-title', ['type' => 'Stall']);
+    };
+    $notices->afterApi('/api/pages/data-stall-2/request', 200, ['review' => ['state' => 'open', 'by' => 'someone', 'at' => AT]], null, 'someone', $untitled);
+    $named = array_filter($kept, static fn (array $m): bool => str_contains($m['body'], $expected[$m['to']] === 'en' ? 'Stall: (No title)' : 'Stall：（タイトルなし）'));
+    sort($asked);
+    check(count($kept) === 5 && count($named) === 5 && $asked === ['en', 'ja'], "a thing without a title told to five, the request in {$acting}: named in each one's language: " . json_encode([count($named), $asked]));
+    $kept = [];
+    $notices->afterApi('/api/pages/data-stall-2/reject', 200, ['review' => ['state' => 'rejected', 'by' => 'chosen-en', 'at' => AT, 'decidedBy' => 'chosen-ja', 'decidedAt' => AT]], null, 'chosen-ja', $untitled);
+    check(count($kept) === 1 && str_contains($kept[0]['body'], 'Stall: (No title)'), "and whoever asked for it, the request in {$acting}: " . json_encode(array_column($kept, 'to')));
     foreach ($whose as $name => [, , , $lang]) {
         $kept = [];
         $notices->backupDownloaded($name, 'chosen-en', 'x');
