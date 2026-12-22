@@ -81,10 +81,12 @@ check($psRead('about.html') === $psAbout, 'styles: the pages themselves are as t
 check(($ps('GET', '/api/pages')[1]['pluginStyles'] ?? null) === [['id' => 'cafe', 'css' => $psWritten]], 'styles: the preview has it as style.css does');
 // The same by an admin reading in English (the site opened in English too, as the entry opens it): turned
 // off and on, and a page published, what is written is the same to the byte (admin-english.md §30.2, §31).
+// But when it was published, which the sitemap says to the second: the two are published one after the other.
 $psWrittenAll = static function () use ($psDir): array {
     $out = [];
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($psDir . '/site', FilesystemIterator::SKIP_DOTS)) as $f) {
-        $out[substr($f->getPathname(), strlen($psDir))] = hash_file('sha256', $f->getPathname());
+        $bytes = (string) file_get_contents($f->getPathname());
+        $out[substr($f->getPathname(), strlen($psDir))] = hash('sha256', $f->getFilename() === 'sitemap.xml' ? (string) preg_replace('#<lastmod>[^<]*</lastmod>#', '<lastmod/>', $bytes) : $bytes);
     }
     ksort($out);
     return $out;
