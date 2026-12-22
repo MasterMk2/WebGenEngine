@@ -16,6 +16,9 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+// Its refusals and notes, in the language of the request (admin-english.md §33).
+require_once __DIR__ . '/Words.php';
+
 final class EditionRename
 {
     /** The keys of the body (§3.1). */
@@ -65,12 +68,12 @@ final class EditionRename
         $names = $this->folders === null ? self::KEYS : array_merge(self::KEYS, self::FOLDER_KEYS);
         foreach (array_keys($input) as $name) {
             if (!in_array($name, $names, true)) {
-                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $name . ' は使えない項目です（使えるのは ' . implode('・', $names) . '）']];
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.unknown-of', ['name' => $name, 'names' => implode(Words::say('editions.input.names-separator'), $names)])]];
             }
         }
         foreach (['redirect', 'dryRun', 'folderRedirect'] as $flag) {
             if (!is_bool($input[$flag] ?? false)) {
-                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $flag . ' は true か false です']];
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.boolean', ['name' => $flag])]];
             }
         }
         if (($first = $this->editions->find($id)) === null) {
@@ -82,37 +85,37 @@ final class EditionRename
         // 転送をやめる (§3.3): that old id alone, never with a rename.
         if (array_key_exists('dropRedirect', $input)) {
             if (count($input) !== 1 || !Editions::validId($input['dropRedirect'])) {
-                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'dropRedirect は、転送をやめる古いアドレスに使う名前だけを送ります']];
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.rename.drop-alone')]];
             }
             return $this->locked($id, $key, fn (array $row): array => $this->drop($row, $input['dropRedirect']));
         }
         // 転送を削除 of an old public folder (§4.3): that one alone, never with a rename.
         if (array_key_exists('dropFolderRedirect', $input)) {
             if (count($input) !== 1 || !Editions::validArchivePath($input['dropFolderRedirect'])) {
-                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'dropFolderRedirect は、転送を削除する古い公開フォルダ名だけを送ります']];
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.rename.drop-folder-alone')]];
             }
             return $this->locked($id, $key, fn (array $row): array => $this->dropFolder($row, $input['dropFolderRedirect']));
         }
         if (!array_key_exists('label', $input) && !array_key_exists('id', $input) && !array_key_exists('folder', $input)) {
             return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $this->folders === null
-                ? '変更する表示名（label）かアドレスに使う名前（id）を送ります'
-                : '変更する表示名（label）・アドレスに使う名前（id）・公開フォルダ名（folder）のどれかを送ります']];
+                ? Words::say('editions.rename.nothing')
+                : Words::say('editions.rename.nothing-folders')]];
         }
         $folder = $input['folder'] ?? null;
         if (array_key_exists('folder', $input) && !is_string($folder)) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'folder は文字列です']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.string', ['name' => 'folder'])]];
         }
         if (!is_string($input['confirm'] ?? '')) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'confirm は文字列です']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.string', ['name' => 'confirm'])]];
         }
         $folderRedirect = $input['folderRedirect'] ?? true;
         $label = $input['label'] ?? null;
         if ($label !== null && !Editions::validLabel($label)) {
-            return [422, ['ok' => false, 'reason' => 'edition-label', 'message' => '表示名は 1 行で、' . Editions::MAX_LABEL . ' 文字までにしてください']];
+            return [422, ['ok' => false, 'reason' => 'edition-label', 'message' => Words::say('editions.label-form', ['max' => Editions::MAX_LABEL])]];
         }
         $to = $input['id'] ?? null;
         if ($to !== null && !Editions::validId($to)) {
-            return [422, ['ok' => false, 'reason' => 'edition-id', 'message' => 'アドレスに使う名前は英小文字・数字・ハイフンで、32 文字までにしてください（例: 2027）']];
+            return [422, ['ok' => false, 'reason' => 'edition-id', 'message' => Words::say('editions.rename.id-form')]];
         }
         $redirect = $input['redirect'] ?? true;
         // Its look: what would change, and what stands in the way. It changes nothing, so it waits for no lock.
@@ -163,7 +166,7 @@ final class EditionRename
     {
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::busy()]];
         }
         try {
             $row = $this->editions->find($id);
@@ -202,7 +205,7 @@ final class EditionRename
             $this->editions->recordRename($row['id'], $to, $label, $redirect);
         } catch (\Throwable $e) {
             error_log('wge: renaming the edition ' . $row['id'] . ' failed: ' . $e->getMessage());
-            return [500, ['ok' => false, 'reason' => 'storage', 'message' => '名前を変更できませんでした（何も変更していません）: ' . Db::errorShown($e)]];
+            return [500, ['ok' => false, 'reason' => 'storage', 'message' => Words::say('editions.rename.failed', ['detail' => Db::errorShown($e)])]];
         }
         $now = $this->editions->find($to);
         $written = $this->rewritePrivate($row, $now);
@@ -229,7 +232,7 @@ final class EditionRename
         if (!is_int($done)) {
             error_log('wge: the private edition ' . $now['id'] . ' was renamed, its pages not written again: ' . $done);
         }
-        return is_int($done) ? ['rewrote' => $done] : ['notRewritten' => $done, 'message' => '名前は変更しましたが、非公開のページを書き直せませんでした（ページの中の「関係者に見せる」のアドレスが古いままです）。もう一度公開するか、サーバー管理者に連絡してください: ' . $done];
+        return is_int($done) ? ['rewrote' => $done] : ['notRewritten' => $done, 'message' => Words::say('editions.rename.not-rewritten', ['detail' => $done])];
     }
 
     /**
@@ -247,7 +250,7 @@ final class EditionRename
             return [409, ['ok' => false, 'reason' => 'not-ready'] + $report];
         }
         if (!$byOperator && $confirm !== $row['label']) {
-            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '公開サイトのアドレスが変わります。確認のため、confirm にエディションの表示名（' . $row['label'] . '）を入力してください']];
+            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => Words::say('editions.rename.confirm', ['label' => $row['label']])]];
         }
         if ($beforeFiles !== null) {
             $beforeFiles();
@@ -281,7 +284,7 @@ final class EditionRename
     private function drop(array $row, string $old): array
     {
         if (!$this->editions->dropRename($old, $row['id'])) {
-            return [404, ['ok' => false, 'reason' => 'redirect-unknown', 'message' => '「' . $old . '」から「' . $row['label'] . '」への転送はありません']];
+            return [404, ['ok' => false, 'reason' => 'redirect-unknown', 'message' => Words::say('editions.redirect.none', ['from' => $old, 'label' => $row['label']])]];
         }
         return [200, ['ok' => true, 'dropped' => $old, 'edition' => $this->editions->describedOne($this->editions->find($row['id'])), 'editions' => $this->editions->described(), 'renamedFrom' => $this->editions->renamedFrom($row['id'])]];
     }
@@ -300,7 +303,7 @@ final class EditionRename
         }
         $other = $this->editions->find($to);
         if ($other !== null) {
-            return [['reason' => 'edition-exists', 'message' => '「' . $to . '」は、エディション「' . $other['label'] . '」がアドレスに使っています。別の名前にしてください']];
+            return [['reason' => 'edition-exists', 'message' => Words::say('editions.rename.id-taken', ['id' => $to, 'label' => $other['label']])]];
         }
         $by = $this->editions->renamedTo($to);
         if ($by !== null && $by !== $row['id']) {

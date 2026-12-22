@@ -16,6 +16,9 @@ use PDO;
 use WebGenEngine\Source\Node;
 use WebGenEngine\Source\SourceFormat;
 
+// Its refusals and notes, in the language of the request (admin-english.md §33).
+require_once __DIR__ . '/Words.php';
+
 final class EditionCopy
 {
     /** What may be copied besides the things, each copied unless said otherwise (the things: none unless named). */
@@ -60,37 +63,37 @@ final class EditionCopy
     {
         $refuse = static fn (string $key, string $message): array => [null, self::refusal($key, $message)];
         if (!is_array($copy) || ($copy !== [] && array_is_list($copy))) {
-            return $refuse('copy', 'copy はオブジェクトです（from にコピー元のエディションの id）');
+            return $refuse('copy', Words::say('editions.copy.object'));
         }
         foreach (array_keys($copy) as $key) {
             if (!in_array($key, [...self::WHAT, 'from', 'entries'], true)) {
-                return $refuse('copy.' . $key, "copy.{$key} は使えない項目です");
+                return $refuse('copy.' . $key, Words::say('editions.input.unknown', ['name' => 'copy.' . $key]));
             }
         }
         if (!Editions::validId($copy['from'] ?? null)) {
-            return $refuse('copy.from', 'copy.from にコピー元のエディションの id を入力してください');
+            return $refuse('copy.from', Words::say('editions.copy.from'));
         }
         $spec = ['from' => $copy['from']];
         foreach (self::WHAT as $what) {
             $value = $copy[$what] ?? true;
             if (!is_bool($value)) {
-                return $refuse('copy.' . $what, "copy.{$what} は true か false です");
+                return $refuse('copy.' . $what, Words::say('editions.input.boolean', ['name' => 'copy.' . $what]));
             }
             $spec[$what] = $value;
         }
         $entries = $copy['entries'] ?? [];
         if (!is_array($entries) || !array_is_list($entries)) {
-            return $refuse('copy.entries', 'copy.entries はデータの種類の id の並びです');
+            return $refuse('copy.entries', Words::say('editions.copy.entries'));
         }
         foreach ($entries as $type) {
             if (!is_string($type) || preg_match(self::TYPE_ID, $type) !== 1) {
-                return $refuse('copy.entries', 'copy.entries はデータの種類の id の並びです');
+                return $refuse('copy.entries', Words::say('editions.copy.entries'));
             }
         }
         $spec['entries'] = array_values(array_unique($entries));
         // A thing's fields are its type's: without the types, the things copied could not be opened.
         if ($spec['entries'] !== [] && !$spec['look']) {
-            return $refuse('copy.entries', 'データをコピーするときは、見た目（データの種類）もコピーしてください。データの形はデータの種類で決まります');
+            return $refuse('copy.entries', Words::say('editions.copy.entries-need-look'));
         }
         return [$spec, null];
     }
@@ -108,7 +111,7 @@ final class EditionCopy
     {
         $source = ($this->open)($from);
         if (is_string($source)) {
-            return [[409, ['ok' => false, 'reason' => 'copy-source', 'message' => 'コピー元のエディションを開けません: ' . $source]], null];
+            return [[409, ['ok' => false, 'reason' => 'copy-source', 'message' => Words::say('editions.copy.source', ['detail' => $source])]], null];
         }
         $db = $source['db'];
         $db->beginTransaction();
@@ -139,7 +142,7 @@ final class EditionCopy
         // The same kind of site: which page is a post, a translation or a language's part follows from
         // it, so the same rows would be other pages in another kind (editions.md §8).
         if ($kinds['site'] !== ($settings['siteName'] !== '') || $kinds['blog'] !== ($settings['blogTitle'] !== '') || $kinds['langs'] !== $settings['langs']) {
-            return [self::refusal('site', 'コピーして作成するときは、サイトの種類（サイト名があるか・ブログがあるか・言語）をコピー元と同じにしてください'), null];
+            return [self::refusal('site', Words::say('editions.copy.site-kind')), null];
         }
         $types = [];
         foreach ($kinds['types'] as $t) {
@@ -147,7 +150,7 @@ final class EditionCopy
         }
         foreach ($spec['entries'] as $type) {
             if (!isset($types[$type])) {
-                return [self::refusal('copy.entries', "「{$type}」というデータの種類は、コピー元にありません"), null];
+                return [self::refusal('copy.entries', Words::say('editions.copy.type-missing', ['type' => $type])), null];
             }
         }
 

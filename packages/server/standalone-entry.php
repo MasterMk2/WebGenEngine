@@ -1926,7 +1926,7 @@ if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match
         http_response_code(409);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store, private');
-        echo json_encode(['ok' => false, 'reason' => 'edition-switching', 'message' => Editions::BUSY], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        echo json_encode(['ok' => false, 'reason' => 'edition-switching', 'message' => Editions::busy()], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         return true;
     }
 }

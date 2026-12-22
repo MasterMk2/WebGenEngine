@@ -11,6 +11,9 @@ namespace WebGenEngine\Server;
 
 use PDO;
 
+// Its refusals and notes, in the language of the request (admin-english.md §33).
+require_once __DIR__ . '/Words.php';
+
 final class Editions
 {
     /** An edition's id: lower-case letters, digits and hyphens (editions.md §1). */
@@ -51,8 +54,6 @@ final class Editions
     public const PRIVATE_DIR = 'private-site';
     /** The path of the way of viewing private editions, before an edition's id (server.md §6.5). */
     public const VIEW_PATH = '/_view/';
-    /** What a refusal says while the server's lock is held (a switch, a change of how one is shown, taking one off, or a save, cron or --rebuild writing). */
-    public const BUSY = 'ほかの操作（公開の切り替え・公開範囲の変更・エディションを一覧から外す操作・フォルダへの移動・トップの転送先の変更、または保存・予約した公開・ページの更新）を実行中です。終わってから、もう一度お試しください';
     /**
      * The table of the editions kept each in its own folder of the site (2026-12-12, editions.md §14.2):
      * a server's table, made by the first move to folders; a row only for each such edition.
@@ -960,39 +961,39 @@ final class Editions
         }
         $dryRun = $input['dryRun'] ?? false;
         if (!is_bool($dryRun)) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'dryRun は true か false です']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.boolean', ['name' => 'dryRun'])]];
         }
         // Made as a copy of another (editions.md §8): what to copy, read first.
         $spec = null;
         if (array_key_exists('copy', $input)) {
             if ($copier === null) {
-                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'copy', 'message' => 'ここではコピーして作成できません']];
+                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'copy', 'message' => Words::say('editions.create.copy-off')]];
             }
             [$spec, $refused] = EditionCopy::spec($input['copy']);
             if ($refused !== null) {
                 return $refused;
             }
             if (array_key_exists('filesFrom', $input)) {
-                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'filesFrom', 'message' => 'filesFrom と copy は一緒に使えません（見た目は copy.look でコピーします）']];
+                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'filesFrom', 'message' => Words::say('editions.create.files-from')]];
             }
         }
         if ($dryRun && $spec === null) {
-            return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'dryRun', 'message' => 'dryRun は copy と一緒に使います']];
+            return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'dryRun', 'message' => Words::say('editions.create.dry-run')]];
         }
         // A look at what would be copied needs no id nor name tag yet.
         $id = $input['id'] ?? null;
         $label = $input['label'] ?? null;
         if (!$dryRun && !self::validId($id)) {
-            return [422, ['ok' => false, 'reason' => 'edition-id', 'message' => 'ID は英小文字・数字・ハイフンで、32 文字までにしてください（例: 2027）']];
+            return [422, ['ok' => false, 'reason' => 'edition-id', 'message' => Words::say('editions.create.id-form')]];
         }
         if (!$dryRun && !self::validLabel($label)) {
-            return [422, ['ok' => false, 'reason' => 'edition-label', 'message' => '表示名は 1 行で、' . self::MAX_LABEL . ' 文字までにしてください']];
+            return [422, ['ok' => false, 'reason' => 'edition-label', 'message' => Words::say('editions.label-form', ['max' => self::MAX_LABEL])]];
         }
         $first = null;
         if (!$this->exist()) {
             $first = $input['first'] ?? null;
             if (!is_array($first) || !self::validId($first['id'] ?? null) || !self::validLabel($first['label'] ?? null)) {
-                return [422, ['ok' => false, 'reason' => 'first-needed', 'message' => '現在のサイトにも ID と表示名を付けてください（first: {id, label}）']];
+                return [422, ['ok' => false, 'reason' => 'first-needed', 'message' => Words::say('editions.create.first-needed')]];
             }
             if (!$dryRun && $first['id'] === $id) {
                 return [409, ['ok' => false, 'reason' => 'edition-exists']];
@@ -1008,10 +1009,10 @@ final class Editions
             // The data folder of an edition renamed since (its folder never moves, edition-rename.md §3.2).
             foreach ($this->all() as $row) {
                 if ($row['dir'] === 'editions/' . $id) {
-                    return [409, ['ok' => false, 'reason' => 'edition-folder', 'by' => ['id' => $row['id'], 'label' => $row['label']], 'message' => 'editions/' . $id . '/ は、名前を変更したエディション「' . $row['label'] . '」（アドレスに使う名前: ' . $row['id'] . '）のデータが使っています。別のアドレスに使う名前にしてください']];
+                    return [409, ['ok' => false, 'reason' => 'edition-folder', 'by' => ['id' => $row['id'], 'label' => $row['label']], 'message' => Words::say('editions.create.folder-by', ['id' => $id, 'label' => $row['label'], 'by' => $row['id']])]];
                 }
             }
-            return [409, ['ok' => false, 'reason' => 'edition-folder', 'message' => 'editions/' . $id . '/ に以前のファイルが残っています。サーバー管理者が残ったファイルを削除してから作成してください']];
+            return [409, ['ok' => false, 'reason' => 'edition-folder', 'message' => Words::say('editions.create.folder-left', ['id' => $id])]];
         }
         $live = $this->live() ?? ['id' => $first['id'] ?? '', 'label' => $first['label'] ?? '', 'state' => 'live', 'dir' => '.', 'archive_path' => null, 'created_at' => 0, 'switched_at' => null];
         // The edition copied: one of the ledger, or the site as it is when the ledger is made now.
@@ -1027,19 +1028,19 @@ final class Editions
         $base = $this->settingsOf($source ?? $live, $env);
         if (is_string($base)) {
             if ($source !== null) {
-                return [409, ['ok' => false, 'reason' => 'copy-source', 'message' => 'コピー元のエディションの設定を読み込めません: ' . $base]];
+                return [409, ['ok' => false, 'reason' => 'copy-source', 'message' => Words::say('editions.create.source-settings', ['detail' => $base])]];
             }
             $base = static fn (string $key): string => '';
         }
         $given = $input['site'] ?? [];
         if (!is_array($given) || ($given !== [] && array_is_list($given))) {
-            return [422, ['ok' => false, 'reason' => 'site-settings', 'message' => 'site はオブジェクトです']];
+            return [422, ['ok' => false, 'reason' => 'site-settings', 'message' => Words::say('editions.input.object', ['name' => 'site'])]];
         }
         $settings = [];
         foreach (array_keys(self::SETTINGS) as $key) {
             $value = array_key_exists($key, $given) ? $given[$key] : $base($key);
             if (!is_string($value)) {
-                return [422, ['ok' => false, 'reason' => 'site-settings', 'message' => "site.{$key} は文字列です"]];
+                return [422, ['ok' => false, 'reason' => 'site-settings', 'message' => Words::say('editions.input.string', ['name' => 'site.' . $key])]];
             }
             if (trim($value) !== '') {
                 $settings[$key] = trim($value);
@@ -1047,7 +1048,7 @@ final class Editions
         }
         foreach (array_keys($given) as $key) {
             if (!array_key_exists($key, self::SETTINGS)) {
-                return [422, ['ok' => false, 'reason' => 'site-settings', 'message' => "site.{$key} は使えない項目です"]];
+                return [422, ['ok' => false, 'reason' => 'site-settings', 'message' => Words::say('editions.input.unknown', ['name' => 'site.' . $key])]];
             }
         }
         $checked = self::checkSettings(static fn (string $key): string => $settings[$key] ?? '', static fn (string $key): string => 'site.' . $key);
@@ -1071,7 +1072,7 @@ final class Editions
             // rename gives its id to another meanwhile (one holds the lock alone).
             $lock = $this->lockShared();
             if ($lock === null) {
-                return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::BUSY]];
+                return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::busy()]];
             }
             try {
                 $from = $this->find($from['id']);
@@ -1090,7 +1091,7 @@ final class Editions
             if (!$dryRun) {
                 $lock = $this->lockShared();
                 if ($lock === null) {
-                    return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::BUSY]];
+                    return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::busy()]];
                 }
                 if ($this->exist()) {
                     $source = $this->find($source['id']);
@@ -1229,7 +1230,7 @@ final class Editions
             }
             error_log('wge: cannot make the edition ' . $id . ': ' . $e->getMessage());
             // The answer says a database server's error by its number alone (Db::errorShown); the log has it whole.
-            return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => '作成できませんでした。何も変更していません: ' . Db::errorShown($e)] : [])];
+            return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => Words::say('editions.create.failed', ['detail' => Db::errorShown($e)])] : [])];
         }
         $row = $this->find($id);
         if (!is_dir($site)) {
@@ -1327,13 +1328,16 @@ final class Editions
         return $key !== null && self::keyOf($row) !== $key;
     }
 
-    /** What a write refused for changed() says: nothing was done. */
-    public const CHANGED = 'この画面を開いたあとに、このアドレスに使う名前のエディションが変わりました（名前の変更など）。何も変更していません。エディションの一覧を再読み込みしてから、もう一度お試しください';
+    /** What a refusal says while the server's lock is held (a switch, a change of how one is shown, taking one off, or a save, cron or --rebuild writing), in the language of the request. */
+    public static function busy(): string
+    {
+        return Words::say('editions.busy');
+    }
 
-    /** @return array{0: int, 1: array<string, mixed>} */
+    /** A write refused for changed(): nothing was done. @return array{0: int, 1: array<string, mixed>} */
     public static function changedRefusal(): array
     {
-        return [409, ['ok' => false, 'reason' => 'edition-changed', 'message' => self::CHANGED]];
+        return [409, ['ok' => false, 'reason' => 'edition-changed', 'message' => Words::say('editions.changed')]];
     }
 
     /**
@@ -1404,7 +1408,7 @@ final class Editions
     /** What the refusal of an id sent on to another edition says. */
     public static function renamedRefusal(string $id, string $label): string
     {
-        return '「' . $id . '」は、エディション「' . $label . '」の古いアドレスとして、新しいアドレスへの転送に使っています。この名前を使うには、「' . $label . '」の「名前を変更」で、この古いアドレスからの転送をやめてください';
+        return Words::say('editions.id-redirects', ['id' => $id, 'label' => $label]);
     }
 
     /**

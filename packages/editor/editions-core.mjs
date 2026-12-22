@@ -698,13 +698,15 @@ export function settingsBody(s, hash) {
 
 /**
  * The server's refusal of the settings (422 site-settings with the key; editions.md §4), on the field
- * it names. Its own words where it says them in Japanese (the kind of site), else the screen's.
+ * it names. Its own words where they are for people (the kind of site), in either language; the
+ * screen's for its check of a value's form, in the code's words (Editions::checkSettings:
+ * "settings.icon, settings.image, …: …").
  */
 export function settingsRefusal(res) {
   if (res?.reason !== 'site-settings') return { field: null, text: manageRefusal(res, words('editions.setting.failed')) };
   const key = SETTING_KEYS.includes(res.key) ? res.key : null;
   const message = typeof res.message === 'string' ? res.message : '';
-  if (/[぀-ヿ一-鿿]/.test(message)) return { field: key, text: message };
+  if (/[぀-ヿ一-鿿]/.test(message) || (message !== '' && !message.startsWith('settings.'))) return { field: key, text: message };
   const said = {
     name: words('editions.setting.one-line', { max: MAX_NAME }),
     nameEn: words('editions.setting.one-line', { max: MAX_NAME }),

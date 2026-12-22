@@ -12,6 +12,9 @@ namespace WebGenEngine\Server;
 
 use PDO;
 
+// Its refusals and notes, in the language of the request (admin-english.md §33).
+require_once __DIR__ . '/Words.php';
+
 final class EditionAdmin
 {
     /** The versions before of a theme or of the types kept in history/, the newest. */
@@ -184,7 +187,7 @@ final class EditionAdmin
     /** 409: the first edition's settings are the environment's (editions.md §4). */
     private static function firstSettings(): array
     {
-        return [409, ['ok' => false, 'reason' => 'edition-first-settings', 'message' => '最初のエディションの設定は、サーバーの設定で決まっているため、画面からは変更できません']];
+        return [409, ['ok' => false, 'reason' => 'edition-first-settings', 'message' => Words::say('editions.settings.first')]];
     }
 
     /**
@@ -205,19 +208,19 @@ final class EditionAdmin
         // not, and is let through as before).
         $checkHash = array_key_exists('expectedHash', $input);
         if ($checkHash && !SiteFiles::hashOrNull($input['expectedHash'])) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'expectedHash は読んだときの hash（無ければ null）です']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.hash')]];
         }
         $given = $input['settings'] ?? null;
         if (!is_array($given) || ($given !== [] && array_is_list($given))) {
-            return $refuse(null, 'settings はオブジェクトです');
+            return $refuse(null, Words::say('editions.input.object', ['name' => 'settings']));
         }
         $settings = [];
         foreach ($given as $key => $value) {
             if (!array_key_exists((string) $key, Editions::SETTINGS)) {
-                return $refuse((string) $key, "settings.{$key} は使えない項目です");
+                return $refuse((string) $key, Words::say('editions.input.unknown', ['name' => 'settings.' . $key]));
             }
             if (!is_string($value)) {
-                return $refuse((string) $key, "settings.{$key} は文字列です");
+                return $refuse((string) $key, Words::say('editions.input.string', ['name' => 'settings.' . $key]));
             }
             if (trim($value) !== '') {
                 $settings[(string) $key] = trim($value);
@@ -233,7 +236,7 @@ final class EditionAdmin
             $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($checkHash) {
                 if ($hash !== $input['expectedHash']) {
-                    return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイト設定がほかの人によって変更されました。再読み込みしてから編集してください']];
+                    return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => Words::say('editions.settings.changed')]];
                 }
             }
             // The kind of site stays: its pages' paths and which pages are posts follow from it (§4).
@@ -245,7 +248,7 @@ final class EditionAdmin
                 $now = $this->kindOnDisk($row);
             }
             if (is_array($now)) {
-                foreach (['name' => 'サイト名', 'blogTitle' => 'ブログ名'] as $k => $word) {
+                foreach (['name' => 'editions.settings.name-kind', 'blogTitle' => 'editions.settings.blog-kind'] as $k => $word) {
                     $was = ($now[$k] ?? '') !== '';
                     if ($was === (($settings[$k] ?? '') !== '')) {
                         continue;
@@ -254,9 +257,9 @@ final class EditionAdmin
                         if ($this->files($row)->pathless() === 0) {
                             continue;
                         }
-                        return $refuse($k, 'ブログ名を設定できるのは、アドレスの無いページが無いときだけです（設定すると、そのページはブログの記事になります）');
+                        return $refuse($k, Words::say('editions.settings.blog-pages'));
                     }
-                    return $refuse($k, $word . 'を空にしたり、空から設定したりはできません（サイトの種類が変わるため）');
+                    return $refuse($k, Words::say($word));
                 }
             }
             $out = [];
@@ -268,7 +271,7 @@ final class EditionAdmin
             // not checked, and a line separator is written escaped; past VERSION_BYTES, site.json kept
             // before the next save would be a version that cannot be read nor put back. The look too.
             if (strlen($bytes) > SiteFiles::VERSION_BYTES) {
-                return $refuse(null, 'サイト設定が大きすぎます（' . intdiv(SiteFiles::VERSION_BYTES, 1024) . ' KB まで）');
+                return $refuse(null, Words::say('editions.settings.too-large', ['max' => intdiv(SiteFiles::VERSION_BYTES, 1024)]));
             }
             if ($dry) {
                 return [200, ['ok' => true, 'settings' => $out, 'hash' => $hash]];
@@ -451,7 +454,7 @@ final class EditionAdmin
                 return [409, ['ok' => false, 'reason' => 'edition-past']];
             }
             if ($now['state'] !== $row['state'] || $now['dir'] !== $row['dir']) {
-                return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'エディションが公開の切り替えなどで変わりました。再読み込みしてから、もう一度お試しください']];
+                return [409, ['ok' => false, 'reason' => 'busy', 'message' => Words::say('editions.state-changed')]];
             }
             $own = @fopen($this->editions->dataOf($now) . '/.admin.lock', 'c');
             if ($own === false || !flock($own, LOCK_EX)) {
@@ -498,9 +501,9 @@ final class EditionAdmin
     {
         $get = $this->editions->settingsOf($row, $this->env);
         if (is_string($get)) {
-            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイト設定を読み込めません: ' . $get]];
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => Words::say('editions.settings.unreadable', ['detail' => $get])]];
         }
-        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの種類は、サイト名を設定したサイトでだけ使えます']] : null;
+        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => Words::say('editions.types.not-a-site')]] : null;
     }
 
     // ------------------------------------------------------------ taking one off (editions.md §8.1)
@@ -508,13 +511,13 @@ final class EditionAdmin
     private function remove(array $row, array $input): array
     {
         if (Editions::isFirst($row)) {
-            return [409, ['ok' => false, 'reason' => 'edition-first', 'message' => '最初のエディションは一覧から外せません']];
+            return [409, ['ok' => false, 'reason' => 'edition-first', 'message' => Words::say('editions.remove.first')]];
         }
         if ($row['state'] !== 'preparing') {
-            return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '一覧から外せるのは準備中のエディションだけです']];
+            return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => Words::say('editions.remove.not-preparing')]];
         }
         if (($input['confirm'] ?? null) !== $row['id']) {
-            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '確認のため、confirm に一覧から外すエディションの ID を入力してください']];
+            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => Words::say('editions.remove.confirm')]];
         }
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
@@ -526,7 +529,7 @@ final class EditionAdmin
                 return Editions::changedRefusal();
             }
             if ($row === null || $row['state'] !== 'preparing') {
-                return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '一覧から外せるのは準備中のエディションだけです']];
+                return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => Words::say('editions.remove.not-preparing')]];
             }
             $data = $this->editions->dataOf($row);
             // Where it is written when it is not private: a private one's is in its data, and the
@@ -576,7 +579,7 @@ final class EditionAdmin
 
     private static function busy(): array
     {
-        return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
+        return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::busy()]];
     }
 
     /** Moves a folder: renamed where it can be, else copied and taken away (another file system: WGE_PREVIEW_DIR). */

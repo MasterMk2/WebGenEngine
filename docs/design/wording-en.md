@@ -287,6 +287,24 @@
 | この内容を反映 | Apply this content | 「保存」（Save）までサイトは変わらない |
 | インポートできなかった項目 | Items that could not be imported | |
 
+### 3.x 段 5d で使った言葉（案。2026-12-22）
+
+エディションのサーバーの文（`packages/server/words/<言語>/editions.json`）で使った。画面の言葉は段 3c の表のまま。API の項目名（`archivePath`・`confirm` など）は訳さない。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 準備中のエディション | An edition being prepared | 状態の札は「Preparing」のまま |
+| 過去のエディションになる | Becomes a past edition | |
+| 現在のサイトを残すフォルダ | The folder to keep the current site in | |
+| コピー元のエディション | The edition to copy from | |
+| サイトの種類 | Site kind | サイト名・ブログ・言語の有無 |
+| 検索エンジンに表示しない | Hidden from search engines | 公開範囲 |
+| リンク（ファイルの） | Symbolic link | ページのリンク（Link）と分ける |
+| 移動したファイルの控え | The copy kept of a file moved … | |
+| 元に戻す（記事・ファイル） | Move back / put back | 切り替えそのものは「Undo」 |
+| （アドレスが）リンク切れになる | Stops working | |
+| ドキュメントルート | Document root | ウェブサーバーの設定 |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること
