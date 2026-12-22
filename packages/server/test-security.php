@@ -3394,6 +3394,22 @@ if (TestDb::sqliteOnly('integrity under another write lock')) {
     $wKey = $wKept('key');
     $wWatch->quarantined();
     check(is_string($wKey) && preg_match('/^[0-9a-f]{64}$/D', $wKey) === 1 && $wKept('key') === $wKey, 'a key kept that is not one is replaced, once: ' . json_encode([strlen((string) $wKey), $wKept('key') === $wKey]));
+    // A file moved aside where the key cannot be had: it stays where it is, nothing kept without a record.
+    put("{$wHome}/stranger.php", "<?php // a stranger's\n");
+    $wId = (string) idOf($wWatch->check('screen'), 'home', 'stranger.php');
+    foreach (["UPDATE " . Integrity::TABLE . " SET v = 'short' WHERE k = 'key'" => 'UPDATE', 'DELETE FROM ' . Integrity::TABLE . " WHERE k = 'key'" => 'INSERT'] as $sql => $write) {
+        $wDb->exec($sql);
+        $wDb->exec("CREATE TRIGGER no_key BEFORE {$write} ON " . Integrity::TABLE . " WHEN NEW.k = 'key' BEGIN SELECT RAISE(ABORT, 'not now'); END");
+        try {
+            $out = $wWatch->quarantine($wId, 'chief');
+        } catch (\PDOException $e) {
+            $out = $e->getMessage();
+        }
+        $wDb->exec('DROP TRIGGER no_key');
+        $wBins = glob("{$wData}/" . Integrity::QUARANTINE . '/*.bin') ?: [];
+        check($wId !== '' && ($out['ok'] ?? null) !== true && is_file("{$wHome}/stranger.php") && $wBins === [], "the key not to be had ({$write} fails): the file is not moved aside: " . json_encode([$wId, $out, count($wBins)]));
+    }
+    check(($wWatch->quarantine($wId, 'chief')['ok'] ?? null) === true && !is_file("{$wHome}/stranger.php"), 'and it is moved once the key can be made');
     $wWatch = $wDb = null;
 }
 

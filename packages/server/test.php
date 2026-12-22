@@ -5038,9 +5038,10 @@ if (TestDb::sqliteOnly('a write made to fail by a trigger')) {
     ini_set('error_log', (string) $capLog);
     try {
         $capDb->exec('BEGIN IMMEDIATE');
-        $capDb->exec('ROLLBACK');
+        $capDb->exec('COMMIT');
         $capFree = true;
     } catch (\Throwable $e) {
+        $capDb->exec('ROLLBACK');
         $capFree = $e->getMessage();
     }
     check($capFree === true && $capSaid === ['aa' => 'on'] && $capCounts($capDb) === ['aa' => 1], 'a count not written leaves no transaction open: ' . json_encode([$capFree, $capSaid, $capCounts($capDb)]));

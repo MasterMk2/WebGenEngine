@@ -176,7 +176,7 @@ final class Passkeys
      *
      * @return array{status: int, body: array, session?: string, binding?: string, actor?: ?string}
      */
-    public function answer(string $method, string $target, string $body, ?array $account, #[\SensitiveParameter] ?string $token, string $origin, array $bindings, string $agent): array
+    public function answer(string $method, string $target, #[\SensitiveParameter] string $body, ?array $account, #[\SensitiveParameter] ?string $token, string $origin, array $bindings, string $agent): array
     {
         $rpId = self::rpIdOf(Standalone::hostOf($origin));
         // Before signing in, refusals ahead of the checks are not recorded (anyone could fill the record).
@@ -613,7 +613,7 @@ final class Passkeys
      * the server's key over them, the cookie's value and the site, cut to 16 bytes. Nothing of it is
      * kept until a signature over it checks out (passkey.md §2.5).
      */
-    public static function signInChallenge(string $key, string $random, int $issued, string $nonce, string $rpId): string
+    public static function signInChallenge(#[\SensitiveParameter] string $key, string $random, int $issued, string $nonce, string $rpId): string
     {
         if (strlen($random) !== 16) {
             throw new \InvalidArgumentException('16 random bytes');

@@ -2176,6 +2176,12 @@ final class Integrity
             if ($dir === null) {
                 return ['ok' => false, 'reason' => 'move-failed'];
             }
+            // The key its record is signed with, had before anything is moved: one that cannot be written
+            // (the database locked for long, or read only) leaves the file where it is, not moved aside
+            // with no record, which no screen would show nor put back.
+            if ($this->db !== null && $this->key() === null) {
+                return ['ok' => false, 'reason' => 'move-failed'];
+            }
             $qid = bin2hex(random_bytes(8));
             $kept = $dir . '/' . $qid . '.bin';
             if (!self::move($file, $kept)) {
@@ -3209,7 +3215,11 @@ final class Integrity
             } else {
                 // One that is not a key is replaced, only while it is still that one: of two requests at
                 // once, the second keeps the first's. What was signed with it is read no more.
-                $this->db->prepare('UPDATE ' . self::TABLE . ' SET v = ? WHERE k = ? AND v = ?')->execute([$new, 'key', $key]);
+                $put = $this->db->prepare('UPDATE ' . self::TABLE . ' SET v = ? WHERE k = ? AND v = ?');
+                $put->execute([$new, 'key', $key]);
+                if ($put->rowCount() > 0) {
+                    error_log('wge: the key that signs the records of the files moved aside was not one, and was made again; those signed before are not listed now');
+                }
             }
             $q->execute(['key']);
             $key = $q->fetchColumn();

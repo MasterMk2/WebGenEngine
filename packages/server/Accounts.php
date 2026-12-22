@@ -991,7 +991,7 @@ final class Accounts
      * A TOTP code (RFC 6238 with HMAC-SHA-1, as authenticator apps make by default) for a time step.
      * $key is the secret's bytes.
      */
-    public static function totp(string $key, int $step, int $digits = 6): string
+    public static function totp(#[\SensitiveParameter] string $key, int $step, int $digits = 6): string
     {
         $mac = hash_hmac('sha1', pack('J', $step), $key, true);
         $offset = ord($mac[19]) & 0x0f;
@@ -1000,7 +1000,7 @@ final class Accounts
     }
 
     /** Bytes as base32 (RFC 4648) without padding: how authenticator apps take a secret. */
-    public static function base32Encode(string $bytes): string
+    public static function base32Encode(#[\SensitiveParameter] string $bytes): string
     {
         $bits = '';
         foreach (str_split($bytes) as $byte) {
@@ -1014,7 +1014,7 @@ final class Accounts
     }
 
     /** Base32 back to bytes, spaces and case aside; null when it is not base32. */
-    public static function base32Decode(string $text): ?string
+    public static function base32Decode(#[\SensitiveParameter] string $text): ?string
     {
         $text = strtoupper(str_replace([' ', '-', '='], '', $text));
         if (preg_match('/^[A-Z2-7]*$/D', $text) !== 1) {
