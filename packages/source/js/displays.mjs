@@ -8,13 +8,16 @@
 // Behaviour must match php/Displays.php; both are checked against ../fixtures/displays.json.
 
 import { createSourceFormat, EditError } from './source-format.mjs';
+import { said, textOf, told } from './messages.mjs';
 
+// `words` is why, as a key and what fills it (messages.mjs); the message is that said.
 export class DisplayError extends Error {
-  constructor(code, line, column, message) {
-    super(`${code}${line === null ? '' : ` (${line}:${column})`} ${message}`);
+  constructor(code, line, column, words) {
+    super(`${code}${line === null ? '' : ` (${line}:${column})`} ${textOf(words)}`);
     this.code = code;
     this.line = line;
     this.column = column;
+    this.words = words;
   }
 }
 
@@ -58,11 +61,14 @@ const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 // The parts refused, by the names the editor gives them (editor.mjs NAMES; wording.md).
-const WORDS = {
-  Section: 'セクション', Embed: '埋め込み（地図・動画）', Html: 'HTML', Collection: 'データ一覧', Part: '共通パーツ', Fill: '差し込み口', Form: 'お問い合わせフォーム', Field: '欄', Submit: '送信ボタン',
-  Details: '折りたたみ', Table: '表', Row: '行', HeaderCell: '見出しセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', LangSwitch: '言語切り替え',
-  BlogLink: 'ブログへのリンク', SkipLink: '「本文へ移動」リンク', Aside: 'サイドバー', RecentPosts: '最近の記事', TermList: 'カテゴリー・タグの一覧',
-  Content: '本文', PostTitle: '記事のタイトル', PostDate: '日付', PostTerms: '記事のカテゴリー・タグ', PostPager: '前後の記事', ListTitle: '一覧の見出し', PostList: '記事の一覧',
+const PART_NAMES = {
+  Section: 'source-errors.part-name.section', Embed: 'source-errors.part-name.embed', Html: 'source-errors.part-name.raw-html', Collection: 'source-errors.part-name.collection',
+  Part: 'source-errors.part-name.part', Fill: 'source-errors.part-name.fill', Form: 'source-errors.part-name.form', Field: 'source-errors.part-name.field', Submit: 'source-errors.part-name.submit',
+  Details: 'source-errors.part-name.details', Table: 'source-errors.part-name.table', Row: 'source-errors.part-name.row', HeaderCell: 'source-errors.part-name.header-cell', Cell: 'source-errors.part-name.cell',
+  Nav: 'source-errors.part-name.nav', NavLink: 'source-errors.part-name.nav-link', LangSwitch: 'source-errors.part-name.lang-switch', BlogLink: 'source-errors.part-name.blog-link',
+  SkipLink: 'source-errors.part-name.skip-link', Aside: 'source-errors.part-name.aside', RecentPosts: 'source-errors.part-name.recent-posts', TermList: 'source-errors.part-name.term-list',
+  Content: 'source-errors.part-name.content', PostTitle: 'source-errors.part-name.post-title', PostDate: 'source-errors.part-name.post-date', PostTerms: 'source-errors.part-name.post-terms',
+  PostPager: 'source-errors.part-name.post-pager', ListTitle: 'source-errors.part-name.list-title', PostList: 'source-errors.part-name.post-list',
 };
 
 // Where a node starts in the source its document was read from, counted as the parser counts
@@ -138,9 +144,9 @@ function inlineOf(words) {
 export function createDisplays(schema) {
   const fmt = createSourceFormat(schema);
 
-  function problem(doc, node, code, message) {
+  function problem(doc, node, code, words) {
     const [line, column] = node === null ? (typeof doc.source === 'string' && !doc.childrenDirty ? [1, 1] : [null, null]) : placeOf(doc, node);
-    return { code, line, column, message };
+    return { code, line, column, words };
   }
 
   /**
@@ -149,8 +155,11 @@ export function createDisplays(schema) {
    * type's fields by name ({ type, … } as types.json has them), is checked when given: when the plugin
    * declares the type itself (read), and when a list uses it (§2.3); null leaves it.
    */
-  function displayProblem(def, fields, declaration = null) {
-    if (!def.children.some((c) => c.type !== 'comment')) return problem(def, null, 'display-empty', '表示の形に部品がありません。部品を 1 つ以上置いてください');
+  const displayProblem = (def, fields, declaration = null) => told(displayFault(def, fields, declaration));
+
+  // displayProblem() with its words not said yet (problem()).
+  function displayFault(def, fields, declaration) {
+    if (!def.children.some((c) => c.type !== 'comment')) return problem(def, null, 'display-empty', said('source-errors.display.empty'));
     const slots = [];
     let parts = 0;
     let found = null;
@@ -160,11 +169,11 @@ export function createDisplays(schema) {
         if (n.type === 'text' || n.type === 'comment') continue;
         parts++;
         if (!ALLOWED.has(n.type)) {
-          found = problem(def, n, 'display-part', `表示の形には「${WORDS[n.type] ?? n.type}」（${n.type}）は置けません。置けるのは、グループ・グリッド・見出し・文章・ボタン・画像・区切り線・引用・リストと、文の中の飾りとリンクだけです`);
+          found = problem(def, n, 'display-part', said('source-errors.display.part', { part: hasOwn(PART_NAMES, n.type) ? said(PART_NAMES[n.type]) : n.type, name: n.type }));
           return;
         }
         if (n.type === 'Heading' && n.props.level === '1') {
-          found = problem(def, n, 'display-heading1', '表示の形に見出し 1 は置けません。見出し 2〜6 を使ってください');
+          found = problem(def, n, 'display-heading1', said('source-errors.display.heading1'));
           return;
         }
         const slot = hasOwn(n.props, SLOT) ? n.props[SLOT] : null;
@@ -172,14 +181,14 @@ export function createDisplays(schema) {
           const src = n.props.src ?? '';
           if (!MEDIA.test(src) && !(slot !== null && SAMPLE.test(src))) {
             found = problem(def, n, 'display-image', slot === null
-              ? '表示の形の画像は、プラグインの media/ の画像（../media/…）だけにしてください。外のアドレスの画像と、仮の画像（sample/…）は置けません'
-              : '表示の形の画像の差し込み口には、プラグインの media/ の画像か、仮の画像（sample/…）を書いてください。外のアドレスの画像は置けません');
+              ? said('source-errors.display.image')
+              : said('source-errors.display.image-slot'));
             return;
           }
         }
         if (slot !== null) {
           if (slots.some((s) => s.name === slot)) {
-            found = problem(def, n, 'display-slot-twice', `「${slot}」が 2 回使われています。差し込み口の名前は、それぞれ別にしてください`);
+            found = problem(def, n, 'display-slot-twice', said('source-errors.display.slot-twice', { slot }));
             return;
           }
           slots.push({ name: slot, node: n });
@@ -189,23 +198,23 @@ export function createDisplays(schema) {
     };
     walk(def.children);
     if (found !== null) return found;
-    if (parts > DISPLAY_PARTS) return problem(def, null, 'display-too-large', `表示の形の部品が多すぎます。${DISPLAY_PARTS} 個までにしてください（件の数だけ繰り返して書くため）`);
+    if (parts > DISPLAY_PARTS) return problem(def, null, 'display-too-large', said('source-errors.display.too-large', { max: DISPLAY_PARTS }));
     // (An empty list is no pair, as an empty object: PHP reads [] and {} alike.)
     const given = Array.isArray(fields) ? (fields.length === 0 ? [] : null) : fields !== null && typeof fields === 'object' ? Object.keys(fields) : null;
-    if (given === null || given.some((k) => typeof fields[k] !== 'string' || fields[k] === '')) return problem(def, null, 'display-fields', 'fields は、差し込み口の名前と項目の名前の組で書いてください');
+    if (given === null || given.some((k) => typeof fields[k] !== 'string' || fields[k] === '')) return problem(def, null, 'display-fields', said('source-errors.display.fields'));
     for (const s of slots) {
-      if (!given.includes(s.name)) return problem(def, s.node, 'display-fields', `差し込み口「${s.name}」に当てる項目が fields にありません`);
+      if (!given.includes(s.name)) return problem(def, s.node, 'display-fields', said('source-errors.display.no-field', { slot: s.name }));
     }
     for (const k of given) {
-      if (!slots.some((s) => s.name === k)) return problem(def, null, 'display-fields', `fields の「${k}」は、定義に無い差し込み口です`);
+      if (!slots.some((s) => s.name === k)) return problem(def, null, 'display-fields', said('source-errors.display.no-slot', { slot: k }));
     }
     if (declaration === null) return null;
     for (const s of slots) {
       const field = fields[s.name];
       const decl = hasOwn(declaration, field) ? declaration[field] : null;
-      if (decl === null || typeof decl !== 'object') return problem(def, s.node, 'display-field-missing', `差し込み口「${s.name}」に当てる項目「${field}」が、データの種類にありません`);
+      if (decl === null || typeof decl !== 'object') return problem(def, s.node, 'display-field-missing', said('source-errors.display.field-missing', { slot: s.name, field }));
       if (!(TAKES[s.node.type] ?? []).includes(decl.type)) {
-        return problem(def, s.node, 'display-field-kind', `差し込み口「${s.name}」（${s.node.type}）には、項目「${field}」（入力形式 ${typeof decl.type === 'string' ? decl.type : '?'}）を当てられません。見出しと文章には入力形式が text・choice・int・longtext の項目、画像には image、ボタンには url の項目を当ててください`);
+        return problem(def, s.node, 'display-field-kind', said('source-errors.display.field-kind', { slot: s.name, name: s.node.type, field, kind: typeof decl.type === 'string' ? decl.type : '?' }));
       }
     }
     return null;
@@ -224,8 +233,8 @@ export function createDisplays(schema) {
    * the declaration).
    */
   function fillDisplay(def, fields, item, declaration, { titleLevel = 2, title = '' } = {}) {
-    const bad = displayProblem(def, fields, declaration);
-    if (bad !== null) throw new DisplayError(bad.code, bad.line, bad.column, bad.message);
+    const bad = displayFault(def, fields, declaration);
+    if (bad !== null) throw new DisplayError(bad.code, bad.line, bad.column, bad.words);
     if (!Number.isInteger(titleLevel) || titleLevel < 2 || titleLevel > 6) throw new TypeError('titleLevel: 2 to 6');
     const scratch = { type: 'document', children: def.children.map(copyOf) };
     const slots = [];

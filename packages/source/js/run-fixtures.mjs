@@ -3,12 +3,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSourceFormat, SourceError, EditError } from './source-format.mjs';
-import { createRenderer, knownTheme, RenderError } from './render.mjs';
+import { createRenderer, knownTheme, RenderError, validateTheme } from './render.mjs';
 import { createFonts } from './fonts.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates, TemplateError } from './templates.mjs';
 import { rawHtmlProblem } from './sanitize-html.mjs';
 import { createDisplays, DisplayError, DISPLAY_ALLOWED } from './displays.mjs';
+import { readWith } from './messages.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fmt = createSourceFormat(JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8')));
@@ -592,5 +593,108 @@ for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'displays.json'),
     for (const e of errors) console.log(`    ${e}`);
   }
 }
+
+// ---------------------------------------------------------------- the words of the errors (admin-english.md §36)
+
+// The error a case's input makes, thrown or given (a part's Fill not used is its first notice); null for none.
+function errorOf(c) {
+  const source = () => fmt.parse(textOf(c.source));
+  switch (c.do) {
+    case 'parse': source(); return null;
+    case 'edit': {
+      const doc = source();
+      for (const op of c.edits) applyOp(doc, op);
+      return null;
+    }
+    case 'definition': return partsApi.definitionProblem(source());
+    case 'page': return partsApi.pageProblem(source());
+    case 'expand': {
+      const notices = [];
+      partsApi.expandParts(source(), Object.fromEntries(Object.entries(c.parts).map(([k, v]) => [k, fmt.parse(textOf(v))])), { lenient: c.lenient === true, notices });
+      return notices[0] ?? null;
+    }
+    case 'layout': return templatesApi.templateProblem(source(), c.kind);
+    case 'in-layout': templatesApi.expandTemplate(source(), fmt.parse(textOf(c.page))); return null;
+    case 'display': return displaysApi.displayProblem(source(), c.fields, c.declaration ?? null);
+    case 'fill': displaysApi.fillDisplay(source(), c.fields, {}, c.declaration); return null;
+    case 'design': return fonts.check(c.design);
+    case 'theme': validateTheme(schema, 'theme' in c ? c.theme : patch(defaultTheme, c.themePatch)); return null;
+    case 'write': displaysRenderer.renderPage(fmt.parse(''), { ...c.page, blogHref: c.blogHref ?? null }); return null;
+    case 'styles': displaysRenderer.stylesheet({ plugins: c.pluginStyles }); return null;
+    default: throw new Error(`unknown do ${c.do}`);
+  }
+}
+
+// A word kept, as the cases have it: without "with" when nothing fills it.
+function keptAs(kept) {
+  const values = Object.entries(kept.with ?? {}).map(([k, v]) => [k, v !== null && typeof v === 'object' ? keptAs(v) : v]);
+  return values.length === 0 ? { word: kept.word } : { word: kept.word, with: Object.fromEntries(values) };
+}
+
+// Each case breaks one rule: the same code, key and values in JS and PHP (a difference would say another
+// thing on the screen than on the server), and the Japanese they were before there was a table. What the
+// words are made of is read by a reader that writes down what it is given; an exception keeps it too.
+const written = (key, values) => JSON.stringify([key, values]);
+const WRITTEN = '["source-errors.';
+function unwritten(text) {
+  const [word, values] = JSON.parse(text);
+  return { word, with: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === 'string' && v.startsWith(WRITTEN) ? unwritten(v) : v])) };
+}
+function runWordsCase(c, seen) {
+  const errors = [];
+  const check = (actual, what, expected) => {
+    if (canon(actual) !== canon(expected)) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
+  };
+  const found = (words) => {
+    const before = readWith(words);
+    try {
+      const problem = errorOf(c);
+      return problem === null ? {} : { ...problem, thrown: null };
+    } catch (e) {
+      if (!e.words) throw e;
+      return { code: e.code, key: e.key, message: e.message, thrown: e.words };
+    } finally {
+      readWith(before);
+    }
+  };
+  const japanese = found(null);
+  if (japanese.message === undefined) return ['no error'];
+  check(japanese.code ?? null, 'code', c.expect.code ?? null);
+  check(japanese.key ?? null, 'key', c.expect.key ?? null);
+  // An exception's message has its code and its place before the words.
+  if (japanese.thrown === null) check(japanese.message, 'message', c.expect.message);
+  else if (!japanese.message.startsWith(`${japanese.code} `) || !japanese.message.endsWith(` ${c.expect.message}`)) check(japanese.message, 'message', c.expect.message);
+  const { message, thrown } = found(written);
+  const words = unwritten(message.slice(message.indexOf(WRITTEN)));
+  check(keptAs(words), 'words', c.expect.words);
+  if (thrown !== null) check(keptAs(thrown), 'the words the exception keeps', c.expect.words);
+  const walk = (kept) => {
+    seen.add(kept.word);
+    for (const v of Object.values(kept.with)) if (v !== null && typeof v === 'object') walk(v);
+  };
+  walk(words);
+  return errors;
+}
+
+{
+  const seen = new Set();
+  const cases = JSON.parse(readFileSync(join(root, 'fixtures', 'words', 'errors.json'), 'utf8')).filter((c) => (c.only ?? 'js') === 'js');
+  const results = cases.map((c) => [c.name, runWordsCase(c, seen)]);
+  // Every word of the table is in a case, but those no input reaches: a block that stands only in another
+  // refused before it, a move into itself (what moves is out of the page by then), and PHP's own.
+  const NOT_REACHED = ['source-errors.edit.move-inside', 'source-errors.edit.props', 'source-errors.encoding', ...['fill', 'field', 'submit', 'row', 'header-cell', 'cell', 'nav-link'].map((n) => `source-errors.part-name.${n}`)];
+  const table = Object.keys(JSON.parse(readFileSync(join(root, 'words', 'ja', 'source-errors.json'), 'utf8')));
+  results.push(['every word of the table is in a case', table.filter((k) => !seen.has(k) && !NOT_REACHED.includes(k))]);
+  for (const [name, errors] of results) {
+    if (errors.length === 0) {
+      passed++;
+    } else {
+      failed++;
+      console.log(`FAIL words/errors.json :: ${name}`);
+      for (const e of errors) console.log(`    ${e}`);
+    }
+  }
+}
+
 console.log(`js: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

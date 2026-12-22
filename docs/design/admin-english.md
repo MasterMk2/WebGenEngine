@@ -1272,3 +1272,76 @@
 
 - 英語の文は、英語を母語とする人にまだ見てもらっていない
 - 実際のメールソフトでの見え方は確かめていない（1 通も送っていない）
+## 36. 段 5g：ソースのパーサーと書き出し器の誤りの文（2026-12-22）
+
+ページのソース・レイアウト・共通パーツ・表示の形・デザインとテーマの値を読む `packages/source` は、JS（エディタ）と PHP（サーバー）の 2 つの作りで同じ文を持っていた。1 つの表を両方が読む形にした。
+
+### 36.1 移したもの
+
+- 表：`packages/source/words/<言語>/source-errors.json`（164 鍵）。エディタの表・サーバーの表とは別の置き場所で、まとまりの名前はエディタの `source`（エクスポート・インポートの画面）と重ねていない
+- 移したファイル（12）：`packages/source/js/` の `source-format.mjs`・`parts.mjs`・`displays.mjs`・`templates.mjs`・`fonts.mjs`・`render.mjs` と、`packages/source/php/` の `SourceFormat.php`・`Parts.php`・`Displays.php`・`Templates.php`・`Fonts.php`・`Renderer.php`。日本語の文字列は 0 になり、`words.test.mjs` の `MOVED.source` に全部入れた（前から日本語の無い `sanitize-html.mjs`・`HtmlSanitizer.php` も）
+- 新しいファイル（2）：`js/messages.mjs` と `php/Messages.php`。鍵と値から文を作る小さな部品で、中身は同じ
+- 日本語のまま残るのは `run-fixtures.mjs`・`run-fixtures.php`（試験の道具。見本の値）だけ
+- 公開ページに出る文は移していない。この 12 のファイルにあった日本語は、どれも誤りの文と、誤りの文に差し込む名前だった。公開ページの文は、値（`Blog`・`Forms` が渡すもの）とページの言語で決まり、ここには無い
+
+### 36.2 形
+
+- 誤りは文の代わりに、鍵と値（`{word, with}`。`Words::keep` と同じ形）で作る。例外（`SourceError`・`EditError`・`PartError`・`DisplayError`・`TemplateError`・`RenderError`）は、それを `words` に持つ。`message` は、作るときに「今の言語」で文にしたもの。頭に付く符号と場所（`E_UNCLOSED_TAG (1:1) `）は今までどおり
+- 例外でない誤り（`templateProblem`・`definitionProblem`・`pageProblem`・`displayProblem`・`Fonts::check`・差し替えの知らせ）の項目は、今までと同じ（`code`・`line`・`column`・`message` など）。API の 422 の形は変わらない
+- 文を引く人は差し替えられる（`readWith`）。サーバーは `Words.php` が `Words::say` を、エディタは `words.mjs` が `words()` を登録する。だれも登録しないとき（`packages/source` だけを使う道具と試験）は、自分の日本語の表を読む
+- 表は、誤りが初めて出たときだけ読む。誤りの無いソースでは読まない
+
+### 36.3 推奨で決定（2026-12-22、推奨は担当が書いた）
+
+1. **表は `packages/source/words/` の 1 つ**。選択肢：(a) `packages/source` に 1 つ置き、両方が読む、(b) エディタの表とサーバーの表に同じ文を 1 つずつ置く、(c) サーバーの表だけに置き、エディタはそれを読む。**(a)**。(b) は同じ文がまた 2 か所になり、片方だけ直ると画面とサーバーで違う文になる。(c) はパーサーがサーバーに頼る
+2. **`message` は今の言語の文にする**。選択肢：(a) `message` を今の言語で作る、(b) `message` は日本語のままにし、受け取る側が `words` から文を引く。**(a)**。`message` を読む所はサーバーとエディタに 25 か所ほどあり、(b) は 1 か所忘れるだけで英語の画面に日本語が出る。残すときは `words` を `Words::keep` の値として残せる（`Words::keep('…', ['why' => $e->words])`）
+3. **登録の仕組み（`readWith`）を使い、パーサーはエディタにもサーバーにも頼らない**。`packages/source` が `words.mjs` や `Words.php` を読む形は、向きが逆になる
+4. **値の型は JS と PHP でそろえる**（段数・上限・文字数は整数、桁区切りのある数と場所は文字列）。そろわないと、共通テストデータで比べられない
+5. **条件で変わる文は、条件ごとに 1 つの鍵**。「「種類」のレイアウト」のように差し込む名前も鍵で持ち、並べるときは `source-errors.list` を重ねる（日本語は「・」、英語は “, ”）
+6. **レイアウトの部品の名前（`layout-part`）と、表示の形の断りに出る部品の名前（`part-name`）は、別の鍵**。日本語が今の時点で違う（「カテゴリー・タグ」と「記事のカテゴリー・タグ」、「記事一覧」と「記事の一覧」）。英語は、レイアウトの画面（`layout.part.*`）とエディタ（`editor-parts.name.*`）が使う言葉にそれぞれ合わせた
+7. **属性の誤りの英語は、属性の名前で始める**（`src can only embed …`）。エディタは、設定の欄から来た誤りの頭の属性名を、欄の名前に置き換える（`describeError`）。英語でも同じ置き換えが効くようにし、試験で縛った。`editor.field.refused` の英語は、欄の名前の後に空白を入れた
+8. **サーバーのログ（`error_log`）に出る誤りの文は、その要求の言語になる**。ログのために日本語の文をもう 1 つ持たない。cron と CLI は既定の日本語
+
+### 36.4 配るもの
+
+- エディタ：`words/<言語>.json`（まとめた表）に入る（`StaticFiles::words`、`serve.mjs`）。まとまりを 1 つずつ読む道（前段が知っている道だけを通すとき）では、`../source/words/<言語>/source-errors.json` を読む。`/source/…` は、前からログインの前にも開く道
+- レンタルサーバー用の一式（`tools/build-rental.php`）：`messages.mjs`・`Messages.php` と表を足した。本体ファイルの照合の一覧（`checksums.json`）は一式から作るので、そこにも入る
+- イメージ（`Dockerfile`）：`packages/source/words` を足した（`js`・`php` はフォルダごと）
+
+### 36.5 文が届く先
+
+| 出る所 | 道 |
+|---|---|
+| エディタの「ソースのエラー」・設定の欄の断り | `editor.mjs`（`describeError`）。エディタのパーサーが画面の言語で作る |
+| 保存・公開の断り（共通パーツ、レイアウト） | `Api.php` の 422 の `message` |
+| デザイン・テーマの値の断り | `Design.php`・`SiteFiles.php`・`SiteAdmin.php`・`trusted-front.php` |
+| プラグインの検査 | `Plugins.php`（段 5b の文に差し込む） |
+| ソースのインポート | `SiteSource.php`（画面が行と列を付ける：`source.error.at`） |
+| MCP の `save_draft` など | `Mcp.php`。鍵の持ち主の要求の言語 |
+| `tools/check-plugin.php`・`tools/plugin-dev.php` | 既定の日本語のまま |
+
+残す文は無かった。データベースとファイルに残るのは、共通パーツの問題もインポートの知らせも符号（`code`）だけ。
+
+### 36.6 残ること
+
+- 受け取る側が自分の日本語をつなぐ所は、それぞれの段で直す：`Api.php` の `templateClosed`（「この部品を削除すると保存できます。…」。段 5c。英語はつなぐ前に空白が要るので、1 文まるごとの鍵がよい）、`Plugins.php` の `{file} N 行 N 列: `（段 5b）、`SiteFiles.php` の「この版は今の決まりに合わないため、復元できません: 」（段 5c）
+- 日本語の言い回しで気づいたもの（1 字も変えない段なので直していない）：`<Row> は ページの直下には置けません` の空白、選べる値が 1 つのときの「muted のどれかを」、文書のすぐ下を指すときに出る `document`
+- 「部品を自分の中には動かせません」（`edit.move-inside`）は、今の作りでは出ない。動かす部品を先に外してから行き先をたどるため。文は残した
+- JS と PHP で、部品の木を直に渡したときの断り方が違う所が 2 つある（`type` の無い部品、属性が文字列のとき）。画面からは起きない。前からの違いで、変えていない
+- 英語を母語にする人の見直し
+
+### 36.7 試験
+
+- 共通テストデータに `packages/source/fixtures/words/errors.json`（160 件）を足し、`run-fixtures.mjs` と `run-fixtures.php` の両方で回す。1 件に 1 つの誤りで、`code`・`key`、日本語の文、鍵と値が同じことを見る。日本語の文は、**移す前のコードが返したもの**を書いた。例外が持つ `words` も比べる。表のどの鍵も、どれかの件に出ること（出せない 8 鍵を除く。`edit.move-inside` と、親が先に断られる部品の名前 7 つ）。前からある見本は変えていない
+- `words.test.mjs`：3 つ目の組 `source` を足した。両方の言語に同じ鍵、使われていない鍵が無い、組み立てた鍵が無い、「。」と「.」がそろう、JS と PHP が同じ鍵を使う（PHP だけの `encoding`・`edit.props` を除く）
+- `source-core.test.mjs`：日英のエディタとして、パーサー・編集・レイアウトの誤りと 160 件の文を作り、英語に日本語の字が残らないこと。`words-load.test.mjs`：まとまりを 1 つずつ読む道
+- `test-words.php`：160 件を両方の言語で読む、例外が持つ `words` を別の言語で読む、**公開ページの見本（`fixtures/render`）を日英の要求で書き出して 1 バイトも違わない**（131 ページと、そのスタイルシート）
+- `test.php`：共通パーツの 422 が `x-wge-lang: en` で英語になり、ほかの項目は同じ
+
+### 36.8 確かめたこと・確かめていないこと
+
+- 日本語が同じこと：160 件を、移す前の JS・PHP と、後の JS・PHP の 4 つで動かし、`code`・`key`・文が全部同じ。乱数のソース 3,500 件（`packages/source/differential`）でも、JS と PHP の違いは 0
+- 速さ：誤りの無いソース（1,500 セクション）の読みは、前が 33.1 ms・30.7 ms、後が 33.0 ms・32.4 ms（PHP 8.3、12 回のうち最も速いもの。2 回ずつ）。表は読まれていない
+- レンタルサーバー用の一式を作り、4 つのファイルが入り、照合の一覧にあり、一式の中のパーサーが日英で誤りを返すこと
+- 実ブラウザ（一時プロファイルの Chromium、`serve.mjs`）：エディタの「ソースのエラー」が日英で出ること。まとめた表と、まとまりを 1 つずつ読む道の両方。モジュールの Worker の中でも英語になること
+- 確かめていないこと：イメージの組み立て（`Dockerfile`）、前段のアプリの後ろでの読み込み、PHP 8.3 以外の版（CI に任せる）

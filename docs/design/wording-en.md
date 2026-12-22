@@ -382,6 +382,28 @@
 | 宛先 | Recipient | |
 | サーバー管理者 | Server administrator | WGE の管理者（administrator）と分ける |
 | 2026年12月3日 10:00 | Thu, Dec 3, 2026, 10:00 | いつも年を付ける |
+### 3.x 段 5g で使った言葉（案。2026-12-22）
+
+ソースのパーサーと書き出し器の誤りの文の表（`packages/source/words/en/source-errors.json`）で使った。部品の名前（`<Section>`）と属性の名前（`src`）は、そのまま書く。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| ページのソース | Page source | |
+| 部品 | Block | 段 1a と同じ。「<Txt> という部品はありません」→「There is no block named <Txt>」 |
+| 属性 | Attribute | 誤りの文は属性の名前で始める（「src can only …」）。画面が欄の名前に置き換えるため |
+| 終了タグ | Closing tag | |
+| 閉じられていません | is not closed | |
+| ここには置けません | cannot be placed here | |
+| 〜までにしてください（上限） | Keep it to at most … | |
+| 差し込み口 | Slot | |
+| 表示の形の「項目」 | Field | データの種類の項目 |
+| 入力形式 | Field type | データの種類の画面と同じ |
+| 仮の画像 | Placeholder image | |
+| 見出し 1 | Heading 1 | |
+| {種類}のレイアウト | this layout ({kind}) | 種類は Post / Posts list / Page / Top page |
+| 折りたたみ | Collapsible | |
+| 言語切り替え | Language switcher | |
+| 読み込み元（スクリプトの） | Source | |
 
 ## 4. 試験と見直し
 

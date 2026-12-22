@@ -16,9 +16,15 @@ require_once __DIR__ . '/Displays.php';
 
 final class RenderError extends \RuntimeException
 {
-    public function __construct(public readonly string $errorCode, public readonly string $key, string $message)
+    /**
+     * $key is where the value refused is (theme.color, head.url…); $words is why, as a key and what fills
+     * it (Messages::said()); the message is that said.
+     *
+     * @param array{word: string, with: array<string, mixed>} $words
+     */
+    public function __construct(public readonly string $errorCode, public readonly string $key, public readonly array $words)
     {
-        parent::__construct("{$errorCode} {$key}: {$message}");
+        parent::__construct("{$errorCode} {$key}: " . Messages::text($words));
     }
 }
 
@@ -329,7 +335,7 @@ final class Renderer
     {
         foreach (['blogHref' => $blogHref, 'feedHref' => $feedHref] as $key => $v) {
             if ($v !== null && preg_match(self::BLOG_HREF, $v) !== 1) {
-                throw new RenderError('E_BLOG_HREF', $key, '使えないリンク先です');
+                throw new RenderError('E_BLOG_HREF', $key, Messages::said('source-errors.page.blog-link'));
             }
         }
         $copy = clone $this;
@@ -372,18 +378,18 @@ final class Renderer
     private static function pluginStyleLines(mixed $styles): array
     {
         if (!is_array($styles) || !array_is_list($styles)) {
-            throw new RenderError('E_STYLES', 'pluginStyles', '{id, css} の並びにしてください');
+            throw new RenderError('E_STYLES', 'pluginStyles', Messages::said('source-errors.styles.list'));
         }
         $lines = [];
         foreach ($styles as $i => $s) {
             if (!is_array($s) || array_keys($s) !== ['id', 'css']) {
-                throw new RenderError('E_STYLES', "pluginStyles[{$i}]", 'id と css だけにしてください');
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}]", Messages::said('source-errors.styles.only'));
             }
             if (!is_string($s['id']) || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $s['id']) !== 1) {
-                throw new RenderError('E_STYLES', "pluginStyles[{$i}].id", 'プラグインの id にしてください');
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}].id", Messages::said('source-errors.styles.id'));
             }
             if (!is_string($s['css']) || !self::stylesGuarded($s['css'])) {
-                throw new RenderError('E_STYLES', "pluginStyles[{$i}].css", 'WebGenEngine が検査した CSS にしてください');
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}].css", Messages::said('source-errors.styles.checked'));
             }
             array_push($lines, "/* plugin {$s['id']} */", $s['css']);
         }
@@ -531,14 +537,14 @@ final class Renderer
     {
         $values = $theme[$group] ?? null;
         if (!self::isObject($values)) {
-            throw new RenderError('E_THEME', $group, 'オブジェクトで指定してください');
+            throw new RenderError('E_THEME', $group, Messages::said('source-errors.option.object'));
         }
         foreach ($keys as $k) {
             if (!array_key_exists($k, $values)) {
-                throw new RenderError('E_THEME', "{$group}.{$k}", '値がありません');
+                throw new RenderError('E_THEME', "{$group}.{$k}", Messages::said('source-errors.option.missing'));
             }
             if (!is_string($values[$k]) || preg_match($re, $values[$k]) !== 1) {
-                throw new RenderError('E_THEME', "{$group}.{$k}", '使えない値です');
+                throw new RenderError('E_THEME', "{$group}.{$k}", Messages::said('source-errors.option.value'));
             }
         }
         foreach ($optional as $k => $okRe) {
@@ -547,12 +553,12 @@ final class Renderer
             }
             $ok = $okRe instanceof \Closure ? $okRe($values[$k]) : is_string($values[$k]) && preg_match($okRe, $values[$k]) === 1;
             if (!$ok) {
-                throw new RenderError('E_THEME', "{$group}.{$k}", '使えない値です');
+                throw new RenderError('E_THEME', "{$group}.{$k}", Messages::said('source-errors.option.value'));
             }
         }
         foreach (array_keys($values) as $k) {
             if (!in_array((string) $k, $keys, true) && !array_key_exists((string) $k, $optional)) {
-                throw new RenderError('E_THEME', "{$group}.{$k}", '使えない項目です');
+                throw new RenderError('E_THEME', "{$group}.{$k}", Messages::said('source-errors.option.key'));
             }
         }
     }
@@ -598,7 +604,7 @@ final class Renderer
     private static function checkScalar(array $theme, string $key, string $re): void
     {
         if (!is_string($theme[$key] ?? null) || preg_match($re, $theme[$key]) !== 1) {
-            throw new RenderError('E_THEME', $key, '使えない値です');
+            throw new RenderError('E_THEME', $key, Messages::said('source-errors.option.value'));
         }
     }
 
@@ -606,7 +612,7 @@ final class Renderer
     public static function validateTheme(array $schema, mixed $theme): void
     {
         if (!self::isObject($theme)) {
-            throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
+            throw new RenderError('E_THEME', '', Messages::said('source-errors.theme.object'));
         }
         $groups = self::themeGroups($schema);
         self::checkGroup($theme, 'space', ...$groups['space']);
@@ -625,7 +631,7 @@ final class Renderer
         $known = [...array_keys($groups), ...array_keys(self::THEME_SCALARS)];
         foreach (array_keys($theme) as $k) {
             if (!in_array((string) $k, $known, true)) {
-                throw new RenderError('E_THEME', (string) $k, '使えない項目です');
+                throw new RenderError('E_THEME', (string) $k, Messages::said('source-errors.option.key'));
             }
         }
     }
@@ -1164,11 +1170,11 @@ final class Renderer
     public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool|array $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = [], ?string $headerLang = null, ?string $footerLang = null): string
     {
         if (preg_match(self::LANG, $lang) !== 1) {
-            throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
+            throw new RenderError('E_LANG', 'lang', Messages::said('source-errors.page.lang'));
         }
         foreach (['headerLang' => $headerLang, 'footerLang' => $footerLang] as $key => $value) {
             if ($value !== null && preg_match(self::LANG, $value) !== 1) {
-                throw new RenderError('E_LANG', $key, '使えない言語コードです');
+                throw new RenderError('E_LANG', $key, Messages::said('source-errors.page.lang'));
             }
         }
         $partLang = ['header' => $headerLang ?? $lang, 'footer' => $footerLang ?? $lang];
@@ -1246,43 +1252,43 @@ final class Renderer
             return [[], []];
         }
         if (array_is_list($scripts)) {
-            throw new RenderError('E_SCRIPTS', 'scripts', 'オブジェクトにしてください');
+            throw new RenderError('E_SCRIPTS', 'scripts', Messages::said('source-errors.scripts.object'));
         }
         foreach (array_keys($scripts) as $k) {
             if ($k !== 'source' && $k !== 'files') {
-                throw new RenderError('E_SCRIPTS', "scripts.{$k}", '知らない項目です');
+                throw new RenderError('E_SCRIPTS', "scripts.{$k}", Messages::said('source-errors.option.unknown'));
             }
         }
         $source = $scripts['source'] ?? null;
         if (!is_string($source) || preg_match(self::SCRIPT_SOURCE, $source) !== 1) {
-            throw new RenderError('E_SCRIPTS', 'scripts.source', '使えない読み込み元です');
+            throw new RenderError('E_SCRIPTS', 'scripts.source', Messages::said('source-errors.scripts.source'));
         }
         $files = $scripts['files'] ?? null;
         if (!is_array($files) || !array_is_list($files) || $files === [] || count($files) > self::MAX_SCRIPTS) {
-            throw new RenderError('E_SCRIPTS', 'scripts.files', '1〜' . self::MAX_SCRIPTS . ' 個のファイルの並びにしてください');
+            throw new RenderError('E_SCRIPTS', 'scripts.files', Messages::said('source-errors.scripts.files', ['max' => self::MAX_SCRIPTS]));
         }
         $tags = [];
         foreach ($files as $i => $f) {
             $src = is_array($f) ? ($f['src'] ?? null) : null;
             if (!is_string($src) || preg_match(self::SCRIPT_SRC, $src) !== 1) {
-                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}].src", 'プラグインのスクリプトの場所にしてください');
+                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}].src", Messages::said('source-errors.scripts.src'));
             }
             $integrity = $f['integrity'] ?? null;
             if (!is_string($integrity) || preg_match(self::INTEGRITY, $integrity) !== 1) {
-                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}].integrity", 'sha384 のハッシュにしてください');
+                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}].integrity", Messages::said('source-errors.scripts.integrity'));
             }
             if (count($f) !== 2) {
-                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}]", 'src と integrity だけにしてください');
+                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}]", Messages::said('source-errors.scripts.only'));
             }
             $tags[] = '<script src="' . self::escapeAttr($src) . '" integrity="' . $integrity . '" defer></script>';
         }
         $sources = $source;
-        foreach ([[$analytics, 'analytics.js', 'アクセス解析のファイル（_wge/analytics.js）'], [$tagManager, 'tag-manager.js', 'タグ マネージャーのファイル（_wge/tag-manager.js）']] as [$on, $file, $words]) {
+        foreach ([[$analytics, 'analytics.js', 'source-errors.scripts.analytics'], [$tagManager, 'tag-manager.js', 'source-errors.scripts.tag-manager']] as [$on, $file, $words]) {
             if (!$on) {
                 continue;
             }
             if ($source !== "'self'" && !str_ends_with($source, '/_wge/plugins/')) {
-                throw new RenderError('E_SCRIPTS', 'scripts.source', $words . 'を読み込めない読み込み元です');
+                throw new RenderError('E_SCRIPTS', 'scripts.source', Messages::said($words));
             }
             $sources .= ($source === "'self'" ? '' : ' ' . substr($source, 0, -strlen('plugins/')) . $file) . ' ' . self::GOOGLE_TAG;
         }
@@ -1491,7 +1497,7 @@ final class Renderer
         $has = static fn (string $k): bool => array_key_exists($k, $head) && $head[$k] !== null;
         foreach (array_merge(self::HEAD_KEYS, array_keys($head)) as $k) {
             if (!in_array($k, self::HEAD_KEYS, true)) {
-                throw new RenderError('E_HEAD', "head.{$k}", '知らない項目です');
+                throw new RenderError('E_HEAD', "head.{$k}", Messages::said('source-errors.option.unknown'));
             }
             if (!$has($k)) {
                 continue;
@@ -1510,13 +1516,13 @@ final class Renderer
                 default => is_string($v),
             };
             if (!$ok) {
-                throw new RenderError('E_HEAD', "head.{$k}", '使えない値です');
+                throw new RenderError('E_HEAD', "head.{$k}", Messages::said('source-errors.option.value'));
             }
         }
         // Both would queue Google's start twice in one dataLayer (and count each view twice when the
         // container has Google Analytics too): one or the other (tag-manager.md §4).
         if ($has('analytics') && $has('tagManager')) {
-            throw new RenderError('E_HEAD', 'head.tagManager', 'Google アナリティクス（head.analytics）と一緒には使えません');
+            throw new RenderError('E_HEAD', 'head.tagManager', Messages::said('source-errors.page.analytics-both'));
         }
         $meta = static fn (string $attr, string $name, string $content): string => '<meta ' . $attr . '="' . $name . '" content="' . self::escapeAttr($content) . '">';
         $description = $has('description') ? $head['description'] : '';

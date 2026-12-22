@@ -5,6 +5,8 @@
 // the code (Html) goes in as it is (§3.2). A word the language lacks is the Japanese one; one Japanese
 // lacks too is its key (§2.4). The language of a request (forRequest) only picks the words: it is
 // never a right, and it names a file only once it is one WGE has (§3.3).
+// The words of the parser and the writers of HTML (packages/source, whose JS says them too) are in a table
+// beside them (packages/source/words, §36), found here like any other; they are said by say() (below).
 // The code far from a request (Data, Plugins, the import) says its words with say(), in the language the
 // entry set for the request (speak()): only for what is answered at once. What is kept (a report, a
 // problem in the database, a mail waiting) is kept as keep() makes it, a key and what fills it, and
@@ -14,6 +16,10 @@
 declare(strict_types=1);
 
 namespace WebGenEngine\Server;
+
+use WebGenEngine\Source\Messages;
+
+require_once __DIR__ . '/../source/php/Messages.php';
 
 /** HTML the code made (its text escaped as it was put together): put into a word as it is. */
 final class Html
@@ -31,6 +37,8 @@ final class Words
     public const COOKIE = 'wge_lang';
     /** The header the editor tells its language in, with every request (admin-english.md §4.3). */
     public const HEADER = 'x-wge-lang';
+    /** The tables of packages/source, for a group the folder of these words has not. */
+    private const SOURCE = __DIR__ . '/../source/words';
     /** A group's name, a file's: no path in it. */
     private const GROUP = '/^[a-z0-9-]+$/D';
     private const PLACE = '/\{([A-Za-z][A-Za-z0-9]*)\}/';
@@ -228,9 +236,15 @@ final class Words
         $at = $this->dir . '|' . $lang . '|' . $group;
         if (!array_key_exists($at, self::$read)) {
             $file = $this->dir . '/' . $lang . '/' . $group . '.json';
+            if (!is_file($file)) {
+                $file = self::SOURCE . '/' . $lang . '/' . $group . '.json';
+            }
             $data = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
             self::$read[$at] = is_array($data) ? $data : [];
         }
         return self::$read[$at];
     }
 }
+
+// What a source breaks is said in the language of the request too, whoever tells it (§36).
+Messages::readWith(static fn (string $key, array $values): string => Words::say($key, $values));

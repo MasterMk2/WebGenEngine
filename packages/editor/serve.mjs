@@ -19,17 +19,19 @@ const types = {
 
 /**
  * A language's tables of words as one (words/<language>.json, admin-english.md §2.7), as StaticFiles.php
- * makes it: each group's keys, the groups in the order of their names; a group that is no object passed over.
+ * makes it: each group's keys, the groups in the order of their names, then packages/source's (§36); a
+ * group that is no object passed over.
  */
 async function wordsOf(language) {
-  const dir = join(root, 'editor', 'words', language);
   const all = Object.create(null);
-  for (const name of (await readdir(dir)).filter((f) => f.endsWith('.json')).sort()) {
-    try {
-      const table = JSON.parse(await readFile(join(dir, name), 'utf8'));
-      if (table !== null && typeof table === 'object' && !Array.isArray(table)) Object.assign(all, table);
-    } catch {
-      // As the editor passes over a group it cannot read.
+  for (const dir of [join(root, 'editor', 'words', language), join(root, 'source', 'words', language)]) {
+    for (const name of (await readdir(dir)).filter((f) => f.endsWith('.json')).sort()) {
+      try {
+        const table = JSON.parse(await readFile(join(dir, name), 'utf8'));
+        if (table !== null && typeof table === 'object' && !Array.isArray(table)) Object.assign(all, table);
+      } catch {
+        // As the editor passes over a group it cannot read.
+      }
     }
   }
   return JSON.stringify(all);

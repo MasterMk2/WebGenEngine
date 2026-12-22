@@ -2,19 +2,24 @@
 // Spec: docs/design/source-format.md. Behaviour must match php/SourceFormat.php;
 // both are checked against ../fixtures by their run-fixtures scripts.
 
+import { listed, said, textOf } from './messages.mjs';
+
+// `words` is why, as a key and what fills it (messages.mjs); the message is that said.
 export class SourceError extends Error {
-  constructor(code, line, column, message) {
-    super(`${code} (${line}:${column}) ${message}`);
+  constructor(code, line, column, words) {
+    super(`${code} (${line}:${column}) ${textOf(words)}`);
     this.code = code;
     this.line = line;
     this.column = column;
+    this.words = words;
   }
 }
 
 export class EditError extends Error {
-  constructor(code, message) {
-    super(`${code} ${message}`);
+  constructor(code, words) {
+    super(`${code} ${textOf(words)}`);
     this.code = code;
+    this.words = words;
   }
 }
 
@@ -115,9 +120,9 @@ export function createSourceFormat(schema) {
   // What one page may hold (spec §12): its bytes, its elements and comments, its levels of elements.
   const limits = schema.limits;
   if (!limits) throw new Error('schema.limits is missing');
-  const TOO_LARGE = `ページのソースが大きすぎます。${thousands(limits.bytes)} バイトまでにしてください`;
-  const TOO_MANY = `部品が多すぎます。コメントを含めて ${thousands(limits.nodes)} 個までにしてください`;
-  const TOO_DEEP = `部品の入れ子が深すぎます。${limits.depth} 段までにしてください`;
+  const TOO_LARGE = said('source-errors.too-large', { bytes: thousands(limits.bytes) });
+  const TOO_MANY = said('source-errors.too-many', { nodes: thousands(limits.nodes) });
+  const TOO_DEEP = said('source-errors.too-deep', { depth: limits.depth });
 
   // Where a block may stand (source-format.md §4.1): a container may list the children it takes
   // ("children"), and a component the parents it goes in ("parents"). The page is "document".
@@ -147,39 +152,39 @@ export function createSourceFormat(schema) {
   }
   const sitePageForm = (value) => embedSources.includes('/') && value.startsWith('/') && !value.startsWith('//');
 
-  // Returns null when valid, otherwise [code, message].
+  // Returns null when valid, otherwise [code, words].
   function checkValue(attr, value) {
-    if (LONE_CR.test(value)) return ['E_LONE_CR', '改行は \\n か \\r\\n にしてください'];
+    if (LONE_CR.test(value)) return ['E_LONE_CR', said('source-errors.value.line-break')];
     switch (attr.type) {
       case 'space':
-        return spaceTokens.has(value) ? null : ['E_INVALID_VALUE', `${attr.name} には ${schema.tokens.space.join(' / ')} のどれかを指定してください`];
+        return spaceTokens.has(value) ? null : ['E_INVALID_VALUE', said('source-errors.value.choice', { name: attr.name, values: schema.tokens.space.join(' / ') })];
       case 'enum':
-        return attr.values.includes(value) ? null : ['E_INVALID_VALUE', `${attr.name} には ${attr.values.join(' / ')} のどれかを指定してください`];
+        return attr.values.includes(value) ? null : ['E_INVALID_VALUE', said('source-errors.value.choice', { name: attr.name, values: attr.values.join(' / ') })];
       case 'int': {
         const ok = /^(0|[1-9][0-9]*)$/.test(value) && Number(value) >= attr.min && Number(value) <= attr.max;
-        return ok ? null : ['E_INVALID_VALUE', `${attr.name} には ${attr.min} から ${attr.max} の整数を指定してください`];
+        return ok ? null : ['E_INVALID_VALUE', said('source-errors.value.int', { name: attr.name, min: attr.min, max: attr.max })];
       }
       case 'url': {
-        if (value === '' || /[\x00-\x20\x7f]/.test(value)) return ['E_INVALID_VALUE', `${attr.name} に空白や制御文字は使えません`];
+        if (value === '' || /[\x00-\x20\x7f]/.test(value)) return ['E_INVALID_VALUE', said('source-errors.value.url', { name: attr.name })];
         const m = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(value);
-        if (m && !urlSchemes.has(m[1].toLowerCase())) return ['E_UNSAFE_URL', `${attr.name} に ${m[1]}: は使えません`];
+        if (m && !urlSchemes.has(m[1].toLowerCase())) return ['E_UNSAFE_URL', said('source-errors.value.scheme', { name: attr.name, scheme: m[1] })];
         return null;
       }
       case 'embed':
-        if (value === '' || /[\x00-\x20\x7f\\]/.test(value)) return ['E_INVALID_VALUE', `${attr.name} に空白・制御文字・\\ は使えません`];
+        if (value === '' || /[\x00-\x20\x7f\\]/.test(value)) return ['E_INVALID_VALUE', said('source-errors.value.embed', { name: attr.name })];
         if (embedAllowed(value)) return null;
-        return ['E_UNSAFE_URL', sitePageForm(value) ? `${attr.name} に「.」「..」の階層と、${embedReserved.join('・')} のフォルダは使えません。埋め込むページのアドレスを、/ からフォルダ名で順に書いてください`
-          : `${attr.name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます`];
+        return ['E_UNSAFE_URL', sitePageForm(value) ? said('source-errors.value.embed-page', { name: attr.name, folders: listed(embedReserved) })
+          : said('source-errors.value.embed-source', { name: attr.name })];
       // The length first, so the pattern never reads a long value.
       case 'ident':
-        return value.length <= MAX_IDENT && IDENT.test(value) ? null : ['E_INVALID_VALUE', `${attr.name} には、英小文字で始まる英小文字・数字・ハイフンの名前（${MAX_IDENT} 文字まで）を書いてください`];
+        return value.length <= MAX_IDENT && IDENT.test(value) ? null : ['E_INVALID_VALUE', said('source-errors.value.ident', { name: attr.name, max: MAX_IDENT })];
       // Choices separated by "|" (a select field's): each one once, none empty, no space at either end.
       // Split into at most one more than allowed: a value of many "|" makes no long list.
       case 'choices': {
         const items = value.split('|', attr.max + 1);
         const ok = items.length <= attr.max && new Set(items).size === items.length
           && items.every((x) => x !== '' && !/^ | $/.test(x) && !/[\x00-\x1f\x7f]/.test(x) && [...x].length <= attr.maxLength);
-        return ok ? null : ['E_INVALID_VALUE', `${attr.name} には、| で区切った選択肢（${attr.max} 個まで。各 ${attr.maxLength} 文字まで。前後に空白を置かず、同じものは 1 度だけ）を書いてください`];
+        return ok ? null : ['E_INVALID_VALUE', said('source-errors.value.choices', { name: attr.name, max: attr.max, length: attr.maxLength })];
       }
       default:
         return null;
@@ -221,9 +226,9 @@ export function createSourceFormat(schema) {
       return [line, column];
     }
 
-    function fail(code, offset, message) {
+    function fail(code, offset, words) {
       const [line, column] = lineCol(offset);
-      throw new SourceError(code, line, column, message);
+      throw new SourceError(code, line, column, words);
     }
 
     // The size before anything else, so nothing reads more than the limit (spec §12).
@@ -231,7 +236,7 @@ export function createSourceFormat(schema) {
     if (over >= 0) fail('E_TOO_LARGE', over, TOO_LARGE);
 
     const lone = LONE_CR.exec(src);
-    if (lone) fail('E_LONE_CR', lone.index, '改行は \\n か \\r\\n で書いてください');
+    if (lone) fail('E_LONE_CR', lone.index, said('source-errors.line-break'));
 
     // Elements and comments read so far; checked at each "<" before anything else about it.
     let nodes = 0;
@@ -258,14 +263,14 @@ export function createSourceFormat(schema) {
     function decodeEntity() {
       const start = pos;
       const m = /^&(?:([a-z]+)|#([0-9]{1,7})|#x([0-9a-fA-F]{1,6}));/.exec(src.slice(pos, pos + 12));
-      if (!m) fail('E_BAD_ENTITY', start, '& は &amp; と書いてください');
+      if (!m) fail('E_BAD_ENTITY', start, said('source-errors.entity.ampersand'));
       let ch;
       if (m[1] !== undefined) {
         ch = NAMED_ENTITIES[m[1]];
-        if (ch === undefined) fail('E_BAD_ENTITY', start, `&${m[1]}; は使えません`);
+        if (ch === undefined) fail('E_BAD_ENTITY', start, said('source-errors.entity.unknown', { name: m[1] }));
       } else {
         const cp = m[2] !== undefined ? parseInt(m[2], 10) : parseInt(m[3], 16);
-        if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) fail('E_BAD_ENTITY', start, '使えない文字番号です');
+        if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) fail('E_BAD_ENTITY', start, said('source-errors.entity.number'));
         ch = String.fromCodePoint(cp);
       }
       pos += m[0].length;
@@ -276,7 +281,7 @@ export function createSourceFormat(schema) {
       const start = pos;
       counted(start);
       const end = src.indexOf('-->', pos + 4);
-      if (end < 0) fail('E_UNCLOSED_COMMENT', start, 'コメントが --> で閉じられていません');
+      if (end < 0) fail('E_UNCLOSED_COMMENT', start, said('source-errors.comment.unclosed'));
       pos = end + 3;
       return { type: 'comment', value: src.slice(start + 4, end).replace(/\r\n/g, '\n'), span: [start, pos] };
     }
@@ -286,10 +291,10 @@ export function createSourceFormat(schema) {
       pos += 2;
       const closeName = readName(NAME_CHAR);
       while (pos < src.length && isWs(src[pos])) pos++;
-      if (src[pos] !== '>') fail('E_UNEXPECTED_CHAR', pos, '終了タグは </名前> と書いてください');
+      if (src[pos] !== '>') fail('E_UNEXPECTED_CHAR', pos, said('source-errors.closing.form'));
       if (closeName !== name) {
         fail(name === null ? 'E_UNEXPECTED_CLOSE' : 'E_MISMATCHED_CLOSE', start,
-          name === null ? `対応する <${closeName}> がありません` : `</${name}> が来るはずの場所に </${closeName}> があります`);
+          name === null ? said('source-errors.closing.unexpected', { name: closeName }) : said('source-errors.closing.mismatched', { expected: name, found: closeName }));
       }
       pos++;
       return start;
@@ -304,7 +309,7 @@ export function createSourceFormat(schema) {
         while (pos < src.length && isWs(src[pos])) pos++;
         const leading = src.slice(wsStart, pos);
         if (pos >= src.length) {
-          if (closeName !== null) fail('E_UNCLOSED_TAG', parentStart, `<${closeName}> が閉じられていません`);
+          if (closeName !== null) fail('E_UNCLOSED_TAG', parentStart, said('source-errors.tag.unclosed', { name: closeName }));
           parent.innerTrailing = leading;
           parent.origCount = index;
           return null;
@@ -318,7 +323,7 @@ export function createSourceFormat(schema) {
         let node;
         if (startsWith('<!--')) node = parseComment();
         else if (src[pos] === '<') node = parseElement('block', new Set(), parent.type, depth + 1);
-        else fail('E_TEXT_IN_BLOCK', pos, '文字は Text などの部品の中に書いてください');
+        else fail('E_TEXT_IN_BLOCK', pos, said('source-errors.place.text'));
         node.leading = leading;
         node.origIndex = index++;
         parent.children.push(node);
@@ -329,12 +334,12 @@ export function createSourceFormat(schema) {
     function parseInline(el, closeName, excluded, depth) {
       const parts = [];
       for (;;) {
-        if (pos >= src.length) fail('E_UNCLOSED_TAG', el.span[0], `<${closeName}> が閉じられていません`);
+        if (pos >= src.length) fail('E_UNCLOSED_TAG', el.span[0], said('source-errors.tag.unclosed', { name: closeName }));
         if (startsWith('</')) {
           const closeStart = parseClose(closeName);
           return { parts, closeStart };
         }
-        if (startsWith('<!--')) fail('E_COMMENT_IN_INLINE', pos, '文の途中にはコメントを書けません');
+        if (startsWith('<!--')) fail('E_COMMENT_IN_INLINE', pos, said('source-errors.comment.in-text'));
         if (src[pos] === '<') {
           parts.push(parseElement('inline', excluded, undefined, depth + 1));
           continue;
@@ -355,16 +360,18 @@ export function createSourceFormat(schema) {
       counted(start);
       if (depth > limits.depth) fail('E_TOO_DEEP', start, TOO_DEEP);
       pos++;
-      if (!NAME_START.test(src[pos] ?? '')) fail('E_UNEXPECTED_CHAR', pos, '< の後には部品の名前を書いてください');
+      if (!NAME_START.test(src[pos] ?? '')) fail('E_UNEXPECTED_CHAR', pos, said('source-errors.tag.name'));
       const name = readName(NAME_CHAR);
       const comp = components.get(name);
       if (!comp) {
-        const hint = /^[a-z]/.test(name) ? '（HTML のタグはそのままでは使えません。部品の名前は大文字で始まります）' : '';
-        fail('E_UNKNOWN_COMPONENT', start, `<${name}> という部品はありません${hint}`);
+        // A small letter first: a tag of HTML, most often.
+        fail('E_UNKNOWN_COMPONENT', start, /^[a-z]/.test(name) ? said('source-errors.tag.unknown-html', { name }) : said('source-errors.tag.unknown', { name }));
       }
       const allowed = context === 'block' ? BLOCK_KINDS : INLINE_KINDS;
-      if (!allowed.has(comp.kind) || excluded.has(name)) fail('E_NOT_ALLOWED_HERE', start, `<${name}> はここには置けません`);
-      if (context === 'block' && !placementOk(parentType, comp)) fail('E_NOT_ALLOWED_HERE', start, `<${name}> は ${parentType === 'document' ? 'ページの直下' : `<${parentType}> の中`}には置けません`);
+      if (!allowed.has(comp.kind) || excluded.has(name)) fail('E_NOT_ALLOWED_HERE', start, said('source-errors.place.here', { name }));
+      if (context === 'block' && !placementOk(parentType, comp)) {
+        fail('E_NOT_ALLOWED_HERE', start, parentType === 'document' ? said('source-errors.place.page', { name }) : said('source-errors.place.parent', { name, parent: parentType }));
+      }
 
       const attrs = new Map(comp.attributes.map((a) => [a.name, a]));
       const props = {};
@@ -372,7 +379,7 @@ export function createSourceFormat(schema) {
       for (;;) {
         const beforeWs = pos;
         while (pos < src.length && isWs(src[pos])) pos++;
-        if (pos >= src.length) fail('E_EOF_IN_TAG', start, `<${name}> のタグが > で閉じられていません`);
+        if (pos >= src.length) fail('E_EOF_IN_TAG', start, said('source-errors.tag.open', { name }));
         if (startsWith('/>')) {
           pos += 2;
           selfClosing = true;
@@ -382,20 +389,20 @@ export function createSourceFormat(schema) {
           pos++;
           break;
         }
-        if (beforeWs === pos || !NAME_START.test(src[pos])) fail('E_UNEXPECTED_CHAR', pos, 'タグの書き方が正しくありません');
+        if (beforeWs === pos || !NAME_START.test(src[pos])) fail('E_UNEXPECTED_CHAR', pos, said('source-errors.tag.form'));
         const nameStart = pos;
         const attrName = readName(ATTR_CHAR);
         const attr = attrs.get(attrName);
-        if (!attr) fail('E_UNKNOWN_ATTRIBUTE', nameStart, `<${name}> に ${attrName} という属性はありません`);
-        if (Object.prototype.hasOwnProperty.call(props, attrName)) fail('E_DUPLICATE_ATTRIBUTE', nameStart, `${attrName} が 2 回書かれています`);
-        if (src[pos] !== '=') fail('E_UNQUOTED_ATTRIBUTE', pos, `${attrName}="値" の形で書いてください`);
+        if (!attr) fail('E_UNKNOWN_ATTRIBUTE', nameStart, said('source-errors.attribute.unknown', { name, attribute: attrName }));
+        if (Object.prototype.hasOwnProperty.call(props, attrName)) fail('E_DUPLICATE_ATTRIBUTE', nameStart, said('source-errors.attribute.twice', { attribute: attrName }));
+        if (src[pos] !== '=') fail('E_UNQUOTED_ATTRIBUTE', pos, said('source-errors.attribute.form', { attribute: attrName }));
         pos++;
-        if (src[pos] !== '"') fail('E_UNQUOTED_ATTRIBUTE', pos, `値は " で囲んでください`);
+        if (src[pos] !== '"') fail('E_UNQUOTED_ATTRIBUTE', pos, said('source-errors.attribute.quotes'));
         const valueStart = pos;
         pos++;
         let value = '';
         for (;;) {
-          if (pos >= src.length) fail('E_EOF_IN_TAG', start, `<${name}> のタグが > で閉じられていません`);
+          if (pos >= src.length) fail('E_EOF_IN_TAG', start, said('source-errors.tag.open', { name }));
           if (src[pos] === '"') break;
           if (src[pos] === '&') value += decodeEntity();
           else value += src[pos++];
@@ -407,11 +414,11 @@ export function createSourceFormat(schema) {
       }
       for (const attr of comp.attributes) {
         if (attr.required && !Object.prototype.hasOwnProperty.call(props, attr.name)) {
-          fail('E_MISSING_ATTRIBUTE', start, `<${name}> には ${attr.name} が必要です`);
+          fail('E_MISSING_ATTRIBUTE', start, said('source-errors.attribute.missing', { name, attribute: attr.name }));
         }
       }
       const kind = comp.kind;
-      if ((kind === 'void' || kind === 'inline-void') && !selfClosing) fail('E_VOID_NOT_SELF_CLOSED', start, `<${name} … /> のように /> で閉じてください`);
+      if ((kind === 'void' || kind === 'inline-void') && !selfClosing) fail('E_VOID_NOT_SELF_CLOSED', start, said('source-errors.tag.void', { name }));
 
       const el = { type: name, props: orderProps(comp, props), span: [start, 0], openEnd: pos, selfClosing };
       if (hasChildren(kind)) el.children = [];
@@ -422,7 +429,7 @@ export function createSourceFormat(schema) {
           el.closeStart = parseBlockChildren(el, name, start, depth);
         } else if (kind === 'raw') {
           const close = src.indexOf('</Html>', pos);
-          if (close < 0) fail('E_UNCLOSED_RAW', start, '<Html> が </Html> で閉じられていません');
+          if (close < 0) fail('E_UNCLOSED_RAW', start, said('source-errors.tag.raw'));
           el.raw = src.slice(pos, close).replace(/\r\n/g, '\n');
           el.closeStart = close;
           pos = close + '</Html>'.length;
@@ -623,37 +630,37 @@ export function createSourceFormat(schema) {
   // the new node stands at; `budget` holds how many elements and comments may still be made. Both
   // are checked before going down into the children, so a deep or long node is refused early.
   function fromJSON(json, context, excluded, parentType, depth, budget) {
-    if (json === null || typeof json !== 'object') throw new EditError('E_INVALID_NODE', 'ノードはオブジェクトで渡してください');
+    if (json === null || typeof json !== 'object') throw new EditError('E_INVALID_NODE', said('source-errors.edit.node'));
     if (json.type === 'comment') {
-      if (context !== 'block') throw new EditError('E_COMMENT_IN_INLINE', '文の途中にはコメントを置けません');
+      if (context !== 'block') throw new EditError('E_COMMENT_IN_INLINE', said('source-errors.edit.comment-in-text'));
       // A trailing "-" would read back as part of the closing "-->".
       if (typeof json.value !== 'string' || json.value.includes('-->') || json.value.endsWith('-')) {
-        throw new EditError('E_INVALID_VALUE', 'コメントに --> は含められず、- で終われません');
+        throw new EditError('E_INVALID_VALUE', said('source-errors.edit.comment'));
       }
-      if (LONE_CR.test(json.value)) throw new EditError('E_LONE_CR', '改行は \\n か \\r\\n にしてください');
+      if (LONE_CR.test(json.value)) throw new EditError('E_LONE_CR', said('source-errors.value.line-break'));
       spend(budget);
       return { type: 'comment', value: json.value.replace(/\r\n/g, '\n') };
     }
     if (json.type === 'text') {
-      if (context !== 'inline') throw new EditError('E_TEXT_IN_BLOCK', '文字は Text などの部品の中に置いてください');
-      if (typeof json.value !== 'string') throw new EditError('E_INVALID_VALUE', 'value は文字列で渡してください');
+      if (context !== 'inline') throw new EditError('E_TEXT_IN_BLOCK', said('source-errors.edit.text'));
+      if (typeof json.value !== 'string') throw new EditError('E_INVALID_VALUE', said('source-errors.edit.string', { name: 'value' }));
       return { type: 'text', value: normalizeWhitespace(json.value) };
     }
     const comp = components.get(json.type);
-    if (!comp) throw new EditError('E_UNKNOWN_COMPONENT', `${json.type} という部品はありません`);
+    if (!comp) throw new EditError('E_UNKNOWN_COMPONENT', said('source-errors.edit.unknown', { name: String(json.type) }));
     const allowed = context === 'block' ? BLOCK_KINDS : INLINE_KINDS;
-    if (!allowed.has(comp.kind) || excluded.has(comp.name)) throw new EditError('E_NOT_ALLOWED_HERE', `${comp.name} はここには置けません`);
-    if (context === 'block' && !placementOk(parentType, comp)) throw new EditError('E_NOT_ALLOWED_HERE', `${comp.name} は ${parentType} の中には置けません`);
+    if (!allowed.has(comp.kind) || excluded.has(comp.name)) throw new EditError('E_NOT_ALLOWED_HERE', said('source-errors.edit.here', { name: comp.name }));
+    if (context === 'block' && !placementOk(parentType, comp)) throw new EditError('E_NOT_ALLOWED_HERE', said('source-errors.edit.parent', { name: comp.name, parent: parentType }));
     const props = json.props ?? {};
     for (const [k, v] of Object.entries(props)) {
       const attr = comp.attributes.find((a) => a.name === k);
-      if (!attr) throw new EditError('E_UNKNOWN_ATTRIBUTE', `${comp.name} に ${k} という属性はありません`);
-      if (typeof v !== 'string') throw new EditError('E_INVALID_VALUE', `${k} は文字列で渡してください`);
+      if (!attr) throw new EditError('E_UNKNOWN_ATTRIBUTE', said('source-errors.edit.unknown-attribute', { name: comp.name, attribute: k }));
+      if (typeof v !== 'string') throw new EditError('E_INVALID_VALUE', said('source-errors.edit.string', { name: k }));
       const problem = checkValue(attr, v);
       if (problem) throw new EditError(problem[0], problem[1]);
     }
     for (const attr of comp.attributes) {
-      if (attr.required && !Object.prototype.hasOwnProperty.call(props, attr.name)) throw new EditError('E_MISSING_ATTRIBUTE', `${comp.name} には ${attr.name} が必要です`);
+      if (attr.required && !Object.prototype.hasOwnProperty.call(props, attr.name)) throw new EditError('E_MISSING_ATTRIBUTE', said('source-errors.edit.missing-attribute', { name: comp.name, attribute: attr.name }));
     }
     spend(budget);
     if (depth > limits.depth) throw new EditError('E_TOO_DEEP', TOO_DEEP);
@@ -666,7 +673,7 @@ export function createSourceFormat(schema) {
 
   // `depth` is the level the words' parts stand at (one below `comp`).
   function inlineFromJSON(comp, list, excluded, depth, budget) {
-    if (!Array.isArray(list)) throw new EditError('E_INVALID_NODE', 'children は配列で渡してください');
+    if (!Array.isArray(list)) throw new EditError('E_INVALID_NODE', said('source-errors.edit.children'));
     const inner = new Set(excluded);
     for (const x of comp.excludes ?? []) inner.add(x);
     // Adjacent text would merge on reparse, so merge it here to keep the tree stable.
@@ -681,8 +688,8 @@ export function createSourceFormat(schema) {
   }
 
   function checkRaw(raw) {
-    if (typeof raw !== 'string' || raw.includes('</Html>')) throw new EditError('E_INVALID_VALUE', 'Html の中身に </Html> は含められません');
-    if (LONE_CR.test(raw)) throw new EditError('E_LONE_CR', '改行は \\n か \\r\\n にしてください');
+    if (typeof raw !== 'string' || raw.includes('</Html>')) throw new EditError('E_INVALID_VALUE', said('source-errors.edit.raw'));
+    if (LONE_CR.test(raw)) throw new EditError('E_LONE_CR', said('source-errors.value.line-break'));
     return raw.replace(/\r\n/g, '\n');
   }
 
@@ -692,7 +699,7 @@ export function createSourceFormat(schema) {
     const chain = [doc];
     let n = doc;
     for (const i of path) {
-      if (!n.children || !Number.isInteger(i) || i < 0 || i >= n.children.length) throw new EditError('E_BAD_PATH', `位置 ${JSON.stringify(path)} に部品がありません`);
+      if (!n.children || !Number.isInteger(i) || i < 0 || i >= n.children.length) throw new EditError('E_BAD_PATH', said('source-errors.edit.no-part', { path: JSON.stringify(path) }));
       n = n.children[i];
       chain.push(n);
     }
@@ -707,7 +714,7 @@ export function createSourceFormat(schema) {
     const chain = walk(doc, path);
     const parent = chain[chain.length - 1];
     if (parent.type !== 'document' && components.get(parent.type)?.kind !== 'container') {
-      throw new EditError('E_NOT_ALLOWED_HERE', `${parent.type} には子を置けません`);
+      throw new EditError('E_NOT_ALLOWED_HERE', said('source-errors.edit.no-children', { name: parent.type }));
     }
     return chain;
   }
@@ -716,7 +723,7 @@ export function createSourceFormat(schema) {
     const chain = walk(doc, path);
     const n = chain[chain.length - 1];
     const comp = components.get(n.type);
-    if (!comp) throw new EditError('E_BAD_PATH', `位置 ${JSON.stringify(path)} は部品ではありません`);
+    if (!comp) throw new EditError('E_BAD_PATH', said('source-errors.edit.not-part', { path: JSON.stringify(path) }));
     return { chain, n, comp };
   }
 
@@ -733,12 +740,12 @@ export function createSourceFormat(schema) {
     setProp(doc, path, name, value) {
       const { chain, n, comp } = elementAt(doc, path);
       const attr = comp.attributes.find((a) => a.name === name);
-      if (!attr) throw new EditError('E_UNKNOWN_ATTRIBUTE', `${comp.name} に ${name} という属性はありません`);
+      if (!attr) throw new EditError('E_UNKNOWN_ATTRIBUTE', said('source-errors.edit.unknown-attribute', { name: comp.name, attribute: name }));
       if (value === null) {
-        if (attr.required) throw new EditError('E_MISSING_ATTRIBUTE', `${name} は消せません`);
+        if (attr.required) throw new EditError('E_MISSING_ATTRIBUTE', said('source-errors.edit.keep-attribute', { name }));
         delete n.props[name];
       } else {
-        if (typeof value !== 'string') throw new EditError('E_INVALID_VALUE', `${name} は文字列で渡してください`);
+        if (typeof value !== 'string') throw new EditError('E_INVALID_VALUE', said('source-errors.edit.string', { name }));
         const problem = checkValue(attr, value);
         if (problem) throw new EditError(problem[0], problem[1]);
         n.props = orderProps(comp, { ...n.props, [name]: value });
@@ -749,7 +756,7 @@ export function createSourceFormat(schema) {
     insert(doc, parentPath, index, json) {
       const chain = blockParent(doc, parentPath);
       const parent = chain[chain.length - 1];
-      if (!Number.isInteger(index) || index < 0 || index > parent.children.length) throw new EditError('E_BAD_PATH', `位置 ${index} には入れられません`);
+      if (!Number.isInteger(index) || index < 0 || index > parent.children.length) throw new EditError('E_BAD_PATH', said('source-errors.edit.index', { index: String(index) }));
       const budget = { left: limits.nodes - total(doc) };
       const node = fromJSON(json, 'block', new Set(), parent.type, chain.length, budget);
       // At the end, a push: many inserts one after another take linear time.
@@ -759,7 +766,7 @@ export function createSourceFormat(schema) {
       markAncestors(chain);
     },
     remove(doc, path) {
-      if (path.length === 0) throw new EditError('E_BAD_PATH', 'ページそのものは消せません');
+      if (path.length === 0) throw new EditError('E_BAD_PATH', said('source-errors.edit.remove-page'));
       const chain = blockParent(doc, path.slice(0, -1));
       const gone = walk(doc, path)[path.length];
       const count = total(doc);
@@ -768,7 +775,7 @@ export function createSourceFormat(schema) {
       markAncestors(chain);
     },
     move(doc, fromPath, parentPath, index) {
-      if (fromPath.length === 0) throw new EditError('E_BAD_PATH', 'ページそのものは動かせません');
+      if (fromPath.length === 0) throw new EditError('E_BAD_PATH', said('source-errors.edit.move-page'));
       const fromChain = blockParent(doc, fromPath.slice(0, -1));
       const moving = walk(doc, fromPath)[fromPath.length];
       const fromParent = fromChain[fromChain.length - 1];
@@ -776,11 +783,11 @@ export function createSourceFormat(schema) {
       let toChain;
       try {
         toChain = blockParent(doc, parentPath);
-        if (toChain.includes(moving)) throw new EditError('E_BAD_PATH', '部品を自分の中には動かせません');
+        if (toChain.includes(moving)) throw new EditError('E_BAD_PATH', said('source-errors.edit.move-inside'));
         const to = toChain[toChain.length - 1];
-        if (!Number.isInteger(index) || index < 0 || index > to.children.length) throw new EditError('E_BAD_PATH', `位置 ${index} には入れられません`);
+        if (!Number.isInteger(index) || index < 0 || index > to.children.length) throw new EditError('E_BAD_PATH', said('source-errors.edit.index', { index: String(index) }));
         const movingComp = components.get(moving.type);
-        if (movingComp && !placementOk(to.type, movingComp)) throw new EditError('E_NOT_ALLOWED_HERE', `${moving.type} は ${to.type} の中には置けません`);
+        if (movingComp && !placementOk(to.type, movingComp)) throw new EditError('E_NOT_ALLOWED_HERE', said('source-errors.edit.parent', { name: moving.type, parent: to.type }));
         // `to` stands at level toChain.length - 1; the moved part's deepest one goes that far below it.
         if (toChain.length - 1 + heightOf(moving) > limits.depth) throw new EditError('E_TOO_DEEP', TOO_DEEP);
         delete moving.leading;
@@ -794,7 +801,7 @@ export function createSourceFormat(schema) {
     },
     setInline(doc, path, list) {
       const { chain, n, comp } = elementAt(doc, path);
-      if (comp.kind !== 'text' && comp.kind !== 'inline') throw new EditError('E_NOT_ALLOWED_HERE', `${comp.name} は文を持てません`);
+      if (comp.kind !== 'text' && comp.kind !== 'inline') throw new EditError('E_NOT_ALLOWED_HERE', said('source-errors.edit.no-text', { name: comp.name }));
       // The words replaced give back what their parts took.
       const budget = { left: limits.nodes - (total(doc) - countNodes(n.children)) };
       n.children = inlineFromJSON(comp, list, inheritedExcludes(chain.slice(0, -1)), chain.length, budget);
@@ -804,7 +811,7 @@ export function createSourceFormat(schema) {
     },
     setRaw(doc, path, raw) {
       const { chain, n, comp } = elementAt(doc, path);
-      if (comp.kind !== 'raw') throw new EditError('E_NOT_ALLOWED_HERE', `${comp.name} は Html ではありません`);
+      if (comp.kind !== 'raw') throw new EditError('E_NOT_ALLOWED_HERE', said('source-errors.edit.not-html', { name: comp.name }));
       n.raw = checkRaw(raw);
       n.contentDirty = true;
       markAncestors(chain.slice(0, -1));

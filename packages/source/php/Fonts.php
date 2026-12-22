@@ -7,6 +7,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Source;
 
+require_once __DIR__ . '/Messages.php';
+
 final class Fonts
 {
     /** @var array<string, array> the candidates by id */
@@ -50,27 +52,27 @@ final class Fonts
     public function check(mixed $design): ?array
     {
         if (!self::isObject($design)) {
-            return ['key' => '', 'message' => 'デザインはオブジェクトで指定してください'];
+            return Messages::told(['key' => '', 'words' => Messages::said('source-errors.design.object')]);
         }
         if (array_key_exists('fonts', $design)) {
             $fonts = $design['fonts'];
             if (!self::isObject($fonts)) {
-                return ['key' => 'fonts', 'message' => 'オブジェクトで指定してください'];
+                return Messages::told(['key' => 'fonts', 'words' => Messages::said('source-errors.option.object')]);
             }
             foreach ($this->slots() as $slot) {
                 if (array_key_exists($slot, $fonts) && $this->fontOf($fonts[$slot]) === null) {
-                    return ['key' => "fonts.{$slot}", 'message' => '候補にない書体です'];
+                    return Messages::told(['key' => "fonts.{$slot}", 'words' => Messages::said('source-errors.design.font')]);
                 }
             }
             foreach (array_keys($fonts) as $k) {
                 if (!in_array((string) $k, $this->slots(), true)) {
-                    return ['key' => "fonts.{$k}", 'message' => '書体の枠ではありません'];
+                    return Messages::told(['key' => "fonts.{$k}", 'words' => Messages::said('source-errors.design.slot')]);
                 }
             }
         }
         foreach (array_keys($design) as $k) {
             if ((string) $k !== 'fonts') {
-                return ['key' => (string) $k, 'message' => '使えない項目です'];
+                return Messages::told(['key' => (string) $k, 'words' => Messages::said('source-errors.option.key')]);
             }
         }
         return null;

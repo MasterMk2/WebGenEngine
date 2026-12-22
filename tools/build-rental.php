@@ -168,6 +168,9 @@ $source = [...$source, 'js/templates.mjs', 'php/Templates.php'];
 $source = [...$source, 'js/displays.mjs', 'php/Displays.php'];
 // The fonts a design may choose, read by the server and the screen alike (design.md).
 $source = [...$source, 'fonts.json', 'js/fonts.mjs', 'php/Fonts.php'];
+// The words of what a source breaks, which both read, and their table (docs/design/admin-english.md §36).
+$source = [...$source, 'js/messages.mjs', 'php/Messages.php'];
+copyTree($repo . '/packages/source/words', $home . '/packages/source/words', static fn (string $f): bool => str_ends_with($f, '.json'));
 foreach ($source as $file) {
     put($home . '/packages/source/' . $file, read($repo . '/packages/source/' . $file));
 }

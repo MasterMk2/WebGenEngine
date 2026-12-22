@@ -2,6 +2,8 @@
 // the operator's theme. Behaviour must match php/Fonts.php; both are checked against
 // ../fixtures/render/design.json by their run-fixtures scripts.
 
+import { said, told } from './messages.mjs';
+
 // json_decode gives [] for both {} and []; a design's objects may be either when empty.
 const isObject = (v) => v !== null && typeof v === 'object' && (!Array.isArray(v) || v.length === 0);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -15,19 +17,19 @@ export function createFonts(list) {
   // The first problem of a design as it is saved, in a fixed order shared with PHP: its fonts by slot,
   // then unknown slots, then unknown keys. Null when it may be saved.
   function check(design) {
-    if (!isObject(design)) return { key: '', message: 'デザインはオブジェクトで指定してください' };
+    if (!isObject(design)) return told({ key: '', words: said('source-errors.design.object') });
     if (own(design, 'fonts')) {
       const fonts = design.fonts;
-      if (!isObject(fonts)) return { key: 'fonts', message: 'オブジェクトで指定してください' };
+      if (!isObject(fonts)) return told({ key: 'fonts', words: said('source-errors.option.object') });
       for (const slot of slots) {
-        if (own(fonts, slot) && fontOf(fonts[slot]) === null) return { key: `fonts.${slot}`, message: '候補にない書体です' };
+        if (own(fonts, slot) && fontOf(fonts[slot]) === null) return told({ key: `fonts.${slot}`, words: said('source-errors.design.font') });
       }
       for (const k of Object.keys(fonts)) {
-        if (!slots.includes(k)) return { key: `fonts.${k}`, message: '書体の枠ではありません' };
+        if (!slots.includes(k)) return told({ key: `fonts.${k}`, words: said('source-errors.design.slot') });
       }
     }
     for (const k of Object.keys(design)) {
-      if (k !== 'fonts') return { key: k, message: '使えない項目です' };
+      if (k !== 'fonts') return told({ key: k, words: said('source-errors.option.key') });
     }
     return null;
   }

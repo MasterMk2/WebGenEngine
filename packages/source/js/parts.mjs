@@ -5,15 +5,18 @@
 // Behaviour must match php/Parts.php; both are checked against ../fixtures/parts.json.
 
 import { createSourceFormat, EditError } from './source-format.mjs';
+import { said, textOf, told } from './messages.mjs';
 
+// `words` is why, as a key and what fills it (messages.mjs); the message is that said.
 export class PartError extends Error {
-  constructor(code, part, slot, line, column, message) {
-    super(`${code}${line === null ? '' : ` (${line}:${column})`} ${message}`);
+  constructor(code, part, slot, line, column, words) {
+    super(`${code}${line === null ? '' : ` (${line}:${column})`} ${textOf(words)}`);
     this.code = code;
     this.part = part;
     this.slot = slot;
     this.line = line;
     this.column = column;
+    this.words = words;
   }
 }
 
@@ -100,34 +103,36 @@ export function createParts(schema) {
   const limits = schema.limits;
   // The attributes a Fill puts on its slot, in the schema's order (src, alt, href).
   const fillAttrs = schema.components.find((c) => c.name === FILL).attributes.map((a) => a.name).filter((n) => n !== SLOT);
-  const tooMany = (name) => `共通パーツ「${name}」を展開すると、部品が多すぎます。コメントを含めて ${thousands(limits.nodes)} 個までにしてください`;
-  const tooDeep = (name) => `共通パーツ「${name}」を展開すると、部品の入れ子が深すぎます。${limits.depth} 段までにしてください`;
-  const tooLarge = (name) => `共通パーツ「${name}」を展開すると、ページの文字が多すぎます。${thousands(limits.bytes)} バイトまでにしてください`;
+  const tooMany = (name) => said('source-errors.part.too-many', { part: name, nodes: thousands(limits.nodes) });
+  const tooDeep = (name) => said('source-errors.part.too-deep', { part: name, depth: limits.depth });
+  const tooLarge = (name) => said('source-errors.part.too-large', { part: name, bytes: thousands(limits.bytes) });
   // Why a Fill does not fit, in words rather than the edit's code.
   const misfit = (name, slot, code) => (code === 'E_UNKNOWN_ATTRIBUTE'
-    ? `共通パーツ「${name}」の「${slot}」には、画像やリンク先を指定できません。画像（src・alt）は画像に、リンク先（href）はボタンと画像にだけ指定できます`
-    : `共通パーツ「${name}」の「${slot}」には、この内容を入れられません。画像に文字、ボタンにリンクなどは入れられません`);
+    ? said('source-errors.part.fill-attribute', { part: name, slot })
+    : said('source-errors.part.fill-content', { part: name, slot }));
 
-  function problem(doc, node, code, message) {
+  function problem(doc, node, code, words) {
     const [line, column] = node === null ? (typeof doc.source === 'string' && !doc.childrenDirty ? [1, 1] : [null, null]) : placeOf(doc, node);
-    return { code, line, column, message };
+    return { code, line, column, words };
   }
 
   // The rules of a part's definition (nocode-plugins.md §2.4): the first problem in the order of the
   // source, or null. The server checks them when a part is saved; expanding checks them again.
-  function definitionProblem(def) {
-    if (!def.children.some((c) => c.type !== 'comment')) return problem(def, null, 'part-empty', '共通パーツに部品がありません。部品を 1 つ以上置いてください');
+  const definitionProblem = (def) => told(definitionFault(def));
+
+  function definitionFault(def) {
+    if (!def.children.some((c) => c.type !== 'comment')) return problem(def, null, 'part-empty', said('source-errors.part.empty'));
     const seen = new Set();
     let found = null;
     const walk = (list) => {
       for (const n of list) {
         if (found !== null) return;
         if (n.type === 'text' || n.type === 'comment') continue;
-        if (n.type === PART) found = problem(def, n, 'part-nested', '共通パーツの中に共通パーツは置けません');
-        else if (FORM_PARTS.has(n.type)) found = problem(def, n, 'part-form', '共通パーツの中にフォームは置けません');
-        else if (n.type === 'Heading' && n.props.level === '1') found = problem(def, n, 'part-heading1', '共通パーツに見出し 1 は置けません。見出し 2〜6 を使ってください');
+        if (n.type === PART) found = problem(def, n, 'part-nested', said('source-errors.part.nested'));
+        else if (FORM_PARTS.has(n.type)) found = problem(def, n, 'part-form', said('source-errors.part.form'));
+        else if (n.type === 'Heading' && n.props.level === '1') found = problem(def, n, 'part-heading1', said('source-errors.part.heading1'));
         else if (hasOwn(n.props, SLOT)) {
-          if (seen.has(n.props[SLOT])) found = problem(def, n, 'part-slot-twice', `「${n.props[SLOT]}」が 2 回使われています。ページごとに変える内容の名前は、それぞれ別にしてください`);
+          if (seen.has(n.props[SLOT])) found = problem(def, n, 'part-slot-twice', said('source-errors.part.slot-twice', { slot: n.props[SLOT] }));
           seen.add(n.props[SLOT]);
         }
         if (found === null && n.children) walk(n.children);
@@ -146,12 +151,12 @@ export function createParts(schema) {
       for (const n of list) {
         if (found !== null) return;
         if (n.type === 'text' || n.type === 'comment' || n.type === FILL) continue;
-        if (hasOwn(n.props, SLOT)) found = problem(doc, n, 'part-slot', 'slot は共通パーツの定義の中だけで書けます');
+        if (hasOwn(n.props, SLOT)) found = problem(doc, n, 'part-slot', said('source-errors.part.slot'));
         else if (n.children) walk(n.children);
       }
     };
     walk(doc.children);
-    return found;
+    return told(found);
   }
 
   // The names of the parts a page uses, each once, in the order of the source.
@@ -176,14 +181,14 @@ export function createParts(schema) {
     if (!hasPart(doc.children)) return { doc, raws: new Set() };
     if (parts === null || typeof parts !== 'object') throw new TypeError('parts: an object or a Map of documents');
     const lookup = (name) => (parts instanceof Map ? parts.get(name) : hasOwn(parts, name) ? parts[name] : undefined);
-    const note = (code, part, slot, node, message) => {
+    const note = (code, part, slot, node, words) => {
       if (!Array.isArray(notices)) return;
       const [line, column] = placeOf(doc, node);
-      notices.push({ code, part, slot, line, column, message });
+      notices.push(told({ code, part, slot, line, column, words }));
     };
-    const fail = (code, part, slot, node, message) => {
+    const fail = (code, part, slot, node, words) => {
       const [line, column] = placeOf(doc, node);
-      throw new PartError(code, part, slot, line, column, message);
+      throw new PartError(code, part, slot, line, column, words);
     };
 
     // The page's own elements, comments and bytes, without its Parts: each Part adds its expansion.
@@ -210,11 +215,11 @@ export function createParts(schema) {
     function expandOne(part, level) {
       const name = part.props.name;
       const def = lookup(name);
-      if (def === undefined) fail('part-missing', name, null, part, `共通パーツ「${name}」がありません。名前を確認してください`);
+      if (def === undefined) fail('part-missing', name, null, part, said('source-errors.part.missing', { part: name }));
       if (def === null || typeof def !== 'object' || def.type !== 'document') throw new TypeError(`parts.${name}: a document`);
-      if (!checked.has(name)) checked.set(name, definitionProblem(def));
+      if (!checked.has(name)) checked.set(name, definitionFault(def));
       const bad = checked.get(name);
-      if (bad !== null) fail(bad.code, name, null, part, `共通パーツ「${name}」は使えません。${bad.message}`);
+      if (bad !== null) fail(bad.code, name, null, part, said('source-errors.part.refused', { part: name, why: bad.words }));
 
       // A copy of the definition, in a document of its own, where the edit operations apply the Fills:
       // what may stand where, the excludes and the attributes' types are checked as for an edit.
@@ -231,7 +236,7 @@ export function createParts(schema) {
         const slot = fill.props[SLOT];
         const path = slots.get(slot);
         if (path === undefined) {
-          note('part-unused', name, slot, fill, `共通パーツ「${name}」には「${slot}」がありません。この内容は表示されません`);
+          note('part-unused', name, slot, fill, said('source-errors.part.unused', { part: name, slot }));
           continue;
         }
         let target = scratch;
@@ -243,12 +248,12 @@ export function createParts(schema) {
         } catch (e) {
           if (!(e instanceof EditError)) throw e;
           if (e.code === 'E_TOO_MANY' || e.code === 'E_TOO_DEEP') fail('part-too-large', name, slot, part, e.code === 'E_TOO_MANY' ? tooMany(name) : tooDeep(name));
-          const message = misfit(name, slot, e.code);
-          if (!lenient) fail('part-fill', name, slot, fill, message);
+          const words = misfit(name, slot, e.code);
+          if (!lenient) fail('part-fill', name, slot, fill, words);
           target.props = before.props;
           if (before.children !== undefined) target.children = before.children;
           delete scratch.nodeCount;
-          note('part-fill', name, slot, fill, message);
+          note('part-fill', name, slot, fill, words);
         }
       }
 
