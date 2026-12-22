@@ -421,6 +421,293 @@ foreach (['index.html', 'info/a.html'] as $page) {
 }
 check($snapshot($tmp . '/site') === $liveBefore, 'and the live site is still the same');
 
+// ------------------------------------------------- the ledger's writes wait for another's write lock (operations.md §8.2.2)
+
+// Each transaction takes the write lock first (BEGIN IMMEDIATE): one that read first (the table
+// there already, CREATE TABLE IF NOT EXISTS) would fail at once with "database is locked" while
+// another process held it. Called on Editions itself, on a database of its own.
+require_once __DIR__ . '/PageStore.php';
+require_once __DIR__ . '/Site.php';
+require_once __DIR__ . '/Editions.php';
+require_once __DIR__ . '/test-db-open.php';
+if (TestDb::sqliteOnly('the ledger\'s writes that wait for another process\'s write lock')) {
+    $txData = $tmp . '/txn-data';
+    $txSite = $tmp . '/txn-site';
+    mkdir($txData, 0775, true);
+    mkdir($txSite, 0775, true);
+    $txFile = $txData . '/wge.sqlite';
+    $txHook = null;
+    $txDb = new PDO('sqlite:' . $txFile);
+    $txDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    // Shorter than Db::BUSY_MS, longer than the lock held below.
+    $txDb->exec('PRAGMA busy_timeout = 3000');
+    $tx = new \WebGenEngine\Server\Editions($txDb, $txData, $txSite, 'https://fest.example/', testHook: static function (string $point) use (&$txHook): void {
+        if ($point === 'create' && $txHook !== null) {
+            $run = $txHook;
+            $txHook = null;
+            $run();
+        }
+    });
+    $txEnv = static fn (string $key): string => '';
+    $txSays = static fn (mixed $v): string => json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    // $work run while another process holds the write lock for $ms: what it gave (or the message of what it threw), how long it took, what the other said.
+    $txLocked = static function (Closure $work, int $ms = 300) use ($txFile): array {
+        $held = TestDb::holdLock($txFile, $ms);
+        $t = hrtime(true);
+        try {
+            $out = $work();
+        } catch (\Throwable $e) {
+            $out = 'threw: ' . $e->getMessage();
+        }
+        $took = (hrtime(true) - $t) / 1e9;
+        return [$out, $took, TestDb::endLock($held)];
+    };
+    $txState = static fn (): array => array_column($txDb->query('SELECT id, state FROM editions ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'state', 'id');
+    // Null when the connection is left in no transaction: a plain write, then a transaction of its own, go through.
+    $txFree = static function () use ($txDb): ?string {
+        try {
+            $txDb->exec('CREATE TABLE IF NOT EXISTS txn_probe (n INTEGER)');
+            $txDb->exec('INSERT INTO txn_probe VALUES (1)');
+            $txDb->exec('BEGIN IMMEDIATE');
+            $txDb->exec('INSERT INTO txn_probe VALUES (2)');
+            $txDb->exec('COMMIT');
+            return null;
+        } catch (\Throwable $e) {
+            try {
+                $txDb->exec('ROLLBACK');
+            } catch (\Throwable) {
+            }
+            return $e->getMessage();
+        }
+    };
+    // Every table of the database (but the probe's) and its rows: what a failure taken back must leave as it was.
+    $txLedger = static function () use ($txDb): array {
+        $out = [];
+        foreach ($txDb->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'txn_probe' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN) as $table) {
+            $out[$table] = $txDb->query('SELECT * FROM "' . $table . '" ORDER BY rowid')->fetchAll(PDO::FETCH_ASSOC);
+        }
+        return $out;
+    };
+    // Whether $table in $ledger has a row with the values in $match (compared as text, null as '').
+    $txHas = static function (array $ledger, string $table, array $match): bool {
+        $want = array_map('strval', $match);
+        foreach ($ledger[$table] ?? [] as $row) {
+            if (array_map('strval', array_intersect_key($row, $want)) == $want && count(array_intersect_key($row, $want)) === count($want)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // $run given an $also that notes the ledger then throws: what was thrown, the ledger while it ran, the ledger after.
+    $txFailIn = static function (Closure $run) use ($txLedger): array {
+        $during = null;
+        $thrown = null;
+        try {
+            $run(static function () use (&$during, $txLedger): void {
+                $during = $txLedger();
+                throw new \RuntimeException('made to fail in also');
+            });
+        } catch (\Throwable $e) {
+            $thrown = $e->getMessage();
+        }
+        return [$thrown, $during, $txLedger()];
+    };
+
+    // The ledger and the tables of the switches and of the folders, made before any lock is held: each
+    // transaction below reads first then (CREATE TABLE IF NOT EXISTS reads a table there).
+    [$s] = $tx->create(['id' => 'b', 'label' => 'B', 'first' => ['id' => 'a', 'label' => 'A']], $txEnv);
+    [$s2] = $tx->create(['id' => 'c', 'label' => 'C'], $txEnv);
+    $tx->recordSwitch('a', 'b', 'y2026', [], $tx->nextSwitch());
+    $tx->recordFolders('b', 'fb', [], $tx->nextSwitch());
+    check($s === 200 && $s2 === 200 && $txState() === ['a' => 'past', 'b' => 'live', 'c' => 'preparing'], 'the ledger made: ' . $txSays($txState()));
+    // The states (id => [state, archive path]) and the folders as a step starts from, set by hand: no step hangs on the one before.
+    $txSet = static function (array $states, array $folders) use ($txDb): void {
+        $txDb->exec("UPDATE editions SET state = 'preparing', archive_path = NULL");
+        $q = $txDb->prepare('UPDATE editions SET state = ?, archive_path = ? WHERE id = ?');
+        foreach ($states as $id => [$state, $archive]) {
+            $q->execute([$state, $archive, $id]);
+        }
+        $txDb->exec('DELETE FROM edition_folders');
+        $q = $txDb->prepare('INSERT INTO edition_folders (id, folder, since) VALUES (?, ?, 1)');
+        foreach ($folders as $id => $folder) {
+            $q->execute([$id, $folder]);
+        }
+    };
+
+    // make (create): held longer, as it does some work (the new edition's database) before its transaction.
+    [[$s, $body], $took, $err] = $txLocked(static fn (): array => $tx->create(['id' => 'm', 'label' => 'M'], $txEnv), 1000);
+    check($s === 200 && ($txState()['m'] ?? null) === 'preparing' && $took >= 0.15 && $err === '', 'an edition made while another holds the write lock waits and is made: ' . $txSays([$s, $body['reason'] ?? null, $took, $err]));
+
+    // recordSwitch and recordUndo (its first statement a write).
+    $txSet(['a' => ['live', null]], []);
+    [$out, $took, $err] = $txLocked(static fn () => $tx->recordSwitch('a', 'b', 'y2026', [], $tx->nextSwitch()));
+    check($out === null && array_intersect_key($txState(), ['a' => 1, 'b' => 1]) === ['a' => 'past', 'b' => 'live'] && $took >= 0.15 && $err === '', 'recordSwitch waits for the lock: ' . $txSays([$out, $took, $err, $txState()]));
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], []);
+    [$out, $took, $err] = $txLocked(static fn () => $tx->recordUndo($tx->nextSwitch() - 1, 'a', 'b'));
+    check($out === null && array_intersect_key($txState(), ['a' => 1, 'b' => 1]) === ['a' => 'live', 'b' => 'preparing'] && $took >= 0.15 && $err === '', 'recordUndo waits for the lock: ' . $txSays([$out, $took, $err, $txState()]));
+
+    // recordFolders and recordFoldersUndo: the live one in its own folder and back.
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], []);
+    [$out, $took, $err] = $txLocked(static fn () => $tx->recordFolders('b', 'fb', [], $tx->nextSwitch()));
+    check($out === null && $tx->folders() === ['b' => 'fb'] && $took >= 0.15 && $err === '', 'recordFolders waits for the lock: ' . $txSays([$out, $took, $err, $tx->folders()]));
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
+    [$out, $took, $err] = $txLocked(static fn () => $tx->recordFoldersUndo($tx->nextSwitch() - 1, 'b'));
+    check($out === null && $tx->folders() === [] && $took >= 0.15 && $err === '', 'recordFoldersUndo waits for the lock: ' . $txSays([$out, $took, $err, $tx->folders()]));
+
+    // recordFolderSwitch and recordFolderSwitchUndo (its first statement a write): b in its folder, c made live in its own.
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
+    [$out, $took, $err] = $txLocked(static fn () => $tx->recordFolderSwitch('b', 'c', 'fb', 'fc', [], $tx->nextSwitch()));
+    check($out === null && array_intersect_key($txState(), ['b' => 1, 'c' => 1]) === ['b' => 'past', 'c' => 'live'] && $tx->folders() === ['b' => 'fb', 'c' => 'fc'] && $took >= 0.15 && $err === '', 'recordFolderSwitch waits for the lock: ' . $txSays([$out, $took, $err, $txState(), $tx->folders()]));
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['past', 'fb'], 'c' => ['live', null]], ['b' => 'fb', 'c' => 'fc']);
+    [$out, $took, $err] = $txLocked(static fn () => $tx->recordFolderSwitchUndo($tx->nextSwitch() - 1, 'b', 'c', null));
+    check($out === null && array_intersect_key($txState(), ['b' => 1, 'c' => 1]) === ['b' => 'live', 'c' => 'preparing'] && $tx->folders() === ['b' => 'fb'] && $took >= 0.15 && $err === '', 'recordFolderSwitchUndo waits for the lock: ' . $txSays([$out, $took, $err, $txState(), $tx->folders()]));
+
+    // recordRename and forget: their first statements writes.
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
+    [$out, $took, $err] = $txLocked(static fn () => $tx->recordRename('c', 'c2', 'C2', false));
+    check($out === null && ($txState()['c2'] ?? null) === 'preparing' && $took >= 0.15 && $err === '', 'recordRename waits for the lock: ' . $txSays([$out, $took, $err, $txState()]));
+    [$out, $took, $err] = $txLocked(static fn () => $tx->forget('c2'));
+    check($out === true && !isset($txState()['c2']) && $took >= 0.15 && $err === '', 'forget waits for the lock: ' . $txSays([$out, $took, $err, $txState()]));
+
+    // inTransaction: what it runs reads first (as the clean-up after a folder's rename, EditionSwitch).
+    $txDb->exec('CREATE TABLE IF NOT EXISTS folder_renames (old_path TEXT PRIMARY KEY, new_path TEXT NOT NULL, at INTEGER NOT NULL)');
+    $txDb->exec("INSERT INTO folder_renames VALUES ('old-b', 'fb', 1)");
+    [$out, $took, $err] = $txLocked(static function () use ($tx): bool {
+        $dropped = false;
+        $tx->inTransaction(static function () use ($tx, &$dropped): void {
+            $dropped = $tx->dropFolderRename('old-b', 'fb');
+        });
+        return $dropped;
+    });
+    check($out === true && $tx->folderRenames() === [] && $took >= 0.15 && $err === '', 'inTransaction, what it runs reading first, waits for the lock: ' . $txSays([$out, $took, $err, $tx->folderRenames()]));
+    check($txFree() === null, 'after them all, no transaction is left open');
+
+    // Taken back: a failure inside leaves nothing of it, the message its own, and no transaction open.
+    $txDb->exec("INSERT INTO folder_renames VALUES ('old-c', 'fb', 1)");
+    $thrown = null;
+    try {
+        $tx->inTransaction(static function () use ($tx, $txDb): void {
+            $tx->dropFolderRename('old-c', 'fb');
+            $txDb->exec("INSERT INTO folder_renames VALUES ('old-d', 'fb', 2)");
+            throw new \RuntimeException('made to fail inside');
+        });
+    } catch (\Throwable $e) {
+        $thrown = $e->getMessage();
+    }
+    $free = $txFree();
+    check($thrown === 'made to fail inside' && $tx->folderRenames() === ['old-c' => 'fb'] && $free === null, 'inTransaction: a failure inside is taken back whole, the connection free: ' . $txSays([$thrown, $tx->folderRenames(), $free ?? null]));
+    $thrown = null;
+    $before = $txState();
+    $n = $tx->nextSwitch();
+    try {
+        $tx->recordSwitch('b', 'a', 'y2027', [], $n, static function (): void {
+            throw new \RuntimeException('made to fail in also');
+        });
+    } catch (\Throwable $e) {
+        $thrown = $e->getMessage();
+    }
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $txState() === $before && $tx->nextSwitch() === $n && $free === null, 'recordSwitch: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $txState(), $free ?? null]));
+
+    // The other writes of the ledger the same way (operations.md §8.2.2): what each wrote before $also
+    // threw is there while it runs and gone after, the error its own, the connection free.
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], []);
+    $before = $txLedger();
+    $n = $tx->nextSwitch();
+    [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordFolders('b', 'fb', [], $n, $also));
+    $was = [$txHas($during ?? [], 'edition_folders', ['id' => 'b', 'folder' => 'fb']), $txHas($during ?? [], 'edition_switches', ['n' => $n])];
+    $left = [$txHas($after, 'edition_folders', ['id' => 'b']), $txHas($after, 'edition_switches', ['n' => $n])];
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, true] && $left === [false, false] && $after === $before && $free === null, 'recordFolders: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
+    $last = $tx->nextSwitch() - 1;
+    $txDb->exec('UPDATE edition_switches SET undone_at = NULL WHERE n = ' . $last);
+    $before = $txLedger();
+    [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordFoldersUndo($last, 'b', $also));
+    $was = [$txHas($during ?? [], 'edition_folders', ['id' => 'b']), $txHas($during ?? [], 'edition_switches', ['n' => $last, 'undone_at' => null])];
+    $left = [$txHas($after, 'edition_folders', ['id' => 'b', 'folder' => 'fb']), $txHas($after, 'edition_switches', ['n' => $last, 'undone_at' => null])];
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [false, false] && $left === [true, true] && $after === $before && $free === null, 'recordFoldersUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
+    $before = $txLedger();
+    $n = $tx->nextSwitch();
+    [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordFolderSwitch('b', 'm', 'fb', 'fm', [], $n, $also));
+    $was = [$txHas($during ?? [], 'editions', ['id' => 'b', 'state' => 'past']), $txHas($during ?? [], 'editions', ['id' => 'm', 'state' => 'live']), $txHas($during ?? [], 'edition_folders', ['id' => 'm', 'folder' => 'fm']), $txHas($during ?? [], 'edition_switches', ['n' => $n])];
+    $left = [$txHas($after, 'editions', ['id' => 'b', 'state' => 'past']), $txHas($after, 'editions', ['id' => 'm', 'state' => 'live']), $txHas($after, 'edition_folders', ['id' => 'm']), $txHas($after, 'edition_switches', ['n' => $n])];
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, true, true, true] && $left === [false, false, false, false] && $after === $before && $free === null, 'recordFolderSwitch: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['past', 'fb'], 'm' => ['live', null]], ['b' => 'fb', 'm' => 'fm']);
+    $last = $tx->nextSwitch() - 1;
+    $txDb->exec('UPDATE edition_switches SET undone_at = NULL WHERE n = ' . $last);
+    $before = $txLedger();
+    [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordFolderSwitchUndo($last, 'b', 'm', null, $also));
+    $was = [$txHas($during ?? [], 'editions', ['id' => 'b', 'state' => 'live']), $txHas($during ?? [], 'editions', ['id' => 'm', 'state' => 'preparing']), $txHas($during ?? [], 'edition_folders', ['id' => 'm']), $txHas($during ?? [], 'edition_switches', ['n' => $last, 'undone_at' => null])];
+    $left = [$txHas($after, 'editions', ['id' => 'b', 'state' => 'past']), $txHas($after, 'editions', ['id' => 'm', 'state' => 'live']), $txHas($after, 'edition_folders', ['id' => 'm', 'folder' => 'fm']), $txHas($after, 'edition_switches', ['n' => $last, 'undone_at' => null])];
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, true, false, false] && $left === [true, true, true, true] && $after === $before && $free === null, 'recordFolderSwitchUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], []);
+    $last = $tx->nextSwitch() - 1;
+    $txDb->exec('UPDATE edition_switches SET undone_at = NULL WHERE n = ' . $last);
+    $before = $txLedger();
+    [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordUndo($last, 'a', 'b', null, null, $also));
+    $was = [$txHas($during ?? [], 'editions', ['id' => 'a', 'state' => 'live']), $txHas($during ?? [], 'editions', ['id' => 'b', 'state' => 'preparing']), $txHas($during ?? [], 'edition_switches', ['n' => $last, 'undone_at' => null])];
+    $left = [$txHas($after, 'editions', ['id' => 'a', 'state' => 'past', 'archive_path' => 'y2026']), $txHas($after, 'editions', ['id' => 'b', 'state' => 'live']), $txHas($after, 'edition_switches', ['n' => $last, 'undone_at' => null])];
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, true, false] && $left === [true, true, true] && $after === $before && $free === null, 'recordUndo: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+
+    // recordRename sending the old id on: the table of the old ids made in it goes too, if it was not there.
+    $txSet(['a' => ['past', 'y2026'], 'b' => ['live', null]], ['b' => 'fb']);
+    $before = $txLedger();
+    [$thrown, $during, $after] = $txFailIn(static fn (Closure $also) => $tx->recordRename('m', 'm2', 'M2', true, $also));
+    $was = [$txHas($during ?? [], 'editions', ['id' => 'm2', 'label' => 'M2']), $txHas($during ?? [], 'editions', ['id' => 'm']), $txHas($during ?? [], 'edition_renames', ['old_id' => 'm', 'new_id' => 'm2'])];
+    $left = [$txHas($after, 'editions', ['id' => 'm2']), $txHas($after, 'editions', ['id' => 'm', 'label' => 'M']), $txHas($after, 'edition_renames', ['old_id' => 'm'])];
+    $free = $txFree();
+    check($thrown === 'made to fail in also' && $was === [true, false, true] && $left === [false, true, false] && $after === $before && $free === null, 'recordRename: a failure in what it also runs is taken back whole, the connection free: ' . $txSays([$thrown, $was, $left, $after === $before, $free ?? null]));
+    $gone = $tx->forget('nope');
+    $free = $txFree();
+    check($gone === false && $free === null, 'forget of none there: false, the connection free: ' . $txSays([$gone, $free ?? null]));
+    // make: its id made an old id sent on just before (the hook), refused after its row is written.
+    $txHook = static function () use ($txDb): void {
+        $txDb->exec('CREATE TABLE IF NOT EXISTS edition_renames (old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL, at INTEGER NOT NULL)');
+        $txDb->exec("INSERT INTO edition_renames VALUES ('d', 'b', 1)");
+    };
+    [$s, $body] = $tx->create(['id' => 'd', 'label' => 'D'], $txEnv);
+    $free = $txFree();
+    check($s === 409 && ($body['reason'] ?? null) === 'edition-id-renamed' && !isset($txState()['d']) && !is_dir($txData . '/editions/d') && $free === null, 'make: refused after its row was written, the row taken back, the connection free: ' . $txSays([$s, $body, $txState(), $free ?? null]));
+    $txDb->exec("DELETE FROM edition_renames WHERE old_id = 'd'");
+
+    // The lock not had within the wait (held by a second connection until let go): the error as it
+    // is, nothing run, no transaction left.
+    $txOther = new PDO('sqlite:' . $txFile);
+    $txOther->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $txDb->exec('PRAGMA busy_timeout = 100');
+    $txOther->exec('BEGIN IMMEDIATE');
+    $ran = false;
+    $out = 'went through';
+    try {
+        $tx->inTransaction(static function () use (&$ran, $tx): void {
+            $ran = true;
+            $tx->dropFolderRename('old-c', 'fb');
+        });
+    } catch (\Throwable $e) {
+        $out = ($ran ? 'ran: ' : '') . $e->getMessage();
+    }
+    [$s, $body] = $tx->create(['id' => 'e', 'label' => 'E'], $txEnv);
+    $txOther->exec('ROLLBACK');
+    unset($txOther);
+    $txDb->exec('PRAGMA busy_timeout = 3000');
+    check(!$ran && str_contains($out, 'locked') && !str_contains($out, 'no transaction') && $tx->folderRenames() === ['old-c' => 'fb'], 'inTransaction, the lock not had: the error is the lock\'s, nothing run: ' . $txSays($out));
+    $free = $txFree();
+    check($s === 500 && ($body['reason'] ?? null) === 'storage' && !isset($txState()['e']) && !is_dir($txData . '/editions/e') && $free === null, 'make, the lock not had: nothing made, its folder taken away, the connection free: ' . $txSays([$s, $body, $free ?? null]));
+    [$s] = $tx->create(['id' => 'e', 'label' => 'E'], $txEnv);
+    check($s === 200 && ($txState()['e'] ?? null) === 'preparing', 'and made once the lock is let go');
+    unset($tx, $txDb);
+}
+
 $version = PHP_VERSION;
 fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (editions): {$passes} passed, {$failures} failed\n");
 exit($failures === 0 ? 0 : 1);

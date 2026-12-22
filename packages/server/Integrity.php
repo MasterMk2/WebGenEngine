@@ -2176,6 +2176,12 @@ final class Integrity
             if ($dir === null) {
                 return ['ok' => false, 'reason' => 'move-failed'];
             }
+            // The key its record is signed with, had before anything is moved: one that cannot be written
+            // (the database locked for long, or read only) leaves the file where it is, not moved aside
+            // with no record, which no screen would show nor put back.
+            if ($this->db !== null && $this->key() === null) {
+                return ['ok' => false, 'reason' => 'move-failed'];
+            }
             $qid = bin2hex(random_bytes(8));
             $kept = $dir . '/' . $qid . '.bin';
             if (!self::move($file, $kept)) {
@@ -3202,12 +3208,30 @@ final class Integrity
         $key = $q->fetchColumn();
         // Closed before the write: else it fails at once under another's lock (operations.md §8.2).
         $q->closeCursor();
-        if (!is_string($key) || strlen($key) !== 64) {
-            $this->db->prepare('INSERT OR IGNORE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['key', bin2hex(random_bytes(32))]);
+        if (!self::isKey($key)) {
+            $new = bin2hex(random_bytes(32));
+            if ($key === false) {
+                $this->db->prepare('INSERT OR IGNORE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['key', $new]);
+            } else {
+                // One that is not a key is replaced, only while it is still that one: of two requests at
+                // once, the second keeps the first's. What was signed with it is read no more.
+                $put = $this->db->prepare('UPDATE ' . self::TABLE . ' SET v = ? WHERE k = ? AND v = ?');
+                $put->execute([$new, 'key', $key]);
+                if ($put->rowCount() > 0) {
+                    error_log('wge: the key that signs the records of the files moved aside was not one, and was made again; those signed before are not listed now');
+                }
+            }
             $q->execute(['key']);
             $key = $q->fetchColumn();
+            $q->closeCursor();
         }
-        return is_string($key) ? $key : null;
+        return self::isKey($key) ? $key : null;
+    }
+
+    /** Whether $key is one as key() makes them (32 bytes in hexadecimal). */
+    private static function isKey(#[\SensitiveParameter] mixed $key): bool
+    {
+        return is_string($key) && preg_match('/^[0-9a-f]{64}$/D', $key) === 1;
     }
 
     /** That a list was checked with (the list's hash), in the database beside the last result. */

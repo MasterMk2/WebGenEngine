@@ -729,16 +729,16 @@ final class EditionVisibility
 
     private function setLedger(PDO $db, array $ledger): void
     {
-        $db->beginTransaction();
+        $db->exec('BEGIN IMMEDIATE');
         try {
             $db->exec('DELETE FROM site_files');
             $q = $db->prepare('INSERT INTO site_files (path, page) VALUES (?, ?)');
             foreach ($ledger as $path => $page) {
                 $q->execute([(string) $path, (string) $page]);
             }
-            $db->commit();
+            $db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $db->rollBack();
+            $db->exec('ROLLBACK');
             throw $e;
         }
     }

@@ -691,6 +691,195 @@ check($code === 0 && !is_dir($fresh . '/site'), 'a second edition beside a site 
 [$code, $r, $err] = $cli(['--edition-switch', 'next', '--archive-path', 'old', '--dry-run'], $freshEnv);
 check($code === 0 && ($r['ok'] ?? null) === true && ($r['rootOther'] ?? null) === [] && !str_contains($err, 'Warning'), 'its look with no folder of the site: nothing in it, no warning: ' . substr($err, 0, 300));
 
+// The switch's writes to an edition's database wait for another's write lock (operations.md §8.2.2):
+// each begins with BEGIN IMMEDIATE, so a read first (sqlite_master, a row) does not leave a read
+// transaction that fails at once when it comes to write. Called directly (a lock of 300 ms is not
+// to be timed through the front), on copies of two editions' databases, their tables there. A
+// failure in the middle leaves nothing written and no transaction open, on PHP 8.3 too (where PDO
+// does not see a BEGIN sent by exec()). SQLite's own.
+require __DIR__ . '/test-db-open.php';
+require __DIR__ . '/EditionSwitch.php';
+require __DIR__ . '/EditionVisibility.php';
+if (TestDb::sqliteOnly('the switch\'s writes wait for the lock')) {
+    $busy = $tmp . '/busy';
+    mkdir($busy, 0775, true);
+    $aFile = $busy . '/a.sqlite';
+    $bFile = $busy . '/b.sqlite';
+    copy($data . '/wge.sqlite', $aFile);
+    copy((string) (glob($data . '/editions/*/wge.sqlite') ?: [''])[0], $bFile);
+    $openBusy = static function (string $file): PDO {
+        $db = new PDO('sqlite:' . $file);
+        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $db->exec('PRAGMA busy_timeout = 3000');
+        return $db;
+    };
+    $a = $openBusy($aFile);
+    $b = $openBusy($bFile);
+    $switch = (new ReflectionClass(WebGenEngine\Server\EditionSwitch::class))->newInstanceWithoutConstructor();
+    $visibility = (new ReflectionClass(WebGenEngine\Server\EditionVisibility::class))->newInstanceWithoutConstructor();
+    $run = static fn (object $on, string $method, mixed ...$args): mixed => (new ReflectionMethod($on, $method))->invoke($on, ...$args);
+    // $work run while another process holds $file's write lock for 300 ms: what it gave or threw, how long it took, what the other said.
+    $whileLocked = static function (string $file, Closure $work): array {
+        $held = TestDb::holdLock($file, 300);
+        $t = hrtime(true);
+        try {
+            $out = $work();
+        } catch (Throwable $e) {
+            $out = $e;
+        }
+        $took = (hrtime(true) - $t) / 1e9;
+        return [$out, $took, TestDb::endLock($held)];
+    };
+    $said = static fn (mixed $out): string => $out instanceof Throwable ? $out->getMessage() : json_encode($out);
+    $ids = static fn (PDO $db, string $table = 'pages', string $key = 'id'): array => array_map('strval', $db->query("SELECT \"{$key}\" FROM \"{$table}\" ORDER BY \"{$key}\"")->fetchAll(PDO::FETCH_COLUMN));
+    $count = static function (PDO $db, string $table, string $key, string $id): int {
+        $q = $db->prepare("SELECT COUNT(*) FROM \"{$table}\" WHERE \"{$key}\" = ?");
+        $q->execute([$id]);
+        return (int) $q->fetchColumn();
+    };
+    // No transaction left open on $db: a write of its own and a new transaction go through there, and
+    // another connection, which does not wait, writes after them. One found open is rolled back
+    // before the answer, so it does not hold the lock and stall the next holdLock into a fatal
+    // error: the sections after still report.
+    $probe = 0;
+    $closed = static function (PDO $db, string $file) use (&$probe): bool {
+        try {
+            $db->exec('CREATE TABLE IF NOT EXISTS busy_probe (n INTEGER)');
+            // Counted from what is there now: a call after one that found a transaction open is judged by itself.
+            $before = (int) $db->query('SELECT COUNT(*) FROM busy_probe')->fetchColumn();
+            $db->exec('INSERT INTO busy_probe (n) VALUES (' . ++$probe . ')');
+            $db->exec('BEGIN IMMEDIATE');
+            $db->exec('INSERT INTO busy_probe (n) VALUES (' . ++$probe . ')');
+            $db->exec('COMMIT');
+            $other = new PDO('sqlite:' . $file);
+            $other->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $other->exec('PRAGMA busy_timeout = 0');
+            $other->exec('INSERT INTO busy_probe (n) VALUES (' . ++$probe . ')');
+            if ((int) $other->query('SELECT COUNT(*) FROM busy_probe')->fetchColumn() === $before + 3) {
+                return true;
+            }
+        } catch (Throwable $e) {
+            fwrite(STDERR, 'busy_probe: ' . $e->getMessage() . "\n");
+        }
+        try {
+            $db->exec('ROLLBACK');
+        } catch (Throwable) {
+            // None open.
+        }
+        return false;
+    };
+
+    $onlyA = array_values(array_diff($ids($a), $ids($b)));
+    $inB = array_values(array_unique(array_diff($ids($b, 'versions', 'page'), $ids($b, 'deleted_pages'))));
+    check(count($onlyA) >= 2 && count($inB) >= 2, 'the copies have posts to move: ' . json_encode([$onlyA, $inB]));
+    [$post, $post2] = $onlyA + ['', ''];
+    [$kept, $marked] = $inB + ['', ''];
+
+    // copyPosts: $to's sqlite_master read first (hasTable, PRAGMA table_info).
+    [$out, $took, $err] = $whileLocked($bFile, static fn () => $run($switch, 'copyPosts', $a, $b, [$post]));
+    check(!$out instanceof Throwable && $err === '' && $took >= 0.15 && $count($b, 'pages', 'id', $post) === 1 && $count($b, 'versions', 'page', $post) === $count($a, 'versions', 'page', $post),
+        'copying posts waits for the lock and copies them: ' . $said($out) . ' ' . round($took, 3) . ' ' . $err);
+    if ($count($b, 'pages', 'id', $post) === 0) {
+        $run($switch, 'copyPosts', $a, $b, [$post]);
+    }
+    // A post there already: the one before it is not copied either.
+    $versionsBefore = $ids($b, 'versions');
+    try {
+        $run($switch, 'copyPosts', $a, $b, [$post2, $post]);
+        $out = null;
+    } catch (Throwable $e) {
+        $out = $e;
+    }
+    check($out instanceof PDOException && str_contains($out->getMessage(), 'UNIQUE') && $count($b, 'pages', 'id', $post2) === 0 && $ids($b, 'versions') === $versionsBefore,
+        'copying posts that fails in the middle copies none, with its own error: ' . $said($out));
+    check($closed($b, $bFile), 'copying posts that failed leaves no transaction open');
+
+    // deletePosts: sqlite_master read first (hasTable).
+    [$out, $took, $err] = $whileLocked($bFile, static fn () => $run($switch, 'deletePosts', $b, [$post]));
+    check(!$out instanceof Throwable && $err === '' && $took >= 0.15 && $count($b, 'pages', 'id', $post) === 0 && $count($b, 'versions', 'page', $post) === 0,
+        'deleting posts waits for the lock and deletes them: ' . $said($out) . ' ' . round($took, 3) . ' ' . $err);
+
+    // dropPosts, with a post a moved one takes the id of: its rows read first (rowsOf).
+    [$out, $took, $err] = $whileLocked($bFile, static fn () => $run($switch, 'dropPosts', $b, [$kept], [$kept]));
+    check(is_array($out) && $err === '' && $took >= 0.15 && $out['removed'] === [$kept] && ($out['rows'][$kept]['pages'] ?? []) !== [] && $count($b, 'pages', 'id', $kept) === 0,
+        'dropping posts waits for the lock and removes them: ' . $said($out) . ' ' . round($took, 3) . ' ' . $err);
+    $rows = is_array($out) ? $out['rows'] : [];
+    if ($count($b, 'pages', 'id', $kept) === 1) {
+        $rows = [$kept => $run($switch, 'rowsOf', $b, $kept)];
+        $run($switch, 'deletePosts', $b, [$kept]);
+    }
+
+    // putRows: a write first.
+    [$out, $took, $err] = $whileLocked($bFile, static fn () => $run($switch, 'putRows', $b, $rows));
+    check(!$out instanceof Throwable && $err === '' && $took >= 0.15 && $count($b, 'pages', 'id', $kept) === 1,
+        'putting rows back waits for the lock and puts them: ' . $said($out) . ' ' . round($took, 3) . ' ' . $err);
+    // A row there already: the one before it is not put either.
+    $again = ['busy-new' => ['pages' => [['id' => 'busy-new'] + ($rows[$kept]['pages'][0] ?? [])]]] + $rows;
+    try {
+        $run($switch, 'putRows', $b, $again);
+        $out = null;
+    } catch (Throwable $e) {
+        $out = $e;
+    }
+    check($out instanceof PDOException && str_contains($out->getMessage(), 'UNIQUE') && $count($b, 'pages', 'id', 'busy-new') === 0,
+        'putting rows back that fails in the middle puts none, with its own error: ' . $said($out));
+    check($closed($b, $bFile), 'putting rows back that failed leaves no transaction open');
+
+    // Made to fail at a page's own row: what went before it (its versions, another post marked) is there as it was.
+    $b->exec("CREATE TRIGGER busy_abort_delete BEFORE DELETE ON pages WHEN OLD.id = " . $b->quote($kept) . " BEGIN SELECT RAISE(ABORT, 'made to fail'); END");
+    $versionsBefore = $count($b, 'versions', 'page', $kept);
+    try {
+        $run($switch, 'deletePosts', $b, [$kept]);
+        $out = null;
+    } catch (Throwable $e) {
+        $out = $e;
+    }
+    check($out instanceof PDOException && str_contains($out->getMessage(), 'made to fail') && $versionsBefore > 0 && $count($b, 'versions', 'page', $kept) === $versionsBefore,
+        'deleting posts that fails in the middle deletes none, with its own error: ' . $said($out));
+    check($closed($b, $bFile), 'deleting posts that failed leaves no transaction open');
+    try {
+        $run($switch, 'dropPosts', $b, [$marked, $kept], [$kept]);
+        $out = null;
+    } catch (Throwable $e) {
+        $out = $e;
+    }
+    check($out instanceof PDOException && str_contains($out->getMessage(), 'made to fail') && $count($b, 'deleted_pages', 'id', $marked) === 0 && $count($b, 'versions', 'page', $kept) === $versionsBefore,
+        'dropping posts that fails in the middle marks and removes none, with its own error: ' . $said($out));
+    check($closed($b, $bFile), 'dropping posts that failed leaves no transaction open');
+    $b->exec('DROP TRIGGER busy_abort_delete');
+
+    // setLedger, the switch's and the visibility's: a write first.
+    $ledgerOf = static fn (): array => $b->query('SELECT path, page FROM site_files ORDER BY path')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $ledger = $ledgerOf();
+    $withBusy = $ledger + ['busy.html' => ''];
+    ksort($withBusy, SORT_STRING);
+    $b->exec("CREATE TRIGGER busy_abort_ledger BEFORE INSERT ON site_files WHEN NEW.path = 'busy-abort.html' BEGIN SELECT RAISE(ABORT, 'made to fail'); END");
+    foreach (['the switch' => $switch, 'the visibility' => $visibility] as $who => $on) {
+        [$out, $took, $err] = $whileLocked($bFile, static fn () => $run($on, 'setLedger', $b, $ledger + ['busy.html' => '']));
+        check(!$out instanceof Throwable && $err === '' && $took >= 0.15 && $ledgerOf() === $withBusy,
+            "{$who}'s ledger written waits for the lock: " . $said($out) . ' ' . round($took, 3) . ' ' . $err);
+        try {
+            $run($on, 'setLedger', $b, $ledger + ['busy-abort.html' => '']);
+            $out = null;
+        } catch (Throwable $e) {
+            $out = $e;
+        }
+        check($out instanceof PDOException && str_contains($out->getMessage(), 'made to fail') && $ledgerOf() === $withBusy,
+            "{$who}'s ledger that fails in the middle is as it was, with its own error: " . $said($out));
+        check($closed($b, $bFile), "{$who}'s ledger that failed leaves no transaction open");
+        // Back as it was, for the next; caught, so a throw here fails a check and the rest still report.
+        try {
+            $run($on, 'setLedger', $b, $ledger);
+            $out = null;
+        } catch (Throwable $e) {
+            $out = $e;
+        }
+        check($out === null && $ledgerOf() === $ledger, "{$who}'s ledger put back as it was: " . $said($out));
+    }
+    $b->exec('DROP TRIGGER busy_abort_ledger');
+    $a = $b = null;
+}
+
 $version = PHP_VERSION;
 fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (switch): {$passes} passed, {$failures} failed\n");
 exit($failures === 0 ? 0 : 1);

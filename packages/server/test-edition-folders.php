@@ -25,11 +25,19 @@ require __DIR__ . '/StoppedPages.php';
 require __DIR__ . '/TopPage.php';
 // Editions::checkSettings reads names and languages as a site does (the page at the top from an edition's settings).
 require __DIR__ . '/Site.php';
+// The writes that wait for another's write lock (operations.md §8.2.2): EditionCopy::apply on a database of pages.
+require __DIR__ . '/../source/php/SourceFormat.php';
+require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
+require __DIR__ . '/EditionCopy.php';
 
+use WebGenEngine\Server\EditionCopy;
 use WebGenEngine\Server\Editions;
+use WebGenEngine\Server\MovedPages;
 use WebGenEngine\Server\StoppedPages;
 use WebGenEngine\Server\SvcAuth;
 use WebGenEngine\Server\TopPage;
+use WebGenEngine\Source\SourceFormat;
 
 $failures = 0;
 $passes = 0;
@@ -78,6 +86,15 @@ $rm = static function (string $dir) use (&$rm): void {
     }
     @rmdir($dir);
 };
+// Registered before any section runs, so a fatal error in one still removes $tmp. $server is
+// bound by reference: null until the server below starts, and whichever one runs at the end.
+$server = null;
+register_shutdown_function(static function () use (&$server, $tmp, $rm): void {
+    if ($server !== null) {
+        proc_terminate($server);
+    }
+    $rm($tmp);
+});
 
 /** Every file under $dir, by path, with its SHA-256. */
 $snapshot = static function (string $dir): array {
@@ -248,6 +265,216 @@ try {
 }
 check($threw, 'a kind not known is never recorded');
 
+// ------------------------------------------------- writes that wait for another's write lock (operations.md §8.2.2)
+
+// Each takes the write lock first (BEGIN IMMEDIATE): a read first in a plain BEGIN (an existing
+// table's CREATE TABLE IF NOT EXISTS, a look in sqlite_master) made SQLite answer SQLITE_BUSY at
+// once, without waiting. Another process holds BEGIN IMMEDIATE for 300 ms; each waits and goes
+// through. Then each made to fail half way: nothing it wrote stays, and the connection takes a
+// write and a transaction of its own after (none was left open: PHP 8.3's PDO does not know of one
+// begun by exec).
+if (TestDb::sqliteOnly('edition folders: writes that wait for another process\'s write lock')) {
+    $busyFile = $tmp . '/busy.sqlite';
+    $busyRoot = $tmp . '/busy-site';
+    mkdir($busyRoot, 0775, true);
+    $busyDb = TestDb::connect('sqlite:' . $busyFile);
+    // Shorter than Db::BUSY_MS, longer than the lock held below.
+    $busyDb->exec('PRAGMA busy_timeout = 3000');
+    // $work run while another process holds the write lock for 300 ms: what it threw (null: nothing), the ms it took, and what the other said.
+    $locked = static function (string $file, Closure $work): array {
+        $held = TestDb::holdLock($file, 300);
+        $t = hrtime(true);
+        $error = null;
+        try {
+            $work();
+        } catch (\Throwable $e) {
+            $error = $e->getMessage();
+        }
+        $ms = (int) ((hrtime(true) - $t) / 1e6);
+        return [$error, $ms, TestDb::endLock($held)];
+    };
+    $waited = static fn (array $r): bool => $r[0] === null && $r[1] >= 150 && $r[2] === '';
+    $said = static fn (array $r): string => json_encode(['threw' => $r[0], 'ms' => $r[1], 'other' => $r[2]], JSON_UNESCAPED_UNICODE);
+    // After a failure: a write and a transaction on the same connection, both seen from another (none left open).
+    // One found open is rolled back before the answer, so it does not hold the lock and stall the
+    // next holdLock into a fatal error: the sections after still report.
+    $free = static function (PDO $db, string $file): string {
+        try {
+            $db->exec('CREATE TABLE IF NOT EXISTS probe (n INTEGER NOT NULL)');
+            $n = (int) $db->query('SELECT COUNT(*) FROM probe')->fetchColumn();
+            $db->exec('INSERT INTO probe (n) VALUES (1)');
+            $db->exec('BEGIN IMMEDIATE');
+            $db->exec('INSERT INTO probe (n) VALUES (2)');
+            $db->exec('COMMIT');
+            $other = new PDO('sqlite:' . $file);
+            $seen = (int) $other->query('SELECT COUNT(*) FROM probe')->fetchColumn();
+            if ($seen === $n + 2) {
+                return '';
+            }
+            $wrong = "another connection sees {$seen} rows, not " . ($n + 2);
+        } catch (\Throwable $e) {
+            $wrong = $e->getMessage();
+        }
+        try {
+            $db->exec('ROLLBACK');
+        } catch (\Throwable) {
+            // None open.
+        }
+        return $wrong;
+    };
+    $stub = static function (string $path, string $bytes) use ($busyRoot): array {
+        MovedPages::write($busyRoot . '/' . $path, $bytes);
+        return ['path' => $path, 'archive_path' => '2025', 'switch_n' => 1, 'sha256' => hash('sha256', $bytes)];
+    };
+
+    // MovedPages: both tables there (a second time), so the first statement in each was a read.
+    $moved = new MovedPages($busyDb);
+    $moved->record(['a.html' => $stub('a.html', 'page a')]);
+    $moved->recordHidden([]);
+    $r = $locked($busyFile, static function () use ($moved, $busyRoot, &$hid): void {
+        $hid = $moved->hide('2025', $busyRoot);
+    });
+    check($waited($r) && ($hid ?? null) === ['a.html'] && $moved->all() === [] && array_keys($moved->hidden()) === ['a.html'] && !file_exists($busyRoot . '/a.html'), 'MovedPages::hide waits for the lock and keeps the page apart: ' . $said($r));
+    // Kept apart as hide() leaves it, whatever it did.
+    $moved->forget(['a.html']);
+    $moved->recordHidden([['path' => 'a.html', 'archive_path' => '2025', 'switch_n' => 1, 'sha256' => hash('sha256', 'page a'), 'html' => 'page a']]);
+    @unlink($busyRoot . '/a.html');
+    $r = $locked($busyFile, static function () use ($moved, $busyRoot, &$shown): void {
+        $shown = $moved->show('2025', $busyRoot);
+    });
+    check($waited($r) && ($shown ?? null) === [['a.html'], []] && array_keys($moved->all()) === ['a.html'] && $moved->hidden() === [] && file_get_contents($busyRoot . '/a.html') === 'page a', 'MovedPages::show waits for the lock and puts the page back: ' . $said($r));
+    $kept = $moved->snapshot($busyRoot);
+    $moved->record(['b.html' => $stub('b.html', 'page b')]);
+    $r = $locked($busyFile, static fn () => $moved->restore($kept, $busyRoot));
+    check($waited($r) && $moved->all() === $kept['rows'], 'MovedPages::restore waits for the lock and puts the rows back: ' . $said($r));
+    $moved->recordHidden([$stub('c.html', 'page c') + ['html' => 'page c']]);
+    $keptHidden = $moved->hiddenSnapshot();
+    $moved->recordHidden([$stub('d.html', 'page d') + ['html' => 'page d']]);
+    $r = $locked($busyFile, static fn () => $moved->restoreHidden($keptHidden));
+    check($waited($r) && $moved->hidden() === $keptHidden['rows'], 'MovedPages::restoreHidden waits for the lock and puts the rows back: ' . $said($r));
+
+    // Each made to fail half way.
+    $moved->record(['a.html' => $stub('a.html', 'page a')]);
+    $before = $moved->all();
+    $bad = $kept;
+    $bad['rows']['e.html'] = ['path' => 'e.html', 'archive_path' => '2025', 'switch_n' => null, 'sha256' => 'x'];
+    $threw = false;
+    try {
+        $moved->restore($bad, $busyRoot);
+    } catch (\Throwable) {
+        $threw = true;
+    }
+    check($threw && $moved->all() === $before, 'MovedPages::restore failing half way: the rows as they were');
+    check(($e = $free($busyDb, $busyFile)) === '', 'and no transaction left open: ' . $e);
+    $busyDb->exec("CREATE TRIGGER no_forget BEFORE DELETE ON moved_pages BEGIN SELECT RAISE(ABORT, 'made to fail'); END");
+    $hiddenBefore = $moved->hidden();
+    $threw = false;
+    try {
+        $moved->hide('2025', $busyRoot);
+    } catch (\Throwable) {
+        $threw = true;
+    }
+    $busyDb->exec('DROP TRIGGER no_forget');
+    check($threw && $moved->hidden() === $hiddenBefore && $moved->all() === $before && file_get_contents($busyRoot . '/a.html') === 'page a', 'MovedPages::hide failing half way: no row kept apart, the page where it was');
+    check(($e = $free($busyDb, $busyFile)) === '', 'and no transaction left open: ' . $e);
+    $moved->recordHidden([$stub('f.html', 'page f') + ['html' => 'page f']]);
+    unlink($busyRoot . '/f.html');
+    $hiddenBefore = $moved->hidden();
+    $busyDb->exec("CREATE TRIGGER no_unhide BEFORE DELETE ON moved_pages_hidden BEGIN SELECT RAISE(ABORT, 'made to fail'); END");
+    $threw = false;
+    try {
+        $moved->show('2025', $busyRoot);
+    } catch (\Throwable) {
+        $threw = true;
+    }
+    $busyDb->exec('DROP TRIGGER no_unhide');
+    check($threw && $moved->hidden() === $hiddenBefore && $moved->all() === $before, 'MovedPages::show failing half way: the rows as they were');
+    check(($e = $free($busyDb, $busyFile)) === '', 'and no transaction left open: ' . $e);
+    $badHidden = $moved->hiddenSnapshot();
+    $badHidden['rows']['g.html'] = ['path' => 'g.html', 'archive_path' => '2025', 'switch_n' => 1, 'sha256' => 'x', 'html' => null];
+    $threw = false;
+    try {
+        $moved->restoreHidden($badHidden);
+    } catch (\Throwable) {
+        $threw = true;
+    }
+    check($threw && $moved->hidden() === $hiddenBefore, 'MovedPages::restoreHidden failing half way: the rows as they were');
+    check(($e = $free($busyDb, $busyFile)) === '', 'and no transaction left open: ' . $e);
+
+    // StoppedPages::restore: its table there, so clear() read sqlite_master first.
+    $stoppedBusy = new StoppedPages($busyDb);
+    $stoppedBusy->record(['s.html' => hash('sha256', 's')]);
+    $keptStopped = $stoppedBusy->snapshot($busyRoot);
+    $stoppedBusy->record(['t.html' => hash('sha256', 't')]);
+    $r = $locked($busyFile, static fn () => $stoppedBusy->restore($keptStopped, $busyRoot));
+    check($waited($r) && $stoppedBusy->all() === ['s.html' => hash('sha256', 's')], 'StoppedPages::restore waits for the lock and puts the rows back: ' . $said($r));
+    $before = $stoppedBusy->all();
+    $threw = false;
+    try {
+        $stoppedBusy->restore(['rows' => ['u.html' => hash('sha256', 'u'), 'v.html' => null], 'bytes' => []], $busyRoot);
+    } catch (\Throwable) {
+        $threw = true;
+    }
+    check($threw && $before !== [] && $stoppedBusy->all() === $before, 'StoppedPages::restore failing half way: the rows as they were');
+    check(($e = $free($busyDb, $busyFile)) === '', 'and no transaction left open: ' . $e);
+
+    // TopPage::restore: its table there, so make() read first.
+    $topBusy = new TopPage($busyDb);
+    $topBusy->record('2025', 'redirect', hash('sha256', 'top 2025'));
+    $keptTop = $topBusy->snapshot($busyRoot);
+    $topBusy->record('2026', 'redirect', hash('sha256', 'top 2026'));
+    $r = $locked($busyFile, static fn () => $topBusy->restore($keptTop, $busyRoot));
+    check($waited($r) && ($topBusy->row()['id'] ?? null) === '2025', 'TopPage::restore waits for the lock and puts the row back: ' . $said($r));
+    $before = $topBusy->row();
+    $threw = false;
+    try {
+        $topBusy->restore(['made' => true, 'row' => ['path' => 'index.html', 'id' => '2027', 'kind' => 'other', 'sha256' => 'x'], 'bytes' => null, 'there' => false], $busyRoot);
+    } catch (\Throwable) {
+        $threw = true;
+    }
+    check($threw && $before !== null && $topBusy->row() === $before, 'TopPage::restore failing half way: the row as it was');
+    check(($e = $free($busyDb, $busyFile)) === '', 'and no transaction left open: ' . $e);
+
+    // EditionCopy::apply, into a database with the pages' tables (as Editions::make opens it); read
+    // back by a stand-in for the new edition's Api (each page a page).
+    $copyFile = $tmp . '/copy.sqlite';
+    $copyDb = TestDb::open('sqlite:' . $copyFile);
+    $copyDb->exec('PRAGMA busy_timeout = 3000');
+    $reader = new class ($copyDb) {
+        public function __construct(private readonly PDO $db)
+        {
+        }
+
+        public function forCopy(): array
+        {
+            $pages = [];
+            foreach ($this->db->query('SELECT id FROM pages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN) as $id) {
+                $pages[(string) $id] = ['kind' => 'page'];
+            }
+            return ['pages' => $pages];
+        }
+    };
+    $copySite = $tmp . '/copy-site';
+    $copier = new EditionCopy($unit, static fn (array $row): array => ['api' => $reader, 'db' => $copyDb, 'siteDir' => $copySite], SourceFormat::fromSchemaFile(dirname(__DIR__) . '/source/schema.json'));
+    $page = static fn (?string $title): array => ['kind' => 'page', 'source' => "<Text>a</Text>\n", 'meta' => ['title' => $title, 'date' => '', 'description' => '', 'path' => null, 'seoTitle' => '', 'noindex' => 0]];
+    $copyPlan = static fn (array $take): array => ['take' => $take, 'design' => null, 'media' => [], 'mediaDir' => $tmp . '/no-media'];
+    $copied = [];
+    $r = $locked($copyFile, static fn () => $copier->apply($copyPlan(['about' => $page('About')]), ['id' => '2027'], $copied));
+    $ids = static fn (string $table): array => $copyDb->query("SELECT id FROM {$table} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+    check($waited($r) && $ids('pages') === ['about'] && $ids('page_meta') === ['about'], 'EditionCopy::apply waits for the lock and writes the pages: ' . $said($r));
+    $before = [$ids('pages'), $ids('page_meta')];
+    $threw = false;
+    try {
+        // b1 written, then b2's title, null, refused.
+        $copier->apply($copyPlan(['b1' => $page('B1'), 'b2' => $page(null)]), ['id' => '2027'], $copied);
+    } catch (\Throwable) {
+        $threw = true;
+    }
+    check($threw && [$ids('pages'), $ids('page_meta')] === $before, 'EditionCopy::apply failing half way: no page it wrote stays');
+    check(($e = $free($copyDb, $copyFile)) === '', 'and no transaction left open: ' . $e);
+    unset($busyDb, $copyDb, $moved, $stoppedBusy, $topBusy, $copier, $reader);
+}
+
 // ------------------------------------------------- the server and the command line
 
 $port = 0;
@@ -274,12 +501,6 @@ if ($server === null) {
     fwrite(STDERR, "cannot start PHP's built-in server\n");
     exit(1);
 }
-register_shutdown_function(static function () use (&$server, $tmp, $rm): void {
-    if ($server !== null) {
-        proc_terminate($server);
-    }
-    $rm($tmp);
-});
 
 /** @return array{0: int, 1: array<string, mixed>|null, 2: string} */
 $request = static function (string $method, string $path, ?array $json = null) use ($key, $client, &$port): array {

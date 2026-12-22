@@ -3242,7 +3242,8 @@ final class EditionSwitch
             return $out;
         }
         $deleted = $this->deletedIds($db);
-        $db->beginTransaction();
+        // The write lock first: a read before a write here fails at once on another's lock (operations.md §8.2.2).
+        $db->exec('BEGIN IMMEDIATE');
         try {
             $mark = $db->prepare('INSERT INTO deleted_pages (id, at) VALUES (?, ?)');
             foreach ($drop as $id) {
@@ -3256,9 +3257,9 @@ final class EditionSwitch
                     $out['marked'][] = $id;
                 }
             }
-            $db->commit();
+            $db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $db->rollBack();
+            $db->exec('ROLLBACK');
             throw $e;
         }
         return $out;
@@ -3281,7 +3282,11 @@ final class EditionSwitch
     /** Puts rows rowsOf() kept back, as they were (pages first); one transaction. */
     private function putRows(PDO $db, array $byPage): void
     {
-        $db->beginTransaction();
+        // Nothing to put back: no lock is taken for it (as before, when the transaction wrote nothing).
+        if ($byPage === []) {
+            return;
+        }
+        $db->exec('BEGIN IMMEDIATE');
         try {
             foreach ($byPage as $tables) {
                 foreach (self::POST_TABLES as $table) {
@@ -3292,9 +3297,9 @@ final class EditionSwitch
                     }
                 }
             }
-            $db->commit();
+            $db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $db->rollBack();
+            $db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -3302,10 +3307,15 @@ final class EditionSwitch
     /** Copies the posts $ids, with their history, from one edition's database to another's; one transaction. */
     private function copyPosts(PDO $from, PDO $to, array $ids): void
     {
-        $to->beginTransaction();
+        // Nothing to copy: no lock is taken for it (as before, when the transaction wrote nothing).
+        if ($ids === []) {
+            return;
+        }
+        // The write lock first: $to's tables are read before it is written (operations.md §8.2.2).
+        $to->exec('BEGIN IMMEDIATE');
         try {
             foreach (self::POST_TABLES as $table) {
-                if ($ids === [] || !self::hasTable($from, $table)) {
+                if (!self::hasTable($from, $table)) {
                     continue;
                 }
                 self::ensureTable($from, $to, $table);
@@ -3324,10 +3334,13 @@ final class EditionSwitch
                     }
                 }
             }
-            $to->commit();
+            $to->exec('COMMIT');
         } catch (\Throwable $e) {
-            if ($to->inTransaction()) {
-                $to->rollBack();
+            // Where the engine has taken it back already (a full disk, an error of the disk), there is
+            // nothing to take back, and the error to tell is the first one.
+            try {
+                $to->exec('ROLLBACK');
+            } catch (\PDOException) {
             }
             throw $e;
         }
@@ -3338,14 +3351,15 @@ final class EditionSwitch
         if ($ids === []) {
             return;
         }
-        $db->beginTransaction();
+        // The write lock first: each table is looked for before it is written (operations.md §8.2.2).
+        $db->exec('BEGIN IMMEDIATE');
         try {
             foreach ($ids as $id) {
                 $this->deleteRows($db, (string) $id);
             }
-            $db->commit();
+            $db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $db->rollBack();
+            $db->exec('ROLLBACK');
             throw $e;
         }
     }
@@ -3401,16 +3415,16 @@ final class EditionSwitch
     /** Puts an edition's ledger back as it was (before it was written in another place); one transaction. */
     private function setLedger(PDO $db, array $ledger): void
     {
-        $db->beginTransaction();
+        $db->exec('BEGIN IMMEDIATE');
         try {
             $db->exec('DELETE FROM site_files');
             $q = $db->prepare('INSERT INTO site_files (path, page) VALUES (?, ?)');
             foreach ($ledger as $path => $page) {
                 $q->execute([(string) $path, (string) $page]);
             }
-            $db->commit();
+            $db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $db->rollBack();
+            $db->exec('ROLLBACK');
             throw $e;
         }
     }

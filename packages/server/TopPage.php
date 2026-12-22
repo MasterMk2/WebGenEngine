@@ -169,16 +169,17 @@ final class TopPage
         if (!$snapshot['made'] && !$this->exists()) {
             return;
         }
-        $this->db->beginTransaction();
+        // The write lock first: make() reads when the table is there (operations.md §8.2.2).
+        $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->make();
             $this->db->exec('DELETE FROM ' . self::TABLE);
             if ($snapshot['row'] !== null) {
                 $this->record($snapshot['row']['id'], $snapshot['row']['kind'], $snapshot['row']['sha256']);
             }
-            $this->db->commit();
+            $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->db->exec('ROLLBACK');
             throw $e;
         }
     }

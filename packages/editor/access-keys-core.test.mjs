@@ -133,3 +133,15 @@ test('the words: the same keys in English, and the English command\'s words are 
     assert.match(table['access-keys.shown.x-api-key'], /X-API-Key.*--header "X-API-Key: /);
   }
 });
+
+// #395 moved the list of users to a screen of its own; the account's went on calling what was there, and
+// adding or deleting one's passkey ended in a ReferenceError.
+test("the account's page calls nothing of the users' screen's", () => {
+  const js = readFileSync(new URL('./account.mjs', import.meta.url), 'utf8');
+  const users = readFileSync(new URL('./users.mjs', import.meta.url), 'utf8');
+  const names = (text) => new Set([...text.matchAll(/^(?:export )?(?:async )?function (\w+)/gm)].map((m) => m[1]));
+  const imported = new Set([...js.matchAll(/^import \{([^}]*)\}/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim().split(/ as /).at(-1))));
+  const here = names(js);
+  const lost = [...names(users)].filter((n) => !here.has(n) && !imported.has(n) && new RegExp(`(?<![.\\w])${n}\\(`).test(js));
+  assert.deepEqual(lost, []);
+});

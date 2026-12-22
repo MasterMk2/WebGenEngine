@@ -248,7 +248,8 @@ final class EditionCopy
         }
         $db = $edition['db'];
         $now = ($this->now)();
-        $db->beginTransaction();
+        // The write lock first, as every write transaction takes it (operations.md §8.2.2).
+        $db->exec('BEGIN IMMEDIATE');
         try {
             $meta = $db->prepare('INSERT INTO page_meta (id, title, date, description, path, seo_title, noindex) VALUES (?, ?, ?, ?, ?, ?, ?)');
             foreach ($plan['take'] as $id => $page) {
@@ -271,10 +272,13 @@ final class EditionCopy
             if ($plan['design'] !== null) {
                 Design::startWith($db, $plan['design'], $now);
             }
-            $db->commit();
+            $db->exec('COMMIT');
         } catch (\Throwable $e) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
+            // Where the engine has taken it back already (a full disk, an error of the disk), there is
+            // nothing to take back, and the error to tell is the first one.
+            try {
+                $db->exec('ROLLBACK');
+            } catch (\PDOException) {
             }
             throw $e;
         }
