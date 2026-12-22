@@ -21,6 +21,8 @@ use WebGenEngine\Source\EditError;
 use WebGenEngine\Source\HtmlSanitizer;
 use WebGenEngine\Source\SourceFormat;
 
+require_once __DIR__ . '/Words.php';
+
 /**
  * A page that cannot be made: it grows too much when expanded ("too-big"), has too many elements or
  * parts ("too-many"), or its source is longer than a page's may be ("too-long").
@@ -79,64 +81,71 @@ final class WpContent
     /** A picture's old address in its comment and the report, in characters at most. */
     private const MAX_URL = 2048;
 
-    /** What each kind of note tells the person who fixes the page (the screen shows them as they are). */
+    /** A note's detail at most, in characters. */
+    private const MAX_DETAIL = 200;
+
+    /**
+     * What each kind of note tells the person who fixes the page, by its key. A note is kept with the
+     * report of its import and shown long after, to whoever opens it: it holds its sentence as
+     * Words::keep makes it, and said() reads it.
+     */
     public const MESSAGES = [
-        'shortcode' => 'ショートコードを文字のまま残しました。同じ働きの部品に置き換えるか、削除してください。',
-        'html' => 'カスタム HTML を、エディタでは中を編集できない「HTML」の部品にしました。公開すると安全な部分だけが表示されます。',
-        'code' => 'コード・整形済みのテキストを、エディタでは中を編集できない「HTML」の部品にしました。',
-        'list-complex' => '入れ子のリストや、画像・表の入ったリストは、エディタでは中を編集できない「HTML」の部品にしました。',
-        'table-complex' => '結合したセルや、セルの中のリスト・画像がある表は、エディタでは中を編集できない「HTML」の部品にしました。',
-        'dl' => '定義リストを、エディタでは中を編集できない「HTML」の部品にしました。',
-        'dynamic' => 'WordPress が表示のたびに作るブロック（最新の投稿・アーカイブ・検索など）はインポートできません。必要なら部品で作成してください。',
-        'plugin-block' => 'プラグインのブロックは、中の文と画像だけをインポートしました。見た目は変わります。',
-        'reusable' => '再利用ブロックの中身を、この場所に展開しました。',
-        'reusable-missing' => '再利用ブロックの中身がファイルにありませんでした。',
-        'nextpage' => '改ページ（nextpage）を区切り線にしました。',
-        'embed' => 'この埋め込みは WebGenEngine で表示できないため、リンクにしました。',
-        'iframe' => 'この埋め込みはインポートできませんでした。YouTube と Google マップだけを埋め込めます。',
-        'media' => '音声・動画は旧サイトのファイルへのリンクにしました。旧サイトを止めると再生できなくなります。',
-        'file' => 'ファイルのボタンは旧サイトのアドレスのままです。「PDF を選択…」で差し替えてください。',
-        'old-link' => '旧サイトのページへのリンクです。インポートした記事・ページではないため、旧サイトのアドレスのままです。',
-        'old-file' => '旧サイトのファイル（PDF など）へのリンクです。旧サイトを止めると開けなくなります。',
-        'unsafe-link' => '使えない形のリンクを解除し、文字だけ残しました。',
-        'script' => 'スクリプト・スタイル・埋め込みのオブジェクトはインポートしませんでした。',
-        'form' => 'フォームはインポートしませんでした。お問い合わせフォームの部品で作成してください。',
-        'deep' => '入れ子が深すぎる部分を、文字だけの文章にしました（深すぎて読めないときは本文全体を文字だけにし、段組みやグループの入れ子が深すぎるときは外側の段組みやグループを外しました）。',
-        'heading1' => '本文の見出し 1 を見出し 2 にしました（見出し 1 はタイトルに使います）。',
-        'cover' => 'カバー（背景画像の上の文字）は、画像と文に分けました。',
-        'invalid' => '部品の決まりに合わなかった所を、文字だけにしました。',
-        'more' => 'ほかにも修正が必要な箇所があります（多すぎるため省きました）。',
-        'unread-block' => 'WordPress のブロックの区切りとして読めない所があります。そこから後の文や画像が抜けているかもしれないので、WordPress の元の記事と比べてください。',
+        'shortcode' => 'import-content.note.shortcode',
+        'html' => 'import-content.note.custom-html',
+        'code' => 'import-content.note.code',
+        'list-complex' => 'import-content.note.list-complex',
+        'table-complex' => 'import-content.note.table-complex',
+        'dl' => 'import-content.note.dl',
+        'dynamic' => 'import-content.note.dynamic',
+        'plugin-block' => 'import-content.note.plugin-block',
+        'reusable' => 'import-content.note.reusable',
+        'reusable-missing' => 'import-content.note.reusable-missing',
+        'nextpage' => 'import-content.note.nextpage',
+        'embed' => 'import-content.note.embed',
+        'iframe' => 'import-content.note.iframe',
+        'media' => 'import-content.note.media',
+        'file' => 'import-content.note.file',
+        'old-link' => 'import-content.note.old-link',
+        'old-file' => 'import-content.note.old-file',
+        'unsafe-link' => 'import-content.note.unsafe-link',
+        'script' => 'import-content.note.script',
+        'form' => 'import-content.note.form',
+        'deep' => 'import-content.note.deep',
+        'heading1' => 'import-content.note.heading1',
+        'cover' => 'import-content.note.cover',
+        'invalid' => 'import-content.note.invalid',
+        'more' => 'import-content.note.more',
+        'unread-block' => 'import-content.note.unread-block',
         // A theme's header and footer (theme-import.md §11): what part() says.
-        'theme-logo' => 'サイトのロゴはインポートしていません。ロゴの画像をアップロードし、画像の部品で追加してください。',
-        'theme-tagline' => 'キャッチフレーズは WebGenEngine の設定に無いため、インポートしていません。必要なら文章で追加してください。',
-        'theme-no-name' => 'サイト名が決まっていないため、仮の名前にしました。「サイト設定」でサイト名を決め、この文字も変更してください。',
-        'theme-nav' => 'WordPress のメニューの中身はテーマのファイルに無いため、このサイトのページからメニューを作成しました。項目と順番を確認してください。',
-        'theme-nav-many' => 'ページが多いため、メニューには最初のページだけを追加しました。ほかのページは編集画面で追加できます。',
-        'theme-nav-link' => 'このサイトのページに対応できなかったメニューの項目は、削除しました。',
-        'theme-nav-empty' => '項目がこのサイトのページに 1 つも対応しなかったメニューは、作成していません。',
-        'theme-nav-none' => 'このサイトにはメニューに追加できるページがないため、メニューは作成していません。ページを作成してから、編集画面でメニューを追加してください。',
-        'theme-submenu' => 'サブメニューは、1 段のメニューにまとめました。',
+        'theme-logo' => 'import-content.note.theme-logo',
+        'theme-tagline' => 'import-content.note.theme-tagline',
+        'theme-no-name' => 'import-content.note.theme-no-name',
+        'theme-nav' => 'import-content.note.theme-nav',
+        'theme-nav-many' => 'import-content.note.theme-nav-many',
+        'theme-nav-link' => 'import-content.note.theme-nav-link',
+        'theme-nav-empty' => 'import-content.note.theme-nav-empty',
+        'theme-nav-none' => 'import-content.note.theme-nav-none',
+        'theme-submenu' => 'import-content.note.theme-submenu',
         // The export's navigations (theme-import.md §14).
-        'theme-nav-post' => 'エクスポートファイルの WordPress のナビゲーション（メニュー）から、メニューを作成しました。項目と順番を確認してください。',
-        'theme-nav-ref' => 'テーマが使うナビゲーション（メニュー）がエクスポートファイルに無いため（下書きか、エクスポートの範囲の外）、WordPress と同じく、いちばん新しいナビゲーションか、このサイトのページからメニューを作成しました。',
-        'theme-nav-unmatched' => 'ナビゲーション（メニュー）の項目が、このサイトのページに 1 つも対応しなかったため、このサイトのページからメニューを作成しました。記事とページを先にインポートすると、対応することがあります。',
-        'theme-link' => 'このサイトのページに対応できなかったリンクは、リンクを解除して文字だけ残しました。',
-        'theme-social' => 'ソーシャルアイコンは、文字のリンクにしました。',
-        'theme-color' => 'この背景色は WebGenEngine の色に対応できなかったため、インポートしていません。',
-        'theme-part-missing' => '中で使われているパーツのファイルがないため、その部分はインポートしていません。parts フォルダの .html も一緒に選択してください。',
-        'theme-pattern-missing' => '中で使われているパターンのファイルがないため、その部分はインポートしていません。patterns フォルダの .php も一緒に選択してください。',
-        'theme-php' => 'パターンの中の PHP の処理は実行せず、削除しました。その場所の文やリンクを確認してください。',
+        'theme-nav-post' => 'import-content.note.theme-nav-post',
+        'theme-nav-ref' => 'import-content.note.theme-nav-ref',
+        'theme-nav-unmatched' => 'import-content.note.theme-nav-unmatched',
+        'theme-link' => 'import-content.note.theme-link',
+        'theme-social' => 'import-content.note.theme-social',
+        'theme-color' => 'import-content.note.theme-color',
+        'theme-part-missing' => 'import-content.note.theme-part-missing',
+        'theme-pattern-missing' => 'import-content.note.theme-pattern-missing',
+        'theme-php' => 'import-content.note.theme-php',
         // A theme's templates made layouts (theme-import.md §12): what template() and sidebar() say.
-        'theme-template-twice' => 'レイアウトに 1 つだけ置ける部品（本文・記事のタイトル・記事の一覧）が 2 つ以上あったため、2 つ目からはインポートしていません。',
-        'theme-template-kind' => 'このブロックは、この種類のレイアウト（またはサイドバー）には置けないため、インポートしていません。',
-        'theme-page-title' => 'ページのタイトルは各ページの本文の見出し 1 で表示されるため、レイアウトには追加していません。',
-        'theme-post-template' => '記事の一覧の 1 件ごとの表示（タイトル・画像・抜粋などの並べ方）は、WebGenEngine の一覧の形（行・カード）にしました。',
-        'theme-title-added' => 'テンプレートに記事のタイトルが無かったため、本文の前に追加しました。',
-        'theme-sidebar' => 'サイドバーのパーツを、共通パーツとして置けなかった所があります（名前が共通パーツに使えない、1 つのレイアウトに 4 つ以上ある、同じものが 2 回以上ある）。4 つ目と名前の使えないものはレイアウトの中に展開し、2 回目からは置いていません。',
-        'theme-header-footer' => 'テンプレートが使っている別のヘッダー・フッターのパーツの代わりに、サイトの共通パーツのヘッダー・フッターを使います。',
+        'theme-template-twice' => 'import-content.note.theme-template-twice',
+        'theme-template-kind' => 'import-content.note.theme-template-kind',
+        'theme-page-title' => 'import-content.note.theme-page-title',
+        'theme-post-template' => 'import-content.note.theme-post-template',
+        'theme-title-added' => 'import-content.note.theme-title-added',
+        'theme-sidebar' => 'import-content.note.theme-sidebar',
+        'theme-header-footer' => 'import-content.note.theme-header-footer',
         // Media takes no audio or video (Media::FILE): not to be asked of anyone.
-        'theme-media' => 'テーマのフォルダの音声・動画のファイルはインポートしていないため、ファイルの名前だけを残しました（WebGenEngine のメディアには音声・動画をアップロードできません）。動画は YouTube の埋め込みにするか、ファイルを置いた場所へのリンクを追加してください。',
+        'theme-media' => 'import-content.note.theme-media',
     ];
     /** A template's sidebars (parts people make) at most (theme-import.md §12.4): past them, put in where they stand. */
     public const MAX_SIDEBARS = 3;
@@ -146,14 +155,14 @@ final class WpContent
      * label for each (D2c; import-core.mjs KIND_LABELS, which test-wp-import.php's part 3 asks of MESSAGES).
      */
     public const FORM_MESSAGES = [
-        'cf7-inline' => 'Contact Form 7 のフォームのショートコードが文の途中にあるため、フォームにせず、文字のまま残しました。この場所にお問い合わせフォームの部品を追加し、ショートコードは削除してください。',
-        'cf7-missing' => 'このショートコードの Contact Form 7 のフォームが、エクスポートファイルにありません（削除されたフォームか、変換できなかったフォームです）。ショートコードを文字のまま残しました。必要なら、お問い合わせフォームの部品で作成してください。',
-        'cf7-limit' => '1 つのページに置けるフォームは 5 つまでのため、6 つ目からはフォームにせず、ショートコードを文字のまま残しました。フォームを別のページに分けてください。',
-        'cf7-twice' => '同じ Contact Form 7 のフォームがこのページに 2 回以上あるため、2 回目からは識別名を変更しました。フォームのルールは、元の識別名のフォームにだけ使われます。',
-        'cf7-old' => '古い形式の Contact Form 7 のショートコード（[contact-form …]）は、フォームにせず、文字のまま残しました。お問い合わせフォームの部品で作成してください。',
-        'cf7-in-part' => '共通パーツ（ヘッダー・フッター・サイドバー）のフォームは送信できないため、Contact Form 7 のフォームを文字のまま残しました。フォームはページに置いてください。',
-        'cf7-moved' => '引用・折りたたみの中にはフォームを置けないため、Contact Form 7 のフォームをその直後に置きました。位置を確認してください。',
-        'cf7-total' => '1 回のインポートで置けるフォームの部品は合わせて 100,000 個までのため、ここから後はフォームにせず、ショートコードを文字のまま残しました。お問い合わせフォームの部品で作成してください。',
+        'cf7-inline' => 'import-content.note.cf7-inline',
+        'cf7-missing' => 'import-content.note.cf7-missing',
+        'cf7-limit' => 'import-content.note.cf7-limit',
+        'cf7-twice' => 'import-content.note.cf7-twice',
+        'cf7-old' => 'import-content.note.cf7-old',
+        'cf7-in-part' => 'import-content.note.cf7-in-part',
+        'cf7-moved' => 'import-content.note.cf7-moved',
+        'cf7-total' => 'import-content.note.cf7-total',
     ];
     /** Forms on one page at most (as publishing takes them, Forms::MAX_FORMS). */
     private const MAX_FORMS = 5;
@@ -681,7 +690,7 @@ final class WpContent
             throw new \RuntimeException('the page made does not read back as it was written');
         }
         if ($this->dropped > 0) {
-            $this->notes[] = ['kind' => 'more', 'message' => self::MESSAGES['more'], 'detail' => $this->dropped . ' 件', 'near' => ''];
+            $this->notes[] = ['kind' => 'more', 'message' => Words::keep(self::MESSAGES['more']), 'detail' => Words::keep('import-content.detail.places', ['count' => $this->dropped]), 'near' => ''];
         }
         if ($this->forms === null) {
             return ['source' => $source, 'notes' => $this->notes, 'images' => $this->images, 'oneByOne' => $oneByOne];
@@ -731,7 +740,7 @@ final class WpContent
             }
             return $out;
         }
-        $this->note('invalid', $block['type'] . '（' . $error->errorCode . '）');
+        $this->note('invalid', Words::keep('import-content.detail.component', ['part' => $block['type'], 'code' => $error->errorCode]));
         $words = $this->formWords($block);
         return $words !== '' ? [['type' => 'Text', 'children' => [['type' => 'text', 'value' => $words]]]] : [];
     }
@@ -1133,7 +1142,7 @@ final class WpContent
             return $this->placeholder('note', $missing, $slug);
         }
         if (isset($this->expandingTheme[$key]) || $expand >= self::MAX_EXPAND) {
-            return $this->placeholder('note', $missing, $slug . '（入れ子が深すぎるか、自分自身を使っています）');
+            return $this->placeholder('note', $missing, Words::keep('import-content.detail.too-deep', ['slug' => $slug]));
         }
         if (++$this->expansions > self::MAX_EXPANSIONS) {
             throw new ContentTooBig('too-big');
@@ -1209,9 +1218,9 @@ final class WpContent
 
     /**
      * A block's background as WordPress keeps it: ["slug", a colour of the theme's palette] or
-     * ["value", what was written (a colour, a gradient)]; null for none.
+     * ["value", what was written (a colour), or a gradient (the word, kept)]; null for none.
      *
-     * @return array{0: string, 1: string}|null
+     * @return array{0: string, 1: string|array{word: string, with: array<string, mixed>}}|null
      */
     private static function backgroundOf(array $a): ?array
     {
@@ -1227,7 +1236,7 @@ final class WpContent
             return ['value', mb_substr(trim(self::utf8($style)), 0, 60)];
         }
         if (isset($a['gradient']) || isset($a['style']['color']['gradient'])) {
-            return ['value', 'グラデーション'];
+            return ['value', Words::keep('import-content.detail.gradient')];
         }
         return null;
     }
@@ -1282,7 +1291,7 @@ final class WpContent
      * are read as the theme's are, never a navigation in it; the old site's addresses in it as the theme's
      * address of them (oldToTheme). Its name: the block's, else the navigation's title it names.
      *
-     * @return array{items: list<array{label: string, url: string, shown?: string, home?: bool}>, pages: bool, label: string, notes: list<array{kind: string, detail: string}>, post?: true, newest?: true}
+     * @return array{items: list<array{label: string, url: string, shown?: string, home?: bool}>, pages: bool, label: string, notes: list<array{kind: string, detail: string|array<string, mixed>}>, post?: true, newest?: true}
      */
     private function navOf(array $block): array
     {
@@ -1300,7 +1309,7 @@ final class WpContent
                 $inner = [];
                 $post = $navs['posts'][$ref] ?? null;
                 if ($post === null) {
-                    $said['theme-nav-ref'] = ['kind' => 'theme-nav-ref', 'detail' => '番号 ' . $ref];
+                    $said['theme-nav-ref'] = ['kind' => 'theme-nav-ref', 'detail' => Words::keep('import-content.detail.number', ['id' => $ref])];
                 } else {
                     $inner = $this->parseBlocks($post['markup']);
                     if ($out['label'] === '') {
@@ -1316,7 +1325,7 @@ final class WpContent
             }
             if ($post !== null && self::named($inner)) {
                 // (Its title said on one line without what turns the words' direction, as theme-nav-link's detail.)
-                $said['theme-nav-post:' . $post['id']] = ['kind' => 'theme-nav-post', 'detail' => '「' . preg_replace('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', self::label($post['title'])) . '」（番号 ' . $post['id'] . '）'];
+                $said['theme-nav-post:' . $post['id']] = ['kind' => 'theme-nav-post', 'detail' => Words::keep('import-content.detail.navigation', ['title' => self::unturned(self::label($post['title'])), 'id' => $post['id']])];
                 $out['post'] = true;
                 $old = $navs;
             }
@@ -1492,7 +1501,7 @@ final class WpContent
     private function menu(array $nav): array
     {
         foreach ($nav['notes'] ?? [] as $n) {
-            $this->note((string) $n['kind'], (string) $n['detail']);
+            $this->note((string) $n['kind'], is_array($n['detail']) ? $n['detail'] : (string) $n['detail']);
         }
         $links = [];
         foreach ($nav['items'] ?? [] as $item) {
@@ -1503,7 +1512,7 @@ final class WpContent
                 // (As the navigation has it: the old site's address, not the theme's made of it; on the admin's
                 // one line without what turns the words' direction, as WpImport::unturned keeps a note's detail.)
                 $shown = (string) ($item['shown'] ?? $url);
-                $this->note('theme-nav-link', (string) preg_replace('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', trim($label . ($shown !== '' ? '（' . $shown . '）' : ''))));
+                $this->note('theme-nav-link', self::linkDetail(self::unturned(ltrim($label)), self::unturned($shown)));
                 continue;
             }
             $links[] = ['href' => $to[0], 'words' => $label !== '' ? $label : $to[1]];
@@ -1515,13 +1524,13 @@ final class WpContent
             } else {
                 if (($nav['post'] ?? false) !== true) {
                     // Without an export's navigations, where to find them (theme-import.md §14).
-                    $this->noteOnce('theme-nav', ($this->theme['navigations'] ?? null) === null ? 'WordPress のエクスポートファイルも選択すると、WordPress のナビゲーション（メニュー）から作成します' : '');
+                    $this->noteOnce('theme-nav', ($this->theme['navigations'] ?? null) === null ? Words::keep('import-content.detail.take-export') : '');
                 } elseif (($nav['pages'] ?? false) !== true) {
                     // A navigation was read, but none of its links went anywhere here (its list of pages is the site's pages).
                     $this->noteOnce('theme-nav-unmatched');
                 }
                 if ($this->theme['more'] > 0) {
-                    $this->noteOnce('theme-nav-many', 'ほか ' . $this->theme['more'] . ' ページ');
+                    $this->noteOnce('theme-nav-many', Words::keep('import-content.detail.more-pages', ['count' => (int) $this->theme['more']]));
                 }
                 array_push($links, ...$this->theme['menu']);
             }
@@ -1613,7 +1622,7 @@ final class WpContent
                 $href = $abs === null || $this->onOldSite($abs) ? null : self::cleanUrl($abs);
             }
             if ($href === null) {
-                $this->note('theme-link', trim($label . ($url !== '' ? '（' . $url . '）' : '')));
+                $this->note('theme-link', self::linkDetail(ltrim($label), $url));
                 continue;
             }
             $out[] = ['type' => 'Text', 'props' => ['size' => 'sm'], 'children' => [['type' => 'Link', 'props' => ['href' => $href], 'children' => [['type' => 'text', 'value' => $label]]]]];
@@ -1633,7 +1642,7 @@ final class WpContent
     }
 
     /** A note said once in a part. */
-    private function noteOnce(string $kind, string $detail = ''): void
+    private function noteOnce(string $kind, string|array $detail = ''): void
     {
         if (!isset($this->saidOnce[$kind])) {
             $this->saidOnce[$kind] = true;
@@ -1696,7 +1705,7 @@ final class WpContent
     }
 
     /** A placeholder element for later (the walk finds it by this conversion's own attribute). */
-    private function placeholder(string $kind, string $value, string $detail = '', ?string $wrapped = null): string
+    private function placeholder(string $kind, string $value, string|array $detail = '', ?string $wrapped = null): string
     {
         $n = count($this->side);
         $this->side[$n] = ['kind' => $kind, 'value' => $value, 'detail' => $detail];
@@ -3418,7 +3427,7 @@ final class WpContent
             }
             return;
         }
-        $this->note('invalid', $block['type'] . '（' . $error->errorCode . '）');
+        $this->note('invalid', Words::keep('import-content.detail.component', ['part' => $block['type'], 'code' => $error->errorCode]));
         $words = $this->formWords($block);
         if ($words !== '') {
             try {
@@ -3472,13 +3481,101 @@ final class WpContent
 
     // ------------------------------------------------------------ small helpers
 
-    private function note(string $kind, string $detail = ''): void
+    /** A note of a kind: its sentence kept (Words::keep), its detail words of the old site's, or kept with them (cut()). */
+    private function note(string $kind, string|array $detail = ''): void
     {
         if (count($this->notes) >= self::MAX_NOTES) {
             $this->dropped++;
             return;
         }
-        $this->notes[] = ['kind' => $kind, 'message' => self::MESSAGES[$kind] ?? self::FORM_MESSAGES[$kind] ?? $kind, 'detail' => mb_substr(self::utf8($detail), 0, 200), 'near' => $this->near];
+        $key = self::MESSAGES[$kind] ?? self::FORM_MESSAGES[$kind] ?? null;
+        $this->notes[] = ['kind' => $kind, 'message' => $key === null ? $kind : (self::$sentences[$key] ??= Words::keep($key)), 'detail' => self::cut($detail, self::utf8(...)), 'near' => $this->near];
+    }
+
+    /** @var array<string, array{word: string, with: array<string, mixed>}> the notes' sentences as kept, each one array for all its notes (a site has thousands) */
+    private static array $sentences = [];
+
+    /**
+     * A note's detail as it is kept: MAX_DETAIL characters at most of what the old site says, passed
+     * through $clean. One with WGE's own words around that (Words::keep), or a list of names (listed()),
+     * has each piece cut so, and is cut again as a whole when it is said (said()): the text is the one
+     * the whole, put together and then cut, would be.
+     */
+    public static function cut(string|array $detail, ?\Closure $clean = null): string|array
+    {
+        if (is_string($detail)) {
+            return mb_substr($clean === null ? $detail : $clean($detail), 0, self::MAX_DETAIL);
+        }
+        if (isset($detail['list'])) {
+            $list = [];
+            $room = self::MAX_DETAIL;
+            foreach ($detail['list'] as $name) {
+                if ($room <= 0) {
+                    break;
+                }
+                $list[] = $name = self::cut($name, $clean);
+                $room -= 1 + (is_string($name) ? mb_strlen($name) : 0);
+            }
+            return ['list' => $list, 'between' => $detail['between']];
+        }
+        return Words::keep($detail['word'], array_map(static fn (mixed $v): mixed => is_int($v) ? $v : self::cut($v, $clean), $detail['with']));
+    }
+
+    /**
+     * Names one after another, as a note's detail is kept: each as it is or a word kept, and the key of
+     * what goes between two of them in the language of whoever reads it.
+     *
+     * @param non-empty-list<string|array<string, mixed>> $names
+     */
+    public static function listed(array $names, string $between): string|array
+    {
+        return count($names) === 1 ? $names[0] : ['list' => $names, 'between' => $between];
+    }
+
+    /** What a note keeps (its sentence, its detail), in a language; text kept before there were keys, as it is. */
+    public static function read(mixed $kept, Words $words): string
+    {
+        if (is_array($kept) && is_array($kept['list'] ?? null)) {
+            return implode($words->read(Words::keep((string) ($kept['between'] ?? ''))), array_map($words->read(...), $kept['list']));
+        }
+        return $words->read($kept);
+    }
+
+    /**
+     * Notes in the language of now, for an answer: their sentences and details said. Those of a report
+     * kept before 2026-12-22 are text already, and stay as they are.
+     *
+     * @param list<array<string, mixed>> $notes
+     * @return list<array<string, mixed>>
+     */
+    public static function said(array $notes): array
+    {
+        $words = Words::now();
+        foreach ($notes as $n => $note) {
+            if (is_array($note['message'] ?? null)) {
+                $notes[$n]['message'] = self::read($note['message'], $words);
+            }
+            if (is_array($note['detail'] ?? null)) {
+                $notes[$n]['detail'] = mb_substr(self::read($note['detail'], $words), 0, self::MAX_DETAIL);
+            }
+        }
+        return $notes;
+    }
+
+    /** A link left out, as a note's detail says it: its words, and where it went where it went anywhere. */
+    private static function linkDetail(string $text, string $url): string|array
+    {
+        return match (true) {
+            $url === '' => rtrim($text),
+            $text === '' => Words::keep('import-content.detail.link-address', ['url' => $url]),
+            default => Words::keep('import-content.detail.link', ['text' => $text, 'url' => $url]),
+        };
+    }
+
+    /** Words without what turns the writing's direction (as WpImport::unturned keeps a note's detail). */
+    private static function unturned(string $text): string
+    {
+        return (string) preg_replace('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $text);
     }
 
     /**

@@ -66,8 +66,12 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-rename.php
       - name: Edition folder rename tests (a public folder renamed, its old one sending on or not, each step put back)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-rename-folder.php
+      - name: Edition words tests (the same story asked in Japanese and in English; the site's files the same, no sentence kept)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-words.php
       - name: Words tests (the admin screens' words in a language; a request's language, never a path)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-words.php
+      - name: Words of the data, forms and settings tests (in English no Japanese; what is published the same bytes)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-words-data.php
       - name: Editor files tests (the editor's code answered before anything else, with its ETag; the same as the whole way)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-editor-files.php
       - name: Plugin developer tools tests (tools/check-plugin.php; the JSON Schemas held to the server's checks)
@@ -124,6 +128,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-theme-parts.php
       - name: Mail tests (the people's notices, SMTP against a fake server)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-mail.php
+      - name: Mail words tests (each mail whole, in the language of who gets it)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-mail-words.php
       - name: Zip tests (read and written by PHP alone; archives refused for their reasons)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-zip.php
       - name: Site source tests (the source taken out as a zip and put back as drafts)

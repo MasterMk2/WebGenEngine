@@ -14,7 +14,7 @@
 
 import { h, newId, status, text } from './admin-dom.mjs';
 import { failureWords, readability } from './palette-core.mjs';
-import { words } from './words.mjs';
+import { fontNames, words } from './words.mjs';
 import { checkFiles, convertWpTheme, mergeStyle, readFile, REPORT_GROUPS, SCREEN, sortFiles } from './wp-theme-core.mjs';
 
 // fonts.json's candidates: undefined until first needed, null when they could not be read (a front
@@ -25,7 +25,7 @@ async function loadFonts() {
   try {
     const res = await fetch('../source/fonts.json', { cache: 'no-store' });
     const data = res.ok ? await res.json() : null;
-    fontList = Array.isArray(data?.fonts) ? data.fonts : null;
+    fontList = Array.isArray(data?.fonts) ? fontNames(data).fonts : null;
   } catch {
     fontList = null;
   }

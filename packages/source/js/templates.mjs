@@ -7,21 +7,29 @@
 // parser, which knows nothing of what is being read (source-format.md §14, rendering.md §7.21).
 // Behaviour must match php/Templates.php; both are checked against ../fixtures/templates.json.
 
+import { listed, said, textOf, told } from './messages.mjs';
+
+// `words` is why, as a key and what fills it (messages.mjs); the message is that said.
 export class TemplateError extends Error {
-  constructor(code, line, column, message) {
-    super(`${code}${line === null ? '' : ` (${line}:${column})`} ${message}`);
+  constructor(code, line, column, words) {
+    super(`${code}${line === null ? '' : ` (${line}:${column})`} ${textOf(words)}`);
     this.code = code;
     this.line = line;
     this.column = column;
+    this.words = words;
   }
 }
 
 // The words of the kinds of layout (schema.json's "layouts") and of the parts that belong in them, for
 // the messages. A name missing here is said as it is (a schema newer than these words).
-const KIND_WORDS = { post: '記事', posts: '記事一覧', page: 'ページ', front: 'トップページ' };
-const PART_WORDS = {
-  Content: '本文', PostTitle: '記事のタイトル', PostDate: '日付', PostTerms: 'カテゴリー・タグ', PostPager: '前後の記事', ListTitle: '一覧の見出し', PostList: '記事一覧',
+const KIND_NAMES = {
+  post: 'source-errors.layout-kind.post', posts: 'source-errors.layout-kind.posts', page: 'source-errors.layout-kind.page', front: 'source-errors.layout-kind.front',
 };
+const PART_NAMES = {
+  Content: 'source-errors.layout-part.content', PostTitle: 'source-errors.layout-part.post-title', PostDate: 'source-errors.layout-part.post-date', PostTerms: 'source-errors.layout-part.post-terms',
+  PostPager: 'source-errors.layout-part.post-pager', ListTitle: 'source-errors.layout-part.list-title', PostList: 'source-errors.layout-part.post-list',
+};
+const nameIn = (names, one) => (Object.hasOwn(names, one) ? said(names[one]) : one);
 // A layout holds no form (its address and ids are a page's own; forms.md §2), as a part does not.
 const FORM_PARTS = new Set(['Form', 'Field', 'Submit']);
 const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -101,25 +109,27 @@ export function createTemplates(schema) {
   const byName = new Map(placed.map((p) => [p.name, p]));
   // The part the page goes in place of (render.content).
   const CONTENT = schema.components.find((c) => c.render?.content)?.name;
-  const word = (name) => PART_WORDS[name] ?? name;
-  const kindWords = (list) => list.map((k) => KIND_WORDS[k] ?? k).join('・');
+  const word = (name) => nameIn(PART_NAMES, name);
+  const kindWord = (kind) => nameIn(KIND_NAMES, kind);
+  const kindWords = (list) => listed(list.map(kindWord));
   // The messages end with a full stop, as the server's do (wording.md §3.6).
-  const tooMany = () => `レイアウトにページを入れると、部品が多すぎます。コメントを含めて ${thousands(limits.nodes)} 個までにしてください。`;
-  const tooDeep = () => `レイアウトにページを入れると、部品の入れ子が深すぎます。${limits.depth} 段までにしてください。`;
-  const tooLarge = () => `レイアウトにページを入れると、ページの文字が多すぎます。${thousands(limits.bytes)} バイトまでにしてください。`;
+  const tooMany = () => said('source-errors.template.too-many', { nodes: thousands(limits.nodes) });
+  const tooDeep = () => said('source-errors.template.too-deep', { depth: limits.depth });
+  const tooLarge = () => said('source-errors.template.too-large', { bytes: thousands(limits.bytes) });
 
-  function problem(doc, node, code, message) {
+  function problem(doc, node, code, words) {
     const [line, column] = node === null ? (typeof doc.source === 'string' && !doc.childrenDirty ? [1, 1] : [null, null]) : placeOf(doc, node);
-    return { code, line, column, message };
+    return { code, line, column, words };
   }
 
   // The first part, in the order of the source, that breaks a rule of where the layouts' parts stand
   // (classic-theme-import.md §3.7.2), or null. `kind` is the kind of layout the source is (one of
   // schema.json's "layouts"), or null for any other source: a page, a post, a header or footer, a
-  // part's definition. `expanding` keeps to the rules that hold whatever the kind (expandTemplate).
+  // part's definition. `expanding` keeps to the rules that hold whatever the kind (expandTemplate). Its
+  // words are not said yet (problem()).
   function check(doc, kind, expanding = false) {
     const layout = kind !== null || expanding;
-    if (layout && !doc.children.some((c) => c.type !== 'comment')) return problem(doc, null, 'template-empty', 'レイアウトに部品がありません。部品を 1 つ以上置いてください。');
+    if (layout && !doc.children.some((c) => c.type !== 'comment')) return problem(doc, null, 'template-empty', said('source-errors.template.empty'));
     const seen = new Set();
     let found = null;
     const walk = (list) => {
@@ -128,14 +138,14 @@ export function createTemplates(schema) {
         if (n.type === 'text' || n.type === 'comment') continue;
         const p = byName.get(n.type);
         if (p !== undefined) {
-          if (!layout) found = problem(doc, n, 'template-only', `「${word(n.type)}」は${kindWords(p.kinds)}のレイアウトの中だけで使えます。`);
-          else if (kind !== null && !p.kinds.includes(kind)) found = problem(doc, n, 'template-kind', `${KIND_WORDS[kind] ?? kind}のレイアウトに「${word(n.type)}」は置けません。「${word(n.type)}」は${kindWords(p.kinds)}のレイアウトで使えます。`);
-          else if (p.once && seen.has(n.type)) found = problem(doc, n, 'template-twice', `「${word(n.type)}」は 1 つのレイアウトに 1 つだけ置けます。`);
+          if (!layout) found = problem(doc, n, 'template-only', said('source-errors.template.only', { part: word(n.type), kinds: kindWords(p.kinds) }));
+          else if (kind !== null && !p.kinds.includes(kind)) found = problem(doc, n, 'template-kind', said('source-errors.template.kind', { kind: kindWord(kind), part: word(n.type), kinds: kindWords(p.kinds) }));
+          else if (p.once && seen.has(n.type)) found = problem(doc, n, 'template-twice', said('source-errors.template.twice', { part: word(n.type) }));
           seen.add(n.type);
         } else if (layout && n.type === 'Heading' && n.props.level === '1') {
-          found = problem(doc, n, 'template-heading1', 'レイアウトに見出し 1 は置けません。見出し 2〜6 を使ってください。');
+          found = problem(doc, n, 'template-heading1', said('source-errors.template.heading1'));
         } else if (layout && FORM_PARTS.has(n.type)) {
-          found = problem(doc, n, 'template-form', 'レイアウトにフォームは置けません。');
+          found = problem(doc, n, 'template-form', said('source-errors.template.form'));
         }
         if (found === null && n.children) walk(n.children);
       }
@@ -143,7 +153,7 @@ export function createTemplates(schema) {
     walk(doc.children);
     if (found !== null || kind === null) return found;
     const missing = placed.find((p) => p.once && p.kinds.includes(kind) && !seen.has(p.name));
-    return missing === undefined ? null : problem(doc, null, 'template-missing', `${KIND_WORDS[kind] ?? kind}のレイアウトには「${word(missing.name)}」を 1 つ置いてください。`);
+    return missing === undefined ? null : problem(doc, null, 'template-missing', said('source-errors.template.missing', { kind: kindWord(kind), part: word(missing.name) }));
   }
 
   /**
@@ -153,7 +163,7 @@ export function createTemplates(schema) {
    */
   function templateProblem(doc, kind) {
     if (kind !== null && !kinds.includes(kind)) throw new TypeError(`kind: one of ${kinds.join(', ')}, or null`);
-    return check(doc, kind);
+    return told(check(doc, kind));
   }
 
   /**
@@ -167,7 +177,7 @@ export function createTemplates(schema) {
    */
   function expandTemplate(template, page) {
     const bad = check(template, null, true);
-    if (bad !== null) throw new TemplateError(bad.code, bad.line, bad.column, bad.message);
+    if (bad !== null) throw new TemplateError(bad.code, bad.line, bad.column, bad.words);
     const fill = page === null || page === undefined ? [] : page.children;
     // The layout's own elements, comments and bytes, without its Content: the page adds its own.
     const total = { nodes: 0, bytes: 0 };
@@ -181,9 +191,9 @@ export function createTemplates(schema) {
       }
     };
     own(template.children);
-    const fail = (node, message) => {
+    const fail = (node, words) => {
       const [line, column] = placeOf(template, node);
-      throw new TemplateError('template-too-large', line, column, message);
+      throw new TemplateError('template-too-large', line, column, words);
     };
     const build = (list, level) => {
       const out = [];

@@ -226,7 +226,7 @@
   "types.ui.val-item-up": "Move option {index} up",
   "types.ui.val-item-del": "Delete option {index}",
   "types.ui.val-add": "+ Add option",
-  "types.ui.val-hint": "Displayed in this order (up to {max}). Changing an option's text makes existing entries with that option invalid.",
+  "types.ui.val-hint": "Displayed in this order (up to {max}). Changing an option’s text makes existing entries with that option invalid.",
   "types.ui.val-label": "Options",
   "types.ui.more-id": "ID: {name}",
   "types.ui.more-has-lang": "has {lang}",

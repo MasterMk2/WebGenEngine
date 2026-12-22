@@ -14,10 +14,15 @@
 // language are read side by side. In node (tests), every group of WGE_LANG (else Japanese), from
 // WGE_WORDS_DIR where a test gives tables of its own.
 //
+// The words of what a source breaks are in a table beside the parser (packages/source/words, which the
+// server reads too, §36): read with the others, and said by words() (readWith(), at the end).
+//
 // In a Worker of the editor (classic-worker.mjs), the tables as one only, in the language its page named
 // it by: new Worker(…, { type: 'module', name: wordsLang() }). A Worker has no cookie to read, and the
 // browser's languages may not be the one chosen; so one of any other name is not read at all, and its
 // page does the work itself (§27).
+
+import { readWith } from '../source/js/messages.mjs';
 
 /** The languages WGE has words in (§3.3): anything else is "auto". */
 export const LANGS = ['ja', 'en'];
@@ -30,6 +35,8 @@ export const LANG_COOKIE = 'wge_lang';
  * theme-ui; forms; inquiry; rules; types; security; operations; updates; edition-core.mjs: edition), whose words some of them make as they are read (admin-english.md §17, §18, §19, §20, §21, §22, §23, §24, §25).
  */
 const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav', 'pages', 'parts', 'patterns', 'data', 'editor-aux', 'terms', 'design', 'layout', 'seo', 'theme-ui', 'forms', 'inquiry', 'rules', 'types', 'security', 'operations', 'updates', 'edition'];
+/** The groups of packages/source (words/<language>/<group>.json there), whichever screen. */
+const SOURCE = ['source-errors'];
 /** A group's name, a file's: no path in it. */
 const GROUP = /^[a-z0-9-]+$/;
 const PLACE = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
@@ -74,20 +81,24 @@ function merged(read) {
   return out;
 }
 
+const sourceTable = (language, group) => new URL(`../source/words/${language}/${group}.json`, import.meta.url);
+
 async function readTables(language) {
   if (!inBrowser && !inWorker) {
     const { readdirSync, readFileSync } = await import('node:fs');
     const { pathToFileURL } = await import('node:url');
     const dir = env.WGE_WORDS_DIR ? pathToFileURL(`${env.WGE_WORDS_DIR}/${language}/`) : new URL(`./words/${language}/`, import.meta.url);
-    return merged(readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'))));
+    const files = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => new URL(f, dir));
+    return merged([...SOURCE.map((g) => sourceTable(language, g)), ...files].map((f) => JSON.parse(readFileSync(f, 'utf8'))));
   }
   const all = await readAll(language);
   if (all !== null) return merged([all]);
   if (inWorker) throw new Error(`words: words/${language}.json cannot be read in a Worker`);
   const named = (document.documentElement.dataset.wordsGroups ?? '').split(/\s+/).filter((g) => GROUP.test(g));
-  const read = await Promise.all([...new Set([...ALWAYS, ...named])].map(async (g) => {
+  const files = [...SOURCE.map((g) => sourceTable(language, g)), ...[...new Set([...ALWAYS, ...named])].map((g) => new URL(`./words/${language}/${g}.json`, import.meta.url))];
+  const read = await Promise.all(files.map(async (file) => {
     try {
-      const res = await fetch(new URL(`./words/${language}/${g}.json`, import.meta.url));
+      const res = await fetch(file);
       return res.ok ? await res.json() : {};
     } catch {
       return {};
@@ -116,6 +127,17 @@ export const wordsLang = () => lang;
 
 /** The locale dates and numbers are written in, for toLocaleString (§2.3). */
 export const wordsLocale = () => (lang === 'en' ? 'en-US' : 'ja-JP');
+
+/**
+ * fonts.json with its fonts' names and notes in the screens' language: its own are Japanese, and the
+ * others it carries itself (its "en"), as they are the list's, not the screens' words. One it has none
+ * of keeps its own. Null stays null (a front that does not pass the file on).
+ */
+export function fontNames(list) {
+  const said = lang === 'ja' ? null : list?.[lang];
+  if (!said) return list;
+  return { ...list, groups: { ...list.groups, ...said.groups }, fonts: list.fonts.map((f) => ({ ...f, ...said.fonts?.[f.id] })) };
+}
 
 /** $text as a whole sentence: with the full stop of the screen's language when it has none (the server's Japanese keeps its own, admin-english.md §5). */
 export const endSentence = (text) => (lang === 'en' ? (/[.!?。！？]$/.test(text) ? text : `${text}.`) : String(text).replace(/。?$/, '。'));
@@ -218,3 +240,6 @@ export function langButtons(root = document) {
 
 /** The language the screens are in for $choice ("auto", "ja" or "en"): auto is the browser's. */
 export const langFor = (choice) => langOf(choice) ?? fromBrowser(inBrowser ? browserLangs() : []);
+
+// What a source breaks (packages/source: the parser, the layouts, the displays, the design) is said in the screen's language too.
+readWith(words);

@@ -16,6 +16,8 @@ namespace WebGenEngine\Server;
 use PDO;
 use WebGenEngine\Source\SourceFormat;
 
+require_once __DIR__ . '/Words.php';
+
 /**
  * A value of ACF made a field's value: acf-core.mjs's convertValue (and its htmlToText), written
  * again. Where PHP and JavaScript differ unless written alike, this writes as JavaScript does: its
@@ -44,19 +46,19 @@ final class AcfValue
     /** The "how"s whose value is read as a list of items. */
     private const MANY = ['choices', 'posts', 'terms', 'select', 'tax'];
 
-    /** A value's note in words (acf-core.mjs NOTE_WORDS), after the thing and the field; "invalid" is the server's own. */
+    /** A value's note, by its key (the words are acf-core.mjs's acf.value.*), after the thing and the field; "invalid" is the server's own. */
     public const NOTES = [
-        'cut' => '長すぎるため、超えた分を切りました。',
-        'not-int' => '整数ではないため、空にしました。',
-        'not-url' => 'アドレスの形ではないため、空にしました。',
-        'not-choice' => '選択肢に無い値のため、空にしました。',
-        'missing' => '参照先（記事・ファイル・カテゴリーなど）がエクスポートファイルに無いため、移せない値があります。',
-        'elsewhere' => '参照先（記事・ファイルなど）が別の WordPress のエクスポートファイルにあるため、移せない値があります。',
-        'old-address' => '旧サイトのページを指しています。インポートした記事・ページではないため、旧サイトのアドレスのままです。',
-        'unread' => '値の形が想定と違うため、空にしました。',
-        'as-is' => '日付・時刻の形が想定と違うため、書かれたままの文字にしました。',
-        'image' => '画像は移りません。元の画像のアドレスを一覧に表示します。',
-        'invalid' => 'データの種類の項目に合わないため、空にしました。',
+        'cut' => 'import-data.value.cut',
+        'not-int' => 'import-data.value.not-int',
+        'not-url' => 'import-data.value.not-url',
+        'not-choice' => 'import-data.value.not-choice',
+        'missing' => 'import-data.value.missing',
+        'elsewhere' => 'import-data.value.elsewhere',
+        'old-address' => 'import-data.value.old-address',
+        'unread' => 'import-data.value.unread',
+        'as-is' => 'import-data.value.as-is',
+        'image' => 'import-data.value.image',
+        'invalid' => 'import-data.value.invalid',
     ];
 
     /**
@@ -569,22 +571,25 @@ final class ImportData
      */
     public const LIST_SOURCE = 'wge-acf-list:';
 
-    /** What is said, by kind: a page's notes (acf-table, acf-value, acf-table-left) and the refusals. */
+    /**
+     * What is said, by kind, by its key: a page's notes (acf-table, acf-value, acf-table-left) and the
+     * refusals. All of it is kept in the import's report (Words::keep), and read there (WpImport::said).
+     */
     public const MESSAGES = [
-        'acf-table' => 'WordPress のカスタムフィールド（ACF）の値を、本文の最後に表として追加しました。',
-        'acf-table-left' => 'WordPress のカスタムフィールド（ACF）の値の表を追加すると大きすぎるため、表は追加していません。',
-        'acf-lines' => 'カスタムフィールド（ACF）の値の行が多いため、表では 50 行目から後を 1 行にまとめました。',
-        'acf-value' => 'カスタムフィールド（ACF）の値に、移せないものがあります。',
-        'no-pages' => 'このサイトはブログだけです。サイトの設定で、サイトの形を「ホームページとブログ」にすると、データの種類を作成できます。',
-        'no-pages-published' => 'このサイト（ブログだけ）では、データの種類を作成できません。',
-        'not-saved' => 'データの種類「%s」がまだ保存されていないため、データを作成できません。データの種類を保存してから、もう一度インポートしてください。',
-        'changed' => 'データの種類「%s」が事前チェックのときと違うため、データを作成できません（詳細: %s）。もう一度インポートしてください。',
-        'plugin' => 'データの種類「%s」はプラグインのデータの種類のため、データを作成できません。',
-        'duplicate' => '同じ件がファイルの中に 2 つあります。最初のものだけをインポートします。',
-        'exists' => '前にインポート済みです。',
-        'no-name' => 'データの名前を決められないため、作成できません。',
-        'unconvertible' => 'データの種類の項目に合わないため、作成できません。',
-        'too-big-file' => 'ファイル全体で作成するものが大きすぎるため、ここから後は作成していません。同じファイルをもう一度インポートすると、続きを作成します。',
+        'acf-table' => 'import-data.note.acf-table',
+        'acf-table-left' => 'import-data.note.acf-table-left',
+        'acf-lines' => 'import-data.note.acf-lines',
+        'acf-value' => 'import-data.note.acf-value',
+        'no-pages' => 'import-data.refused.no-pages',
+        'no-pages-published' => 'import-data.refused.no-pages-published',
+        'not-saved' => 'import-data.refused.not-saved',
+        'changed' => 'import-data.refused.changed',
+        'plugin' => 'import-data.refused.plugin',
+        'duplicate' => 'import-data.skip.duplicate',
+        'exists' => 'import-data.skip.exists',
+        'no-name' => 'import-data.skip.no-name',
+        'unconvertible' => 'import-data.skip.unconvertible',
+        'too-big-file' => 'import-data.skip.too-big-file',
     ];
 
     /** @var array<string, array{title: string, type: string, key?: string}> what is known of the items, by WordPress's id (convertValue's ctx.posts) */
@@ -806,7 +811,7 @@ final class ImportData
     /** "acf" refused as not of its form: 422, code "acf", saying where. */
     private static function refuse(string $where): never
     {
-        throw new ImportRefused(422, 'import-invalid', 'ACF のフィールドのデータの内容が正しくありません。エクスポートファイルを選択し直してから、もう一度インポートしてください（詳細: ' . $where . '）。', ['code' => 'acf']);
+        throw new ImportRefused(422, 'import-invalid', Words::say('import-data.refused.wrong', ['detail' => $where]), ['code' => 'acf']);
     }
 
     /** One spec (a field's, or a table's row's) checked; refused by $wrong, saying where. */
@@ -898,7 +903,7 @@ final class ImportData
     /** The words of 413 when acf comes with the file (there is no command line for it). */
     public static function tooLarge(string $limit): string
     {
-        return 'エクスポートファイルと、一緒に送るデータ（アドレスの対応表・Yoast SEO・Contact Form 7・ACF のフィールド）が、合わせて大きすぎます（このサーバーでは、画面からは ' . $limit . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください。';
+        return Words::say('import-data.refused.too-large', ['limit' => $limit]);
     }
 
     // ------------------------------------------------------------ the summary (§9.5)
@@ -995,7 +1000,7 @@ final class ImportData
         $data = $declared['data'] ?? null;
         $plugins = $declared['plugins'] ?? [];
         if (!$this->site['site'] && $this->acf['types'] !== []) {
-            $this->refused = ['code' => 'no-pages', 'message' => self::MESSAGES[$this->neverPublished() ? 'no-pages' : 'no-pages-published']];
+            $this->refused = ['code' => 'no-pages', 'message' => Words::keep(self::MESSAGES[$this->neverPublished() ? 'no-pages' : 'no-pages-published'])];
         }
         foreach ($this->acf['types'] as $t) {
             $refused = null;
@@ -1003,17 +1008,17 @@ final class ImportData
             if ($this->refused !== null) {
                 $refused = $this->refused;
             } elseif (in_array($t['id'], $plugins, true)) {
-                $refused = ['code' => 'import-types', 'message' => sprintf(self::MESSAGES['plugin'], $t['id'])];
+                $refused = ['code' => 'import-types', 'message' => Words::keep(self::MESSAGES['plugin'], ['label' => $t['id']])];
             } elseif ($data !== null && $data->has($t['id'])) {
                 $type = $data->type($t['id']);
                 $wrong = self::takes($type, $t['fields']);
                 if ($wrong !== null) {
-                    [$type, $refused] = [null, ['code' => 'import-types', 'message' => sprintf(self::MESSAGES['changed'], $t['label'], $wrong)]];
+                    [$type, $refused] = [null, ['code' => 'import-types', 'message' => Words::keep(self::MESSAGES['changed'], ['label' => $t['label'], 'field' => $wrong])]];
                 }
             } elseif ($this->check) {
                 $type = $this->acf['derived']->type($t['id']);
             } else {
-                $refused = ['code' => 'import-types', 'message' => sprintf(self::MESSAGES['not-saved'], $t['label'])];
+                $refused = ['code' => 'import-types', 'message' => Words::keep(self::MESSAGES['not-saved'], ['label' => $t['label']])];
             }
             $this->types[] = ['spec' => $t, 'type' => $type, 'refused' => $refused, 'create' => 0, 'exists' => 0, 'skip' => 0, 'archive' => null];
         }
@@ -1116,7 +1121,7 @@ final class ImportData
      * format's own limit, the table is not made (acf-table-left), the values still read for their
      * pictures. A cell has CELL_LINES lines at most.
      *
-     * @return array{nodes: list<array<string, mixed>>, notes: list<array<string, string>>, images: list<array<string, string>>}|null
+     * @return array{nodes: list<array<string, mixed>>, notes: list<array<string, mixed>>, images: list<array<string, string>>}|null
      */
     public function table(array $it, string $kind, int $most = PHP_INT_MAX): ?array
     {
@@ -1140,7 +1145,7 @@ final class ImportData
                         $images[] = ['url' => $n['url'], 'alt' => '', 'where' => 'acf', 'near' => $spec['label']];
                     }
                 } else {
-                    $lost[] = $spec['label'] . '：' . AcfValue::NOTES[$n['code']];
+                    $lost[] = Words::keep('import-data.detail.field', ['field' => $spec['label'], 'note' => Words::keep(AcfValue::NOTES[$n['code']])]);
                 }
             }
             if ($spec['how'] === 'image' || $value === '' || $left) {
@@ -1179,9 +1184,9 @@ final class ImportData
             $notes[] = self::tableLeft();
         } elseif ($rows !== []) {
             $this->tables++;
-            $notes[] = self::note('acf-table', count($rows) . ' 項目');
+            $notes[] = self::note('acf-table', Words::keep('import-data.detail.fields', ['count' => count($rows)]));
             if ($joined !== []) {
-                $notes[] = self::note('acf-lines', implode('、', $joined));
+                $notes[] = self::note('acf-lines', WpContent::listed($joined, 'import-data.detail.separator'));
             }
         }
         foreach (array_slice($lost, 0, 10) as $detail) {
@@ -1196,9 +1201,9 @@ final class ImportData
         return self::note('acf-table-left');
     }
 
-    private static function note(string $kind, string $detail = ''): array
+    private static function note(string $kind, string|array $detail = ''): array
     {
-        return ['kind' => $kind, 'message' => self::MESSAGES[$kind], 'detail' => mb_substr($detail, 0, 200), 'near' => ''];
+        return ['kind' => $kind, 'message' => Words::keep(self::MESSAGES[$kind]), 'detail' => WpContent::cut($detail), 'near' => ''];
     }
 
     /**
@@ -1347,17 +1352,17 @@ final class ImportData
             if ($entry['action'] === 'create') {
                 foreach (['private' => 'was-private', 'future' => 'was-future'] as $status => $code) {
                     if ($it['status'] === $status) {
-                        $notes[] = ['field' => '', 'label' => '', 'code' => $code, 'message' => WpImport::MESSAGES[$code]];
+                        $notes[] = ['field' => '', 'label' => '', 'code' => $code, 'message' => Words::keep(WpImport::MESSAGES[$code])];
                     }
                 }
                 if ($it['protected']) {
-                    $notes[] = ['field' => '', 'label' => '', 'code' => 'was-protected', 'message' => WpImport::MESSAGES['was-protected']];
+                    $notes[] = ['field' => '', 'label' => '', 'code' => 'was-protected', 'message' => Words::keep(WpImport::MESSAGES['was-protected'])];
                 }
                 $values = [];
                 foreach ($t['spec']['fields'] as $spec) {
                     [$value, $said] = $this->value($spec, $it);
                     foreach ($said as $s) {
-                        $notes[] = ['field' => $spec['name'], 'label' => $spec['label'], 'code' => $s['code'], 'message' => AcfValue::NOTES[$s['code']]] + (isset($s['url']) ? ['url' => $s['url']] : []);
+                        $notes[] = ['field' => $spec['name'], 'label' => $spec['label'], 'code' => $s['code'], 'message' => Words::keep(AcfValue::NOTES[$s['code']])] + (isset($s['url']) ? ['url' => $s['url']] : []);
                         if ($s['code'] === 'image' && isset($s['url'])) {
                             $images[] = ['url' => $s['url'], 'alt' => '', 'where' => 'acf', 'near' => $spec['label']];
                         }
@@ -1372,7 +1377,7 @@ final class ImportData
                     foreach ($t['spec']['fields'] as $spec) {
                         $label = $spec['name'] === $name ? $spec['label'] : $label;
                     }
-                    $notes[] = ['field' => $name, 'label' => $label, 'code' => 'invalid', 'message' => AcfValue::NOTES['invalid']];
+                    $notes[] = ['field' => $name, 'label' => $label, 'code' => 'invalid', 'message' => Words::keep(AcfValue::NOTES['invalid'])];
                 }
                 if ($source === null) {
                     $entry = ['action' => 'skip', 'reason' => 'unconvertible'] + array_diff_key($entry, ['id' => true]);
@@ -1390,7 +1395,7 @@ final class ImportData
             if ($action !== 'create') {
                 $notes = [];
                 $images = [];
-                $entry += ['message' => self::MESSAGES[$entry['reason']]];
+                $entry += ['message' => Words::keep(self::MESSAGES[$entry['reason']])];
             }
             $this->counts['notes'] += count($notes);
             $this->counts['images'] += count($images);

@@ -30,7 +30,7 @@ final class StaticFiles
     public static function read(string $root, string $relative, array $more = []): ?array
     {
         if (preg_match('#^words/(ja|en)\.json$#D', $relative, $m) === 1 && self::isEditor($root)) {
-            $words = self::words($root . '/words/' . $m[1]);
+            $words = self::words($root . '/words/' . $m[1], dirname(__DIR__) . '/source/words/' . $m[1]);
             return $words === null ? null : ['application/json; charset=utf-8', $words];
         }
         if (str_ends_with($relative, '/') || $relative === '') {
@@ -48,12 +48,29 @@ final class StaticFiles
      * them (admin-english.md §2.7): made from the tables each time, never kept as a file, so that it
      * cannot differ from them. A group that is not a JSON object is passed over, as the editor passes
      * over one it cannot read. No folder, or nothing read of it: null. No two groups give one key two values
-     * (test-words.php), so their order does not matter.
+     * (test-words.php), so their order does not matter. $more: folders whose groups go in after its own
+     * (packages/source's, what a source breaks: §36), where there are any.
      */
-    public static function words(string $dir): ?string
+    public static function words(string $dir, string ...$more): ?string
+    {
+        $all = self::groups($dir);
+        if ($all === []) {
+            // Nothing read: not an answer (the editor then reads the groups one by one), never every word lost.
+            return null;
+        }
+        foreach ($more as $other) {
+            $all = array_replace($all, self::groups($other));
+        }
+        // An object even when its keys are 0, 1, 2…
+        $text = json_encode((object) $all, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return is_string($text) ? $text : null;
+    }
+
+    /** @return array<string|int, mixed> the words of a folder's groups, each as it is written */
+    private static function groups(string $dir): array
     {
         if (!is_dir($dir)) {
-            return null;
+            return [];
         }
         // (Not glob(): a "[" in the folder's own path would be read as a pattern, and nothing found.)
         $files = array_filter(scandir($dir) ?: [], static fn (string $name): bool => str_ends_with($name, '.json') && $name[0] !== '.');
@@ -69,13 +86,7 @@ final class StaticFiles
                 $all[(string) $key] = $value;
             }
         }
-        if ($all === []) {
-            // Nothing read: not an answer (the editor then reads the groups one by one), never every word lost.
-            return null;
-        }
-        // An object even when its keys are 0, 1, 2…
-        $text = json_encode((object) $all, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        return is_string($text) ? $text : null;
+        return $all;
     }
 
     /** Whether $root is the editor's package beside this one (words/<language>.json is its alone). */

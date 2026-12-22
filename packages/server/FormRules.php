@@ -19,6 +19,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/Words.php';
+
 use PDO;
 
 final class FormRules
@@ -63,33 +65,38 @@ final class FormRules
     /** The longest value the test takes for a field (forms take 4,000 at most). */
     private const TEST_VALUE = 4000;
 
-    /** The words of what is wrong with rules.json, as rules-core.mjs says them. */
+    /** The words of what is wrong with rules.json, as rules-core.mjs says them (words/<language>/rules.json), by code. */
     private const WORDS = [
-        'json' => 'JSON として読めません',
-        'shape' => '{ } で囲んだ形にしてください',
-        'top' => '全体を { } で囲んだ形にしてください',
-        'unknown' => '「%s」は使えない項目です',
-        'version' => '1 にしてください',
-        'rules' => 'ルールを ' . self::MAX_RULES . ' 個まで、[ ] で囲んで並べてください',
-        'id' => '英小文字で始まり、英小文字・数字・ハイフンでつないだ ' . self::MAX_IDENT . ' 文字までの名前にしてください',
-        'twice' => '「%s」が 2 つあります',
-        'label' => '空白だけでない 1〜' . self::MAX_LABEL . ' 文字の 1 行にしてください',
-        'bool' => 'true か false にしてください',
-        'form' => 'フォームの識別名（英小文字で始まり、英小文字・数字・ハイフンでつないだ ' . self::MAX_IDENT . ' 文字まで）にしてください',
-        'if' => '{ } で囲み、all か any のどちらか 1 つを書いてください',
-        'conditions' => '条件を 1〜' . self::MAX_CONDITIONS . ' 個、[ ] で囲んで並べてください',
-        'field' => 'フォームの欄の識別名にしてください',
-        'is' => 'equals・contains・filled・empty のどれかにしてください',
-        'value' => '空白だけでない 1〜' . self::MAX_VALUE . ' 文字の 1 行にしてください',
-        'no-value' => 'filled・empty には value を書きません',
-        'do' => '動作を 1〜' . self::MAX_ACTIONS . ' 個、[ ] で囲んで並べてください',
-        'action' => 'notify か entry にしてください',
-        'notify-twice' => 'メールで通知する動作は、1 つのルールに 1 つまでです',
-        'subject' => '空白だけでない 1〜' . self::MAX_SUBJECT . ' 文字の 1 行にしてください',
-        'fields' => 'フォームの欄の識別名を ' . self::MAX_FIELDS . ' 個まで、[ ] で囲んで並べてください',
-        'type' => 'データの種類の id（英小文字で始まる英小文字・数字 16 文字まで）にしてください',
-        'map' => 'データの項目とフォームの欄の対応を 1〜' . self::MAX_FIELDS . ' 個、{ } で囲んで書いてください',
-        'item' => 'データの項目の名前（英小文字で始まる英小文字・数字・_ 32 文字まで）にしてください',
+        'json' => 'rules.bad-json',
+        'shape' => 'rules.shape',
+        'top' => 'rules.top',
+        'unknown' => 'rules.unknown',
+        'version' => 'rules.version',
+        'rules' => 'rules.rules',
+        'id' => 'rules.id',
+        'twice' => 'rules.twice',
+        'label' => 'rules.line',
+        'bool' => 'rules.bool',
+        'form' => 'rules.form',
+        'if' => 'rules.if',
+        'conditions' => 'rules.conditions',
+        'field' => 'rules.field',
+        'is' => 'rules.is',
+        'value' => 'rules.line',
+        'no-value' => 'rules.no-value',
+        'do' => 'rules.do',
+        'action' => 'rules.action',
+        'notify-twice' => 'rules.notify-twice',
+        'subject' => 'rules.line',
+        'fields' => 'rules.fields',
+        'type' => 'rules.type',
+        'map' => 'rules.map',
+        'item' => 'rules.item',
+    ];
+    /** The most each of them says, by code. */
+    private const MOST = [
+        'rules' => self::MAX_RULES, 'id' => self::MAX_IDENT, 'label' => self::MAX_LABEL, 'form' => self::MAX_IDENT, 'conditions' => self::MAX_CONDITIONS,
+        'value' => self::MAX_VALUE, 'do' => self::MAX_ACTIONS, 'subject' => self::MAX_SUBJECT, 'fields' => self::MAX_FIELDS, 'map' => self::MAX_FIELDS,
     ];
 
     /** @var array{entriesPerHour: int, entriesPerDay: int, entries: int, windowMs: int, dayMs: int} */
@@ -353,7 +360,7 @@ final class FormRules
     /** @return array{at: string, code: string, message: string} */
     private static function wrong(string $at, string $code, string $name = ''): array
     {
-        return ['at' => $at, 'code' => $code, 'message' => sprintf(self::WORDS[$code], $name)];
+        return ['at' => $at, 'code' => $code, 'message' => Words::say(self::WORDS[$code], ['name' => $name, 'max' => self::MOST[$code] ?? ''])];
     }
 
     private static function ident(mixed $v): bool
@@ -424,12 +431,12 @@ final class FormRules
                 $out[] = ['rule' => $i, 'at' => $where, 'code' => $code, 'message' => $message, 'blocking' => $blocking];
             };
             if ($fields === null) {
-                $say("{$at}.on.form", 'no-form', "フォーム「{$form}」は公開中のページにありません。ページを公開するまで、このルールは実行されません");
+                $say("{$at}.on.form", 'no-form', Words::say('rules.ref.no-form', ['form' => $form]));
             }
             $of = static fn (string $name): array => $fields === null ? [] : array_values(array_filter($fields, static fn (array $f): bool => $f['name'] === $name));
             $missing = static function (string $where, string $name) use ($fields, $form, $say, $of): bool {
                 if ($fields !== null && $of($name) === []) {
-                    $say($where, 'no-field', "フォーム「{$form}」に欄「{$name}」がありません");
+                    $say($where, 'no-field', Words::say('rules.ref.no-field', ['form' => $form, 'name' => $name]));
                     return true;
                 }
                 return false;
@@ -443,12 +450,12 @@ final class FormRules
                     }
                     $f = $of($c['field'])[0];
                     if ($f['type'] === 'checkbox' && ($c['is'] === 'equals' || $c['is'] === 'contains')) {
-                        $say("{$where}.is", 'op-kind', "チェックの欄「{$f['label']}」は、「チェックあり」か「チェックなし」の条件にしてください");
+                        $say("{$where}.is", 'op-kind', Words::say('rules.ref.op-checkbox', ['label' => $f['label']]));
                     } elseif ($f['type'] === 'checkboxes' && $c['is'] === 'equals') {
                         // A group's choices checked are any number of them: one of them is "contains" (forms.md §2.2).
-                        $say("{$where}.is", 'op-kind', "チェックボックス（複数選択）の欄「{$f['label']}」は、「を含む」「が空でない」「が空」の条件にしてください");
+                        $say("{$where}.is", 'op-kind', Words::say('rules.ref.op-checkboxes', ['label' => $f['label']]));
                     } elseif (self::picksChoice($f['type'], $c['is']) && !in_array(self::strip($c['value']), $f['options'] ?? [], true)) {
-                        $say("{$where}.value", 'no-choice', "「{$c['value']}」は欄「{$f['label']}」の選択肢にありません");
+                        $say("{$where}.value", 'no-choice', Words::say('rules.ref.no-choice', ['value' => $c['value'], 'label' => $f['label']]));
                     }
                 }
             }
@@ -462,7 +469,7 @@ final class FormRules
                 }
                 $type = $byType[$action['type']] ?? null;
                 if ($type === null) {
-                    $say("{$where}.type", 'no-type', "データの種類「{$action['type']}」がありません");
+                    $say("{$where}.type", 'no-type', Words::say('rules.ref.no-type', ['type' => $action['type']]));
                 }
                 $items = $type === null ? [] : array_column($type['fields'], null, 'name');
                 $map = $action['map'];
@@ -470,23 +477,23 @@ final class FormRules
                     $name = $map[$item];
                     $here = "{$where}.map.{$item}";
                     if ($type !== null && !isset($items[$item])) {
-                        $say($here, 'no-item', "データの種類「{$type['label']}」に項目「{$item}」がありません");
+                        $say($here, 'no-item', Words::say('rules.ref.no-item', ['type' => $type['label'], 'item' => $item]));
                     } elseif ($type !== null && !in_array($items[$item]['type'], self::COPIED_TO, true)) {
-                        $say($here, 'item-kind', "項目「{$items[$item]['label']}」には、フォームの内容をコピーできません（コピーできるのは、1 行・複数行の文字と選択肢の項目です）。このままでは下書きを作成しません");
+                        $say($here, 'item-kind', Words::say('rules.ref.item-kind', ['label' => $items[$item]['label']]));
                     }
                     if ($missing($here, $name) || $fields === null) {
                         continue;
                     }
                     $private = array_values(array_filter($of($name), static fn (array $f): bool => in_array($f['type'], self::PRIVATE, true)));
                     if ($private !== []) {
-                        $what = $private[0]['type'] === 'email' ? 'メールアドレス' : '電話番号';
-                        $say($here, 'copy-private', "欄「{$private[0]['label']}」は{$what}の欄のため、データにコピーできません。メールアドレスと電話番号は、お問い合わせ一覧にだけ残ります", true);
+                        $values = ['label' => $private[0]['label']];
+                        $say($here, 'copy-private', $private[0]['type'] === 'email' ? Words::say('rules.ref.copy-email', $values) : Words::say('rules.ref.copy-tel', $values), true);
                     } elseif (array_filter($of($name), static fn (array $f): bool => $f['type'] === 'checkbox') !== []) {
                         $label = $of($name)[0]['label'];
-                        $say($here, 'map-kind', "チェックの欄「{$label}」は、データにコピーできません");
+                        $say($here, 'map-kind', Words::say('rules.ref.copy-checkbox', ['label' => $label]));
                     } elseif (array_filter($of($name), static fn (array $f): bool => $f['type'] === 'checkboxes') !== []) {
                         $label = $of($name)[0]['label'];
-                        $say($here, 'map-kind', "チェックボックス（複数選択）の欄「{$label}」は、データにコピーできません");
+                        $say($here, 'map-kind', Words::say('rules.ref.copy-checkboxes', ['label' => $label]));
                     }
                 }
             }
@@ -607,7 +614,7 @@ final class FormRules
         $plugins = ($this->site)()['plugins'] ?? null;
         if (array_diff(array_keys($input), ['plugin', 'rule', 'enabled', 'expectedHash']) !== [] || !is_string($input['plugin'] ?? null) || preg_match('/^' . Plugins::ID . '$/D', $input['plugin']) !== 1
             || !self::ident($input['rule'] ?? null) || !is_bool($input['enabled'] ?? null) || !is_string($input['expectedHash'] ?? null) || preg_match('/^[0-9a-f]{64}$/D', $input['expectedHash']) !== 1) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'plugin・rule・enabled（true か false）・expectedHash（読んだときの pluginHash）が要ります。']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('rules.plugin.bad-request')]];
         }
         if (!$plugins instanceof Plugins) {
             return [404, ['ok' => false, 'reason' => 'not-found']];
@@ -615,10 +622,10 @@ final class FormRules
         return $this->locked(fn (): array => $plugins->locked(function () use ($plugins, $input, $forms): array {
             $now = $this->pluginRules();
             if (!hash_equals(self::pluginHash($now), $input['expectedHash'])) {
-                return [409, ['ok' => false, 'reason' => 'plugin-rules-changed', 'message' => 'プラグインのルールが変わりました（ほかの人の操作か、プラグインの更新・有効化）。再読み込みしてから操作してください。']];
+                return [409, ['ok' => false, 'reason' => 'plugin-rules-changed', 'message' => Words::say('rules.plugin.changed')]];
             }
             if (array_filter($now, static fn (array $r): bool => $r['plugin']['id'] === $input['plugin'] && $r['ruleId'] === $input['rule']) === []) {
-                return [404, ['ok' => false, 'reason' => 'not-found', 'message' => 'そのルールは、有効なプラグインのルールにありません。']];
+                return [404, ['ok' => false, 'reason' => 'not-found', 'message' => Words::say('rules.plugin.missing')]];
             }
             $plugins->setRuleOff($input['plugin'], $input['rule'], !$input['enabled'], ($this->now)());
             return [200, ['ok' => true] + $this->shown($forms)];
@@ -638,7 +645,7 @@ final class FormRules
     {
         $out = [];
         foreach (self::refs($rules, $forms, $types) as $p) {
-            $out[$p['rule']][] = ['code' => $p['code'], 'message' => $p['blocking'] ? $p['message'] . '。このサイトでは、このルールはデータの下書きを作成しません' : $p['message']];
+            $out[$p['rule']][] = ['code' => $p['code'], 'message' => $p['blocking'] ? Words::say('rules.ref.not-made', ['problem' => $p['message']]) : $p['message']];
         }
         return $out;
     }
@@ -1235,7 +1242,7 @@ final class FormRules
     private function save(array $input, \stdClass $raw, array $forms): array
     {
         if (!array_key_exists('rules', $input) || !array_key_exists('expectedHash', $input) || !SiteFiles::hashOrNull($input['expectedHash']) || array_diff(array_keys($input), ['rules', 'expectedHash']) !== []) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'rules と expectedHash（読んだときの hash。無ければ null）が要ります']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('rules.save.bad-request')]];
         }
         $rules = null;
         if ($input['rules'] !== null) {
@@ -1247,7 +1254,7 @@ final class FormRules
             foreach (self::refs($rules, $forms, $this->types()) as $p) {
                 if ($p['blocking']) {
                     // Named, as it may be another rule than the one changed (a field changed since it was saved).
-                    return [422, ['ok' => false, 'reason' => 'rules-invalid', 'rule' => $p['rule'], 'at' => $p['at'], 'code' => $p['code'], 'message' => "ルール「{$rules[$p['rule']]['label']}」：{$p['message']}"]];
+                    return [422, ['ok' => false, 'reason' => 'rules-invalid', 'rule' => $p['rule'], 'at' => $p['at'], 'code' => $p['code'], 'message' => Words::say('rules.save.blocking', ['label' => $rules[$p['rule']]['label'], 'problem' => $p['message']])]];
                 }
             }
         }
@@ -1255,7 +1262,7 @@ final class FormRules
             $file = $this->dataDir . '/' . self::FILE;
             $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($hash !== $input['expectedHash']) {
-                return [409, ['ok' => false, 'reason' => 'rules-changed', 'hash' => $hash, 'message' => 'ルールがほかの人によって変更されました。再読み込みしてから編集してください']];
+                return [409, ['ok' => false, 'reason' => 'rules-changed', 'hash' => $hash, 'message' => Words::say('rules.save.changed')]];
             }
             $bytes = $input['rules'] === null ? null : SiteFiles::encode($raw->rules);
             // The rules before that cannot be kept (the data folder full): nothing changed, said as storage
@@ -1315,7 +1322,7 @@ final class FormRules
         $shown = self::formsShown($published);
         $fields = array_column($shown, 'fields', 'name')[$form] ?? null;
         if ($fields === null) {
-            return [404, ['ok' => false, 'reason' => 'no-form', 'message' => "フォーム「{$form}」は公開中のページにありません"]];
+            return [404, ['ok' => false, 'reason' => 'no-form', 'message' => Words::say('rules.test.no-form', ['form' => $form])]];
         }
         $message = array_map(static fn (array $f): array => ['name' => $f['name'], 'label' => $f['label'], 'type' => $f['type'], 'value' => (string) ($values[$f['name']] ?? '')], $fields);
         $site = ($this->site)();

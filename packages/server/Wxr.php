@@ -10,6 +10,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/Words.php';
+
 final class WxrError extends \RuntimeException
 {
     public function __construct(public readonly string $errorCode, string $message)
@@ -71,11 +73,11 @@ final class Wxr
     private const FIELD_KEY = '/^field_[\x21-\x7e]{1,100}$/D';
 
     /**
-     * What a file that is not a WordPress export is told (wording.md §3.5: what to do, then the
-     * details). Each refusal here is shown as it is on the status line: a sentence that ends (§3.6).
+     * What a file that is not a WordPress export is told, by their keys (wording.md §3.5: what to do,
+     * then the details). Each refusal here is shown as it is on the status line: a sentence that ends (§3.6).
      */
-    private const NOT_EXPORT = 'WordPress のエクスポートファイルではありません。WordPress の「ツール → エクスポート」でエクスポートした .xml ファイルを選択してください。';
-    private const DOCTYPE = 'このファイルは WordPress のエクスポートファイルとして読めません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: DOCTYPE があります）。';
+    private const NOT_EXPORT = 'import.wxr.not-export';
+    private const DOCTYPE = 'import.wxr.doctype';
 
     /** Whether this PHP can read a WXR and the HTML in it (XMLReader and DOM). */
     public static function available(): bool
@@ -98,7 +100,7 @@ final class Wxr
     public static function fromString(string $xml, ?array $fields = null): array
     {
         if (trim($xml) === '') {
-            throw new WxrError('empty', 'ファイルが空です。');
+            throw new WxrError('empty', Words::say('import.wxr.empty'));
         }
         self::checkProlog($xml);
         return self::read(static fn (\XMLReader $r): bool => $r->XML($xml, null, LIBXML_NONET), $fields);
@@ -109,10 +111,10 @@ final class Wxr
     {
         $head = @file_get_contents($path, false, null, 0, 65_536);
         if (!is_string($head)) {
-            throw new WxrError('unreadable', 'ファイルを読めません。');
+            throw new WxrError('unreadable', Words::say('import.wxr.unreadable'));
         }
         if (trim($head) === '') {
-            throw new WxrError('empty', 'ファイルが空です。');
+            throw new WxrError('empty', Words::say('import.wxr.empty'));
         }
         self::checkProlog($head);
         return self::read(static fn (\XMLReader $r): bool => $r->open($path, null, LIBXML_NONET), $fields);
@@ -139,7 +141,7 @@ final class Wxr
                 $end = strpos($bytes, '?>', $i + 2);
                 $i = $end === false ? $len : $end + 2;
             } elseif (substr($bytes, $i, 2) === '<!') {
-                throw new WxrError('doctype', self::DOCTYPE);
+                throw new WxrError('doctype', Words::say(self::DOCTYPE));
             } else {
                 return;
             }
@@ -157,7 +159,7 @@ final class Wxr
         $r = new \XMLReader();
         try {
             if (!$open($r)) {
-                throw new WxrError('unreadable', 'ファイルを読めません。');
+                throw new WxrError('unreadable', Words::say('import.wxr.unreadable'));
             }
             return self::walk($r, $fields);
         } finally {
@@ -194,7 +196,7 @@ final class Wxr
             $errors = libxml_get_errors();
             foreach ($errors as $error) {
                 if ($error->level >= LIBXML_ERR_ERROR) {
-                    throw new WxrError('broken', sprintf('ファイルの %d 行目 %d 文字目から先を読めませんでした。ファイルが途中で切れていないか確認してください（詳細: %s）。', $error->line, $error->column, trim($error->message)));
+                    throw new WxrError('broken', Words::say('import.wxr.broken', ['line' => $error->line, 'column' => $error->column, 'detail' => trim($error->message)]));
                 }
             }
             if ($errors !== []) {
@@ -205,18 +207,18 @@ final class Wxr
             }
             $type = $r->nodeType;
             if ($type === \XMLReader::DOC_TYPE) {
-                throw new WxrError('doctype', self::DOCTYPE);
+                throw new WxrError('doctype', Words::say(self::DOCTYPE));
             }
             if ($type === \XMLReader::ELEMENT) {
                 if ($r->depth >= self::MAX_DEPTH) {
-                    throw new WxrError('deep', 'WordPress のエクスポートファイルではないようです。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: 入れ子が ' . self::MAX_DEPTH . ' 段を超えています）。');
+                    throw new WxrError('deep', Words::say('import.wxr.deep', ['max' => self::MAX_DEPTH]));
                 }
                 $key = self::key($r);
                 $depth = $r->depth;
                 $parent = $stack[$depth - 1] ?? null;
                 if ($depth === 0) {
                     if ($key !== 'rss') {
-                        throw new WxrError('not-wxr', self::NOT_EXPORT);
+                        throw new WxrError('not-wxr', Words::say(self::NOT_EXPORT));
                     }
                     $sawRss = true;
                 } elseif ($depth === 1 && $key === 'channel') {
@@ -224,7 +226,7 @@ final class Wxr
                 } elseif ($depth === 2 && $parent === 'channel') {
                     if ($key === 'item') {
                         if (count($items) >= self::MAX_ITEMS) {
-                            throw new WxrError('too-many', 'ファイルの項目が多すぎます（' . self::MAX_ITEMS . ' 件まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください。');
+                            throw new WxrError('too-many', Words::say('import.wxr.too-many', ['max' => self::MAX_ITEMS]));
                         }
                         $item = ['id' => 0, 'type' => '', 'status' => '', 'title' => '', 'link' => '', 'guid' => '', 'creator' => '', 'date' => '', 'name' => '', 'parent' => 0, 'protected' => false,
                             'content' => '', 'excerpt' => '', 'terms' => [], 'moreTerms' => 0, 'meta' => [], 'customFields' => [], 'comments' => 0, 'attachmentUrl' => '', 'tooLong' => false];
@@ -293,10 +295,10 @@ final class Wxr
             }
         }
         if (!$sawRss || !$sawChannel) {
-            throw new WxrError('not-wxr', self::NOT_EXPORT);
+            throw new WxrError('not-wxr', Words::say(self::NOT_EXPORT));
         }
         if ($site['version'] === '' && array_filter($items, static fn (array $i): bool => $i['type'] !== '') === []) {
-            throw new WxrError('not-wxr', 'WordPress のエクスポートファイルではありません。RSS のフィードはインポートできません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください。');
+            throw new WxrError('not-wxr', Words::say('import.wxr.feed'));
         }
         return ['site' => $site, 'authors' => $authors, 'terms' => $terms, 'items' => $items] + ($fields !== null ? ['termIds' => $termIds] : []);
     }

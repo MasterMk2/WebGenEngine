@@ -236,6 +236,11 @@ test('the settings sent, with the hash read', () => {
 test('the server\'s refusal of the settings goes on the field it names', () => {
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'icon', message: "settings.icon, settings.image: the site's icon must be…" }), { field: 'icon', text: 'サイト内の場所（例: /img/icon.png）か、http:// または https:// で始まるアドレスを入力してください。' });
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'blogTitle', message: 'ブログの名前を付けられるのは、道の無いページが無いときだけです' }), { field: 'blogTitle', text: 'ブログの名前を付けられるのは、道の無いページが無いときだけです' }, 'its own words where it says them in Japanese');
+  // In English too (admin-english.md §33): the server's words for people, not the screen's for a value's form.
+  const kept = 'You cannot make the site name blank, or set it when it is blank (that would change the site kind)';
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'name', message: kept }), { field: 'name', text: kept }, 'its own words in English');
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: null, message: 'The site settings are too large (up to 256 KB)' }), { field: null, text: 'The site settings are too large (up to 256 KB)' });
+  assert.equal(settingsRefusal({ reason: 'site-settings', key: 'name', message: 'settings.name must be one line of 120 characters or fewer' }).text, settingsRefusal({ reason: 'site-settings', key: 'name' }).text, 'a check of the form: the screen\'s words');
   assert.equal(settingsRefusal({ reason: 'site-settings', key: 'colour', message: 'settings.colour は知らない項目です' }).field, null);
   assert.equal(settingsRefusal({ reason: 'settings-changed' }).field, null);
   assert.match(settingsRefusal({ reason: 'settings-changed' }).text, /再読み込み/);

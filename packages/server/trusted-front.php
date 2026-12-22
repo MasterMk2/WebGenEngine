@@ -159,6 +159,7 @@ use WebGenEngine\Server\Site;
 use WebGenEngine\Server\StoppedPages;
 use WebGenEngine\Server\SvcAuth;
 use WebGenEngine\Server\TopPage;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
@@ -673,7 +674,7 @@ if ($cronRun) {
             }
             $edition = $openEdition($row);
             if (is_string($edition)) {
-                $report['errors'][] = 'edition ' . $row['id'] . ': ' . $edition;
+                $report['errors'][] = Cron::unopened($row['id'], $edition, static fn (): array|string => $openEdition($row));
                 continue;
             }
             try {
@@ -685,7 +686,7 @@ if ($cronRun) {
         return $report;
     });
     foreach ($report['errors'] ?? [] as $error) {
-        fwrite(STDERR, 'wge: ' . $error . "\n");
+        fwrite(STDERR, 'wge: ' . Cron::shown($error) . "\n");
     }
     exit(($report['errors'] ?? []) === [] ? 0 : 1);
 }
@@ -848,7 +849,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own) {
         http_response_code(409);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
-        echo json_encode(['wge' => 1, 'ok' => false, 'reason' => 'edition-switching', 'message' => '公開の切り替えの最中です。終わってから保存してください'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['wge' => 1, 'ok' => false, 'reason' => 'edition-switching', 'message' => Words::say('site.edition.switching')], JSON_UNESCAPED_UNICODE);
         return true;
     }
 }

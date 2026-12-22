@@ -13,6 +13,7 @@ use WebGenEngine\Source\Displays;
 use WebGenEngine\Source\Document;
 use WebGenEngine\Source\EditError;
 use WebGenEngine\Source\Fonts;
+use WebGenEngine\Source\Messages;
 use WebGenEngine\Source\PartError;
 use WebGenEngine\Source\Parts;
 use WebGenEngine\Source\RenderError;
@@ -839,6 +840,150 @@ foreach (json_decode((string) file_get_contents($root . '/fixtures/displays.json
     } else {
         $failed++;
         echo 'FAIL displays.json :: ' . $c['name'] . "\n";
+        foreach ($errors as $e) {
+            echo "    {$e}\n";
+        }
+    }
+}
+
+// -------------------------------------------------- the words of the errors (admin-english.md §36)
+
+/** The error a case's input makes, thrown or given (a part's Fill not used is its first notice); null for none. */
+$errorOf = static function (array $c) use ($fmt, $schema, $defaultTheme, $fonts, $partsApi, $templatesApi, $displaysApi, $displaysRenderer): ?array {
+    $source = static fn (): Document => $fmt->parse(isset($c['bytes']) ? (string) hex2bin($c['bytes']) : textOf($c['source']));
+    switch ($c['do']) {
+        case 'parse':
+            $source();
+            return null;
+        case 'edit':
+            $doc = $source();
+            foreach ($c['edits'] as $op) {
+                applyOp($fmt, $doc, $op);
+            }
+            return null;
+        case 'definition':
+            return $partsApi->definitionProblem($source());
+        case 'page':
+            return $partsApi->pageProblem($source());
+        case 'expand':
+            $notices = [];
+            $partsApi->expandParts($source(), array_map(static fn (string|array $t): Document => $fmt->parse(textOf($t)), $c['parts']), ($c['lenient'] ?? false) === true, $notices);
+            return $notices[0] ?? null;
+        case 'layout':
+            return $templatesApi->templateProblem($source(), $c['kind']);
+        case 'in-layout':
+            $templatesApi->expandTemplate($source(), $fmt->parse(textOf($c['page'])));
+            return null;
+        case 'display':
+            return $displaysApi->displayProblem($source(), $c['fields'], $c['declaration'] ?? null);
+        case 'fill':
+            $displaysApi->fillDisplay($source(), $c['fields'], [], $c['declaration']);
+            return null;
+        case 'design':
+            return $fonts->check($c['design']);
+        case 'theme':
+            Renderer::validateTheme($schema, array_key_exists('theme', $c) ? $c['theme'] : patch($defaultTheme, $c['themePatch']));
+            return null;
+        case 'write':
+            $p = $c['page'];
+            $displaysRenderer->withBlogLinks($c['blogHref'] ?? null, null)->renderPage($fmt->parse(''), $p['title'], $p['lang'] ?? 'ja', head: $p['head'] ?? [], scripts: $p['scripts'] ?? []);
+            return null;
+        case 'styles':
+            $displaysRenderer->withPluginStyles(static fn (): mixed => $c['pluginStyles'])->stylesheet();
+            return null;
+        default:
+            throw new LogicException("unknown do {$c['do']}");
+    }
+};
+
+/** A word kept, as the cases have it: without "with" when nothing fills it. */
+function keptAs(array $kept): array
+{
+    $values = array_map(static fn (mixed $v): mixed => is_array($v) ? keptAs($v) : $v, $kept['with'] ?? []);
+    return $values === [] ? ['word' => $kept['word']] : ['word' => $kept['word'], 'with' => $values];
+}
+
+// Each case breaks one rule: the same code, key and values in JS and PHP (a difference would say another
+// thing on the screen than on the server), and the Japanese they were before there was a table. What the
+// words are made of is read by a reader that writes down what it is given; an exception keeps it too.
+const WRITTEN = '["source-errors.';
+function unwritten(string $text): array
+{
+    [$word, $values] = json_decode($text, true, 512, JSON_THROW_ON_ERROR);
+    return ['word' => $word, 'with' => array_map(static fn (mixed $v): mixed => is_string($v) && str_starts_with($v, WRITTEN) ? unwritten($v) : $v, $values)];
+}
+/** @param array<string, true> $seen */
+function runWordsCase(Closure $errorOf, array $c, array &$seen): array
+{
+    $errors = [];
+    $check = static function (mixed $actual, string $what, mixed $expected) use (&$errors): void {
+        if (canon($actual) !== canon($expected)) {
+            $errors[] = $what . "\n      actual:   " . canon($actual) . "\n      expected: " . canon($expected);
+        }
+    };
+    $found = static function (?Closure $words) use ($errorOf, $c): array {
+        $before = Messages::readWith($words);
+        try {
+            $problem = $errorOf($c);
+            return $problem === null ? [] : $problem + ['thrown' => null, 'names' => array_keys($problem)];
+        } catch (SourceError | EditError | PartError | TemplateError | DisplayError | RenderError $e) {
+            return ['code' => $e->errorCode, 'key' => $e instanceof RenderError ? $e->key : null, 'message' => $e->getMessage(), 'thrown' => $e->words];
+        } finally {
+            Messages::readWith($before);
+        }
+    };
+    $japanese = $found(null);
+    if (!isset($japanese['message'])) {
+        return ['no error'];
+    }
+    $check($japanese['code'] ?? null, 'code', $c['expect']['code'] ?? null);
+    $check($japanese['key'] ?? null, 'key', $c['expect']['key'] ?? null);
+    // What a problem's words are made of stays inside: the program is told the sentence, and where it is.
+    $check(array_values(array_diff($japanese['names'] ?? [], ['code', 'key', 'part', 'slot', 'line', 'column', 'message'])), 'what else the program is told', []);
+    // An exception's message has its code and its place before the words.
+    if ($japanese['thrown'] === null || !str_starts_with($japanese['message'], $japanese['code'] . ' ') || !str_ends_with($japanese['message'], ' ' . $c['expect']['message'])) {
+        $check($japanese['message'], 'message', $c['expect']['message']);
+    }
+    ['message' => $message, 'thrown' => $thrown] = $found(static fn (string $key, array $values): string => json_encode([$key, (object) $values], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    $words = unwritten(substr($message, (int) strpos($message, WRITTEN)));
+    $check(keptAs($words), 'words', $c['expect']['words']);
+    if ($thrown !== null) {
+        $check(keptAs($thrown), 'the words the exception keeps', $c['expect']['words']);
+    }
+    $walk = static function (array $kept) use (&$walk, &$seen): void {
+        $seen[$kept['word']] = true;
+        foreach ($kept['with'] as $v) {
+            if (is_array($v)) {
+                $walk($v);
+            }
+        }
+    };
+    $walk($words);
+    return $errors;
+}
+
+$seen = [];
+$results = [];
+foreach (json_decode((string) file_get_contents($root . '/fixtures/words/errors.json'), true, 512, JSON_THROW_ON_ERROR) as $c) {
+    if (($c['only'] ?? 'php') === 'php') {
+        try {
+            $results[$c['name']] = runWordsCase($errorOf, $c, $seen);
+        } catch (Throwable $e) {
+            $results[$c['name']] = ['crashed: ' . get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine()];
+        }
+    }
+}
+// Every word of the table is in a case, but those no input reaches: a block that stands only in another
+// refused before it, and a move into itself (what moves is out of the page by then).
+$notReached = ['source-errors.edit.move-inside', ...array_map(static fn (string $n): string => "source-errors.part-name.{$n}", ['fill', 'field', 'submit', 'row', 'header-cell', 'cell', 'nav-link'])];
+$table = array_keys(json_decode((string) file_get_contents($root . '/words/ja/source-errors.json'), true, 512, JSON_THROW_ON_ERROR));
+$results['every word of the table is in a case'] = array_values(array_diff($table, array_keys($seen), $notReached));
+foreach ($results as $name => $errors) {
+    if ($errors === []) {
+        $passed++;
+    } else {
+        $failed++;
+        echo 'FAIL words/errors.json :: ' . $name . "\n";
         foreach ($errors as $e) {
             echo "    {$e}\n";
         }

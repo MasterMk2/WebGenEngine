@@ -115,6 +115,8 @@ $server = [...$server, 'Wxr.php', 'WpContent.php', 'PhpSerialized.php', 'WpData.
 $server[] = 'WpThemeParts.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php', 'SecretFile.php'];
+// What the mails to WGE's users share: their language, a time and a name in it (docs/design/admin-english.md §35).
+$server[] = 'MailWords.php';
 // The notices sent once the answer is out (mail.md §22).
 $server[] = 'Outbox.php';
 // Signing in with a passkey (docs/design/passkey.md).
@@ -166,6 +168,9 @@ $source = [...$source, 'js/templates.mjs', 'php/Templates.php'];
 $source = [...$source, 'js/displays.mjs', 'php/Displays.php'];
 // The fonts a design may choose, read by the server and the screen alike (design.md).
 $source = [...$source, 'fonts.json', 'js/fonts.mjs', 'php/Fonts.php'];
+// The words of what a source breaks, which both read, and their table (docs/design/admin-english.md §36).
+$source = [...$source, 'js/messages.mjs', 'php/Messages.php'];
+copyTree($repo . '/packages/source/words', $home . '/packages/source/words', static fn (string $f): bool => str_ends_with($f, '.json'));
 foreach ($source as $file) {
     put($home . '/packages/source/' . $file, read($repo . '/packages/source/' . $file));
 }

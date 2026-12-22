@@ -1,0 +1,770 @@
+=== confirm
+[合成の祭] Verify your email address
+
+Someone asked to register this email address for notifications in the admin interface of 合成の祭.
+
+Verification code: 012345
+Enter it within 30 minutes under “Email notifications” on the “Account” page of the admin interface.
+
+Username: hanako
+https://cms.example.com/cms/editor/account.html
+
+If this was not you, ignore this email. Notifications are not sent to this address unless the code is entered.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== address-changed
+[合成の祭] Your notification email address was changed
+
+The notification email address of the user hanako was changed in the admin interface of 合成の祭. Notifications are no longer sent to this address.
+
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== address-removed
+[合成の祭] Your notification email address was removed
+
+The notification email address of the user hanako was removed in the admin interface of 合成の祭. Notifications are no longer sent to this address.
+
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== login
+[合成の祭] Sign-in from a new device
+
+Someone signed in to the admin interface of 合成の祭 from a new device.
+
+Username: hanako
+Time: Thu, Dec 3, 2026, 10:00
+Device: Chrome on Windows (an approximate type, as reported by the browser)
+
+If this was you, you do not need to do anything.
+If this was not you, do the following right away.
+1. Change your password on the “Account” page of the admin interface (your other screens and devices are signed out)
+2. Sign out any device you do not recognize under “Signed-in devices”
+3. Set up two-step verification, if you have not done so
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== login-unknown-device
+[合成の祭] Sign-in from a new device
+
+Someone signed in to the admin interface of 合成の祭 from a new device.
+
+Username: hanako
+Time: Thu, Dec 3, 2026, 10:00
+Device: Unknown device (an approximate type, as reported by the browser)
+
+If this was you, you do not need to do anything.
+If this was not you, do the following right away.
+1. Change your password on the “Account” page of the admin interface (your other screens and devices are signed out)
+2. Sign out any device you do not recognize under “Signed-in devices”
+3. Set up two-step verification, if you have not done so
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== login-off
+[合成の祭] Sign-in notifications were turned off
+
+This is a notice about the account of the user hanako in the admin interface of 合成の祭.
+
+Email notifications of sign-ins from new devices were turned off. From now on, no email is sent to this address when someone signs in from a new device.
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== access-key-read
+[合成の祭] An access key was created
+
+This is a notice about the account of the user hanako in the admin interface of 合成の祭.
+
+An access key for AI agent connections (MCP) was created with this account. Anyone who has the access key can work on pages and posts as this account, without signing in, within “What it can do” below.
+If you do not recognize an access key, delete it under “AI agent connections (MCP)” on the “Account” page of the admin interface. Changing your password deletes all of your access keys.
+
+Name: “「PC」の 'agent' {time}” (given by the person who created it)
+What it can do: Read only
+Expires: Wed, Mar 3, 2027, 10:00
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== access-key-edit
+[合成の祭] An access key was created
+
+This is a notice about the account of the user hanako in the admin interface of 合成の祭.
+
+An access key for AI agent connections (MCP) was created with this account. Anyone who has the access key can work on pages and posts as this account, without signing in, within “What it can do” below.
+If you do not recognize an access key, delete it under “AI agent connections (MCP)” on the “Account” page of the admin interface. Changing your password deletes all of your access keys.
+
+Name: “「PC」の 'agent' {time}” (given by the person who created it)
+What it can do: Up to editing drafts
+Expires: Wed, Mar 3, 2027, 10:00
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== access-key-publish
+[合成の祭] An access key was created
+
+This is a notice about the account of the user hanako in the admin interface of 合成の祭.
+
+An access key for AI agent connections (MCP) was created with this account. Anyone who has the access key can work on pages and posts as this account, without signing in, within “What it can do” below.
+If you do not recognize an access key, delete it under “AI agent connections (MCP)” on the “Account” page of the admin interface. Changing your password deletes all of your access keys.
+
+Name: “「PC」の 'agent' {time}” (given by the person who created it)
+What it can do: Up to publishing
+Expires: Wed, Mar 3, 2027, 10:00
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== access-key-external
+[合成の祭] An access key was created
+
+This is a notice about the account of the user hanako in the admin interface of 合成の祭.
+
+An access key for AI agent connections (MCP) was created with this account. Anyone who has the access key can work on pages and posts as this account, without signing in, within “What it can do” below.
+If you do not recognize an access key, delete it under “AI agent connections (MCP)” on the “Account” page of the admin interface.
+
+Name: “ノート PC” (given by the person who created it)
+What it can do: Up to editing drafts
+Expires: Wed, Mar 3, 2027, 10:00
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== passkey-added
+[合成の祭] A passkey was added
+
+This is a notice about the account of the user hanako in the admin interface of 合成の祭.
+
+A passkey was added to this account. With a passkey, the device’s fingerprint, face recognition or PIN alone is enough to sign in, without entering the password or a verification code.
+You can check and delete the registered passkeys under “Passkeys” on the “Account” page of the admin interface.
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== backup-downloaded
+[合成の祭] A backup was downloaded
+
+This is a notice about the account of the user hanako in the admin interface of 合成の祭.
+
+taro started downloading the backup 20261203-095500-manual.
+The download holds the site’s content, such as pages, drafts and history. Users’ password hashes, two-step verification secrets, passkeys, and the email addresses of users and form notifications are not included.
+If you do not know about this, check with the other administrators. If none of you downloaded it, check your signed-in devices and change your password.
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-request-page
+[合成の祭] New publish request
+
+taro sent a publish request in the admin interface of 合成の祭.
+
+Page: “会場の‘案内’「2026」” (the title was given by the person who made the request)
+Requested: Thu, Dec 3, 2026, 9:00
+
+Use “Awaiting review” in the list to check the content, and to publish it or send it back (you need to sign in).
+https://cms.example.com/cms/editor/posts.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-request-top
+[合成の祭] New publish request
+
+taro sent a publish request in the admin interface of 合成の祭.
+
+Page: “Top page” (the title was given by the person who made the request)
+Requested: Thu, Dec 3, 2026, 9:00
+
+Use “Awaiting review” in the list to check the content, and to publish it or send it back (you need to sign in).
+https://cms.example.com/cms/editor/posts.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-request-data
+[合成の祭] New publish request
+
+taro sent a publish request in the admin interface of 合成の祭.
+
+Entry: “出展：焼きそば「あおい」” (the title was given by the person who made the request)
+Requested: Thu, Dec 3, 2026, 9:00
+
+Use “Awaiting review” in the list to check the content, and to publish it or send it back (you need to sign in).
+https://cms.example.com/cms/editor/posts.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-rejected-page
+[合成の祭] Your publish request was sent back
+
+Your request to publish a page was sent back in the admin interface of 合成の祭.
+
+Page: “会場の‘案内’「2026」”
+Sent back by: jiro
+Time: Thu, Dec 3, 2026, 9:59
+
+Open the page in the editor to see the reason (you need to sign in).
+https://cms.example.com/cms/editor/index.html#p=about
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-published-page
+[合成の祭] The page you asked to publish was published
+
+The page you asked to publish in the admin interface of 合成の祭 was published.
+
+Page: “会場の‘案内’「2026」”
+Published by: jiro
+Time: Thu, Dec 3, 2026, 9:59
+https://cms.example.com/cms/editor/index.html#p=about
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-published-other-page
+[合成の祭] The page you asked to publish was published
+
+The page you asked to publish in the admin interface of 合成の祭 was published with other content after your request, and the request is complete.
+
+Page: “会場の‘案内’「2026」”
+Published by: jiro
+Time: Thu, Dec 3, 2026, 9:59
+https://cms.example.com/cms/editor/index.html#p=about
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-rejected-data
+[合成の祭] Your publish request was sent back
+
+Your request to publish an entry was sent back in the admin interface of 合成の祭.
+
+Entry: “出展：焼きそば「あおい」” (the title is the one in the content you asked to publish)
+Sent back by: jiro
+Time: Thu, Dec 3, 2026, 9:59
+
+Open the entry in the editor to see the reason (you need to sign in).
+https://cms.example.com/cms/editor/posts.html#e=data-stall-1
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-published-data
+[合成の祭] The entry you asked to publish was published
+
+The entry you asked to publish in the admin interface of 合成の祭 was published.
+
+Entry: “出展：焼きそば「あおい」” (the title is the one in the content you asked to publish)
+Published by: jiro
+Time: Thu, Dec 3, 2026, 9:59
+https://cms.example.com/cms/editor/posts.html#e=data-stall-1
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== review-published-other-data
+[合成の祭] The entry you asked to publish was published
+
+The entry you asked to publish in the admin interface of 合成の祭 was published with other content after your request, and the request is complete.
+
+Entry: “出展：焼きそば「あおい」” (the title is the one in the content you asked to publish)
+Published by: jiro
+Time: Thu, Dec 3, 2026, 9:59
+https://cms.example.com/cms/editor/posts.html#e=data-stall-1
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
+=== security-cron-stopped-first
+[合成の祭] Security needs attention: Scheduled tasks (cron)
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Scheduled tasks (cron) have stopped. Daily backups and core file verification are not running. Check your server’s cron configuration.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-cron-ok-first
+[合成の祭] Security problem resolved: Scheduled tasks (cron)
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Scheduled tasks (cron) are running again.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-cron-stopped
+[合成の祭] Security needs attention: Scheduled tasks (cron)
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Scheduled tasks (cron) have stopped (last run: Thu, Dec 3, 2026, 8:00). Daily backups and core file verification are not running. Check your server’s cron configuration.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-cron-ok
+[合成の祭] Security problem resolved: Scheduled tasks (cron)
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Scheduled tasks (cron) are running again (last run: Thu, Dec 3, 2026, 10:00).
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-cron-stopping
+[合成の祭] Security needs attention: Scheduled tasks (cron)
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Scheduled tasks (cron) are running, but 3 runs stopped partway through in the past day. Backups or other tasks in those runs may not have finished. Ask a server administrator to check cron output and error logs.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-files-bad
+[合成の祭] Security needs attention: Core files
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Core file verification found 2 items that need attention, such as modified or unrecognized files. WebGenEngine’s files may have been tampered with.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-files-ok
+[合成の祭] Security problem resolved: Core files
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Core file verification no longer finds anything that needs attention.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-checks-bad
+[合成の祭] Security needs attention: Core file verification
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Core file verification has not been completed for 2 days or more (last completed: Mon, Nov 30, 2026, 10:00). It is stopping partway through, or its result cannot be saved. Someone may also be blocking it so that tampering goes unnoticed. Ask a server administrator to check the server’s error logs, and the free disk space and write permissions of the data folder.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-checks-ok
+[合成の祭] Security problem resolved: Core file verification
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Core file verification is being completed again.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-checks-bad-never
+[合成の祭] Security needs attention: Core file verification
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Core file verification has not been completed for 2 days or more. It is stopping partway through, or its result cannot be saved. Someone may also be blocking it so that tampering goes unnoticed. Ask a server administrator to check the server’s error logs, and the free disk space and write permissions of the data folder.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-updates-stuck
+[合成の祭] Security needs attention: WebGenEngine updates
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+The check of WebGenEngine version 0.9.0 failed, but rolling back to the previous version was not possible. Ask a server administrator to check, then choose on the updates page whether to keep using this version or roll back to the previous one.
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-updates-ok
+[合成の祭] Security problem resolved: WebGenEngine updates
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+The problem with WebGenEngine updates has been resolved (current version: 0.9.1).
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-updates-rolled-back
+[合成の祭] Security needs attention: WebGenEngine updates
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+An error occurred in the new version of WebGenEngine, so it was rolled back to the previous version (0.9.1).
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+https://cms.example.com/cms/editor/security.html
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== security-updates-failed
+[合成の祭] Security needs attention: WebGenEngine updates
+
+This is a security notice for the administrators of the admin interface of 合成の祭.
+
+Could not update WebGenEngine to the new version 0.9.2 (currently 0.9.1).
+Time: Thu, Dec 3, 2026, 10:00
+
+Check the “Security” page of the admin interface.
+
+This notice is sent to every administrator who has verified an email address.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+
+=== form-one
+[合成の祭] New inquiry
+
+A new inquiry arrived from a contact form of 合成の祭.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “お問い合わせ”
+
+See the details under “Inquiries” in the admin interface (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+To stop notifications or change the recipients, use “Notification settings” in the list of inquiries (administrators only).
+
+=== form-one-content
+[合成の祭] New inquiry
+
+A new inquiry arrived from a contact form of 合成の祭.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “お問い合わせ”
+
+-- Inquiry details --
+お名前: 合成 {site} 花子
+メールアドレス: hanako@example.com
+種類: 模擬店, 展示
+電話番号: (not entered)
+本文:
+  1 行目
+  2 行目
+同意する: Checked
+お知らせを受け取る: Not checked
+-- End of inquiry details --
+
+You can also see it in the list (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+--
+This email was sent automatically by WebGenEngine. If you reply to this email, your reply goes to the person who sent the inquiry (hanako@example.com).
+To stop notifications or change the recipients, use “Notification settings” in the list of inquiries (administrators only).
+
+=== form-one-content-no-reply
+[合成の祭] New inquiry
+
+A new inquiry arrived from a contact form of 合成の祭.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “Top page”
+
+-- Inquiry details --
+お名前: 合成 {site} 花子
+-- End of inquiry details --
+
+You can also see it in the list (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+To stop notifications or change the recipients, use “Notification settings” in the list of inquiries (administrators only).
+
+=== form-one-last-of-hour
+[合成の祭] New inquiry
+
+A new inquiry arrived from a contact form of 合成の祭.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “お問い合わせ”
+
+See the details under “Inquiries” in the admin interface (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+The notifications sent in the past hour have reached the limit (1). Inquiries that arrive after this are combined into one email once there is room again (within about an hour).
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+To stop notifications or change the recipients, use “Notification settings” in the list of inquiries (administrators only).
+
+=== form-several
+[合成の祭] 3 new inquiries
+
+3 inquiries have arrived from the contact forms of 合成の祭 since the last notification.
+
+Oldest: Thu, Dec 3, 2026, 9:10
+Newest: Thu, Dec 3, 2026, 9:55
+By form:
+- contact, on the page “お問い合わせ”: 2 inquiries
+- apply, on the page “Top page”: 1 inquiry
+
+Notifications are limited to 10 per hour, so these are combined into one email. Someone may be sending spam repeatedly.
+
+See the details under “Inquiries” in the admin interface (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+To stop notifications or change the recipients, use “Notification settings” in the list of inquiries (administrators only).
+
+=== form-rule
+[合成の祭] 出展の申し込みが届きました
+
+A new inquiry arrived from a contact form of 合成の祭.
+This inquiry met the conditions of the rule “出展の申し込み”, so this notification has that rule’s subject.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “お問い合わせ”
+
+See the details under “Inquiries” in the admin interface (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+To change the recipients, use “Notification settings” in the list of inquiries. To change the rule, use the “Form rules” page (administrators only in both cases).
+
+=== form-rule-content
+[合成の祭] 出展の申し込みが届きました
+
+A new inquiry arrived from a contact form of 合成の祭.
+This inquiry met the conditions of the rule “出展の申し込み”, so this notification has that rule’s subject.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “お問い合わせ”
+Created a draft entry of “出展” (it is not published).
+Created a draft entry of “連絡先” (it is not published).
+
+-- Inquiry details --
+お名前: 合成 {site} 花子
+メールアドレス: hanako@example.com
+-- End of inquiry details --
+
+You can also see it in the list (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+--
+This email was sent automatically by WebGenEngine. If you reply to this email, your reply goes to the person who sent the inquiry (hanako@example.com).
+To change the recipients, use “Notification settings” in the list of inquiries. To change the rule, use the “Form rules” page (administrators only in both cases).
+
+=== form-rule-last-of-hour
+[合成の祭] 出展の申し込みが届きました
+
+A new inquiry arrived from a contact form of 合成の祭.
+This inquiry met the conditions of the rule “出展の申し込み”, so this notification has that rule’s subject.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “お問い合わせ”
+
+See the details under “Inquiries” in the admin interface (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+The notifications sent in the past hour have reached the limit (1). Inquiries that arrive after this are combined into one email once there is room again (within about an hour).
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+To change the recipients, use “Notification settings” in the list of inquiries. To change the rule, use the “Form rules” page (administrators only in both cases).
+
+=== form-rule-off-last-of-hour
+[合成の祭] 出展の申し込みが届きました
+
+A new inquiry arrived from a contact form of 合成の祭.
+This inquiry met the conditions of the rule “出展の申し込み”, so this notification has that rule’s subject.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “お問い合わせ”
+
+See the details under “Inquiries” in the admin interface (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+The notifications sent in the past hour have reached the limit (1). Until there is room again, rules do not send email notifications. Check the list for the inquiries that arrive.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+To change the recipients, use “Notification settings” in the list of inquiries. To change the rule, use the “Form rules” page (administrators only in both cases).
+
+=== form-rule-plugin
+[合成の祭] 出展の申し込みが届きました
+
+A new inquiry arrived from a contact form of 合成の祭.
+This inquiry met the conditions of the rule “出展の申し込み” from the plugin “出展の管理”, so this notification has that rule’s subject.
+
+Received: Thu, Dec 3, 2026, 9:55
+Form: contact, on the page “お問い合わせ”
+
+See the details under “Inquiries” in the admin interface (you need to sign in).
+https://cms.example.com/cms/editor/inquiries.html#i=1
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+To change the recipients, use “Notification settings” in the list of inquiries. If you do not use this rule, disable it on the “Form rules” page, or disable the plugin on the “Plugins” page (administrators only in both cases).
+
+=== form-test
+[合成の祭] Test notification
+
+This email was sent with “Send test email” under “Email notifications” in WebGenEngine.
+
+If you received this email, this address can be notified of inquiries from the contact forms of 合成の祭 (once notifications are turned on and saved).
+
+Sender: noreply@example.com
+List of inquiries: https://cms.example.com/cms/editor/inquiries.html
+
+If it was in your spam folder, mark it as not spam and add the sender address to your contacts.
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+

@@ -17,7 +17,7 @@
   "home.security": "Security",
   "home.security.open": "Check security status",
   "home.security.error": "Could not check security status.",
-  "home.security.checking": "Checking WebGenEngine's own files. Reopen this page in a moment to see the result.",
+  "home.security.checking": "Checking WebGenEngine’s own files. Reopen this page in a moment to see the result.",
   "home.loading": "Loading…",
   "home.list-failed": "Could not load the page list. Reload the page.",
   "home.offline": "Could not connect to the server. Reopen this page in a moment.",

@@ -9,13 +9,13 @@
   "login.passkey.checking": "Checking the passkey…",
   "login.passkey.failed": "Could not sign in with a passkey. Sign in with your username and password.",
   "login.notice.account": "Review on the Account screen",
-  "login.forgot": "If you forget your password, ask the site's administrator to reset it. After 2 hours without activity, you are signed out automatically.",
+  "login.forgot": "If you forget your password, ask the site’s administrator to reset it. After 2 hours without activity, you are signed out automatically.",
   "login.done": "Signed in",
   "login.unreachable": "Cannot connect to the server. Open this page again after a while.",
   "login.setup": "There is no administrator yet. {link}",
   "login.setup.link": "Create the first administrator",
   "login.external": "Sign in with an external account",
   "login.local": "Sign in with an account of this site",
-  "login.external.going": "Going to the external account's sign-in screen…",
+  "login.external.going": "Going to the external account’s sign-in screen…",
   "login.external.failed": "Could not start signing in with the external account. Try again."
 }

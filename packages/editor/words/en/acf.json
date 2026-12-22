@@ -66,12 +66,12 @@
     "other": "The post type “{type}” ({count} items) is not offered as a data type, because it is handled as contact forms."
   },
   "acf.type.of-wordpress": {
-    "one": "The post type “{type}” ({count} item) is not offered as a data type, because it is WordPress's internal data.",
-    "other": "The post type “{type}” ({count} items) is not offered as a data type, because it is WordPress's internal data."
+    "one": "The post type “{type}” ({count} item) is not offered as a data type, because it is WordPress’s internal data.",
+    "other": "The post type “{type}” ({count} items) is not offered as a data type, because it is WordPress’s internal data."
   },
   "acf.type.of-acf": {
-    "one": "The post type “{type}” ({count} item) is not offered as a data type, because it holds ACF's settings.",
-    "other": "The post type “{type}” ({count} items) is not offered as a data type, because it holds ACF's settings."
+    "one": "The post type “{type}” ({count} item) is not offered as a data type, because it holds ACF’s settings.",
+    "other": "The post type “{type}” ({count} items) is not offered as a data type, because it holds ACF’s settings."
   },
   "acf.where.post-type": "the post type “{type}”",
   "acf.group.elsewhere": "The field group “{group}” is not imported, because it applies to {where}.",
@@ -100,8 +100,8 @@
   "acf.type.kept": "The data type “{label}” (identifier: {id}) already exists, so the entries will be added to it.",
   "acf.type.same-id": "The identifier “{id}” belongs to a data type with different fields, so the data type “{label}” will be created with the identifier “{newId}”.",
   "acf.type.list-address": "The original list URL of the data type “{label}” ({address}) cannot be a page URL in WebGenEngine, so no list page is created.",
-  "acf.group.post-table": "The values of the field group “{group}” are added as a table at the end of each post's draft. You can choose which fields the table includes.",
-  "acf.group.page-table": "The values of the field group “{group}” are added as a table at the end of each page's draft. You can choose which fields the table includes.",
+  "acf.group.post-table": "The values of the field group “{group}” are added as a table at the end of each post’s draft. You can choose which fields the table includes.",
+  "acf.group.page-table": "The values of the field group “{group}” are added as a table at the end of each page’s draft. You can choose which fields the table includes.",
   "acf.type.too-many-fields": "The data type “{label}” has more than {max} fields, so the fields from number {next} on are not selected. Choose again which fields to use.",
   "acf.type.too-many-options": "There are more than {max} options in total, so “{field}” and the later fields with options are not selected. Choose again which fields to use.",
   "acf.value.cut": "Too long, so the rest was cut off.",
@@ -223,12 +223,12 @@
   "acf.fields.from": "WordPress field",
   "acf.fields.kind": "Field type",
   "acf.fields.notes": "Notes",
-  "acf.fields.locked": "This is the entry's title. It is always used.",
+  "acf.fields.locked": "This is the entry’s title. It is always used.",
   "acf.fields.summary": "Fields (using {used} of {count}, up to 30)",
   "acf.table.posts-legend": "Fields to include in the tables of posts",
   "acf.table.pages-legend": "Fields to include in the tables of pages",
-  "acf.table.posts-about": "The values of the fields you select are added as a table at the end of each post's draft. Fields for email addresses, URLs and files are not selected. Images are not put in the table; the URLs of the original images are listed.",
-  "acf.table.pages-about": "The values of the fields you select are added as a table at the end of each page's draft. Fields for email addresses, URLs and files are not selected. Images are not put in the table; the URLs of the original images are listed.",
+  "acf.table.posts-about": "The values of the fields you select are added as a table at the end of each post’s draft. Fields for email addresses, URLs and files are not selected. Images are not put in the table; the URLs of the original images are listed.",
+  "acf.table.pages-about": "The values of the fields you select are added as a table at the end of each page’s draft. Fields for email addresses, URLs and files are not selected. Images are not put in the table; the URLs of the original images are listed.",
   "acf.table.group": "Field group “{group}”.",
   "acf.table.picture": "Image fields are not put in the table.",
   "acf.done.image": "Image (not imported): {address} (field “{field}”)",

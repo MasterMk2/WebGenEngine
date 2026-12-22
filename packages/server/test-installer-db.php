@@ -278,6 +278,22 @@ $secretR = static fn (string $text): bool => str_contains($text, 'change-me') ||
 if ($entryTakes && in_array('mysql', PDO::getAvailableDrivers(), true)) {
     check($pageStatus === 503 && str_contains($pageBody, '保存先のサーバーに接続できませんでした') && preg_match('/エラー \d+/u', $pageBody) === 1 && !$secretR($pageBody), "R: MySQL not reached: the page answers 503 in words, the error's number alone ({$pageStatus}): " . trim($pageBody));
     check($apiStatus === 503 && is_array($apiAnswer) && ($apiAnswer['ok'] ?? null) === false && ($apiAnswer['reason'] ?? '') === 'database-unreachable' && preg_match('/エラー \d+/u', (string) ($apiAnswer['message'] ?? '')) === 1 && !$secretR($apiBody), "R: MySQL not reached: the API answers 503 in JSON ({$apiStatus}): " . trim($apiBody));
+    // In the language of whoever uses the editor; the site's visitors (a form sent, a link to look at a
+    // page) in Japanese as before, whatever their browser's (admin-english.md §30.2).
+    $said = [];
+    foreach (['editor/home.html' => 'GET', 'api/session' => 'GET', 'preview/' . str_repeat('a', 32) => 'GET', 'api/forms/contact/contact' => 'POST'] as $way => $how) {
+        [, , $answered] = http($how, "{$browserR['Origin']}/index.php/{$way}", $how === 'POST' ? [] : null, ['Accept-Language' => 'en-US,en;q=0.9']);
+        $said[strtok($way, '/') . '/' . strtok('/')] = preg_match('/[ぁ-ん]/u', (string) (json_decode($answered, true)['message'] ?? $answered)) === 1 ? 'ja' : 'en';
+    }
+    check(array_values($said) === ['en', 'en', 'ja', 'ja'], "R: MySQL not reached, asked by a browser in English: in English in the editor, in Japanese to the site's visitors: " . json_encode($said));
+    // An editor in a folder named as a visitor's way is: the way after that folder is what is looked at.
+    file_put_contents("{$homeR}/settings.php", str_replace(var_export("{$browserR['Origin']}/", true), var_export("{$browserR['Origin']}/preview/cms/", true), str_replace("'database' => null,", $mysqlLine, $settingsR), $placed));
+    $said = [];
+    foreach (['api/session', 'e/past/api/session', 'preview/' . str_repeat('a', 32), 'e/past/preview/' . str_repeat('a', 32)] as $way) {
+        [, , $answered] = http('GET', "{$browserR['Origin']}/preview/cms/{$way}", null, ['Accept-Language' => 'en-US,en;q=0.9']);
+        $said[$way] = preg_match('/[ぁ-ん]/u', (string) (json_decode($answered, true)['message'] ?? $answered)) === 1 ? 'ja' : 'en';
+    }
+    check($placed === 1 && array_values($said) === ['en', 'en', 'ja', 'ja'], "R: the same with the editor in /preview/cms/ ({$placed}): " . json_encode($said));
 } else {
     check($pageStatus === 503 && $apiStatus === 503 && str_contains($pageBody, 'not configured') && !$secretR($pageBody . $apiBody), "R: MySQL's settings where this PHP has no pdo_mysql (or the entry refuses MySQL): 503, not configured ({$pageStatus}, {$apiStatus}), never the password");
 }

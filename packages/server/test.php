@@ -740,6 +740,9 @@ check(($body['parts'] ?? null) === [['id' => 'part-header', 'loaded' => false, '
 // Another name is a part people make (nocode-plugins.md §2.6, part 26): an empty one is not made.
 [$status, $body] = $spost('/api/pages/part-menu/load', ['initialSource' => '']);
 check($status === 422 && ($body['reason'] ?? null) === 'part-empty', 'another part is one people make, never an empty one');
+// What a source breaks is said in the language of the request (admin-english.md §36): the same answer but its words.
+[$statusEn, $bodyEn] = $siteApi->handle('POST', '/api/pages/part-menu/load', json_encode(['initialSource' => '']), ['x-wge-lang' => 'en'] + $json);
+check($statusEn === 422 && ($bodyEn['message'] ?? null) === 'The shared part has no blocks. Add at least 1 block' && ($body['message'] ?? null) === '共通パーツに部品がありません。部品を 1 つ以上置いてください' && array_diff_key($bodyEn, ['message' => 1]) === array_diff_key($body, ['message' => 1]), 'a part refused is said in English to who reads English: ' . json_encode([$body, $bodyEn], JSON_UNESCAPED_UNICODE));
 [$status, $body] = $spost('/api/pages/part-header/load', ['initialSource' => '', 'meta' => ['title' => 'ヘッダー', 'path' => 'header.html']]);
 check($status === 409 && $body['reason'] === 'part', 'a part has no title nor path');
 $header = "<Section padding=\"sm\">\n  <Stack direction=\"horizontal\">\n    <Text><Link href=\"/\">合成の祭</Link></Text>\n  </Stack>\n  <Image src=\"../media/fedcba9876543210.png\" alt=\"ロゴ\" />\n  <Text><Link href=\"/exhibitors-2026.html\">出展</Link></Text>\n</Section>\n";
@@ -5575,6 +5578,56 @@ check(!str_contains($psStyles(), 'url('), 'an answer kept under the version alon
 $psDb->exec('DELETE FROM plugin_styles');
 $psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([Plugins::styleKey($psDense, 'another-version'), $psEvil, time()]);
 check(!str_contains($psStyles(), 'url(') && Plugins::styleKey($psDense, 'another-version') !== Plugins::styleKey($psDense), 'an answer kept by another WGE version is not used');
+// Why one is refused is kept as its words' key, said to each in their own language (admin-english.md §31):
+// one row for both languages, neither checking again nor writing it again. The row's line is changed here,
+// so that an answer read from it is told from one worked out anew.
+$psJapanese = '/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u';
+$psIn = static function (string $lang, Closure $do): mixed {
+    $before = Words::speak(Words::in($lang));
+    try {
+        return $do();
+    } finally {
+        Words::speak($before);
+    }
+};
+$psProblem = static fn (string $lang): string => $psIn($lang, static fn (): string => (string) ($psOpen()[1]['p1']['problem']['message'] ?? ''));
+$psBadKey = Plugins::styleKey((string) file_get_contents("{$psDir}/p1/a.css"));
+$psRow = static fn (): array => $psDb->query("SELECT result, at FROM plugin_styles WHERE hash = '{$psBadKey}'")->fetch(PDO::FETCH_NUM) ?: [];
+foreach (['en', 'ja'] as $first) {
+    $psDb->exec('DELETE FROM plugin_styles');
+    $psProblem($first);
+    $psKept = json_decode((string) ($psRow()[0] ?? ''), true)['problem'] ?? null;
+    check($psKept === ['function', ['word' => 'plugins.style.function', 'with' => []], 1], "a refusal is kept as its words' key, first opened in {$first}: " . json_encode($psKept, JSON_UNESCAPED_UNICODE));
+    $psDb->prepare('UPDATE plugin_styles SET result = ?, at = ? WHERE hash = ?')->execute([json_encode(['problem' => ['function', $psKept[1] ?? null, 77]], JSON_UNESCAPED_UNICODE), time() - 60, $psBadKey]);
+    $psBefore = $psRow();
+    $psSaid = [$psProblem('en'), $psProblem('ja'), $psProblem('en'), $psProblem('ja')];
+    check($psSaid[0] === 'a.css, line 77: ' . Words::in('en')->t('plugins.style.function') && $psSaid[1] === 'a.css の 77 行目：' . Words::in('ja')->t('plugins.style.function') && $psSaid[2] === $psSaid[0] && $psSaid[3] === $psSaid[1] && $psRow() === $psBefore,
+        "one row, said to each in their language, read and not written again (first {$first}): " . json_encode([$psSaid, $psBefore, $psRow()], JSON_UNESCAPED_UNICODE));
+}
+// One kept as a sentence, as before: said as it is, whoever reads it.
+$psDb->prepare('UPDATE plugin_styles SET result = ? WHERE hash = ?')->execute([json_encode(['problem' => ['function', '前に残した文', 5]], JSON_UNESCAPED_UNICODE), $psBadKey]);
+$psBefore = $psRow();
+check($psProblem('ja') === 'a.css の 5 行目：前に残した文' && $psProblem('en') === 'a.css, line 5: 前に残した文' && $psRow() === $psBefore, 'a refusal kept as a sentence before is read as it is: ' . json_encode([$psProblem('ja'), $psProblem('en')], JSON_UNESCAPED_UNICODE));
+// Words not of keep()'s form: checked again, and kept anew.
+foreach (['{"word":5,"with":[]}', '{"word":"plugins.style.function"}', '{"word":"plugins.style.function","with":"x"}', '5', 'null'] as $words) {
+    $psDb->prepare('UPDATE plugin_styles SET result = ? WHERE hash = ?')->execute(['{"problem":["function",' . $words . ',5]}', $psBadKey]);
+    check($psProblem('ja') === 'a.css の 1 行目：' . Words::in('ja')->t('plugins.style.function') && (json_decode((string) $psRow()[0], true)['problem'] ?? null) === ['function', ['word' => 'plugins.style.function', 'with' => []], 1], "a refusal kept with words not of that form ({$words}) is checked again");
+}
+// What is written again does not follow the language, and every reason is said in English.
+$psSame = true;
+foreach (array_column($psCases['accepted'], 'css') as $css) {
+    $psSame = $psSame && $psIn('en', static fn (): array => Plugins::checkStyles($css)) === Plugins::checkStyles($css);
+}
+check($psSame, 'styles taken are written again the same in both languages');
+$psEnglish = [];
+foreach ([...array_column($psCases['refused'], 'css'), str_repeat(' ', Plugins::MAX_STYLE_BYTES + 1), str_repeat("a{color:red}\n", 501), "a{}\xff", 'a{}/* x'] as $css) {
+    [, $en] = $psIn('en', static fn (): array => Plugins::checkStyles($css));
+    [, $ja] = Plugins::checkStyles($css);
+    if ($en === null || $ja === null || [$en[0], $en[2]] !== [$ja[0], $ja[2]] || preg_match($psJapanese, $en[1]) === 1 || preg_match($psJapanese, $ja[1]) !== 1) {
+        $psEnglish[] = [substr($css, 0, 80), $en, $ja];
+    }
+}
+check($psEnglish === [] && Words::now()->lang() === 'ja', 'each reason a stylesheet is refused, in English for who reads in English: ' . json_encode(array_slice($psEnglish, 0, 3), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
 $psDb = null;
 removeTree($psDir);
 

@@ -5,7 +5,7 @@
 // (editions-core.mjs settingsProblems); what the operator's settings.php gives is shown, never sent.
 
 import { LANG_CHOICES, otherNameKey, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, searchFormOk, settingsProblems, settingsRefusal, SETTING_KEYS } from './editions-core.mjs';
-import { words } from './words.mjs';
+import { endSentence, words, wordsLang } from './words.mjs';
 
 /** The kinds of site, as the server names them (SiteAdmin::KINDS but none, which is no kind chosen). */
 export const KINDS = ['site', 'blog', 'site-blog'];
@@ -259,12 +259,20 @@ export function siteSettingsBody(s, fixed, hash) {
   return { settings: Object.fromEntries(SITE_KEYS.filter((k) => !fixed.includes(k)).map((k) => [k, (s[k] ?? '').trim()])), expectedHash: hash };
 }
 
+/**
+ * Whether what the server says of a refusal is for people, to be shown as it is: in Japanese, or in
+ * English on a screen in English. Not its check of a value's form, in the code's words
+ * (Editions::checkSettings: "settings.icon, settings.image, …: …"), which the screen says in its own.
+ */
+const forPeople = (message) => typeof message === 'string'
+  && (/[぀-ヿ一-鿿]/.test(message) || (wordsLang() === 'en' && message !== '' && !message.startsWith('settings.')));
+
 /** The server's refusal on the field it names (or the kind's), in the screen's words: as an edition's settings are refused. */
 export function siteRefusal(res) {
   const why = settingsRefusal(res);
   if (res?.reason === 'forbidden') return { field: null, text: words('settings.status.forbidden') };
   // The time zone is a site's own (not an edition's): its field, in the server's words or these.
-  if (res?.reason === 'site-settings' && res.key === 'timeZone') return { field: 'timeZone', text: /[぀-ヿ一-鿿]/.test(res.message ?? '') ? res.message : words('settings.refusal.timezone') };
+  if (res?.reason === 'site-settings' && res.key === 'timeZone') return { field: 'timeZone', text: forPeople(res.message) ? res.message : words('settings.refusal.timezone') };
   return why;
 }
 
@@ -403,8 +411,7 @@ export function settingsRestoreRefusal(res) {
   if (res?.reason === 'version-current') return words('settings.restore.current');
   if (res?.reason === 'settings-changed') return words('settings.restore.changed');
   if (res?.reason === 'site-settings') {
-    const why = typeof res.message === 'string' && /[぀-ヿ一-鿿]/.test(res.message) ? res.message.replace(/。?$/, '。') : '';
-    return why ? words('settings.restore.refused-why', { why }) : words('settings.restore.refused');
+    return forPeople(res.message) ? words('settings.restore.refused-why', { why: endSentence(res.message) }) : words('settings.restore.refused');
   }
   return siteRefusal(res).text;
 }

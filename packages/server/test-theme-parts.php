@@ -40,6 +40,7 @@ use WebGenEngine\Server\Media;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Server\WpContent;
 use WebGenEngine\Server\WpThemeParts;
 use WebGenEngine\Source\Renderer;
@@ -721,23 +722,23 @@ check($status === 200 && partOf($a, 'part')['action'] === 'create', 'the placeho
 // (wording.md §3.6): why a part is not made, the notes of a theme, the refusals.
 $saidL7 = [];
 foreach ((new ReflectionClassConstant(WpThemeParts::class, 'REFUSED'))->getValue() as $k => $m) {
-    $saidL7["refused {$k}"] = $m;
+    $saidL7["refused {$k}"] = Words::in('ja')->t($m);
 }
 foreach (WpContent::MESSAGES as $k => $m) {
     if (str_starts_with($k, 'theme-')) {
-        $saidL7["note {$k}"] = $m;
+        $saidL7["note {$k}"] = Words::in('ja')->t($m);
     }
 }
-preg_match_all("/(?:refusal\\(|ImportRefused\\(\\d+, )'[a-z-]+', '([^']*[^\\x00-\\x7F][^']*)'\\)/u", (string) file_get_contents(__DIR__ . '/WpThemeParts.php'), $literalL7);
-foreach ($literalL7[1] as $n => $m) {
-    $saidL7["refusal {$n}"] = $m;
+$tableL7 = array_filter(json_decode((string) file_get_contents(__DIR__ . '/words/ja/import-theme.json'), true), static fn (string $k): bool => str_starts_with($k, 'import-theme.refused.') || str_starts_with($k, 'import-theme.file.'), ARRAY_FILTER_USE_KEY);
+foreach ($tableL7 as $k => $m) {
+    $saidL7["refusal {$k}"] = $m;
 }
 $refusedFor = new ReflectionMethod(WpThemeParts::class, 'refusedFor');
 $saidL7['an edition'] = (string) $refusedFor->invoke(null, ['edition' => true, 'site' => true, 'blog' => true]);
 $saidL7['no kind of site'] = (string) $refusedFor->invoke(null, ['edition' => false, 'site' => false, 'blog' => false]);
 $saidL7['too large'] = (string) (new ReflectionMethod(WpThemeParts::class, 'tooLarge'))->invoke(null, 4_000_000);
 $openL7 = array_filter($saidL7, static fn (string $m): bool => !str_ends_with($m, '。'));
-check(count($literalL7[1]) >= 5 && $openL7 === [], 'every sentence the screen shows ends with 「。」 (' . count($saidL7) . ' of them): ' . json_encode(array_slice($openL7, 0, 4), JSON_UNESCAPED_UNICODE));
+check(count($tableL7) > 40 && $openL7 === [], 'every sentence the screen shows ends with 「。」 (' . count($saidL7) . ' of them): ' . json_encode(array_slice($openL7, 0, 4), JSON_UNESCAPED_UNICODE));
 
 // ------------------------------------------------------------ a block theme's templates (theme-import.md §12)
 
@@ -954,7 +955,7 @@ check($status === 200 && !str_contains($mtSources, 'theme.invalid') && !str_cont
 $mt2Source = partOf($mt2, 'header')['source'] ?? '';
 check($status === 200 && str_contains($mt2Source, '音声：xyz.mp3') && preg_match('/[\x{0000}-\x{001F}\x{202E}]/u', str_replace("\n", '', $mt2Source)) === 0, 'a theme\'s file name as words: no NUL, no direction mark: ' . bin2hex(mb_substr($mt2Source, 0, 200)));
 // Media takes no audio or video (Media::FILE): the note does not ask to upload them.
-check(preg_match('/(?:mp3|mp4|webm|ogg|wav|m4a)/i', Media::FILE) === 0 && !str_contains(WpContent::MESSAGES['theme-media'], 'アップロードして'), 'a theme\'s audio and video: Media takes none, and the note does not ask to upload them');
+check(preg_match('/(?:mp3|mp4|webm|ogg|wav|m4a)/i', Media::FILE) === 0 && !str_contains(Words::in('ja')->t(WpContent::MESSAGES['theme-media']), 'アップロードして') && !str_contains(Words::in('en')->t(WpContent::MESSAGES['theme-media']), 'Upload'), 'a theme\'s audio and video: Media takes none, and the note does not ask to upload them');
 
 // The review of #200, information 4: a text too deep to be read is said so (not "no text in it").
 [$status, $d4] = $post($tpB, $send($one('templates/single.html', str_repeat('<!-- wp:group --><div class="wp-block-group">', 60) . '<!-- wp:post-content /-->' . str_repeat('</div><!-- /wp:group -->', 60)), true));
@@ -1179,6 +1180,121 @@ $fill = static fn (int $each): array => $navSend(array_map(static fn (int $i): a
 $under = $post($tpN, $send([$header('<!-- wp:navigation /-->')], true, $fill(WpThemeParts::MAX_FILE - 100)));
 $over = $post($tpN, $send([$header('<!-- wp:navigation /-->')], true, $fill(WpThemeParts::MAX_FILE)));
 check($under[0] === 200 && $over[0] === 413 && ($over[1]['reason'] ?? null) === 'import-too-large', 'the navigations weighed with the files: within the limit together taken, past it refused: ' . json_encode([$under[0], $over[0], $over[1]['reason'] ?? null]));
+
+// ------------------------------------------------- the last part: the screens in English (admin-english.md §34)
+
+// What is said is in the language of the request; what is made (the drafts, a sidebar's name to show)
+// is the same, whatever it is. Each language on sites of its own, asked the same in the same order.
+$isJaE = static fn (string $s): bool => preg_match('/[\x{3001}-\x{303F}\x{3040}-\x{30FF}\x{3400}-\x{9FFF}\x{FF01}-\x{FF60}]/u', $s) === 1;
+/** What an answer says to people (messages, details, why a file is not read), taken out of it. */
+$saidE = static function (mixed &$value, string $at = '') use (&$saidE): array {
+    $out = [];
+    if (is_array($value)) {
+        foreach ($value as $k => &$v) {
+            if (in_array($k, ['message', 'detail', 'refused'], true) || ($k === 'reason' && str_ends_with($at, '.files'))) {
+                $out[] = [$at . '.' . $k, (string) $v];
+                $v = '*';
+            } else {
+                $out = [...$out, ...$saidE($v, is_int($k) ? $at : $at . '.' . $k)];
+            }
+        }
+    }
+    return $out;
+};
+$wholeTheme = [$file('header.html'), $file('footer.html'), $file('footer-notice.html')];
+$ignoredE = [$text('header.html', '<p>a</p>'), $text('notes.txt', 'x'), $text('Header.html', '<p>b</p>'), $text('functions.php', "<?php\nrequire 'x.php';\n"), $text('日本語.html', '<p>c</p>'), $text('templates/日本語.html', '<p>c</p>'),
+    $text('templates/single.html', '<!-- wp:post-content /-->'), $text('templates/single.html', '<p>c</p>'), $text('other/x.html', '<p>c</p>'), $file('pattern-header.php'), $file('pattern-header.php'),
+    ['edited' => true] + $text('parts/footer.html', '<p>f</p>'), $text('parts/footer.html', '<p>g</p>'), ['edited' => true] + $text('templates/page.html', '<p>f</p>'), $text('templates/page.html', '<p>g</p>'), ['edited' => true] + $text('loose.html', '<p>f</p>')];
+$deepE = str_repeat('<!-- wp:group --><div class="wp-block-group">', 60) . '<!-- wp:post-content /-->' . str_repeat('</div><!-- /wp:group -->', 60);
+$deepListE = str_repeat('<!-- wp:group --><div class="wp-block-group">', 60) . '<!-- wp:query {"query":{"inherit":true}} --><div class="wp-block-query"><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --></div><!-- /wp:query -->' . str_repeat('</div><!-- /wp:group -->', 60);
+$answersE = [];
+$rowsE = [];
+$checkE = static function (string $lang) use ($cafe, $post, $send, $sendSources, $navSend, $header, $link, $main, $newest, $older, $navPost, $side, $lSide, $sSide, $one, $text, $expectedOf, $blockFiles, $wholeTheme, $ignoredE, $deepE, $deepListE, $json, &$rowsE): array {
+    $out = [];
+    $rows = static fn (PDO $db): array => $db->query('SELECT p.id, p.draft_source, p.draft_revision, p.published FROM pages p ORDER BY p.id')->fetchAll(PDO::FETCH_ASSOC);
+    $names = static fn (PDO $db): array => $db->query('SELECT id, title, path FROM page_meta ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    [$db, $api, , $tp] = $cafe('english-' . $lang);
+    $out['the state'] = [200, $tp->state()];
+    $out['the check'] = $post($tp, $send($wholeTheme, true));
+    $out['the drafts written'] = $post($tp, $send($wholeTheme, false, ['expected' => $expectedOf($out['the check'][1]), 'confirm' => []]));
+    $rowsE[$lang][] = [$rows($db), $names($db)];
+    $api->handle('POST', '/api/pages/' . Site::HEADER . '/draft', json_encode(['source' => "<Text>手で直した</Text>\n", 'baseRevision' => 1], JSON_UNESCAPED_UNICODE), $json);
+    $again = $post($tp, $send([$text('header.html', '<p>新しい</p>')], true));
+    $out['a header written in'] = $again;
+    $out['not confirmed'] = $post($tp, $send([$text('header.html', '<p>新しい</p>')], false, ['expected' => $expectedOf($again[1]), 'confirm' => []]));
+    $out['changed since'] = $post($tp, $send([$text('header.html', '<p>新しい</p>')], false, ['expected' => [Site::HEADER => 77], 'confirm' => [Site::HEADER]]));
+    $out['files not read'] = $post($tp, $send($ignoredE, true));
+    $out['a block theme'] = $post($tp, $send($blockFiles(), true));
+    $out['a block theme written'] = $post($tp, $send($blockFiles(), false, ['expected' => $expectedOf($out['a block theme'][1]), 'confirm' => array_keys($expectedOf($out['a block theme'][1]))]));
+    $rowsE[$lang][] = [$rows($db), $names($db)];
+    foreach (['single' => $deepE, 'home' => $deepListE, 'page' => '<!-- wp:post-title /--><!-- wp:post-content /-->', 'index' => '<p>a</p>'] as $slug => $markup) {
+        $out["templates/{$slug}.html"] = $post($tp, $send($one("templates/{$slug}.html", $markup), true));
+    }
+    $out['a template without its text'] = $post($tp, $send($one('templates/single.html', '<p>a</p>'), true));
+    $out['a template without its list'] = $post($tp, $send([$text('templates/home.html', '<p>a</p>')], true));
+    $out['navigations'] = $post($tp, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true, $navSend([$main, $newest, $older])));
+    $out['a navigation not there'] = $post($tp, $send([$header('<!-- wp:navigation {"ref":99} /--><!-- wp:navigation /-->')], true, $navSend([$main, $newest, $older])));
+    $out['a colour that is none'] = $post($tp, $send([$header('<!-- wp:group {"style":{"color":{"gradient":"linear-gradient(90deg,#fff,#000)"}}} --><div class="wp-block-group"><p>a</p></div><!-- /wp:group -->')], true));
+    // The classic theme's sources: a sidebar's name is the site's own words, in both languages.
+    $out['sources'] = $post($tp, $sendSources(['posts' => $lSide, 'parts' => [$side('side-x')]], true));
+    $out['sources written'] = $post($tp, $sendSources(['posts' => $lSide, 'parts' => [$side('side-x')]], false, ['expected' => $expectedOf($out['sources'][1]), 'confirm' => array_keys($expectedOf($out['sources'][1]))]));
+    $rowsE[$lang][] = [$rows($db), $names($db)];
+    $out['a slot, a picture'] = $post($tp, $sendSources(['parts' => [$side('s-a', 'x', "<Text slot=\"a\">x</Text>\n<Image src=\"https://127.0.0.1:8799/x.png\" alt=\"\" />\n")]], true));
+    $out['a name read aloud'] = $post($tp, $sendSources(['posts' => str_replace('aria-label="サイドバー"', "aria-label=\"\u{202E}x\"", $lSide), 'parts' => [$side('side-x')]], true));
+    $out['a name to show'] = $post($tp, $sendSources(['posts' => $lSide, 'parts' => [$side('side-x', '')]], true));
+    $out['a source that is none'] = $post($tp, $sendSources(['header' => '<Nothing />', 'footer' => "<Text slot=\"x\">a</Text>\n"], true));
+    // The refusals.
+    $big = str_repeat('a', 1_000_001);
+    foreach ([
+        'no body' => '', 'not the form' => '{"files":"x","dryRun":true}', 'no file' => $send([], true), 'too many files' => $send(array_fill(0, 301, $text('a.html', '')), true),
+        'a large file' => $send([$text('header.html', $big)], true), 'not a part' => $send([$text('header.html', '<p>a</p>')], true, ['assign' => ['header' => 'nothing.html', 'footer' => null]]),
+        'too many navigations' => $send([$header('<p>a</p>')], true, $navSend(array_map(static fn (int $i): array => $navPost($i, 't', '', ''), range(1, WpThemeParts::MAX_NAVIGATIONS + 1)))),
+        'a large navigation' => $send([$header('<p>a</p>')], true, $navSend([$navPost(5, 't', '', $big)])),
+    ] as $what => $body) {
+        $out[$what] = $post($tp, $body);
+    }
+    [$db2, , , $tp2] = $cafe('english-blog-' . $lang, ['site' => false, 'pages' => []]);
+    $out['a blog alone'] = $post($tp2, $sendSources(['top' => $sSide, 'page' => $lSide], true));
+    [$db3, , , $tp3] = $cafe('english-none-' . $lang, ['site' => false, 'blog' => false, 'pages' => []]);
+    $out['neither'] = $post($tp3, $send($wholeTheme, true));
+    $out['neither, the state'] = [200, $tp3->state()];
+    return $out;
+};
+foreach (['ja', 'en'] as $lang) {
+    $before = Words::speak(Words::in($lang));
+    try {
+        $answersE[$lang] = $checkE($lang);
+    } finally {
+        Words::speak($before);
+    }
+}
+check($rowsE['ja'] === $rowsE['en'] && count($rowsE['en']) === 3 && count($rowsE['en'][2][0]) > 8, 'the drafts and the names a theme makes are the same, asked in Japanese or in English: ' . json_encode(array_map(static fn (array $r): int => count($r[0]), $rowsE['en'])));
+// The words of the site itself (its labels, its menu's, the theme's files): as they are in both.
+$siteWords = ['サイドバー', '店について', 'メインの&メニュー', '古いメニュー', '新しいメニュー', '日本語', 'アクセス', '古い記事', '危険', 'ない', '外', 'よそ'];
+$leftE = [];
+$sameE = [];
+$countE = 0;
+foreach ($answersE['en'] as $what => $answer) {
+    [$ja, $en] = [$answersE['ja'][$what], $answer];
+    [$wordsJa, $wordsEn] = [$saidE($ja), $saidE($en)];
+    if ($ja !== $en || count($wordsJa) !== count($wordsEn)) {
+        $sameE[$what] = [$ja, $en];
+        continue;
+    }
+    foreach ($wordsEn as $n => [$at, $said]) {
+        $countE++;
+        $sentence = !str_ends_with($at, 'detail');
+        if ($isJaE(str_replace($siteWords, '', $said)) || $sentence && (str_ends_with($wordsJa[$n][1], '。') !== str_ends_with($said, '.') || !$isJaE($wordsJa[$n][1]))) {
+            $leftE[] = [$what, $at, $said];
+        }
+    }
+}
+check($sameE === [], 'only what is said differs between the languages: ' . json_encode(array_keys($sameE)) . mb_substr((string) json_encode(array_values($sameE)[0] ?? null, JSON_UNESCAPED_UNICODE), 0, 1_000));
+check($countE > 100 && $leftE === [], "no Japanese but the site's own words in what is said in English ({$countE} texts): " . json_encode(array_slice($leftE, 0, 6), JSON_UNESCAPED_UNICODE));
+$statusesE = array_map(static fn (array $a): int => $a[0], $answersE['en']);
+check(array_slice($statusesE, 0, 3) === ['the state' => 200, 'the check' => 200, 'the drafts written' => 200] && $statusesE['a block theme written'] === 200 && $statusesE['sources written'] === 200 && $statusesE['not confirmed'] === 409 && $statusesE['changed since'] === 409 && count(array_filter($statusesE, static fn (int $s): bool => $s >= 400)) === 11, 'and each asked is what it is for: ' . json_encode($statusesE));
+$whyE = array_values(array_unique(array_column(array_filter($answersE['en']['files not read'][1]['files'] ?? [], static fn (array $f): bool => $f['kind'] === 'ignored'), 'reason')));
+check(count($whyE) === 10, 'every reason a file is not read, in English: ' . json_encode($whyE, JSON_UNESCAPED_UNICODE));
 
 removeTree($tmp);
 foreach ($failures as $f) {

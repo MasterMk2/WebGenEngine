@@ -3,7 +3,7 @@
   "rules.page.edit-title": "{what} – {title}",
   "rules.heading": "Form rules",
   "rules.lead": "When a form on your published site is submitted and matches your conditions, rules can send an email notification or create a draft entry. Rules run in order from top to bottom.",
-  "rules.notify.hint": "When a submission matches a rule's “Send email notification” action, one email with the rule's subject is sent instead of the built-in notification. Recipients, the hourly limit, and whether details are included follow Notification settings in Inquiries. {link}",
+  "rules.notify.hint": "When a submission matches a rule’s “Send email notification” action, one email with the rule’s subject is sent instead of the built-in notification. Recipients, the hourly limit, and whether details are included follow Notification settings in Inquiries. {link}",
   "rules.notify.link": "Open notification settings",
   "rules.loading": "Loading…",
   "rules.list.add": "+ Add rule",
@@ -94,8 +94,8 @@
     "other": "Sent to recipients in Notification settings (currently {count}). Because “Include inquiry details” is on, selected fields are included in the email body. {hour}"
   },
   "rules.notify.hint-sub": {
-    "one": "Sent to recipients in Notification settings (currently {count}). Because “Include inquiry details” is off, field values are omitted and only the rule's subject is used. {hour}",
-    "other": "Sent to recipients in Notification settings (currently {count}). Because “Include inquiry details” is off, field values are omitted and only the rule's subject is used. {hour}"
+    "one": "Sent to recipients in Notification settings (currently {count}). Because “Include inquiry details” is off, field values are omitted and only the rule’s subject is used. {hour}",
+    "other": "Sent to recipients in Notification settings (currently {count}). Because “Include inquiry details” is off, field values are omitted and only the rule’s subject is used. {hour}"
   },
   "rules.entry.type-missing": "{type} (data type not found)",
   "rules.entry.type-label": "Data type",
@@ -186,7 +186,7 @@
   "rules.why.limit-all": "Reached the limit of unreviewed draft entries created by rules (unpublished and not in Trash). Publish or delete existing drafts to resume creation",
   "rules.why.no-recip": "No recipients are configured in Inquiries Notification settings",
   "rules.why.limit": "Reached the hourly notification limit",
-  "rules.why.mail-fail": "The server's mail sender refused the email",
+  "rules.why.mail-fail": "The server’s mail sender refused the email",
   "rules.why.not-ready": "This server cannot send email right now",
   "rules.why.stopped": "Stopped partway through",
   "rules.why.storage": "Could not save the entry",
@@ -197,7 +197,7 @@
   "rules.pturn.on": "Enabled rule “{label}” from plugin “{plugin}”.",
   "rules.pturn.off": "Disabled rule “{label}” from plugin “{plugin}”.",
   "rules.prefuse.changed": "Plugin rules changed (edited by someone else, or a plugin was updated or enabled). Reload before making changes.",
-  "rules.prefuse.missing": "This rule is not in the enabled plugins' rules. Reload the page.",
+  "rules.prefuse.missing": "This rule is not in the enabled plugins’ rules. Reload the page.",
   "rules.prefuse.other": "Could not change the plugin rule. Try again in a moment.",
   "rules.privacy": "Copied content is visible to everyone who can edit entries (including writers), saved in revision history, and included in backups and site exports. Moving a draft to Trash or deleting the inquiry keeps that copy in the database, history, and backups. Email and phone fields cannot be copied, but email addresses, phone numbers, or names typed into other fields (such as text fields) are copied as-is. Copy only fields that are safe to publish. Created entries start as drafts and are not published automatically.",
   "rules.entry.limits": "Rules can create up to {hour} drafts per hour and {day} per day, with up to {all} unreviewed drafts total (unpublished and not in Trash; currently {unseen}). Publish or delete drafts to resume creation.",

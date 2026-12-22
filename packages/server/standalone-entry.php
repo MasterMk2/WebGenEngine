@@ -209,6 +209,7 @@ use WebGenEngine\Server\SiteSource;
 use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Server\Updates;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Server\WpImport;
 use WebGenEngine\Server\WpThemeParts;
 use WebGenEngine\Source\SourceFormat;
@@ -487,8 +488,14 @@ try {
     http_response_code(503);
     header('Cache-Control: no-store, private');
     header('Retry-After: 60');
-    $words = '保存先のサーバーに接続できませんでした。しばらくしてから再読み込みしてください。続くときはサーバー管理者に連絡してください（詳細: エラー ' . $code . '）。';
-    if (str_contains((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH), '/api/')) {
+    $asked = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+    // The site's visitors (a form sent, a page's link to look at): in Japanese, as before; what they are
+    // told is not in the language of a request (admin-english.md §30.2).
+    // (The way after the editor's own folder, which may have such a name itself.)
+    $way = $base !== null && str_starts_with($asked, $base . '/') ? substr($asked, strlen($base)) : $asked;
+    $said = preg_match('#^(?:/index\.php)?(?:/e/[^/]+)?/(?:api/forms|preview)/#', $way) === 1 ? Words::in('ja') : Words::now();
+    $words = $said->t('site.database.unreachable', ['code' => $code]);
+    if (str_contains($asked, '/api/')) {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['ok' => false, 'reason' => 'database-unreachable', 'message' => $words], JSON_UNESCAPED_UNICODE), "\n";
     } else {
@@ -1155,6 +1162,8 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
 // the answer is out (§22); and the security status's to the admins (security-status.md §13), which
 // cron sends too, at once. Cron's environment may not say where the editor is: then no address.
 $people = new Notices($db, $opened['mail'], $opened['mailName'] ?: ($origins === null ? 'WebGenEngine' : Standalone::hostOf($origins[0])), $origins === null ? '' : $origins[0] . $base, $timeZone, outbox: $outbox);
+// The contact forms' notices go to a user's address in that user's language (admin-english.md §35.3).
+$notices?->people($people->langAt(...));
 // The updater's trial of this version (updates.md §5): it loaded, opened the copy of the data, and
 // writes the published pages into the check's own folder. Nothing else is done.
 if ($check !== null) {
@@ -1457,7 +1466,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
             }
             $edition = $openEdition($row);
             if (is_string($edition)) {
-                $report['errors'][] = 'edition ' . $row['id'] . ': ' . $edition;
+                $report['errors'][] = Cron::unopened($row['id'], $edition, static fn (): array|string => $openEdition($row));
                 continue;
             }
             try {
@@ -1478,7 +1487,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
         $folderBlocks($api);
     }
     foreach ($report['errors'] ?? [] as $error) {
-        fwrite(STDERR, 'wge: ' . $error . "\n");
+        fwrite(STDERR, 'wge: ' . Cron::shown($error) . "\n");
     }
     exit(($report['errors'] ?? []) === [] ? 0 : 1);
 }
@@ -1547,7 +1556,7 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
         . (($l = $out['report']['links'] ?? null) !== null ? sprintf("wge: %d links to the posts and pages of the export's other files go to their new addresses; %d of them are not taken in yet%s\n", $l['used'], $l['usedPlanned'], $l['laterFiles'] === [] ? '' : ' (take in the files ' . implode(', ', $l['laterFiles']) . ' too)') : '')
         // The forms of Contact Form 7 put in the pages (wp-plugin-data.md §2.5); the rest of their shortcodes stay words.
         . (($f = $out['report']['forms'] ?? null) !== null ? sprintf("wge: %s %d of the %d forms of Contact Form 7 in the pages (%d places); %d places left as words, %d of them naming no form sent\n", $dryRun ? 'would put' : 'put', count(array_filter($f['items'], static fn (array $i): bool => $i['placed'] > 0)), $f['sent'], $f['placed'], $f['notPlaced'] + $f['missing'], $f['missing']) : '')
-        . ($dryRun ? '' : 'wge: the report is on the screen "WordPress からインポート" (import ' . $out['run'] . ")\n")
+        . ($dryRun ? '' : 'wge: the report is on the screen "' . Words::say('site.import.screen') . '" (import ' . $out['run'] . ")\n")
         // Old addresses that lead to pages published already: their 301 lines in the site's block (redirects.md §4).
         . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $rootAway ? null : $api->notFoundAddress(), $rootAway ? [] : $api->redirectLines(), $security)));
     if (!$dryRun && ($api->redirects()?->exists() ?? false)) {
@@ -1671,8 +1680,8 @@ $editionsWays = static function (string $method, string $path, string $body, arr
         if ($path !== '/api/editions') {
             return null;
         }
-        return $method === 'GET' ? [200, ['ok' => true, 'editions' => [], 'standalone' => true, 'unavailable' => 'エディションは、データを SQLite に置いたサーバーでだけ使えます（MySQL・MariaDB では使えません）']]
-            : [409, ['ok' => false, 'reason' => 'edition-sqlite-only', 'message' => 'エディションは、データを SQLite に置いたサーバーでだけ使えます（MySQL・MariaDB では使えません）']];
+        return $method === 'GET' ? [200, ['ok' => true, 'editions' => [], 'standalone' => true, 'unavailable' => Words::say('site.edition.sqlite-only')]]
+            : [409, ['ok' => false, 'reason' => 'edition-sqlite-only', 'message' => Words::say('site.edition.sqlite-only')]];
     }
     if ($path !== '/api/editions') {
         if ($switcher === null || $editionAdmin === null) {
@@ -1700,7 +1709,7 @@ $editionsWays = static function (string $method, string $path, string $body, arr
             }
             // The one at the root is changed on the site's own screens, which write the same files (§2.1).
             if ($atRoot) {
-                return [409, ['ok' => false, 'reason' => 'edition-at-root', 'message' => '公開中のエディションの設定・色とスタイル・データの種類は、サイト設定・デザイン・データの種類の画面で変更します']];
+                return [409, ['ok' => false, 'reason' => 'edition-at-root', 'message' => Words::say('site.edition.at-root')]];
             }
             return $editionAdmin->post($m[1], $what, $body, $key);
         }
@@ -1926,7 +1935,7 @@ if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match
         http_response_code(409);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store, private');
-        echo json_encode(['ok' => false, 'reason' => 'edition-switching', 'message' => Editions::BUSY], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        echo json_encode(['ok' => false, 'reason' => 'edition-switching', 'message' => Editions::busy()], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         return true;
     }
 }

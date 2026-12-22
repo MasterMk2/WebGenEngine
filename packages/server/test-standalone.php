@@ -3061,7 +3061,7 @@ $pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, 
         [$status, , $out] = $raw($method, $target, $body, $as);
         return [$status, json_decode($out, true)];
     };
-    return ['dir' => $dir, 'db' => $db, 'plugins' => $plugins, 'api' => $api, 'raw' => $raw, 'req' => $req, 'added' => "{$dir}/data/" . Plugins::ADDED];
+    return ['dir' => $dir, 'db' => $db, 'plugins' => $plugins, 'api' => $api, 'raw' => $raw, 'req' => $req, 'files' => $files, 'added' => "{$dir}/data/" . Plugins::ADDED];
 };
 $pzPng = "\x89PNG\r\n\x1A\n" . str_repeat("\5", 40);
 $pzStall = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]];
@@ -3189,12 +3189,12 @@ $pzRefused = static function (string $zip) use ($b): array {
     return [$status, $reply, $status2, scandir($b['added']) === $before];
 };
 [$status, $reply, $status2, $same] = $pzRefused($pzBuild('ticker2', ['name' => '流れる文字', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'ticker.js', 'on' => 'nav']]], ['ticker2/ticker.js' => '//']));
-check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $reply['message'] === \WebGenEngine\Server\PluginFiles::MESSAGES['scripts'] && $status2 === 422 && $same, 'a plugin with scripts is refused, checked or added, and nothing written');
+check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $reply['message'] === Words::say(\WebGenEngine\Server\PluginFiles::MESSAGES['scripts']) && $status2 === 422 && $same, 'a plugin with scripts is refused, checked or added, and nothing written');
 [$status, $reply, $status2, $same] = $pzRefused($pzBuild('ticker2', ['name' => '流れる文字', 'permissions' => ['viewer-script', 'parts'], 'scripts' => [['file' => 'ticker.js', 'on' => 'nav']], 'parts' => $pzManifest['parts']], ['ticker2/ticker.js' => '//', 'ticker2/staff-card.wge' => $pzCard, "ticker2/media/{$pzPngName}" => $pzPng]));
 check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $same, 'and so is one with parts and scripts');
 // Styles (plugins.md §12.1): placed by the operator only; a zip with them is refused, checked or added.
 [$status, $reply, $status2, $same] = $pzRefused($pzBuild('cafe-css', ['name' => '色', 'permissions' => ['styles'], 'styles' => [['file' => 'card.css']]], ['cafe-css/card.css' => 'a{color:red}']));
-check($status === 422 && ($reply['reason'] ?? null) === 'styles' && ($reply['message'] ?? null) === \WebGenEngine\Server\PluginFiles::MESSAGES['styles'] && $status2 === 422 && $same, 'a plugin with styles is refused, checked or added, and nothing written: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check($status === 422 && ($reply['reason'] ?? null) === 'styles' && ($reply['message'] ?? null) === Words::say(\WebGenEngine\Server\PluginFiles::MESSAGES['styles']) && $status2 === 422 && $same, 'a plugin with styles is refused, checked or added, and nothing written: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
 [$status, $reply, , $same] = $pzRefused($pzBuild('cafe-css', ['name' => '色とカード', 'permissions' => ['parts', 'styles'], 'parts' => $pzManifest['parts'], 'styles' => [['file' => 'card.css']]], ['cafe-css/card.css' => 'a{color:red}', 'cafe-css/staff-card.wge' => $pzCard, "cafe-css/media/{$pzPngName}" => $pzPng]));
 check($status === 422 && ($reply['reason'] ?? null) === 'styles' && $same, 'and so is one with parts and styles');
 [$status, $reply, , $same] = $pzRefused(base64_encode(\WebGenEngine\Server\Zip::build([['plugin.json', json_encode(['version' => 1, 'id' => 'Bad Id', 'name' => 'x', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]])]], 1_765_500_000)));
@@ -3202,7 +3202,7 @@ check($status === 422 && ($reply['reason'] ?? null) === 'styles' && $same, 'one 
 // A screen in the admin (plugin-admin-ui.md §4.1): its scripts run in the browsers of those signed in;
 // refused as scripts are, in their words, checked or added, before its id too.
 [$status, $reply, $status2, $same] = $pzRefused($pzBuild('stall-map', ['name' => '出展の地図', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => '出展の地図', 'scripts' => ['admin.mjs']]], ['stall-map/admin.mjs' => 'export {};']));
-check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && ($reply['message'] ?? null) === \WebGenEngine\Server\PluginFiles::MESSAGES['scripts'] && $status2 === 422 && $same, 'a plugin with a screen in the admin is refused as one with scripts, checked or added, and nothing written: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && ($reply['message'] ?? null) === Words::say(\WebGenEngine\Server\PluginFiles::MESSAGES['scripts']) && $status2 === 422 && $same, 'a plugin with a screen in the admin is refused as one with scripts, checked or added, and nothing written: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
 [$status, $reply, , $same] = $pzRefused(base64_encode(\WebGenEngine\Server\Zip::build([['plugin.json', json_encode(['version' => 1, 'id' => 'Bad Id', 'name' => 'x', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => 'x', 'scripts' => ['a.mjs']]])]], 1_765_500_000)));
 check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $same, 'one with a screen is refused for it before its id');
 [$status, $reply, , $same] = $pzRefused($pzBuild('ticker', ['name' => '運営者と同じ id', 'permissions' => ['parts'], 'parts' => $pzManifest['parts']], ['ticker/staff-card.wge' => $pzCard, "ticker/media/{$pzPngName}" => $pzPng]));
@@ -3407,6 +3407,96 @@ check($status === 422 && ($reply['reason'] ?? null) === 'invalid' && ($reply['pr
 check($status === 409 && ($reply['reason'] ?? null) === 'too-many' && ($reply['what'] ?? null) === 'rules' && ($reply['limit'] ?? null) === 3, 'past the rules that may be added from the screen: refused: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
 [$status] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep, $pzElse], ['rule-mail', 'rule-entries'], '1.2.0')]);
 check($status === 200, 'an update of the one with three is not counted against itself');
+// The same asked in English and in Japanese (admin-english.md §31): what is said follows each request's
+// language; the check's fingerprint does not, so what was checked in one is added in the other. The words
+// of the rules' own checker are FormRules' (not looked at here).
+$pzIn = static function (array $s, string $lang, string $target, array $body): array {
+    [$status, , $out] = $s['raw']('POST', $target, $body, 'admin', "; wge_lang={$lang}");
+    return [$status, json_decode($out, true)];
+};
+$pzHasJa = static fn (mixed $v): bool => preg_match('/[\x{3000}-\x{30ff}\x{4e00}-\x{9fff}\x{ff01}-\x{ff60}]/u', (string) json_encode($v, JSON_UNESCAPED_UNICODE)) === 1;
+$pzReads = $pzRuled([['id' => 'reads', 'label' => 'Reads', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'address', 'is' => 'contains', 'value' => 'a'], ['field' => 'phone', 'is' => 'contains', 'value' => '0']]], 'do' => [['action' => 'notify', 'subject' => 'Told']]], ['id' => 'none', 'label' => 'None', 'on' => ['form' => 'gone'], 'do' => [['action' => 'notify', 'subject' => 'Told']]]], ['rule-mail']);
+$pzEnForms = static fn (): array => ['apply' => ['pages' => [['id' => 'apply', 'title' => 'Apply']], 'fields' => [['name' => 'address', 'label' => 'Email', 'type' => 'email'], ['name' => 'phone', 'label' => 'Phone', 'type' => 'tel']]]];
+$pzCardOf = static fn (string $id, string $part = 'card', string $name = 'Kit'): string => $pzBuild($id, ['name' => $name, 'permissions' => ['parts'], 'parts' => [['name' => $part, 'label' => 'Card', 'file' => 'card.wge']]], ["{$id}/card.wge" => "<Text>x</Text>\n"]);
+foreach (['en' => 'ja', 'ja' => 'en'] as $first => $second) {
+    $el = $pzSite("lang-{$first}", null, null, [], $pzEnForms);
+    [$status, $one] = $pzIn($el, $first, '/api/plugin-files/check', ['zip' => $pzReads]);
+    [, $other] = $pzIn($el, $second, '/api/plugin-files/check', ['zip' => $pzReads]);
+    $enNotes = ($first === 'en' ? $one : $other)['ruleNotes'] ?? [];
+    check($status === 200 && count($enNotes) === 3 && ($one['ruleNotes'] ?? null) !== ($other['ruleNotes'] ?? null) && ($one['plan'] ?? 1) === ($other['plan'] ?? 2)
+        && in_array('Rule “Reads”: its conditions read what is entered in the email address field “Email” (it is not copied into entries).', $enNotes, true) && in_array('Rule “Reads”: its conditions read what is entered in the phone number field “Phone” (it is not copied into entries).', $enNotes, true)
+        && str_starts_with($enNotes[0], 'Rule “None”: ') && str_ends_with($enNotes[0], '.'), "the notes on its rules in the language asked, one fingerprint (first {$first}): " . json_encode([$one, $other], JSON_UNESCAPED_UNICODE));
+    [$status, $reply] = $pzIn($el, $second, '/api/plugin-files/import', ['zip' => $pzReads, 'plan' => $one['plan'] ?? '']);
+    check($status === 200 && is_file("{$el['added']}/rules/plugin.json"), "checked in {$first}, added in {$second}: " . json_encode([$status, $reply['reason'] ?? null]));
+    // One whose part has a name taken: why it cannot be turned on, in the fingerprint too.
+    check($pzImport($el, $pzCardOf('kit'))[0] === 200 && $el['req']('POST', '/api/plugins/kit/enable', ['permissions' => ['parts']])[0] === 200, 'kit is on');
+    [, $one] = $pzIn($el, $first, '/api/plugin-files/check', ['zip' => $pzCardOf('two', 'card', 'Two')]);
+    [, $other] = $pzIn($el, $second, '/api/plugin-files/check', ['zip' => $pzCardOf('two', 'card', 'Two')]);
+    check((($first === 'en' ? $one : $other)['clashes'] ?? null) === ['The shared part “card” has the same name as a shared part of the plugin “Kit”. The one enabled first has priority, so this plugin cannot be enabled.']
+        && (($first === 'en' ? $other : $one)['clashes'] ?? null) === ['共通パーツ「card」は、プラグイン「Kit」の共通パーツと同じ名前です。先に有効なほうが優先されるため、このプラグインは有効にできません。'] && $one['plan'] === $other['plan'], "a name taken, in each language, one fingerprint (first {$first}): " . json_encode([$one, $other], JSON_UNESCAPED_UNICODE));
+    check($pzIn($el, $second, '/api/plugin-files/import', ['zip' => $pzCardOf('two', 'card', 'Two'), 'plan' => $one['plan'] ?? ''])[0] === 200, "checked in {$first}, added in {$second}, its name taken");
+    // An update that takes a part away from where it stands: the header, called so in each language, in
+    // the fingerprint too (the review of stage 5b).
+    [$status] = $el['req']('POST', '/api/pages/part-header/load', ['initialSource' => "<Part name=\"card\" />\n"]);
+    [, $one] = $pzIn($el, $first, '/api/plugin-files/check', ['zip' => $pzCardOf('kit', 'other')]);
+    [, $other] = $pzIn($el, $second, '/api/plugin-files/check', ['zip' => $pzCardOf('kit', 'other')]);
+    check($status === 200 && array_column(($first === 'en' ? $one : $other)['stops'] ?? [], 'title') === ['Header'] && array_column(($first === 'en' ? $other : $one)['stops'] ?? [], 'title') === ['ヘッダー'] && $one['plan'] === $other['plan'], "a part taken from the header, in each language, one fingerprint (first {$first}): " . json_encode([$status, $one, $other], JSON_UNESCAPED_UNICODE));
+    // What is said after the fingerprint was made is in the language asked again.
+    $pzWas = Words::speak(Words::in($first));
+    [$status] = $el['files']->handle('POST', 'check', null, (string) json_encode(['zip' => $pzCardOf('kit', 'other')]), []);
+    $pzAfter = Words::speak($pzWas)->lang();
+    check($status === 200 && $pzAfter === $first && Words::now()->lang() === 'ja', "a check asked in {$first} leaves its language as it was: {$pzAfter}");
+    [$status, $reply] = $pzIn($el, $second, '/api/plugin-files/import', ['zip' => $pzCardOf('kit', 'other'), 'plan' => $one['plan'] ?? '']);
+    check($status === 200, "checked in {$first}, added in {$second}, a part taken from the header: " . json_encode([$status, $reply['reason'] ?? null]));
+    check($pzImport($el, $pzCardOf('kit'))[0] === 200 && $el['plugins']->resolve()['parts']['card']['plugin'] === 'kit', 'kit as it was');
+}
+// Each refusal of a zip, of an export and of deleting, in English to who asks in English; Japanese next.
+check($pzImport($el, $pzCardOf('three', 'other', 'Three'))[0] === 200 && $el['req']('POST', '/api/plugins/three/enable', ['permissions' => ['parts']])[0] === 200, 'three is on');
+$el['req']('POST', '/api/pages/part-soon/load', ['initialSource' => "<Text>x</Text>\n", 'meta' => ['label' => 'Soon']]);
+$pzTiny = static fn (array $limits): array => $pzSite('lang-' . array_key_first($limits), null, null, $limits);
+$pzAsked = [
+    'no plugin.json' => [$el, 'check', ['zip' => base64_encode(\WebGenEngine\Server\Zip::build([['x/a.txt', 'x']], 1_765_500_000))]],
+    'a plugin.json too large' => [$el, 'check', ['zip' => $pzBuild('x', ['name' => str_repeat('x', 66_000)], [])]],
+    'an id not of the form' => [$el, 'check', ['zip' => $pzBuild('X', ['name' => 'x'], [])]],
+    'an id of WGE\'s own' => [$el, 'check', ['zip' => $pzCardOf('nav-menu')]],
+    'scripts' => [$el, 'check', ['zip' => $pzBuild('x', ['name' => 'x', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'a.js', 'on' => 'nav']]], ['x/a.js' => '//'])]],
+    'styles' => [$el, 'check', ['zip' => $pzBuild('x', ['name' => 'x', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]], ['x/a.css' => ''])]],
+    'a part not there' => [$el, 'check', ['zip' => $pzBuild('x', ['name' => 'x', 'permissions' => ['parts'], 'parts' => [['name' => 'a', 'label' => 'a', 'file' => 'a.wge']]], [])]],
+    'an update stopping itself' => [$el, 'check', ['zip' => $pzCardOf('three', 'card', 'Three')]],
+    'an update stopping another' => [$el, 'check', ['zip' => $pzCardOf('kit', 'other')]],
+    'definitions too large' => [$pzTiny(['definitions' => 3]), 'check', ['zip' => $pzCardOf('kit')]],
+    'files too large' => [$pzTiny(['plugin' => 3]), 'check', ['zip' => $pzCardOf('kit')]],
+    'too many' => [$pzTiny(['addedCount' => 0]), 'check', ['zip' => $pzCardOf('kit')]],
+    'all too large' => [$pzTiny(['addedBytes' => 3]), 'check', ['zip' => $pzCardOf('kit')]],
+    'too many rules' => [$pzTiny(['addedRules' => 1]), 'check', ['zip' => $pzReads]],
+    'one that is on deleted' => [$el, 'kit/delete', []],
+    'an export under WGE\'s id' => [$el, 'export', ['id' => 'nav-menu', 'name' => 'x', 'parts' => ['soon']]],
+    'an export of nothing' => [$el, 'export', ['id' => 'x', 'name' => 'x']],
+    'an export of a part not there' => [$el, 'export', ['id' => 'x', 'name' => 'x', 'parts' => ['nope']]],
+    'an export of a part not published' => [$el, 'export', ['id' => 'x', 'name' => 'x', 'parts' => ['soon']]],
+    'an export of a type not there' => [$el, 'export', ['id' => 'x', 'name' => 'x', 'types' => ['nope']]],
+];
+foreach ($pzAsked as $what => [$s, $way, $body]) {
+    [$status, $en] = $pzIn($s, 'en', "/api/plugin-files/{$way}", $body);
+    [$sameStatus, $ja] = $pzIn($s, 'ja', "/api/plugin-files/{$way}", $body);
+    check($status >= 400 && $status === $sameStatus && ($en['reason'] ?? 1) === ($ja['reason'] ?? 2) && ($en['problem']['key'] ?? null) === ($ja['problem']['key'] ?? null) && is_string($en['message'] ?? $en['problem']['message'] ?? null) && !$pzHasJa($en) && $pzHasJa($ja),
+        "{$what}: refused in English to who asks in English: " . json_encode([$status, $en, $ja], JSON_UNESCAPED_UNICODE));
+}
+// Without forms, the note that its rules do not run.
+check(($pzIn($pzSite('lang-no-forms'), 'en', '/api/plugin-files/check', ['zip' => $pzReads])[1]['ruleNotes'] ?? null) === ['This site does not accept forms on the published site, so the rules do not run.'], 'a site that takes no forms says so in English');
+// An export: its README.txt in the language of whoever takes it out, all the rest the same to the byte.
+$el['req']('POST', '/api/pages/part-soon/publish', ['revision' => 0]);
+$pzTaken = ['en' => [], 'ja' => []];
+foreach (['en', 'ja'] as $lang) {
+    [$status, , $out] = $el['raw']('POST', '/api/plugin-files/export', ['id' => 'taken', 'name' => 'Taken', 'parts' => ['soon']], 'admin', "; wge_lang={$lang}");
+    foreach ($status === 200 ? \WebGenEngine\Server\Zip::read($out) : [] as $entry) {
+        $pzTaken[$lang][$entry['name']] = \WebGenEngine\Server\Zip::extract($out, $entry);
+    }
+}
+$pzReadme = [$pzTaken['en']['README.txt'] ?? '', $pzTaken['ja']['README.txt'] ?? ''];
+check(!$pzHasJa($pzReadme[0]) && str_starts_with($pzReadme[0], "WebGenEngine plugin “Taken” (id: taken, version 1.0.0)\n\nWhat this plugin contains:\n- Shared part “Soon” (soon.wge)\n") && str_starts_with($pzReadme[1], 'WebGenEngine のプラグイン「Taken」')
+    && array_diff_key($pzTaken['en'], ['README.txt' => 1]) === array_diff_key($pzTaken['ja'], ['README.txt' => 1]) && count($pzTaken['en']) > 2, 'an export: README.txt in the language asked, the plugin itself the same to the byte: ' . json_encode($pzReadme, JSON_UNESCAPED_UNICODE));
+unset($el, $pzAsked, $pzTaken);
 // A9: a plugin's rule turned off one by one (nocode-plugins.md §5.9). The way is the admins' (the rules'
 // screen's): an editor is refused at the gate; here, without forms, there are no rules to turn (404).
 [$status] = $rl['req']('POST', '/api/rules/plugin', ['plugin' => 'rules', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => str_repeat('0', 64)], 'editor');
@@ -3700,7 +3790,7 @@ $adStyled['fest/card.css'] = 'a{color:red}';
 $adNow = static fn (): array => [$adDb->query('SELECT id, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_NUM), (string) @file_get_contents($adDir . '/types.json')];
 $adBefore = $adNow();
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip($adStyled)]);
-check($status === 422 && ($body['reason'] ?? null) === 'styles' && ($body['message'] ?? null) === \WebGenEngine\Server\PluginFiles::MESSAGES['styles'] && $adNow() === $adBefore,'a zip with styles is not taken into the site, nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 422 && ($body['reason'] ?? null) === 'styles' && ($body['message'] ?? null) === Words::say(\WebGenEngine\Server\PluginFiles::MESSAGES['styles']) && $adNow() === $adBefore,'a zip with styles is not taken into the site, nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 // Changed by hand: the part's words and the type's label; the part goes in as a draft.
 $adChanged = $adEntries;
 $adChanged['fest/card.wge'] = str_replace('固定の文', '手で直した文', $adCard);

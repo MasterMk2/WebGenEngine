@@ -11,7 +11,7 @@
 2. **ボタンは動詞で始める。** 「Save」「Publish」「Add passkey」「Turn off two-step verification」。見出し・ナビ・欄の名前は名詞（「Change password」のような動作の見出しは可）。
 3. **大文字は文の頭だけ（Sentence case）。** 「Two-step verification」「Signed-in devices」。固有名詞（WebGenEngine、WordPress、Google Authenticator）と、言語の名前（English）はそのまま。
 4. **結果は過去形、失敗は「Could not …」と次にすること。** 「Saved.」「Deleted “{name}”.」「Could not sign in. Try again.」。`wording.md` の規則 3 に当たる。
-5. **日本語の「」は “ ” にする。** 画面のボタンや欄の名前を指すときも “Add passkey” のように。だれかが付けた名前をくくるときは、名前の中の “ ” と " を ‘ ’ と ' にする（日本語の「」→『』と同じ。`quotedName`）。日本語の（）は ( ) に、・で並べた状態は「 · 」（前後に空白）にする。
+5. **日本語の「」は “ ” にする。** 画面のボタンや欄の名前を指すときも “Add passkey” のように。だれかが付けた名前をくくるときは、名前の中の “ ” と " を ‘ ’ と ' にする（日本語の「」→『』と同じ。`quotedName`）。日本語の（）は ( ) に、・で並べた状態は「 · 」（前後に空白）にする。アポストロフィも ’ にそろえる（`site’s`・`can’t`。試験で縛る）。
 6. **文は「.」で終える。** サーバーが返す文（`message`）は、画面がそのうしろに自分の文を続けるので、必ず「.」で終える（試験で縛る）。
 7. **数で形が変わる言葉は、表の値を `{"one": …, "other": …}` にする**（admin-english.md §2.3）。
 8. **内部の仕組みを説明しない・技術用語を出さない**（`wording.md` の規則 4、要件 R2）は英語でも同じ。ただし、サーバー管理者に向けた文の設定名（`settings.php`・`siteHtaccess`・`first-admin.txt`）は、日本語の文と同じくそのまま書く。
@@ -151,6 +151,7 @@
 | 変更履歴／変更を取り消す | Change history / Discard changes | 段 2a・2b |
 | 検索結果のタイトル | Search result title | 段 2a（`seo`） |
 | 端末のフォント／テーマのまま | System fonts / Theme default | 段 2a（`design`） |
+| ゴシック／丸ゴシック／明朝 | Gothic (sans-serif) / Rounded Gothic / Mincho (serif) | 日本語の書体の呼び名に、一般の呼び名を添える（`fonts.json` の `en`） |
 | 案内ページ／サーバーの設定／転送中／停止中 | Redirect page / Server config / Active / Stopped | 段 2a（`redirects`） |
 | レイアウト／記事一覧／トップ | Layout / Posts list / Top page | 段 2a（`layout`） |
 | 既定値／既定値に戻す | Default / Reset to defaults | 段 2b（`theme-ui`） |
@@ -286,6 +287,124 @@
 | 余白の段階（WordPress の） | Spacing size | |
 | この内容を反映 | Apply this content | 「保存」（Save）までサイトは変わらない |
 | インポートできなかった項目 | Items that could not be imported | |
+
+### 3.x 段 5b で使った言葉（案。2026-12-22）
+
+サーバーが返すプラグインの文の表（`packages/server/words/<言語>/plugins.json`・`plugin-files.json`）で使った。`plugin.json` の項目の名前（`types`・`parts`・`slots` など）は訳さず、そのまま書く。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 〜にしてください（値の形） | Must be … / Use … / List … | 欄の名前のうしろに続く文なので、主語を置かない |
+| この置き方では | in this setup | WGE の置き方（前段の後ろなど） |
+| 画面から追加・インポート | from the admin screens | |
+| 1〜5 個、[ ] で囲んで並べてください | List 1 to 5 …, enclosed in [ ] | |
+| 重なる（名前が） | has the same name as … / clash | |
+| 止まる（プラグインが） | stop | 「有効だが動いていない」は is not running |
+| 先に有効な | enabled first | |
+| 動作していません | is not running | |
+| 定義（共通パーツの） | definition | `*.wge` の中身 |
+| 注釈（CSS の） | comment | |
+| 規則／宣言（CSS の） | rule / declaration | フォームのルールは form rule |
+| 版 | version | |
+### 3.x 段 5c で使った言葉（案。2026-12-22）
+
+サーバーが返す、データの種類・フォームのルール・サイト設定・履歴の文（`packages/server/words/` の `data`・`rules`・`forms`・`site`・`api`・`backups`）で使った。画面の表（`packages/editor/words/en/`）に同じ文があるものは、その言い方にそろえた。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 処理時間（の上限） | Execution time | PHP の max_execution_time |
+| サーバー会社 | Hosting provider | 「サーバー管理者」（Server administrator）とは別 |
+| データの種類の id | Data type ID | |
+| 使えない項目です（JSON の） | Unknown key | ファイルの中の名前。画面の「項目」（Field）とは別 |
+| （履歴の）版 | Version | |
+| この時点に復元 | Restore to this point | バックアップの画面のボタン |
+| ページの書き直し | Rewriting the pages | 公開中のページを作り直して書くこと |
+| 共通パーツ（ソースの `<Part>`） | Shared part (`<Part>` in the source) | |
+| レイアウト（ページ・英語） | Layout (Page · English) | |
+| 番号／受信日時（CSV の見出し） | Number / Received | |
+| 既読／未読 | Read / Unread | |
+| チェックあり／チェックなし | Checked / Not checked | |
+| サイトのソース一式 | The whole source of a site | zip の README |
+### 3.x 段 5d で使った言葉（案。2026-12-22）
+
+エディションのサーバーの文（`packages/server/words/<言語>/editions.json`）で使った。画面の言葉は段 3c の表のまま。API の項目名（`archivePath`・`confirm` など）は訳さない。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 準備中のエディション | An edition being prepared | 状態の札は「Preparing」のまま |
+| 過去のエディションになる | Becomes a past edition | |
+| 現在のサイトを残すフォルダ | The folder to keep the current site in | |
+| コピー元のエディション | The edition to copy from | |
+| サイトの種類 | Site kind | サイト名・ブログ・言語の有無 |
+| 検索エンジンに表示しない | Hidden from search engines | 公開範囲 |
+| リンク（ファイルの） | Symbolic link | ページのリンク（Link）と分ける |
+| 移動したファイルの控え | The copy kept of a file moved … | |
+| 元に戻す（記事・ファイル） | Move back / put back | 切り替えそのものは「Undo」 |
+| （アドレスが）リンク切れになる | Stops working | |
+| ドキュメントルート | Document root | ウェブサーバーの設定 |
+### 3.x 段 5e で使った言葉（案。2026-12-22）
+
+インポートの報告（サーバーが返す文）で使った。画面の側（段 4a・4b）と同じ言葉は載せない。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| アドレスの対応表 | Table of old and new URLs | `content/links.json` |
+| 部品（ページに置くもの） | Block | 「HTML」の部品は “HTML” block |
+| 再利用ブロック | Reusable block | WordPress の名前 |
+| 仮の名前 | Placeholder name | サイト名が無いとき |
+| 検索結果のタイトル | Search result title | エディタの欄の名前 |
+| エディタの右の欄 | Settings panel on the right of the editor | |
+| お問い合わせフォームの部品 | “Contact form” block | |
+| 識別名（フォームの） | Identifier | |
+| 番号 5（WordPress の） | ID 5 | |
+| （名前なし） | (no name) | ファイルの名前が無いとき |
+| 〜から後はインポートしていません | Nothing from here on was imported | |
+| 移せない値 | Values that could not be imported | |
+| ヘッダーは作成しません（区画が主語の文） | Header: not created, because … | 「{area}: …」の形。冠詞と数を文の中で決めない |
+### 3.x 段 5f で使った言葉（案。2026-12-22）
+
+利用者へのメールの表（`mail`・`mail-forms`）と、断りの文の表（`notices`）で使った。画面とボタンの名前は、エディタの表の言葉に合わせた。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 【サイト名】… | [Site name] … | 件名の始まり |
+| ―― | -- | 本文の区切り |
+| 編集画面 | admin interface | メールの中で。画面の名前は “Account” page のように書く |
+| 新しい端末からのログイン | Sign-in from a new device | |
+| 心当たりがない | If this was not you | 自分の操作の知らせ。アクセスキーは do not recognize |
+| メールアドレスの確認コード | Email verification code | 2 段階認証の確認コードと分ける |
+| 公開の依頼が届きました | New publish request | |
+| 差し戻されました | was sent back | |
+| セキュリティの確認が必要です | Security needs attention | 件名 |
+| セキュリティの問題が解消しました | Security problem resolved | 件名 |
+| 本体ファイルの照合 | Core file verification | |
+| お問い合わせが届きました | New inquiry | 件名 |
+| 通知のテスト | Test notification | 件名 |
+| 宛先 | Recipient | |
+| サーバー管理者 | Server administrator | WGE の管理者（administrator）と分ける |
+| 2026年12月3日 10:00 | Thu, Dec 3, 2026, 10:00 | いつも年を付ける |
+### 3.x 段 5g で使った言葉（案。2026-12-22）
+
+ソースのパーサーと書き出し器の誤りの文の表（`packages/source/words/en/source-errors.json`）で使った。部品の名前（`<Section>`）と属性の名前（`src`）は、そのまま書く。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| ページのソース | Page source | |
+| 部品 | Block | 段 1a と同じ。「<Txt> という部品はありません」→「There is no block named <Txt>」 |
+| 属性 | Attribute | 誤りの文は属性の名前で始める（「src can only …」）。画面が欄の名前に置き換えるため |
+| 終了タグ | Closing tag | |
+| 閉じられていません | is not closed | |
+| ここには置けません | cannot be placed here | |
+| 〜までにしてください（上限） | Keep it to at most … | |
+| 差し込み口 | Slot | |
+| 表示の形の「項目」 | Field | データの種類の項目 |
+| 入力形式 | Field type | データの種類の画面と同じ |
+| 仮の画像 | Placeholder image | |
+| 見出し 1 | Heading 1 | |
+| {種類}のレイアウト | this layout ({kind}) | 種類は Post / Posts list / Page / Top page |
+| 折りたたみ | Collapsible | |
+| 言語切り替え | Language switcher | |
+| 読み込み元（スクリプトの） | Source | |
 
 ## 4. 試験と見直し
 

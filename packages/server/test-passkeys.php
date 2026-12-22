@@ -988,7 +988,7 @@ $nkey = new TestAuthenticator(-7);
 $status = $add('victim', 'victim', $nkey, $named);
 $waited = $queuedAtAnswer;
 $sent = $mail();
-check($status === 200 && count($sent) === 1 && $sent[0]['to'] === 'victim@example.jp' && str_contains($sent[0]['subject'], 'パスキーが追加されました') && str_contains($sent[0]['body'], Passkeys::ADDED_NOTICE[0]) && str_contains($sent[0]['body'], 'victim') && !str_contains($sent[0]['body'], $named), 'a passkey added: victim is told by e-mail, in fixed words, never the name it was given: ' . json_encode(array_column($sent, 'subject'), JSON_UNESCAPED_UNICODE));
+check($status === 200 && count($sent) === 1 && $sent[0]['to'] === 'victim@example.jp' && str_contains($sent[0]['subject'], 'パスキーが追加されました') && str_contains($sent[0]['body'], 'このアカウントにパスキーが追加されました。パスキーがあると、パスワードと確認コードを入力せずに、その端末の指紋認証・顔認証・PIN だけでログインできます。') && str_contains($sent[0]['body'], 'victim') && !str_contains($sent[0]['body'], $named), 'a passkey added: victim is told by e-mail, in fixed words, never the name it was given: ' . json_encode(array_column($sent, 'subject'), JSON_UNESCAPED_UNICODE));
 check($waited === 1, 'and that notice waited for the answer, sent once it was out (mail.md §22)');
 check($ndb->query("SELECT kind FROM mail_notices WHERE user = 'victim' ORDER BY id DESC LIMIT 1")->fetchColumn() === 'passkey-added', 'recorded as a notice of kind passkey-added (mail.md §14.1)');
 // Signing in with the passkey from a browser not seen before: told of, and the browser gets its mark.
@@ -1046,6 +1046,20 @@ $holdQueue = false;
 $laters[spl_object_id($sa)]->run();
 $laptopMark = explode('.', (string) ($jar['victim-laptop']['wge-device'] ?? ''))[0];
 check($status === 200 && $status2 === 200 && $waited === 1 && count($mail()) === 1 && $laptopMark !== '' && (int) $ndb->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', $laptopMark) . "'")->fetchColumn() === 0, 'a passkey sign-in whose session ended while its notice waited: told of, and that browser is not known after');
+// Told of in the language used before the sign-in, not the one of whoever signs in (admin-english.md
+// §35.2), with the password and with a passkey alike; theirs from then on, while it is auto.
+foreach (['password' => null, 'passkey' => $laterKey] as $way => $key) {
+    foreach ([['ja', 'en', '【合成の祭】新しい端末からログインしました'], ['en', 'ja', '[合成の祭] Sign-in from a new device']] as [$used, $now2, $subject]) {
+        $clock += 3_600_001;
+        $naccounts->noteLang('victim', $used);
+        $mail();
+        $as = "victim-{$way}-{$now2}";
+        $jar[$as] = ['wge_lang' => $now2];
+        [$status] = $key === null ? $in('victim', $as) : $signIn($as, $key, $handles['victim']);
+        $got = array_column($mail(), 'subject');
+        check($status === 200 && $got === [$subject] && $naccounts->lastLangOf('victim') === $now2, "signed in with the {$way} on a screen in {$now2}, {$used} used before: told of in {$used}, {$now2} noted: " . json_encode([$status, $got, $naccounts->lastLangOf('victim')], JSON_UNESCAPED_UNICODE));
+    }
+}
 
 // ------------------------------------------------- part 10: a site where no one ever registered one
 

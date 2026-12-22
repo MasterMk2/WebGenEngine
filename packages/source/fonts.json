@@ -14,5 +14,21 @@
     { "id": "noto-serif-jp", "kind": "google", "group": "mincho", "label": "Noto Serif JP", "note": "癖の少ない標準的な明朝", "family": "Noto Serif JP", "weights": [400, 700], "stack": "\"Noto Serif JP\", \"Hiragino Mincho ProN\", \"Yu Mincho\", YuMincho, serif" },
     { "id": "biz-udpmincho", "kind": "google", "group": "mincho", "label": "BIZ UDPMincho", "note": "読み間違えにくさに配慮した UD 書体の明朝", "family": "BIZ UDPMincho", "weights": [400, 700], "stack": "\"BIZ UDPMincho\", \"Hiragino Mincho ProN\", \"Yu Mincho\", YuMincho, serif" },
     { "id": "shippori-mincho", "kind": "google", "group": "mincho", "label": "Shippori Mincho", "note": "見出しに向く、筆の形を残した明朝", "family": "Shippori Mincho", "weights": [400, 700], "stack": "\"Shippori Mincho\", \"Hiragino Mincho ProN\", \"Yu Mincho\", YuMincho, serif" }
-  ]
+  ],
+  "en": {
+    "groups": { "gothic": "Gothic (sans-serif)", "rounded": "Rounded Gothic", "mincho": "Mincho (serif)" },
+    "fonts": {
+      "system-gothic": { "label": "Gothic (sans-serif)", "note": "The Gothic font installed on each device (Yu Gothic on Windows, Hiragino Kaku Gothic on Mac and iPhone)" },
+      "system-rounded": { "label": "Rounded Gothic", "note": "Hiragino Maru Gothic on Mac and iPhone. On Windows, the rounded Gothic that comes with Office if installed, otherwise Gothic. Gothic on Android" },
+      "system-mincho": { "label": "Mincho (serif)", "note": "The Mincho font installed on each device (Yu Mincho on Windows, Hiragino Mincho on Mac and iPhone)" },
+      "noto-sans-jp": { "note": "A neutral, standard Gothic" },
+      "zen-kaku-gothic-new": { "note": "A Gothic with soft shapes" },
+      "biz-udpgothic": { "note": "A universal design (UD) Gothic, made to be hard to misread" },
+      "m-plus-rounded-1c": { "note": "A friendly rounded Gothic" },
+      "zen-maru-gothic": { "note": "A calm rounded Gothic" },
+      "noto-serif-jp": { "note": "A neutral, standard Mincho" },
+      "biz-udpmincho": { "note": "A universal design (UD) Mincho, made to be hard to misread" },
+      "shippori-mincho": { "note": "A Mincho that keeps the shapes of the brush, suited to headings" }
+    }
+  }
 }

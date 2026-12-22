@@ -1,6 +1,7 @@
 // Tests for how words.mjs reads its tables in the browser (docs/design/admin-english.md §2.7): a
 // language's tables as one (words/<language>.json) in one request; where that cannot be read (a front
-// that passes only the paths it knows, an answer that is no object), the groups one by one, as before;
+// that passes only the paths it knows, an answer that is no object), the groups one by one, as before,
+// and packages/source's (what a source breaks, §36), said by its own code in the screen's language;
 // Japanese and the screen's language side by side. And in a Worker (classic-worker.mjs), which has no
 // document: its tables asked for as a page's, never read as node reads them (node:fs is not there: the
 // Worker did not start), in the language its page named it by. On a stand-in for the page or the Worker
@@ -72,6 +73,23 @@ test('not read as one (404, a front that passes only the paths it knows): the gr
   assert.ok(asked.includes('words/ja/common.json') && asked.includes('words/ja/nav.json') && asked.includes('words/ja/home.json'), asked.join(' '));
   assert.equal(module.words('common.save'), '保存');
   assert.equal(module.words('home.title'), 'ホーム');
+});
+
+test('what a source breaks: with the groups one by one, its table beside the parser; the parser says it in the screen\'s language', async () => {
+  const { said, textOf } = await import('../source/js/messages.mjs');
+  const { asked } = await load('en', (path) => {
+    if (path === 'words/ja.json' || path === 'words/en.json') return { status: 404 };
+    if (path.endsWith('/source/words/ja/source-errors.json')) return { body: { 'source-errors.x': '{name} は日本語', 'source-errors.only-ja': '日本語だけ' } };
+    if (path.endsWith('/source/words/en/source-errors.json')) return { body: { 'source-errors.x': '{name} in English' } };
+    return { body: {} };
+  });
+  assert.equal(asked.filter((path) => path.endsWith('/source-errors.json')).length, 2, asked.join(' '));
+  assert.equal(textOf(said('source-errors.x', { name: said('source-errors.x', { name: '{name}' }) })), '{name} in English in English');
+  assert.equal(textOf(said('source-errors.only-ja')), '日本語だけ');
+  // The tables as one hold it too: asked for nowhere else.
+  const one = await load('ja', () => ({ body: { 'source-errors.x': '1 つの表の {name}' } }));
+  assert.deepEqual(one.asked, ['words/ja.json']);
+  assert.equal(textOf(said('source-errors.x', { name: 'a' })), '1 つの表の a');
 });
 
 for (const [what, body] of [['a list', ['x']], ['null', null], ['a string', 'text'], ['not JSON', '{broken']]) {

@@ -11,6 +11,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/Words.php';
+
 use PDO;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
@@ -44,13 +46,13 @@ final class SiteAdmin
     ];
     /** The environment's names of the keys of KEYS that are not an edition's (Editions::SETTINGS). */
     public const ENV = ['timeZone' => 'WGE_TIME_ZONE'];
-    /** Why Google Analytics cannot be turned on where the site shares the editor's origin (analytics.md). */
-    public const ANALYTICS_REFUSED = 'アクセス解析は、ここでは有効にできません。編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください';
+    /** Why Google Analytics cannot be turned on where the site shares the editor's origin (analytics.md): the word's key (words/<language>/site.json). */
+    public const ANALYTICS_REFUSED = 'site.settings.analytics';
     /**
      * Why Google Tag Manager cannot be turned on there (tag-manager.md §5): more so than Google
      * Analytics, as whoever may publish the container runs any script they write on the pages.
      */
-    public const TAG_MANAGER_REFUSED = 'Google タグ マネージャーは、ここでは有効にできません。編集画面と公開サイトが同じアドレス（オリジン）にあるため、タグ マネージャーで公開したスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください';
+    public const TAG_MANAGER_REFUSED = 'site.settings.tag-manager';
     /** Where the screen's settings are kept, in the data folder (as an edition's, editions.md §3). */
     public const FILE = 'site.json';
     /** The kinds of site, by whether it has a name and a blog (site.md, blog.md §1, site.md §9). */
@@ -343,7 +345,7 @@ final class SiteAdmin
         $mail = new Mail(Mail::fromSetting($mailFrom, $siteTop ?? $siteUrl), $siteName ?: $blogTitle, null, $smtp);
         // An edition not at the root takes no form, nor their notices and rules (§2.4).
         $notices = $edition === null && $origins !== null && $base !== null && $siteUrl !== null
-            ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone, outbox: $outbox)
+            ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone, outbox: $outbox, siteLang: $langs[0] ?? null)
             : null;
         // The forms' rules (rules.md): what admins write in rules.json, run after a message is kept. They
         // make drafts through the Api made below, and read the data types it has; then the rules of the
@@ -612,21 +614,21 @@ final class SiteAdmin
     {
         $refuse = static fn (?string $key, string $message): array => [422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => $message]];
         if (!array_key_exists('expectedHash', $input) || !SiteFiles::hashOrNull($input['expectedHash'])) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'expectedHash（読んだときの hash。無ければ null）が要ります']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('site.settings.bad-request')]];
         }
         $given = $input['settings'] ?? null;
         if (!is_array($given) || ($given !== [] && array_is_list($given))) {
-            return $refuse(null, 'settings はオブジェクトです');
+            return $refuse(null, Words::say('site.settings.object'));
         }
         $fixed = $this->fixed();
         $screen = [];
         foreach ($given as $key => $value) {
             $key = (string) $key;
             if (!array_key_exists($key, self::KEYS)) {
-                return $refuse($key, "settings.{$key} は使えない項目です");
+                return $refuse($key, Words::say('site.settings.unknown', ['name' => $key]));
             }
             if (!is_string($value)) {
-                return $refuse($key, "settings.{$key} は文字列です");
+                return $refuse($key, Words::say('site.settings.string', ['name' => $key]));
             }
             $value = trim($value);
             // What the operator wrote is the value: sent as it is (or not at all); what the screen had
@@ -634,7 +636,7 @@ final class SiteAdmin
             // operator's is taken away, rather than a kind of site no one chose).
             if (in_array($key, $fixed, true)) {
                 if ($value !== '' && $value !== trim(($this->operator)($key))) {
-                    return $refuse($key, 'この項目は設定ファイル（settings.php）で決まっています。画面からは変更できません');
+                    return $refuse($key, Words::say('site.settings.fixed'));
                 }
                 continue;
             }
@@ -644,7 +646,7 @@ final class SiteAdmin
         }
         // The time zone (site-settings.md §12): one PHP knows; Japan's, the default, is not kept.
         if (isset($screen['timeZone']) && !Schedules::validTimeZone($screen['timeZone'])) {
-            return $refuse('timeZone', 'タイムゾーンは一覧から選んでください');
+            return $refuse('timeZone', Words::say('site.settings.time-zone'));
         }
         if (($screen['timeZone'] ?? '') === Schedules::DEFAULT_TIME_ZONE) {
             unset($screen['timeZone']);
@@ -667,7 +669,7 @@ final class SiteAdmin
             $file = $this->dataDir . '/' . self::FILE;
             $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($hash !== $input['expectedHash']) {
-                return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイト設定がほかの人によって変更されました。再読み込みしてから編集してください']];
+                return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => Words::say('site.settings.changed-edit')]];
             }
             $now = self::readScreen($file);
             $before = self::merged($this->operator, is_array($now) ? $now : []);
@@ -682,7 +684,7 @@ final class SiteAdmin
             foreach (['analytics' => self::ANALYTICS_REFUSED, 'tagManager' => self::TAG_MANAGER_REFUSED] as $k => $why) {
                 $value = $screen[$k] ?? '';
                 if (!$this->scriptsAllowed && $value !== '' && $value !== (is_array($now) ? ($now[$k] ?? '') : '')) {
-                    return $refuse($k, $why);
+                    return $refuse($k, Words::say($why));
                 }
             }
             // Keys this version does not know stay as they were (a later version's), and so do those
@@ -735,9 +737,9 @@ final class SiteAdmin
         }
         if ($wasNamed && $isNamed && !$wasBlog && $isBlog) {
             return $this->files()->pathless() === 0 ? null
-                : ['blogTitle', 'ブログを追加できるのは、アドレスの無いページが無いときだけです（追加すると、そのページはブログの記事になります）'];
+                : ['blogTitle', Words::say('site.settings.blog-pathless')];
         }
-        return [$wasNamed !== $isNamed ? 'name' : 'blogTitle', '一度公開したサイトの形は変更できません（公開したページのアドレスが変わるため）。ホームページにブログを追加することだけはできます'];
+        return [$wasNamed !== $isNamed ? 'name' : 'blogTitle', Words::say('site.settings.kind-fixed')];
     }
 
     /** Whether nothing was ever published: no page's version was, none waits for its time, and no file is in the ledger. */
@@ -758,9 +760,9 @@ final class SiteAdmin
     {
         $get = $this->current();
         if (is_string($get)) {
-            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイト設定を読み込めません: ' . $get]];
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => Words::say('site.settings.unreadable', ['problem' => $get])]];
         }
-        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの種類は、サイト名を設定したサイトでだけ使えます']] : null;
+        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => Words::say('site.types.not-a-site')]] : null;
     }
 
     /** The settings as served now, or what is wrong with site.json. @return (\Closure(string): string)|string */

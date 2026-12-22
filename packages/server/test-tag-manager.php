@@ -49,6 +49,7 @@ use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -374,7 +375,7 @@ $hashNow = static fn (): ?string => is_file($ssDir . '/site.json') ? hash_file('
 [$status, $body] = $ss('GET', '/api/settings');
 check($status === 200 && $body['analyticsAllowed'] === false && $body['settings']['tagManager'] === '' && count($body['settings']) === 12, 'the settings say it (empty), and that Google\'s scripts may not run here (the site shares the editor\'s origin): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'tagManager' => $id], 'expectedHash' => null]);
-check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] === 'tagManager' && $body['message'] === SiteAdmin::TAG_MANAGER_REFUSED && $siteJson() === null, 'where the site shares the editor\'s origin, it is refused, saying why, and nothing is written');
+check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] === 'tagManager' && $body['message'] === Words::in('ja')->t(SiteAdmin::TAG_MANAGER_REFUSED) && $siteJson() === null, 'where the site shares the editor\'s origin, it is refused, saying why, and nothing is written');
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'tagManager' => 'G-T1ABC2DE3F'], 'expectedHash' => null]);
 check($status === 422 && $body['key'] === 'tagManager' && !str_contains($body['message'], 'analytics') && $siteJson() === null, 'an ID not of its form is refused (before where it may run), the key named');
 [$status] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶'], 'expectedHash' => null]);
@@ -404,7 +405,7 @@ check($body['analyticsAllowed'] === false && $body['settings']['tagManager'] ===
 [$status] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶 改', 'tagManager' => $id], 'expectedHash' => $body['hash']]);
 check($status === 200 && $siteJson()['tagManager'] === $id && !str_contains($ssRead('index.html'), 'googletagmanager') && !str_contains($ssRead('menu.html'), 'googletagmanager') && !is_file($ssDir . '/site/_wge/tag-manager.js') && str_contains($ssRead('index.html'), '合成の喫茶 改'), 'the rest is saved with the value held as it was; the pages written again without the container, its file taken away');
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶 改', 'tagManager' => $other], 'expectedHash' => $hashNow()]);
-check($status === 422 && $body['key'] === 'tagManager' && $body['message'] === SiteAdmin::TAG_MANAGER_REFUSED && $siteJson()['tagManager'] === $id, 'but another container is not taken');
+check($status === 422 && $body['key'] === 'tagManager' && $body['message'] === Words::in('ja')->t(SiteAdmin::TAG_MANAGER_REFUSED) && $siteJson()['tagManager'] === $id, 'but another container is not taken');
 [$status] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶 改', 'tagManager' => ''], 'expectedHash' => $hashNow()]);
 check($status === 200 && !array_key_exists('tagManager', $siteJson()), 'and taking it away is');
 

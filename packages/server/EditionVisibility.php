@@ -19,6 +19,9 @@ namespace WebGenEngine\Server;
 
 use PDO;
 
+// Its refusals and notes, in the language of the request (admin-english.md §33).
+require_once __DIR__ . '/Words.php';
+
 final class EditionVisibility
 {
     /** The names Api gives the files it keeps in media/. */
@@ -79,14 +82,14 @@ final class EditionVisibility
         }
         $to = $input['visibility'] ?? null;
         if (!is_string($to) || !in_array($to, Editions::VISIBILITIES, true)) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'visibility は public・noindex・private のどれかです']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.visibility')]];
         }
         foreach (['revoke', 'sweep'] as $flag) {
             if (!is_bool($input[$flag] ?? false)) {
-                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $flag . ' は真偽です']];
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.truth', ['name' => $flag])]];
             }
             if (($input[$flag] ?? false) && $to !== 'private') {
-                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => $flag . ' は visibility: "private" と一緒に送ります（非公開の版のためのものです）']];
+                return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.private-only', ['name' => $flag])]];
             }
         }
         if (($first = $this->editions->find($id)) === null) {
@@ -98,7 +101,7 @@ final class EditionVisibility
         // As a switch: its files move, so nothing else writes meanwhile (editions.md §6).
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::busy()]];
         }
         try {
             $row = $this->editions->find($id);
@@ -148,11 +151,12 @@ final class EditionVisibility
         // in its folder (§14.14).
         if (($live || $isTop) && $to === 'private' && ($input['confirm'] ?? null) !== $row['label']) {
             $what = match (true) {
-                $folder === null => '公開中のサイトを停止します',
-                $isTop => 'サイトのトップが停止中の表示に替わります',
-                default => 'このフォルダの公開をやめます（フォルダの中のアドレスは表示されなくなります）',
+                $folder === null => 'editions.visibility.confirm-stop',
+                $isTop && $live => 'editions.visibility.confirm-top-live',
+                $isTop => 'editions.visibility.confirm-top',
+                default => 'editions.visibility.confirm-folder',
             };
-            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => $what . '。確認のため、confirm に' . ($live ? '公開中の' : '') . 'エディションの表示名（' . $row['label'] . '）を入力してください']];
+            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => Words::say($what, ['label' => $row['label']])]];
         }
         $new = ['visibility_set' => $keep] + $row;
         $a = ($this->open)($row);
@@ -167,7 +171,7 @@ final class EditionVisibility
         }
         // What is moved is known by the ledger of files: a site of pages only.
         if (!$a['api']->isSite()) {
-            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => '非公開にできるのは、サイト名を設定したサイトだけです']];
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => Words::say('editions.visibility.not-a-site')]];
         }
         $newDir = $this->editions->siteDirOf($new);
         // Shown again where it is served: nothing else may be at the paths it writes there (the
@@ -180,13 +184,15 @@ final class EditionVisibility
                 }
             }
             if ($taken !== []) {
-                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => '戻す先に、WebGenEngine 以外で置かれたファイルがあります（' . $taken[0] . (count($taken) > 1 ? ' ほか ' . (count($taken) - 1) . ' 件' : '') . '）。サーバー管理者がそれらのファイルを削除してから、もう一度お試しください']];
+                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => count($taken) === 1
+                    ? Words::say('editions.visibility.occupied', ['path' => $taken[0]])
+                    : Words::say('editions.visibility.occupied-more', ['path' => $taken[0], 'count' => count($taken) - 1])]];
             }
         }
         if ($to === 'private') {
             foreach ($this->editions->servedDirs() as $served) {
                 if (self::within($newDir, $served)) {
-                    return [409, ['ok' => false, 'reason' => 'private-place', 'message' => '非公開のサイトの保管場所（' . Editions::PRIVATE_DIR . '/）が、公開されるフォルダ（WGE_SITE_DIR か WGE_PREVIEW_DIR）の中にあります。サーバー管理者が保管場所を分けてから、もう一度お試しください']];
+                    return [409, ['ok' => false, 'reason' => 'private-place', 'message' => Words::say('editions.visibility.private-place', ['folder' => Editions::PRIVATE_DIR])]];
                 }
             }
         }
