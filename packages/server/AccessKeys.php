@@ -147,7 +147,7 @@ final class AccessKeys
      * @param list<string> $can the person's (Accounts::ROLES), for the scopes they may choose
      * @return array{ok: true, key: array, secret: string}|array{ok: false, reason: string}
      */
-    public function issue(string $user, array $can, mixed $label, mixed $scope, mixed $days, string $token): array
+    public function issue(string $user, array $can, mixed $label, mixed $scope, mixed $days, #[\SensitiveParameter] string $token): array
     {
         $problem = self::problemWith($can, $label, $scope, $days);
         if ($problem !== null) {
@@ -214,7 +214,7 @@ final class AccessKeys
      *
      * @return array{key: array, account: array{name: string, role: string, can: list<string>}}|null
      */
-    public function verify(string $secret): ?array
+    public function verify(#[\SensitiveParameter] string $secret): ?array
     {
         if (preg_match(self::KEY, $secret) !== 1) {
             return null;
@@ -240,7 +240,7 @@ final class AccessKeys
     }
 
     /** What is kept of a key: its SHA-256 (hex). */
-    private static function hashOf(string $secret): string
+    private static function hashOf(#[\SensitiveParameter] string $secret): string
     {
         return hash('sha256', $secret);
     }

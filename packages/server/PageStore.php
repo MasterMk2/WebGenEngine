@@ -677,8 +677,8 @@ final class Db
     /**
      * The site's database: in $dataDir, wge.sqlite, made when missing; or, when settings.php's
      * "database" names one, MySQL or MariaDB (MysqlDb, mysql.md §3). Opened as PageStore::openDatabase
-     * opens it (foreign keys on, the pages' tables), waiting $busyMs for another's write (null: as
-     * SQLite does by itself, not waiting; the development router and a new edition's database).
+     * opens it (foreign keys on, the pages' tables), waiting $busyMs for another's write (null:
+     * nothing set, so PDO's own 60 seconds; the development router and a new edition's database).
      */
     public static function open(string $dataDir, #[\SensitiveParameter] mixed $database = null, ?int $busyMs = self::BUSY_MS): PDO
     {
