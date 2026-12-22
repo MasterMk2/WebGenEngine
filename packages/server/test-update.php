@@ -1804,6 +1804,58 @@ try {
 }
 check(is_array($status) && $status['trial'] === null, "part 17: a trial in the state whose dir has a NUL byte: the status as ever, no trial ({$statusSaid})");
 
+// ------------------------------------------------- part 18: a request still running the version before (2026-12-22; updates.md §6)
+// PHP's opcode cache may go on running index.php as it was for a while after cron switched it (2 seconds
+// unless the server says otherwise), and the admins' screen asks for the state every 20 seconds while a
+// switch is awaited: such a request took the trial for one the operator had ended, and took away the
+// folder of the new version, the one index.php named. Nothing but the published pages answered from then on.
+$stale = static fn (array $kit, string $program, string $version): Updates => updatesFor($fx, $kit[1], $kit[2], $kit[3], ['program' => $program, 'version' => $version]);
+$eventsOf = static fn (string $data): array => array_column(stateOf($data)['history'] ?? [], 'event');
+$kit = freshKit($fx, 'stale');
+[, $home, $public, $data] = $kit;
+publishRelease($fx, '0.1.1');
+[$code, $said] = entry($public, ['--update']);
+$new = programOf($public);
+$trial = stateOf($data)['trial'] ?? null;
+$old = $stale($kit, (string) realpath($home), '0.1.0');
+[$status, $answer] = $old->handle('GET', '/api/updates', '', 'chief');
+check($code === 0 && basename(dirname($new)) === 'versions' && $status === 200 && $answer['state'] === 'applying' && $old->settle() === null && is_file("{$new}/trial.json"),
+    "part 18: the state asked for by a request still running the kit as made: still to be switched to, as it sees it (the screen asks again), and the new version stays, on trial ({$code}: {$said}): " . json_encode([$status, $answer['state'] ?? null, versionFolders($home)]));
+check(is_array($trial) && stateOf($data)['trial'] === $trial && !in_array('reverted', $eventsOf($data), true) && (stateOf($data)['failed'] ?? null) === [], 'part 18: nothing said of its end: ' . json_encode([$eventsOf($data), stateOf($data)['failed'] ?? null]));
+$old->cronStep();
+check(is_file("{$new}/packages/server/standalone-entry.php"), 'part 18: nor taken away as cron tidies the version folders: ' . json_encode(versionFolders($home)));
+[$code, $said] = entry($public, ['--cron']);
+check($code === 0 && $said === '' && (stateOf($data)['trial']['tried'] ?? null) === true, "part 18: cron goes on with the trial ({$code}: {$said})");
+// The same from one version folder to the next (the trial's start set back, so that cron keeps the first).
+$state = stateOf($data);
+$state['trial']['since'] = (int) $state['trial']['since'] - Updates::TRIAL_MS - 60_000;
+put("{$data}/updates/state.json", json_encode($state));
+entry($public, ['--cron']);
+[$s50, $zip50] = repack($fx, '0.1.50');
+publish($fx, $s50, Updates::packageName('0.1.50'), $zip50);
+[$code, $said] = entry($public, ['--update']);
+$next = programOf($public);
+$old = $stale($kit, $new, '0.1.1');
+$old->handle('GET', '/api/updates', '', 'chief');
+$old->cronStep();
+check($code === 0 && str_starts_with(basename($next), '0.1.50-') && is_file("{$next}/packages/server/standalone-entry.php") && (stateOf($data)['trial']['version'] ?? null) === '0.1.50', "part 18: a request still running the version folder before: the new one stays, on trial ({$code}: {$said}): " . json_encode([versionFolders($home), $eventsOf($data)]));
+$state = stateOf($data);
+$state['trial'] = null;
+put("{$data}/updates/state.json", json_encode($state));
+$old->cronStep();
+check(is_file("{$next}/packages/server/standalone-entry.php"), 'part 18: the folder index.php names is never tidied away, whatever the state says: ' . json_encode(versionFolders($home)));
+// The operator does put the version before back by hand: the trial has ended, as ever.
+$kit = freshKit($fx, 'by-hand');
+[, $home, $public, $data] = $kit;
+$asMade = (string) file_get_contents("{$public}/index.php");
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+$new = programOf($public);
+file_put_contents("{$public}/index.php", $asMade);
+$settled = $stale($kit, (string) realpath($home), '0.1.0')->settle();
+check(($settled['settled'] ?? null) === '0.1.1' && !file_exists($new) && stateOf($data)['trial'] === null && in_array('reverted', $eventsOf($data), true) && isset(stateOf($data)['failed']['0.1.1']),
+    'part 18: index.php put back by hand: the trial ended, told once, its folder taken away: ' . json_encode([$settled, versionFolders($home), $eventsOf($data)]));
+
 // ------------------------------------------------- part 16: on MySQL or MariaDB (CI's mysql jobs; mysql.md §6.3)
 // A kit whose settings.php names the server (a prefix of its own), updated through its own entry as
 // cron and the operator do it, end to end: the switch's backup as rows, the self-check on a throwaway

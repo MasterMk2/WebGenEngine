@@ -1453,12 +1453,24 @@ final class Updates
      */
     private function namesProgram(): bool
     {
+        $named = $this->named();
+        return $named !== false && $named === realpath($this->program);
+    }
+
+    /**
+     * The folder index.php's one line names, read from the file as it is now; false for none. It is
+     * not always the program running: PHP's opcode cache may go on running index.php as it was for a
+     * while after a switch (opcache.revalidate_freq, 2 seconds unless the server says otherwise), so a
+     * request then still runs the version before.
+     */
+    private function named(): string|false
+    {
         $text = $this->index === null ? null : Integrity::readText($this->index);
         if ($text === null || preg_match_all(self::HOME_LINE, str_replace("\r\n", "\n", $text), $m) !== 1) {
             return false;
         }
         $path = $m[1][0] !== '' ? dirname($this->index) . $m[2][0] : $m[2][0];
-        return realpath($path) !== false && realpath($path) === realpath($this->program);
+        return realpath($path);
     }
 
     // The line that names $folder, in the form index.php names the program now: from beside index.php
@@ -1785,7 +1797,8 @@ final class Updates
      * A trial that ended while the version before runs again (the guard in index.php put it back
      * after a fatal error, an admin, or the operator by hand): told in the history once, the version
      * marked so that it is not switched to by itself again, and its folder taken away. Null when
-     * there is none.
+     * there is none, and while index.php names the version on trial: it has not ended, this request
+     * only runs the version before still (named()).
      */
     public function settle(): ?array
     {
@@ -1798,6 +1811,10 @@ final class Updates
             $trial = $state['trial'];
             // By the folder's name in WebGenEngine's folder (the whole path may be another, the guard's way).
             if (!is_array($trial) || (!$this->programIsKit() && ($trial['folder'] ?? null) === Integrity::VERSIONS . '/' . basename((string) realpath($this->program)))) {
+                return ['ok' => true];
+            }
+            $named = $this->named();
+            if ($named !== false && dirname($named) === realpath($this->kit . '/' . Integrity::VERSIONS) && ($trial['folder'] ?? null) === Integrity::VERSIONS . '/' . basename($named)) {
                 return ['ok' => true];
             }
             $text = is_string($trial['folder'] ?? null) ? Integrity::readText($this->kit . '/' . $trial['folder'] . '/failed.json') : null;
@@ -1822,13 +1839,14 @@ final class Updates
      * The version folders that are neither the program running nor the one its before.json names (as
      * it names it: one found changed is kept all the same, for an admin to look at), taken away. The one
      * kept still names in its own before.json the one before it, taken away here: no way back from it
-     * any further, which the checks do not take for a change (Integrity::namesGone).
+     * any further, which the checks do not take for a change (Integrity::namesGone). Never the one
+     * index.php names, whatever version runs (named()): without it, nothing would run at all.
      */
     private function prune(): array
     {
         $text = $this->programIsKit() ? null : Integrity::readText($this->program . '/before.json');
         $named = $text === null ? null : (json_decode($text, true)['dir'] ?? null);
-        $keep = array_filter([realpath($this->program), is_string($named) && !str_contains($named, "\0") ? realpath($named) : false]);
+        $keep = array_filter([realpath($this->program), $this->named(), is_string($named) && !str_contains($named, "\0") ? realpath($named) : false]);
         $versions = $this->kit . '/' . Integrity::VERSIONS;
         $gone = [];
         foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
