@@ -376,6 +376,13 @@ $where = $inside
         . "   サブドメインの公開フォルダが本体の公開フォルダ（public_html）の中にある契約では、1 つ上もまだ公開フォルダの中です。\n"
         . "   そのままでも .htaccess で読めませんが、できれば public_html の外に置き、index.php の \$home をその場所に書き換えます\n"
         . "   （例：__DIR__ . '/../../{$name}'）。";
+// The same in English (docs/design/admin-english.md §37).
+$whereEnglish = $inside
+    ? "{$name}, inside public, goes with it as it is (its .htaccess refuses every request from a browser)."
+    : "{$name} goes one level above the folder that holds public’s contents (for example, beside public_html).\n"
+        . "   On plans where a subdomain’s public folder is inside the main one (public_html), one level above is still in a public folder.\n"
+        . "   Its .htaccess keeps browsers out there too, but place it outside public_html if you can, and change \$home in index.php\n"
+        . "   to that location (for example, __DIR__ . '/../../{$name}').";
 put($out . '/README.txt', <<<TXT
 WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §8）
 
@@ -421,6 +428,66 @@ passwordFile にパスワードだけを書いたファイルの絶対パスを�
 
 HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
 mod_rewrite が使えないサーバーでは、編集画面が開きません。
+
+------------------------------------------------------------------------
+In English
+
+Placing WebGenEngine on a rental server (docs/design/standalone.md §8)
+
+1. Place the contents of public (index.php and .htaccess) in the public folder of the URL you will open the admin
+   interface at: for example, the public folder of the subdomain cms.example.com. A subdomain other than the
+   published site’s is recommended (§8.1).
+   If that folder already has an .htaccess, do not replace it: add the block from # BEGIN WebGenEngine to
+   # END WebGenEngine at its end, so that the lines your server put there stay.
+2. {$whereEnglish}
+   The name {$name} is random so that nobody can guess it. Use it as it is.
+   {$name}/checksums.json lists the files as they were distributed. Do not delete or change it: Security in the
+   admin interface compares the files with it to find changed files and files it does not know.
+3. In {$name}/settings.php, write the admin interface’s URL, the published site’s URL, and the published site’s folder.
+4. Create {$name}/data/first-admin.txt with a setup passphrase of at least 20 characters on one line.
+   Use one you use nowhere else, and tell nobody. The file is deleted when the first administrator is created.
+5. Open the admin interface’s URL in a browser, select “Create the first administrator”, and enter the setup passphrase,
+   a username and a password.
+   The screen checks that a browser cannot read the WebGenEngine files placed inside a public folder.
+   Next, choose the kind of site (a website, a blog, or both) and its name on the screen. You can change the name, icon,
+   languages, theme and content types later in Site settings and other screens, so you do not have to write them in
+   settings.php (what is written there comes first).
+   Search Console verification and Google Analytics are also set in Site settings. Google Analytics is available only
+   when the admin interface and the published site have separate origins (for example, separate subdomains).
+   Google Tag Manager works the same way: set it in Site settings, with separate origins only.
+   Use either Google Analytics or Tag Manager, not both. With Tag Manager, set up Google Analytics inside the container.
+6. WebGenEngine adds a block to the .htaccess in the published site’s folder, so that no script runs there.
+   If that folder already has scripts such as PHP (a contact form, for example), the block is not added, so that they
+   keep working, and the screen says so. siteHtaccess in settings.php decides whether it is added.
+7. In your hosting control panel, add one cron job that runs every 5 minutes (docs/design/operations.md). The command to
+   add is shown on the screen after you create the administrator (the path of PHP with its version, then the path of
+   the index.php in public, then --cron).
+   Setup is not finished until the screen confirms that cron has run for the first time. Cron publishes scheduled
+   content and makes the daily backups.
+
+Cron updates WebGenEngine, after checking the signature of the distributor (the releases on GitHub) (docs/design/updates.md).
+Fixes (for example, 1.2.3 to 1.2.4) are installed automatically. An administrator chooses the others in
+Backups & scheduled tasks in the admin interface (autoUpdate in settings.php).
+An update leaves settings.php and data in {$name} as they are. The new version goes in {$name}/versions/, and the \$home
+line of index.php changes to it.
+On a server that cannot connect to other servers, put the release’s wge-update.json and wge-update-<version>.zip in
+{$name}/data/updates/inbox/, and they are used.
+
+Email is sent with this server’s mail feature (PHP’s mail function). If it does not arrive, write your hosting
+provider’s SMTP server (host, port, username and password) in smtp in settings.php, and email is sent from there
+(encrypted connections only).
+If you do not want the password in settings.php (for example, because you back up the whole {$name} folder), write
+passwordFile instead of password: the absolute path of a file that holds the password alone (one line; it cannot be
+inside the published site’s folder).
+
+To let people sign in with accounts from elsewhere (an OpenID Connect issuer), write the issuer and the client in
+externalLogin in settings.php, put the client secret alone on one line in a file outside the public folder, and write
+that file’s absolute path in clientSecretFile (docs/design/external-login.md).
+With the issuer, register editorUrl followed by api/login/external/callback as the redirect URL. This site’s own
+accounts (administrators and others) keep working.
+
+Turn on HTTPS before you open it (the admin interface does not work over http://).
+The admin interface does not open on a server without mod_rewrite.
 
 TXT);
 

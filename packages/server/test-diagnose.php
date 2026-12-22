@@ -7,6 +7,7 @@
 // wrong password, no such database, a prefix in use, a user who may only read. Never the password in
 // the page; never the host, the database's name, the user or the password in the rows (they go into
 // the result for sharing).
+// In English (its words' own test is test-installer-words.php): the same rows, by their ids.
 //   php packages/server/test-diagnose.php
 
 declare(strict_types=1);
@@ -252,6 +253,25 @@ if ($server2 === false || $server2 === '') {
     }
     check($tables() === [], 'no table of the prefix left');
 }
+
+// ------------------------------------------------- in English: the same rows and results, no Japanese in them
+$byId = static function (array $fields, string $lang) use ($url, $cookie, $csrf): array {
+    [, , $page] = http('POST', $url, ['op' => 'mysql', 'csrf' => $csrf] + $fields, "{$cookie}; wge_lang={$lang}");
+    $config = preg_match('#<script type="application/json" id="wge-config">(.*?)</script>#s', $page, $m) === 1 ? json_decode($m[1], true) : null;
+    return [$page, array_column(array_filter((array) ($config['server'] ?? []), static fn (array $row): bool => str_starts_with((string) ($row['id'] ?? ''), 'mysql/')), null, 'id')];
+};
+$tried = ['the fields' => $fields, 'a wrong prefix' => ['prefix' => 'WGE_'] + $fields, 'no host' => ['host' => ''] + $fields];
+if (isset($real)) {
+    $tried += ['a server that passes' => $real, 'a wrong password' => ['password' => $real['password'] . '-wrong'] + $real, 'no such database' => ['name' => 'wge_no_such_database'] + $real];
+}
+foreach ($tried as $what => $given) {
+    [, $ja] = $byId($given, 'ja');
+    [$page, $en] = $byId($given, 'en');
+    $japanese = array_filter($en, static fn (array $row): bool => preg_match('/[\x{3040}-\x{30ff}\x{3400}-\x{9fff}\x{ff01}-\x{ff60}]/u', $row['group'] . $row['item'] . $row['value'] . $row['note']) === 1);
+    check($en !== [] && array_column($en, 'status', 'id') === array_column($ja, 'status', 'id') && $japanese === [], "in English, {$what}: the same rows, in English: " . json_encode([$ja, $en], JSON_UNESCAPED_UNICODE));
+    check(str_contains($page, 'Check a MySQL or MariaDB connection') && ($given['password'] === '' || !str_contains($page, $given['password'])) && !$secretIn($en, $given), "in English, {$what}: the form in English, no secret in the page or the rows");
+}
+check(!isset($tables) || $tables() === [], 'in English: no table of the prefix left');
 
 proc_terminate($server);
 proc_close($server);
