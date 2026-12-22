@@ -746,7 +746,14 @@ $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
 // command to register is the command line's PHP and the file the web runs first (index.php on a
 // rental server), with --cron; the screen shows it to admins.
 $schedules = new Schedules($siteDb, $timeZone);
-$cron = new Cron($db, $data, command: $cli ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, (string) (get_included_files()[0] ?? __FILE__), $home === null));
+// (That file: the first included, but on the web, where php.ini's auto_prepend_file may come before it,
+// the script asked for. The updates look at it too: which version it names now.)
+$entryFile = (string) (get_included_files()[0] ?? __FILE__);
+if (!$cli && $home !== null && basename($entryFile) !== 'index.php' && basename((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === 'index.php') {
+    $entryFile = (string) $_SERVER['SCRIPT_FILENAME'];
+}
+$indexFile = realpath($entryFile);
+$cron = new Cron($db, $data, command: $cli ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, $entryFile, $home === null));
 // The backups, in the data folder (operations.md §3): cron takes one a day unless backups: false
 // (WGE_BACKUPS=0) says not to; admins take one and put one back from the screen either way.
 $daily = $home !== null ? ($file['backups'] ?? true) : !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
@@ -766,7 +773,6 @@ $autoUpdate = $autoUpdate === true ? 'patch' : ($autoUpdate === false ? 'off' : 
 if ($home !== null && !in_array($autoUpdate, Updates::POLICIES, true)) {
     return $refuse('settings.php: autoUpdate must be "patch", "all", "manual" or "off"');
 }
-$indexFile = realpath((string) (get_included_files()[0] ?? ''));
 // What is left of the published pages to write again, and the version that last wrote them all (site.md
 // §3.2, §3.3): by cron, or where it does not run by the editors' requests, for this version once it is
 // out of its trial. Written all for an update, the pages a contact form answers with too, and the

@@ -120,6 +120,7 @@ printf '<?php echo "RAN-" . "SCRIPT";\n' > /var/www/e/site/2027/evil.php
 php -r 'require "packages/server/Htaccess.php"; file_put_contents("/var/www/e/site/.htaccess", WebGenEngine\Server\Htaccess::site()); file_put_contents("/var/www/e/site/2027/.htaccess", WebGenEngine\Server\Htaccess::site(null, [["/old/", "/new/"], ["/old.php", "/new/"]]));'
 chown -R www-data:www-data /var/www/a /var/www/b /var/www/c /var/www/d /var/www/e
 
+printf '<?php // before every script\n' > /tmp/wge-prepended.php
 cat > /etc/apache2/sites-enabled/wge-test.conf <<'EOF'
 Listen 8081
 Listen 8082
@@ -147,6 +148,8 @@ Listen 8102
 </VirtualHost>
 <VirtualHost *:8086>
     DocumentRoot /var/www/d/cms
+    # A file PHP runs before every script, as some servers have it: index.php is not the first file then.
+    php_admin_value auto_prepend_file /tmp/wge-prepended.php
     # Brotli for the browsers that ask for it, as some servers have it: the answers ended before the
     # notices are sent must not be compressed on the way (docs/design/mail.md §22.3).
     <IfModule mod_brotli.c>

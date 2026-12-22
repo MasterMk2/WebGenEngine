@@ -744,6 +744,10 @@ foreach (['data/site.json' => '画面で作った店', 'data/theme.json' => '7a3
 check($code === 0 && str_contains($out, 'wrote 1') && str_contains($html, '画面で作った店'), "D: index.php --rebuild writes the site the screen made: {$out}");
 [$code, $out] = cli(["/var/www/d/cms/index.php", '--cron']);
 check($code === 0, "D: and cron runs ({$code} {$out})");
+// D's PHP runs a file before every script (auto_prepend_file): the command to register names index.php all
+// the same, and the updates find index.php (updates.md §6).
+[$status, , $body] = http('GET', "{$d}/api/cron", null, $asD);
+check($status === 200 && str_ends_with(json_decode($body, true)['command']['command'] ?? '', '/var/www/d/cms/index.php --cron'), "D: the command to register, with a file run before index.php: {$body}");
 // The uploaded files listed (docs/design/media.md), in the files for a rental server: a PDF uploaded with
 // its name, listed with where each is used; one nothing uses taken away, from the site at once; the icon not.
 $pdfD = "%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n";
