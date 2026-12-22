@@ -1615,7 +1615,7 @@ button.edition-switch::after { content: "▾"; flex: none; color: var(--muted); 
 .wpi-images th:nth-child(1) { width: 22%; }
 .wpi-images th:nth-child(2) { width: 44%; }
 .wpi-addresses th:nth-child(1) { width: 30%; }
-.wpi-addresses th:nth-child(4) { width: 5em; }
+.wpi-addresses th:nth-child(4) { width: 6.5em; }
 /* ACF's fields of a data type (wp-plugin-data.md D3c): whether each is used (a target of 32px), its kind. */
 .acf-field-table th:nth-child(1) { width: 4.5em; }
 .acf-field-table th:nth-child(3) { width: 11em; }
@@ -1634,6 +1634,7 @@ button.edition-switch::after { content: "▾"; flex: none; color: var(--muted); 
   .wpi-table tr:first-child { border-top: 0; }
   .wpi-table td { border-top: 0; padding: 2px 8px; }
   .wpi-table td::before { content: attr(data-label) "："; color: var(--muted); }
+  .wpi-table td:not(:lang(ja))::before { content: attr(data-label) ": "; }
 }
 #runs li { align-items: center; }
 #runs button { min-height: 32px; }

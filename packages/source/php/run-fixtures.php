@@ -925,7 +925,7 @@ function runWordsCase(Closure $errorOf, array $c, array &$seen): array
         $before = Messages::readWith($words);
         try {
             $problem = $errorOf($c);
-            return $problem === null ? [] : $problem + ['thrown' => null];
+            return $problem === null ? [] : $problem + ['thrown' => null, 'names' => array_keys($problem)];
         } catch (SourceError | EditError | PartError | TemplateError | DisplayError | RenderError $e) {
             return ['code' => $e->errorCode, 'key' => $e instanceof RenderError ? $e->key : null, 'message' => $e->getMessage(), 'thrown' => $e->words];
         } finally {
@@ -938,6 +938,8 @@ function runWordsCase(Closure $errorOf, array $c, array &$seen): array
     }
     $check($japanese['code'] ?? null, 'code', $c['expect']['code'] ?? null);
     $check($japanese['key'] ?? null, 'key', $c['expect']['key'] ?? null);
+    // What a problem's words are made of stays inside: the program is told the sentence, and where it is.
+    $check(array_values(array_diff($japanese['names'] ?? [], ['code', 'key', 'part', 'slot', 'line', 'column', 'message'])), 'what else the program is told', []);
     // An exception's message has its code and its place before the words.
     if ($japanese['thrown'] === null || !str_starts_with($japanese['message'], $japanese['code'] . ' ') || !str_ends_with($japanese['message'], ' ' . $c['expect']['message'])) {
         $check($japanese['message'], 'message', $c['expect']['message']);

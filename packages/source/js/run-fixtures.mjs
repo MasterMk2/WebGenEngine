@@ -649,7 +649,7 @@ function runWordsCase(c, seen) {
     const before = readWith(words);
     try {
       const problem = errorOf(c);
-      return problem === null ? {} : { ...problem, thrown: null };
+      return problem === null ? {} : { ...problem, thrown: null, names: Object.keys(problem) };
     } catch (e) {
       if (!e.words) throw e;
       return { code: e.code, key: e.key, message: e.message, thrown: e.words };
@@ -661,6 +661,8 @@ function runWordsCase(c, seen) {
   if (japanese.message === undefined) return ['no error'];
   check(japanese.code ?? null, 'code', c.expect.code ?? null);
   check(japanese.key ?? null, 'key', c.expect.key ?? null);
+  // What a problem's words are made of stays inside: the program is told the sentence, and where it is.
+  check((japanese.names ?? []).filter((n) => !['code', 'key', 'part', 'slot', 'line', 'column', 'message'].includes(n)), 'what else the program is told', []);
   // An exception's message has its code and its place before the words.
   if (japanese.thrown === null) check(japanese.message, 'message', c.expect.message);
   else if (!japanese.message.startsWith(`${japanese.code} `) || !japanese.message.endsWith(` ${c.expect.message}`)) check(japanese.message, 'message', c.expect.message);
