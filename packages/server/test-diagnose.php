@@ -269,6 +269,7 @@ foreach ($tried as $what => $given) {
     [$page, $en] = $byId($given, 'en');
     $japanese = array_filter($en, static fn (array $row): bool => preg_match('/[\x{3040}-\x{30ff}\x{3400}-\x{9fff}\x{ff01}-\x{ff60}]/u', $row['group'] . $row['item'] . $row['value'] . $row['note']) === 1);
     check($en !== [] && array_column($en, 'status', 'id') === array_column($ja, 'status', 'id') && $japanese === [], "in English, {$what}: the same rows, in English: " . json_encode([$ja, $en], JSON_UNESCAPED_UNICODE));
+    check(!str_contains($page, '?lang='), "in English, {$what}: no switch of the language there: it would take the result and what was typed away");
     check(str_contains($page, 'Check a MySQL or MariaDB connection') && ($given['password'] === '' || !str_contains($page, $given['password'])) && !$secretIn($en, $given), "in English, {$what}: the form in English, no secret in the page or the rows");
 }
 check(!isset($tables) || $tables() === [], 'in English: no table of the prefix left');

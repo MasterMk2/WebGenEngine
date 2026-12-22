@@ -91,7 +91,10 @@ foreach ($tables as $name => $table) {
             if (placesOf($text) !== placesOf($ja)) {
                 $odd[] = "{$key}: other {name}s: {$text}";
             }
-            if (preg_match(JAPANESE, $text) === 1) {
+            // The names on a hosting provider's own screens, which are in Japanese, follow their English in
+            // ( ), as the Japanese sentence has them (admin-english.md §37.2): nowhere else.
+            $plain = !str_starts_with($key, 'page.db.guide.') ? $text : (string) preg_replace_callback('/ \(([^()]+)\)/u', static fn (array $m): string => str_contains($ja, $m[1]) ? '' : $m[0], $text);
+            if (preg_match(JAPANESE, $plain) === 1) {
                 $odd[] = "{$key}: Japanese in English: {$text}";
             }
             // One apostrophe in English (wording-en.md §1), and its quotes “ ”.

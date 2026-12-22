@@ -2619,7 +2619,7 @@ function wgi_table()
                 'Unpack and verify the files'),
             'page.db.guide.xserver-how' => array(
                 'サーバーパネルの「MySQL設定」で、データベースの追加、ユーザーの追加、ユーザーへのアクセス権の付与を順に行います。ホスト名は localhost です。{xserver}・{shin}',
-                'In the server panel’s “MySQL settings”, add a database, add a user, and give the user access to the database, in that order. The host name is localhost. {xserver} · {shin}'),
+                'In the server panel’s “MySQL settings” (MySQL設定), add a database, add a user, and give the user access to the database, in that order. The host name is localhost. {xserver} · {shin}'),
             'page.db.guide.xserver-manual' => array(
                 'エックスサーバーのマニュアル',
                 'Xserver’s manual'),
@@ -2628,7 +2628,7 @@ function wgi_table()
                 'Shin Rental Server’s manual'),
             'page.db.guide.conoha-how' => array(
                 'コントロールパネルの「サイト管理」→「データベース」でデータベースを作成し、ユーザーを作成するときに接続するデータベースを選びます。ホスト名は mysqlXXX.conoha.ne.jp の形です。MySQL 5.7 のデータベースは使えないため、データベースのマイグレーションで MySQL 8 に移行してください。{create}・{user}・{move}',
-                'In the control panel, create a database under “Site management” → “Database”, and choose the database to connect to when you create the user. The host name looks like mysqlXXX.conoha.ne.jp. MySQL 5.7 databases cannot be used, so move to MySQL 8 with database migration. {create} · {user} · {move}'),
+                'In the control panel, create a database under “Site management” (サイト管理) → “Database” (データベース), and choose the database to connect to when you create the user. The host name looks like mysqlXXX.conoha.ne.jp. MySQL 5.7 databases cannot be used, so move to MySQL 8 with database migration (マイグレーション). {create} · {user} · {move}'),
             'page.db.guide.conoha-database' => array(
                 'データベースの作成',
                 'Creating a database'),
@@ -2640,19 +2640,19 @@ function wgi_table()
                 'Migration'),
             'page.db.guide.lolipop-how' => array(
                 'ユーザー専用ページの「データベース」で作成します。ユーザーはデータベースと一緒に作成されます。ホスト名は mysqlNNN.phy.lolipop.lan の形です。{manual}',
-                'Create one under “Database” on the user page. The user is created together with the database. The host name looks like mysqlNNN.phy.lolipop.lan. {manual}'),
+                'Create one under “Database” (データベース) on the user page (ユーザー専用ページ). The user is created together with the database. The host name looks like mysqlNNN.phy.lolipop.lan. {manual}'),
             'page.db.guide.lolipop-manual' => array(
                 '作成の手順（WordPress の設置方法の中）',
                 'How to create one (in the guide to installing WordPress)'),
             'page.db.guide.sakura-how' => array(
                 'コントロールパネルの「Webサイト/データ」→「データベース」→「新規追加」で作成します。ユーザーはデータベースごとに作成されます。ホスト名は mysql80.（アカウント名）.sakura.ne.jp の形です。{manual}',
-                'In the control panel, create one under “Website/Data” → “Database” → “Add new”. A user is created for each database. The host name looks like mysql80.(account name).sakura.ne.jp. {manual}'),
+                'In the control panel, create one under “Website/Data” (Webサイト/データ) → “Database” (データベース) → “Add new” (新規追加). A user is created for each database. The host name looks like mysql80.(account name).sakura.ne.jp. {manual}'),
             'page.db.guide.sakura-manual' => array(
                 'さくらのサポート',
                 'Sakura’s support page'),
             'page.db.guide.mixhost-how' => array(
                 'cPanel の「MySQLデータベースウィザード」で、データベース、ユーザー、権限の順に設定します。ホスト名は localhost です。{manual}',
-                'In cPanel’s “MySQL Database Wizard”, set up the database, the user and the privileges, in that order. The host name is localhost. {manual}'),
+                'In cPanel’s “MySQL Database Wizard” (MySQLデータベースウィザード), set up the database, the user and the privileges, in that order. The host name is localhost. {manual}'),
             'page.db.guide.mixhost-manual' => array(
                 'データベースの仕様',
                 'Database specifications'),
@@ -2961,12 +2961,13 @@ summary { cursor: pointer; color: var(--accent); }
     return 'en';
   }
   let lang = firstLang();
+  const has = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
   // One sentence in parts: strings, and what fills its {name}s as it is given (a string, an element).
   function wordsParts(key, values = {}) {
-    const said = Object.hasOwn(table, key) ? table[key][langs.indexOf(lang)] : key;
+    const said = has(table, key) ? table[key][langs.indexOf(lang)] : key;
     const text = typeof said === 'string' ? said : said[values.count === 1 ? 'one' : 'other'];
     return text.split(/(\{[A-Za-z][A-Za-z0-9]*\})/).filter((part) => part !== '')
-      .map((part) => (/^\{.*\}$/.test(part) && Object.hasOwn(values, part.slice(1, -1)) ? values[part.slice(1, -1)] : part));
+      .map((part) => (/^\{.*\}$/.test(part) && has(values, part.slice(1, -1)) ? values[part.slice(1, -1)] : part));
   }
   const words = (key, values) => wordsParts(key, values).join('');
   // The page's own text: data-words for an element's whole text, data-words-parts for a sentence with
@@ -3004,11 +3005,11 @@ summary { cursor: pointer; color: var(--accent); }
   const handOver = 'wge-setup-passphrase';
 
   // While a step is under way, "start again" waits: it would take away what the step is writing. So does
-  // the switch of the language, which asks the server for the state again.
+  // the switch of the language, which asks the server for the state again; and while that is asked, no
+  // step starts (its answer would show the place chosen before over the step).
   function setBusy(value) {
     busy = value;
-    $('restart').disabled = value;
-    for (const b of document.querySelectorAll('[data-lang]')) b.disabled = busy || loading;
+    for (const b of [$('restart'), $('site-go'), ...document.querySelectorAll('[data-lang]')]) b.disabled = busy || loading;
   }
 
   function status(text, kind) {
@@ -3029,9 +3030,10 @@ summary { cursor: pointer; color: var(--accent); }
     $('h-' + step).focus();
   }
 
-  async function post(body, url) {
+  // asked: the language to be answered in, where it is not yet the page's (the switch).
+  async function post(body, url, asked = lang) {
     try {
-      const res = await fetch(url || here, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WGE-Request': '1', 'X-WGE-Lang': lang }, body: JSON.stringify(body), credentials: 'same-origin', cache: 'no-store' });
+      const res = await fetch(url || here, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WGE-Request': '1', 'X-WGE-Lang': asked }, body: JSON.stringify(body), credentials: 'same-origin', cache: 'no-store' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return Object.assign({ httpStatus: res.status }, data || { ok: false, message: words('page.no-answer', { status: res.status }) });
@@ -3089,13 +3091,28 @@ summary { cursor: pointer; color: var(--accent); }
   }
 
   // stay: on the step of the site's place, whatever the state says (chosen again before the steps go on).
-  async function load(stay) {
+  // next: the language to go on in. The page changes to it once the server has answered in it: with no
+  // answer, all of the page stays as it is, never half of it in another language. With nothing of the
+  // server's on the page yet (its first answers failed), it changes at once: what failed is said in it.
+  async function load(stay, next) {
+    if (loading) return;
     loading = true;
     setBusy(busy);
-    try { await loadState(stay === true); } finally { loading = false; setBusy(busy); }
+    try { await loadState(stay === true, next); } finally { loading = false; setBusy(busy); }
   }
 
-  async function loadState(stay) {
+  function speak(next) {
+    lang = next;
+    document.cookie = `wge_lang=${lang}; path=${folder}; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`;
+    applyWords();
+    // What the server said in the other language is asked for again.
+    diagnosis = null;
+    diagnosing = false;
+    $('site-error').textContent = '';
+  }
+
+  async function loadState(stay, next) {
+    if (next && !state) speak(next);
     status(words('page.checking'));
     // The first state as the page opens gives this browser its cookie (or keeps the one that renamed
     // the file); a second one finds whether the browser kept it.
@@ -3105,8 +3122,10 @@ summary { cursor: pointer; color: var(--accent); }
       opened = true;
       issuedName = (await post({ do: 'state', fresh: true })).name || '';
     }
-    state = await post({ do: 'state' });
-    if (!state.ok) { status(state.message || words('page.check.failed'), 'error'); return; }
+    const got = await post({ do: 'state' }, here, next);
+    if (!got.ok) { status(got.message || words('page.check.failed'), 'error'); return; }
+    state = got;
+    if (next && next !== lang) speak(next);
     // Over http:// the cookie (Secure) never comes back: the checks say why first.
     if (!state.cookie && secure) {
       status(words('page.cookies'), 'error');
@@ -3131,7 +3150,7 @@ summary { cursor: pointer; color: var(--accent); }
     install(p);
   }
 
-  $('recheck').addEventListener('click', load);
+  $('recheck').addEventListener('click', () => load());
 
   // The switch of the language: kept in the editor's own cookie, for the screens after this one too, and
   // the page said again in it where it is. Never read again from the start: that would make another name
@@ -3139,15 +3158,9 @@ summary { cursor: pointer; color: var(--accent); }
   for (const b of document.querySelectorAll('[data-lang]')) {
     b.addEventListener('click', async () => {
       if (busy || loading || b.dataset.lang === lang) return;
-      lang = b.dataset.lang;
-      document.cookie = `wge_lang=${lang}; path=${folder}; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`;
-      applyWords();
-      // What the server said in the other language is asked for again; what was chosen stays.
+      // What was chosen stays.
       const picked = document.querySelector('input[name="site"]:checked');
-      diagnosis = null;
-      diagnosing = false;
-      $('site-error').textContent = '';
-      await load(!$('s-site').hidden);
+      await load(!$('s-site').hidden, b.dataset.lang);
       const again = picked && [...document.querySelectorAll('input[name="site"]')].find((input) => input.value === picked.value);
       if (again) { again.checked = true; togglePath(); }
       b.focus();
@@ -3249,19 +3262,17 @@ summary { cursor: pointer; color: var(--accent); }
 
   $('site-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || loading) return;
     const picked = document.querySelector('input[name="site"]:checked');
     $('site-error').textContent = '';
     if (!picked) { $('site-error').textContent = words('page.site.choose'); return; }
     if (!$('site-url').value.trim()) { $('site-error').textContent = words('page.site.url-missing'); $('site-url').focus(); return; }
     setBusy(true);
-    $('site-go').disabled = true;
     status(words('page.preparing'));
     const site = picked.value === 'other' ? { path: $('site-path').value.trim() } : { id: picked.value };
     const database = $('db-mysql').checked && !$('db-choice').hidden ? 'mysql' : 'sqlite';
     const res = await post({ do: 'site', editorUrl: location.origin + folder, siteUrl: $('site-url').value.trim(), site, database });
     setBusy(false);
-    $('site-go').disabled = false;
     if (!res.ok) {
       status('');
       $('site-error').textContent = res.message || words('page.site.failed');
@@ -3463,7 +3474,7 @@ summary { cursor: pointer; color: var(--accent); }
     show('site');
   });
   $('restart').addEventListener('click', async () => {
-    if (busy || !confirm(words('page.restart.ask'))) return;
+    if (busy || loading || !confirm(words('page.restart.ask'))) return;
     const res = await post({ do: 'reset' });
     if (!res.ok) { status(res.message || words('page.restart.failed'), 'error'); return; }
     $('site-url').value = '';

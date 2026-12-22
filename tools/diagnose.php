@@ -24,8 +24,14 @@
  *      (your browser's language, or the switch at the top right).
  *   4. To check cron too, register the command shown on the screen in your hosting control panel, wait
  *      about 10 minutes, then show the page again.
+ *      To use MySQL or MariaDB, enter the database you created in your hosting control panel under "Check a
+ *      MySQL or MariaDB connection" on the screen. What you enter is not saved: the script connects there
+ *      and then, and adds the version, collation, InnoDB, privileges and more to the table.
  *   5. Copy and save "Results to share". Paths, host names and IP addresses are hidden in it.
  *   6. When you are done, delete the test files and this script with "Clean up".
+ *   The script makes a test folder named "wge-diag-(letters and digits)" in the folder it is in. To check
+ *   outbound connections, it connects to OUTBOUND_TEST_URL (www.php.net) at most twice each time the page
+ *   is shown. It follows no redirect, and nothing of the other server's answer goes into the results.
  *
  * 置いたディレクトリの下に「wge-diag-（英数字）」というテスト用ディレクトリを作る。
  * 外への通信の確認で、OUTBOUND_TEST_URL に 1 ページの表示につき最大 2 回（PHP のストリームと curl で 1 回ずつ）
@@ -2308,7 +2314,8 @@ nav.lang a[aria-current] { color: var(--fg); font-weight: 600; text-decoration: 
 <?php
 }
 
-// 言語の切り替え。後片付けのあとの画面には出さない（押すと診断し直し、テスト用ファイルをまた作るため）
+// 言語の切り替え。後片付けのあとの画面には出さない（押すと診断し直し、テスト用ファイルをまた作るため）。
+// MySQL・MariaDB を確かめた画面にも出さない（押すと、結果と入力した内容が消えるため）
 function wge_render_lang_switch()
 {
     $self = rawurlencode(basename(__FILE__));
@@ -2407,7 +2414,9 @@ function wge_render_report_page($mysql = null)
     $csrf = wge_csrf_value();
     $self = basename(__FILE__);
     wge_page_start(wge_t('page.title'), $nonce);
-    wge_render_lang_switch();
+    if ($mysql === null) {
+        wge_render_lang_switch();
+    }
     ?>
 <h1><?= wge_h(wge_t('page.title')) ?></h1>
 <p class="muted"><?= wge_html('page.when', array('at' => wge_h(date('Y-m-d H:i:s T')), 'seconds' => wge_h($elapsed), 'version' => wge_h(TOOL_VERSION))) ?></p>
