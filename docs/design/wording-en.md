@@ -88,7 +88,7 @@
 | 確認用サイト | Preview site | |
 | 公開範囲 | Visibility | 値は Public / Hidden from search engines / Private |
 | 表示名 | Display name | |
-| 名前を変更（エディション）／転送を削除 | Rename / Remove redirect | 2026-12-17（edition-rename.md）。エディションの画面は日本語だけ（前から）なので、英語の文はまだ無い。断りの文（`auth.edition-renamed`・`auth.edition-changed`）とツールバーの下の行（`session.edition-*`）は英語もある |
+| 名前を変更（エディション）／転送を削除 | Rename / Remove redirect | 2026-12-17（edition-rename.md）。エディションの画面は段 3c で英語にした（§3.x 段 3c）。断りの文（`auth.edition-renamed`・`auth.edition-changed`）とツールバーの下の行（`session.edition-*`）は英語もある |
 | データ（件） | Entry | 「データ 3 件」→「3 entries」 |
 | ゴミ箱 | Trash | |
 | 復元 | Restore | |
@@ -227,6 +227,29 @@
 | テンプレートからサイトを作成 | Create site from a template | |
 | 業種 | Type of business | |
 | メニューの開閉（同梱のプラグイン） | Menu toggle | |
+
+### 3.x 段 3c で使った言葉（案。2026-12-22）
+
+エディションの画面の表（`edition`・`editions`）で使った。状態の言葉（Live / Preparing / Past / Stopped）は `nav.edition.*` のまま。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 公開を切り替える（エディションの） | Switch the live edition | ボタンは「Switch live edition」 |
+| 直前の切り替え／この切り替えを取り消す | Last switch / Undo this switch | |
+| 公開を停止／公開を再開 | Stop publishing / Resume publishing | |
+| 「公開を停止しています」のページ | “Not available at the moment” page | 訪問者に出るページ |
+| 一覧から外す | Remove from list | データは消さない |
+| フォルダに移す | Move to folder | |
+| アドレスに使う名前 | Address name | |
+| 公開フォルダの名前 | Public folder name | |
+| サイトのトップ | The top of the site | 「トップページ」（Top page）とは別 |
+| 転送先を変更 | Change redirect target | 「案内ページ」は Redirect page のまま |
+| 関係者に見せる | Show to your team | 閲覧の取り消しは「Revoke viewing access」 |
+| 非公開の保管場所 | Private storage | |
+| 残ったファイルを削除 | Delete leftover files | |
+| WebGenEngine 以外で置かれたファイル | Files not placed by WebGenEngine | |
+| サーバー管理者 | Server administrator | |
+| 見た目 | The look | 色・スタイル、データの種類、プラグイン |
 
 ## 4. 試験と見直し
 

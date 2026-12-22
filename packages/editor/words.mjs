@@ -22,9 +22,9 @@ export const LANG_COOKIE = 'wge_lang';
  * The groups any screen may show (session.mjs, reauth.mjs, passkey.mjs, external.mjs, admin-nav.mjs),
  * and those of the modules many screens import (posts-core.mjs: pages; parts-core.mjs and parts-ui.mjs:
  * parts; patterns.mjs: patterns; data-core.mjs: data; editor-aux; terms; design; layout; seo;
- * theme-ui; forms; inquiry; rules; types; security; operations; updates), whose words some of them make as they are read (admin-english.md §17, §18, §19, §20, §21, §22, §23, §24).
+ * theme-ui; forms; inquiry; rules; types; security; operations; updates; edition-core.mjs: edition), whose words some of them make as they are read (admin-english.md §17, §18, §19, §20, §21, §22, §23, §24, §25).
  */
-const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav', 'pages', 'parts', 'patterns', 'data', 'editor-aux', 'terms', 'design', 'layout', 'seo', 'theme-ui', 'forms', 'inquiry', 'rules', 'types', 'security', 'operations', 'updates'];
+const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav', 'pages', 'parts', 'patterns', 'data', 'editor-aux', 'terms', 'design', 'layout', 'seo', 'theme-ui', 'forms', 'inquiry', 'rules', 'types', 'security', 'operations', 'updates', 'edition'];
 /** A group's name, a file's: no path in it. */
 const GROUP = /^[a-z0-9-]+$/;
 const PLACE = /\{([A-Za-z][A-Za-z0-9]*)\}/g;

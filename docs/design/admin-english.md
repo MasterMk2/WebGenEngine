@@ -736,6 +736,40 @@
   - `packages/server/test.php`（PHP 8.3）：2448 通過・0 失敗
 - 確かめていないこと：実際のブラウザでの表示と折り返し、英語を母語にする人の見直し
 
+## 25. 段 3c：エディション（年ごとのサイト）の画面（2026-12-22）
+
+### 25.1 移したもの
+
+- 移したファイル（5、すべて `words.test.mjs` の `MOVED` に入れた）：
+  - `edition-core.mjs`・`edition-page.mjs`（27 鍵：`words/<言語>/edition.json`）
+  - `editions-core.mjs`・`editions.html`・`editions.mjs`（648 鍵：`words/<言語>/editions.json`）
+- `words.mjs` の `ALWAYS` に `edition` を足した（`edition-core.mjs` は `session.mjs`・`admin-nav.mjs` を通してほとんどの画面から読まれ、`STATE_WORDS` を先頭で組み立てるため）
+- `editions` は大きいので `ALWAYS` に入れず、`editions-core.mjs` を読む 4 画面の `data-words-groups` に足した：`editions.html`（`editions settings`）・`settings.html`・`theme.html`・`types.html`
+- `admin-nav.mjs`：メニューの「エディション」を出すかを決める所で `editions-core.mjs` を `import()` していたのをやめ、同じ `serverRoot` を `edition-core.mjs` から読む（`editions` の表が無い画面で `editions-core.mjs` の先頭の定数が鍵のまま作られるのを避ける。動きは同じ）
+- `edition-page.mjs`：`theme.html`・`types.html` が共に使う `ask()` の要求に `x-wge-lang` を付けた（§4.3）
+- 日本語の文は移す前と 1 字も変えていない（例外は §25.2 の 5）
+
+### 25.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **表を `edition` と `editions` の 2 つに分ける**：どの画面でも要る分（27 鍵）だけを `ALWAYS` に入れる。`packages/server/words/<言語>/editions.json`（サーバーの文、`editions.first-label` の 1 鍵）とは置き場所も照合も別で、同じ名前の鍵は作っていない。
+2. **すでにある言葉は使い回す**：状態は `nav.edition.*`、設定の欄の名前とボタンは `settings.*`、画面へのリンクは `theme-ui.title`・`nav.item.fonts`・`types.heading`・`settings.title`。言い回しが画面ごとにずれない。
+3. **画面の題名は `editions.page-title`・`editions.heading`**：`.title`・`.name` で終わる鍵は増やしていない（`Plugins::SCREEN_NAMES` は変わらない。§23）。
+4. **文の途中で変わる所は、文をまるごと別の鍵にする**：フォルダの間の切り替え（`…-between`）、アドレスの有無、件数の有無など。2 つの文を続ける所だけ `sentences()`（`common.sentence.separator`）、名前を並べる所は `listOf()`、アドレスの括弧は `addressOf()`（いずれも `editions-core.mjs`）。
+5. **サーバーの文に句点を足す所は `endSentence()`**：`${res.message}。` と書いていた所。サーバーの文が「。」で終わるときに「。。」になっていたのが「。」1 つになる。終わらない文では前と同じ。
+
+### 25.3 残ること
+
+- サーバーの文（`message`・`notes`・`unavailable`・`problems` の理由など）は、サーバー側の段（§5）まで日本語のまま英語の画面に出る
+- `settingsRefusal` は「日本語の字を含む文なら、サーバーの文をそのまま出す」という判定のまま。サーバーの文が英語になると決まりの文に落ちるので、サーバー側の段で見直す
+- 実ブラウザでの英語の画面の通し（幅・折り返し・はみ出し）と、英語を母語にする人の見直し
+
+### 25.4 確かめたこと
+
+- `node --test packages/editor/*.test.mjs`：1497/1497 通過（日本語の期待値は変えていない）
+- 移す前の版との突き合わせ（日本語。すべて一致）：`edition-core.mjs`・`editions-core.mjs` の関数を 117,673 通りの入力で、`editions.html`＋`editions.mjs` を小さな DOM の代用品で 1,363 場面（一覧、各パネル、送信中・成功・断り・応答なし）、`edition-page.mjs` を 16 場面
+- 同じ入力の英語（`WGE_LANG=en`）：日本語の字・二重空白・未解決の鍵・埋まっていない差し込みが無い
+- 画面が送信中などに短く出す 28 の値は、この通しでは出ていない。鍵と差し込みの名前が呼び出しとそろうことだけを、ソースの上で（4 つの `.mjs` の 782 か所）確かめた
+
 ## 26. 段 3d：プラグイン・スターター
 
 - 移したファイルと鍵の数（あわせて 254 鍵）：
