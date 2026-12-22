@@ -600,6 +600,9 @@ $ways = [
     ['POST', '/api/account/passkeys', 'signed-in'],
     ['POST', '/api/account/passkeys/1/delete', 'signed-in'],
     ['POST', '/api/users/nobody/passkeys', 'admin'],
+    // Someone's access keys, seen and deleted by an admin (mcp.md §3.2).
+    ['GET', '/api/users/nobody/access-keys', 'admin'],
+    ['POST', '/api/users/nobody/access-keys/0123456789abcdef/delete', 'admin'],
     ['GET', '/api/setup', 'open'],
     ['POST', '/api/setup/check', 'open'],
     ['POST', '/api/setup', 'open'],
@@ -688,6 +691,9 @@ $outside = [
     ['POST', '/api/settings/history'], ['GET', '/api/settings/restore'], ['POST', '/api/settings/restore/x'], ['POST', '/api/settings/history/site-20000101-000000.json'],
     // Passkeys: no GET of the sign-in, no number that is not one, no name that is not one, no list of another's.
     ['GET', '/api/login/passkey'], ['POST', '/api/account/passkeys/x/delete'], ['POST', '/api/users/Admin/passkeys'], ['GET', '/api/users/nobody/passkeys'],
+    // Someone's access keys: none made for another, no name nor id that is not one, all of them never at once.
+    ['POST', '/api/users/nobody/access-keys'], ['GET', '/api/users/Admin/access-keys'], ['POST', '/api/users/nobody/access-keys/0123/delete'],
+    ['POST', '/api/users/nobody/access-keys/0123456789ABCDEF/delete'], ['GET', '/api/users/nobody/access-keys/0123456789abcdef'], ['POST', '/api/users/nobody/access-keys/delete'],
     // An import in steps (wp-import.md §13): POST with a mark of 32 small hex only, no GET, nothing after its cancel.
     ['GET', '/api/import/steps/' . str_repeat('0', 32)], ['POST', '/api/import/steps/xyz'], ['POST', '/api/import/steps/' . str_repeat('A', 32)],
     ['POST', '/api/import/steps/' . str_repeat('0', 31)], ['POST', '/api/import/steps/' . str_repeat('0', 32) . '/cancel/x'], ['POST', '/api/import/steps'],

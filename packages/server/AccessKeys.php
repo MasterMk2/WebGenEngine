@@ -135,6 +135,29 @@ final class AccessKeys
     }
 
     /**
+     * $user's keys as an admin sees them (mcp.md §3.2): list() without a key's first characters. They tell
+     * a key only to who holds it; anyone else is told nothing of the key itself.
+     *
+     * @return list<array{id: string, label: string, scope: string, createdAt: int, expiresAt: int, lastUsedAt: int|null}>
+     */
+    public function listForAdmin(string $user): array
+    {
+        return array_map(static fn (array $key): array => array_diff_key($key, ['hint' => true]), $this->list($user));
+    }
+
+    /**
+     * How many keys each person has that have not ended, for those who have any (the admins' list of users).
+     *
+     * @return array<string, int>
+     */
+    public function counts(): array
+    {
+        $q = $this->db->prepare('SELECT user, COUNT(*) FROM access_keys WHERE expires_at > ? GROUP BY user');
+        $q->execute([($this->now)()]);
+        return array_map('intval', $q->fetchAll(PDO::FETCH_KEY_PAIR));
+    }
+
+    /**
      * A new key of $user's, asked for with the session of $token: [ok, key (as the list shows it), secret
      * (the key itself, shown this once)], or [ok: false, reason]: those of problemWith(), "too-many-keys"
      * (MAX already), or the session's (Accounts::standing): "unauthenticated" (no longer $user's, over,
@@ -185,7 +208,7 @@ final class AccessKeys
         return ['ok' => true, 'key' => self::shown($q->fetch(PDO::FETCH_ASSOC)), 'secret' => $secret];
     }
 
-    /** One of $user's own keys taken away: false where $user has none of that id (another's is never said to be there). */
+    /** One of $user's keys taken away, by them or by an admin: false where $user has none of that id (another's is never said to be there). */
     public function delete(string $user, string $id): bool
     {
         if (preg_match('/^' . self::ID . '$/D', $id) !== 1) {

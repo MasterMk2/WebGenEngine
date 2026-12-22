@@ -48,9 +48,25 @@ test('the last notice not sent, and whether one went since', () => {
   assert.match(removeQuestion('a@example.com', ['write']), /\nログインや公開の依頼の通知が届かなくなります。/);
   assert.equal(notSentWhy('limit'), '1 時間あたりの上限に達したため、送信しませんでした');
   assert.equal(notSentWhy('who-knows'), '送信の途中で停止しました');
+  assert.equal(notSentWhy('mail-failed'), 'サーバーのメール送信機能が受け付けませんでした');
   assert.match(notSentWhy('not-tried'), /応答しなかったため、送信を見送りました$/);
   assert.match(lastLine({ at, kind: 'login-off', reason: 'mail-failed' }, null), /ログインの通知の停止のお知らせ/);
   assert.match(lastLine({ at, kind: 'passkey-added', reason: 'mail-failed' }, null), /、通知（/);
+});
+
+// Every reason the server records (Notices::send's own, Mail::send's and Smtp's) has its words here: one named
+// otherwise was said to have stopped midway (the review of 2026-12-22).
+test('each reason the server gives for a notice not sent has its words', () => {
+  const php = (name) => readFileSync(new URL(`../server/${name}.php`, import.meta.url), 'utf8');
+  const smtp = [...php('Smtp').matchAll(/'(smtp-[a-z-]+)'/g)].map((m) => m[1]).filter((r) => !['smtp-no-tls', 'smtp-no-socket'].includes(r));
+  // Without a send: Mail::send answers "not-ready" for those two (the state's reasons, NOT_READY).
+  const mail = [...php('Mail').matchAll(/(?:return|:) '(not-ready|mail-[a-z-]+)';/g)].map((m) => m[1]);
+  const notices = [...php('Notices').matchAll(/\$limited \? '([a-z-]+)' : \(.*\? '([a-z-]+)' : null\)/g)].flatMap((m) => [m[1], m[2]]);
+  assert.deepEqual([...new Set(mail)].sort(), ['mail-failed', 'not-ready']);
+  assert.deepEqual(notices, ['limit', 'not-tried']);
+  assert.ok(new Set(smtp).size >= 8);
+  const stopped = notSentWhy('stopped');
+  for (const reason of new Set([...smtp, ...mail, ...notices])) assert.notEqual(notSentWhy(reason), stopped, reason);
 });
 
 test('each person, as admins see them', () => {

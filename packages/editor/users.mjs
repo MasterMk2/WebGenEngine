@@ -1,9 +1,11 @@
 // Dedicated admin screen for managing users and viewing mail delivery & users' notification
-// addresses (separated from account.html; docs/design/admin-ia-redesign.md).
+// addresses (separated from account.html; docs/design/admin-ia-redesign.md). Each person's access keys
+// for AI agents are listed under their row, and deleted from there one at a time (user-keys.mjs; docs/design/mcp.md §3.2).
 
 import { lastLine, personLine, viaLine } from './account-mail-core.mjs';
 import { weighty } from './reauth.mjs';
 import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
+import { accessKeysOf, askWithKeys } from './user-keys.mjs';
 import { applyWords, words } from './words.mjs';
 
 applyWords();
@@ -73,6 +75,18 @@ async function loadMailAdmin() {
   }));
 }
 
+/** What a person's row says of them: whether they can sign in, the second step, how many passkeys and access keys. */
+function factsOf(user) {
+  const facts = [words(WHO[user.name === me.name ? 'self' : user.disabled ? 'off' : 'on'])];
+  if (user.external) facts.push(user.display ? words('account.users.external-named', { display: user.display }) : words('account.users.external'));
+  else {
+    facts.push(user.secondFactor ? words('account.users.sf-on') : words('account.users.sf-off'));
+    if (user.passkeys) facts.push(words('account.users.passkeys', { count: user.passkeys }));
+  }
+  if (user.accessKeys) facts.push(words('account.users.access-keys', { count: user.accessKeys }));
+  return facts.join(words('account.users.separator'));
+}
+
 function userRow(user) {
   const li = document.createElement('li');
   const self = user.name === me.name;
@@ -81,13 +95,10 @@ function userRow(user) {
   name.textContent = user.name;
   const state = document.createElement('span');
   state.className = 'post-meta';
-  const facts = [words(WHO[self ? 'self' : user.disabled ? 'off' : 'on'])];
-  if (user.external) facts.push(user.display ? words('account.users.external-named', { display: user.display }) : words('account.users.external'));
-  else {
-    facts.push(user.secondFactor ? words('account.users.sf-on') : words('account.users.sf-off'));
-    if (user.passkeys) facts.push(words('account.users.passkeys', { count: user.passkeys }));
-  }
-  state.textContent = facts.join(words('account.users.separator'));
+  const showFacts = () => {
+    state.textContent = factsOf(user);
+  };
+  showFacts();
   const head = document.createElement('span');
   head.className = 'post-side';
   head.append(name, state);
@@ -118,13 +129,14 @@ function userRow(user) {
       if (res.ok) password.value = '';
       const done = res.passkeysRemoved ? words('account.users.reset-done-passkeys', { name: user.name, count: res.passkeysRemoved }) : words('account.users.reset-done', { name: user.name });
       status('users-status', res.ok ? done : said(res, words('account.users.reset-failed')), res.ok ? 'ok' : 'error');
-      if (res.ok && res.passkeysRemoved) await listUsers();
+      // Their passkeys and access keys went with the old password: the rows as they are now.
+      if (res.ok && (res.passkeysRemoved || user.accessKeys)) await listUsers();
     });
     side.append(password, reset);
     if (user.passkeys) {
       const keys = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: words('account.users.passkeys-delete') });
       keys.addEventListener('click', async () => {
-        if (!window.confirm(words('account.users.passkeys-ask', { name: user.name, count: user.passkeys }))) return;
+        if (!window.confirm(askWithKeys(words('account.users.passkeys-ask', { name: user.name, count: user.passkeys }), user.accessKeys))) return;
         const res = await weighty(`/users/${user.name}/passkeys`, { remove: true });
         status('users-status', res.ok ? words('account.users.passkeys-deleted', { name: user.name, count: res.removed }) : said(res, words('account.delete-failed')), res.ok ? 'ok' : 'error');
         if (res.ok) await listUsers();
@@ -134,7 +146,7 @@ function userRow(user) {
     if (user.secondFactor) {
       const off = Object.assign(document.createElement('button'), { type: 'button', textContent: words('account.sf.off') });
       off.addEventListener('click', async () => {
-        if (!window.confirm(words('account.users.sf-off-ask', { name: user.name }))) return;
+        if (!window.confirm(askWithKeys(words('account.users.sf-off-ask', { name: user.name }), user.accessKeys))) return;
         const res = await weighty(`/users/${user.name}/second-factor`, { reset: true });
         status('users-status', res.ok ? words('account.users.sf-off-done', { name: user.name }) : said(res, words('account.sf.remove-failed')), res.ok ? 'ok' : 'error');
         if (res.ok) await listUsers();
@@ -143,7 +155,7 @@ function userRow(user) {
     }
     const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? words('account.users.enable') : words('account.users.disable'), className: user.disabled ? '' : 'danger' });
     toggle.addEventListener('click', async () => {
-      if (!user.disabled && !window.confirm(user.passkeys ? words('account.users.disable-ask-passkeys', { name: user.name }) : words('account.users.disable-ask', { name: user.name }))) return;
+      if (!user.disabled && !window.confirm(askWithKeys(user.passkeys ? words('account.users.disable-ask-passkeys', { name: user.name }) : words('account.users.disable-ask', { name: user.name }), user.accessKeys))) return;
       const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
       status('users-status', res.ok ? (user.disabled ? words('account.users.enabled-done', { name: user.name }) : words('account.users.disabled-done', { name: user.name })) : said(res, words('account.users.change-failed')), res.ok ? 'ok' : 'error');
       if (res.ok) {
@@ -157,7 +169,7 @@ function userRow(user) {
     const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? words('account.users.enable') : words('account.users.disable'), className: user.disabled ? '' : 'danger' });
     toggle.addEventListener('click', async () => {
       const who = user.display || user.name;
-      if (!user.disabled && !window.confirm(words('account.users.disable-ask-external', { name: who }))) return;
+      if (!user.disabled && !window.confirm(askWithKeys(words('account.users.disable-ask-external', { name: who }), user.accessKeys))) return;
       const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
       status('users-status', res.ok ? (user.disabled ? words('account.users.enabled-done', { name: who }) : words('account.users.disabled-done', { name: who })) : said(res, words('account.users.change-failed')), res.ok ? 'ok' : 'error');
       if (res.ok) {
@@ -168,6 +180,8 @@ function userRow(user) {
     side.append(toggle);
   }
   li.append(head, side);
+  // One's own are on the account's screen, where they are made.
+  if (!self && user.accessKeys) li.append(accessKeysOf(user, { send, weighty, changed: showFacts }));
   return li;
 }
 
