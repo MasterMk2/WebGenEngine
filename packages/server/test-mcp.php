@@ -1005,11 +1005,13 @@ $text = $logged();
 check($status === 200 && $works($made['secret'] ?? '') && $line['status'] === 200 && $line['key'] === $made['key']['id'], 'the notice cannot be written: the key is shown, and is in the record: ' . json_encode([$status, $made['threw'] ?? null, $line]));
 check(substr_count($text, "\n") === 1 && str_ends_with($text, "wge: a notice could not be sent\n"), 'one line in PHP\'s log, of fixed words: ' . json_encode($text));
 // What its words depend on (another provider's account or not) is read before the key is made.
-$hour();
-$db->exec('ALTER TABLE external_accounts RENAME TO external_accounts_away');
-[$status] = $issueAs($give, $telling);
-$db->exec('ALTER TABLE external_accounts_away RENAME TO external_accounts');
-check($status === 500 && $keys->list('writer') === [] && $later->count() === 0, 'whose account it is cannot be read: no key is made: ' . json_encode([$status, count($keys->list('writer'))]));
+if (TestDb::sqliteOnly('a table taken away by hand: whose account it is cannot be read, and no key is made')) {
+    $hour();
+    $db->exec('ALTER TABLE external_accounts RENAME TO external_accounts_away');
+    [$status] = $issueAs($give, $telling);
+    $db->exec('ALTER TABLE external_accounts_away RENAME TO external_accounts');
+    check($status === 500 && $keys->list('writer') === [] && $later->count() === 0, 'whose account it is cannot be read: no key is made: ' . json_encode([$status, count($keys->list('writer'))]));
+}
 $logged();
 // The admin's ways: who one is comes before whether there is such a person; a name of digits is counted as any.
 $login('admin');
