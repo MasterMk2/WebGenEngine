@@ -1,94 +1,96 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-words-groups="editions settings">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>エディション – WebGenEngine</title>
+<title data-words="editions.page-title">エディション – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 <!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
 <script src="look-boot.js"></script>
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">エディション</span>
+  <span class="page-name" data-words="editions.heading">エディション</span>
   <div class="group end"></div>
 </header>
 <main class="posts">
   <section aria-labelledby="editions-title">
-    <h1 id="editions-title">エディション</h1>
-    <p class="posts-hint">サイト全体を年ごとのエディションとして管理します。次のエディションは公開中のサイトとは別に準備・確認し、できあがったら公開を切り替えます。</p>
-    <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+    <h1 id="editions-title" data-words="editions.heading">エディション</h1>
+    <p class="posts-hint" data-words="editions.lead">サイト全体を年ごとのエディションとして管理します。次のエディションは公開中のサイトとは別に準備・確認し、できあがったら公開を切り替えます。</p>
+    <p class="posts-status" id="status" role="status" aria-live="polite" data-words="editions.loading">読み込んでいます…</p>
     <div class="edition-notice" id="notice" role="status" tabindex="-1" hidden></div>
     <p class="edition-switching" id="switching" role="status" hidden>
-      <span>公開の切り替えなどの処理中です。終わるまで、エディションを変更する操作はお待ちください（終わると一覧が自動で更新されます）。</span>
-      <button type="button" id="reload">再読み込み</button>
+      <span data-words="editions.switching">公開の切り替えなどの処理中です。終わるまで、エディションを変更する操作はお待ちください（終わると一覧が自動で更新されます）。</span>
+      <button type="button" id="reload" data-words="settings.reload">再読み込み</button>
     </p>
     <div class="site-top" id="site-top" hidden>
       <p class="site-top-line" id="site-top-line"></p>
-      <p class="edition-tools"><button type="button" id="top-open" aria-expanded="false" aria-controls="top-panel" hidden>転送先を変更</button></p>
+      <p class="edition-tools"><button type="button" id="top-open" aria-expanded="false" aria-controls="top-panel" data-words="editions.top.change" hidden>転送先を変更</button></p>
       <div id="top-panel"></div>
     </div>
     <ul class="post-list edition-list" id="edition-list" aria-labelledby="editions-title"></ul>
   </section>
   <section aria-labelledby="last-switch-title" id="last-switch" class="last-switch" hidden>
-    <h2 id="last-switch-title">直前の切り替え</h2>
+    <h2 id="last-switch-title" data-words="editions.last.heading">直前の切り替え</h2>
     <p class="last-switch-line" id="last-switch-line"></p>
-    <p class="edition-tools"><button type="button" id="undo-open" aria-expanded="false" aria-controls="undo-panel">この切り替えを取り消す</button></p>
+    <p class="edition-tools"><button type="button" id="undo-open" aria-expanded="false" aria-controls="undo-panel" data-words="editions.last.button">この切り替えを取り消す</button></p>
     <div id="undo-panel"></div>
   </section>
   <section aria-labelledby="new-title" id="new-section" hidden>
-    <h2 id="new-title">新しいエディションを作成</h2>
+    <h2 id="new-title" data-words="editions.create.heading">新しいエディションを作成</h2>
     <form class="new-post edition-form" id="new-edition" novalidate>
       <fieldset class="form-field" id="first-field" hidden>
-        <legend>今のサイト</legend>
-        <p class="posts-hint" id="first-summary">はじめてエディションを作るときは、今のサイトにも名前を付けます。今のサイトは公開中のエディションになり、URL はそのままです。</p>
-        <p class="edition-tools"><button type="button" id="first-open" aria-expanded="false" aria-controls="first-inputs" hidden>今のサイトの名前を変更</button></p>
+        <legend data-words="editions.create.current-site">今のサイト</legend>
+        <p class="posts-hint" id="first-summary" data-words="editions.create.first-note">はじめてエディションを作るときは、今のサイトにも名前を付けます。今のサイトは公開中のエディションになり、URL はそのままです。</p>
+        <p class="edition-tools"><button type="button" id="first-open" aria-expanded="false" aria-controls="first-inputs" data-words="editions.create.first-rename" hidden>今のサイトの名前を変更</button></p>
         <div class="form-field" id="first-inputs">
-          <label for="first-label">表示名</label>
+          <label for="first-label" data-words="editions.field.label">表示名</label>
           <input id="first-label" maxlength="60" autocomplete="off" aria-describedby="first-label-note">
-          <p class="posts-hint" id="first-label-note">管理画面に表示される名前です（例: 2026 年度）。</p>
-          <label for="first-id">アドレスに使う名前</label>
+          <p class="posts-hint" id="first-label-note" data-words="editions.create.first-label-note">管理画面に表示される名前です（例: 2026 年度）。</p>
+          <label for="first-id" data-words="editions.field.id">アドレスに使う名前</label>
           <input id="first-id" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-describedby="first-id-note">
-          <p class="posts-hint" id="first-id-note">英小文字・数字・ハイフンで入力します（例: 2026）。次のエディションを作成したあとも、エディションの一覧の「名前を変更」で変えられます。</p>
+          <p class="posts-hint" id="first-id-note" data-words="editions.create.first-id-note">英小文字・数字・ハイフンで入力します（例: 2026）。次のエディションを作成したあとも、エディションの一覧の「名前を変更」で変えられます。</p>
         </div>
       </fieldset>
       <div class="form-field">
-        <label for="new-label">表示名</label>
+        <label for="new-label" data-words="editions.field.label">表示名</label>
         <input id="new-label" maxlength="60" autocomplete="off" aria-describedby="new-label-note">
-        <p class="posts-hint" id="new-label-note">管理画面に表示される名前です（例: 2027 年度）。</p>
+        <p class="posts-hint" id="new-label-note" data-words="editions.create.label-note">管理画面に表示される名前です（例: 2027 年度）。</p>
       </div>
       <div class="form-field">
-        <label for="new-id">アドレスに使う名前</label>
+        <label for="new-id" data-words="editions.field.id">アドレスに使う名前</label>
         <input id="new-id" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-describedby="new-id-note">
-        <p class="posts-hint" id="new-id-note">英小文字・数字・ハイフンで入力します（例: 2027）。編集画面などのアドレスに使われます。あとから変更できません。</p>
+        <p class="posts-hint" id="new-id-note" data-words="editions.create.id-note">英小文字・数字・ハイフンで入力します（例: 2027）。編集画面などのアドレスに使われます。あとから変更できません。</p>
       </div>
       <fieldset class="form-field form-choices">
-        <legend>作成方法</legend>
-        <label><input type="radio" name="way" value="copy" checked> コピーして作成 <span class="choice-note">ページ・ヘッダーとフッター・見た目をコピーし、下書きとして作成します</span></label>
-        <label><input type="radio" name="way" value="look"> 見た目だけコピー <span class="choice-note">色・スタイル、データの種類、プラグインだけをコピーし、ページは空の状態から作成します</span></label>
-        <label><input type="radio" name="way" value="blank"> 空の状態から <span class="choice-note">何もコピーしません</span></label>
+        <legend data-words="editions.create.way">作成方法</legend>
+        <label><input type="radio" name="way" value="copy" checked> <span data-words="editions.create.way-copy">コピーして作成</span> <span class="choice-note" data-words="editions.create.way-copy-note">ページ・ヘッダーとフッター・見た目をコピーし、下書きとして作成します</span></label>
+        <label><input type="radio" name="way" value="look"> <span data-words="editions.create.way-look">見た目だけコピー</span> <span class="choice-note" data-words="editions.create.way-look-note">色・スタイル、データの種類、プラグインだけをコピーし、ページは空の状態から作成します</span></label>
+        <label><input type="radio" name="way" value="blank"> <span data-words="editions.create.way-blank">空の状態から</span> <span class="choice-note" data-words="editions.create.way-blank-note">何もコピーしません</span></label>
       </fieldset>
       <div class="form-field" id="from-field">
-        <label for="from">コピー元</label>
+        <label for="from" data-words="editions.create.from">コピー元</label>
         <select id="from"></select>
         <p class="posts-hint problem-note" id="from-note" hidden></p>
       </div>
       <fieldset class="form-field form-choices" id="what-field">
-        <legend>コピーする内容</legend>
-        <label><input type="checkbox" id="copy-pages" checked> サイトのページ（トップページと翻訳ページを含む）</label>
-        <label><input type="checkbox" id="copy-parts" checked> ヘッダーとフッター</label>
-        <label><input type="checkbox" id="copy-look" checked> 見た目（色・スタイル、データの種類、プラグイン）</label>
-        <label><input type="checkbox" id="copy-design" checked> フォント</label>
+        <legend data-words="editions.create.what">コピーする内容</legend>
+        <label><input type="checkbox" id="copy-pages" checked> <span data-words="editions.create.what-pages">サイトのページ（トップページと翻訳ページを含む）</span></label>
+        <label><input type="checkbox" id="copy-parts" checked> <span data-words="editions.create.what-parts">ヘッダーとフッター</span></label>
+        <label><input type="checkbox" id="copy-look" checked> <span data-words="editions.create.what-look">見た目（色・スタイル、データの種類、プラグイン）</span></label>
+        <label><input type="checkbox" id="copy-design" checked> <span data-words="nav.item.fonts">フォント</span></label>
         <div class="entry-types" id="entry-types-field" hidden>
-          <p class="entry-types-title" id="entry-types-title">データ</p>
+          <p class="entry-types-title" id="entry-types-title" data-words="editions.create.what-entries">データ</p>
           <div id="entry-types" role="group" aria-labelledby="entry-types-title"></div>
-          <p class="posts-hint" id="entry-types-note">データは年ごとに変わることが多いため、初期状態ではコピーしません。必要なデータの種類だけ選んでください。</p>
+          <p class="posts-hint" id="entry-types-note" data-words="editions.create.entries-note">データは年ごとに変わることが多いため、初期状態ではコピーしません。必要なデータの種類だけ選んでください。</p>
         </div>
       </fieldset>
       <div class="edition-plan" id="plan" aria-live="polite"></div>
       <div class="form-actions">
-        <button type="submit" class="primary" id="create">作成</button>
+        <button type="submit" class="primary" id="create" data-words="editions.create.button">作成</button>
         <p class="posts-status" id="create-status" role="status" aria-live="polite"></p>
       </div>
     </form>

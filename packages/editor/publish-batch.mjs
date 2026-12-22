@@ -116,7 +116,7 @@ async function load() {
   if (clock) {
     parts.at.min = clock.now;
     parts.at.value = nextHour(clock.now);
-    parts.zone.textContent = `（${zoneWords(clock.timeZone)}）`;
+    parts.zone.textContent = words('posts.batch.zone', { zone: zoneWords(clock.timeZone) });
   }
   draw();
 }

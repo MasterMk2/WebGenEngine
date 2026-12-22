@@ -2,19 +2,34 @@
 // button that changes it, and a note under it. Kept apart from the page so that it is tested. And the
 // words of a plugin added from a zip on this list (nocode-plugins.md §4.4), the check before one
 // whose parts pages use is turned off (§4.5), and a plugin's rules (§5.9). Taking one out is
-// plugin-export-core.mjs.
+// plugin-export-core.mjs. The words are the table's (words/<language>/plugins.json, admin-english.md
+// §26); what a plugin wrote (its names, a rule's words) goes in as it is.
+
+import { words, wordsParts } from './words.mjs';
 
 const STATES = {
-  on: '有効',
-  off: '無効',
-  changed: '無効（必要な権限が変わりました）',
-  clash: '無効（データの種類の名前が重複しています）',
-  broken: '読み込めません',
-  held: '停止中（同梱のものと内容が異なります）',
+  on: words('plugins.state.on'),
+  off: words('plugins.state.off'),
+  changed: words('plugins.state.changed'),
+  clash: words('plugins.state.clash'),
+  broken: words('plugins.state.broken'),
+  held: words('plugins.state.held'),
 };
 
 // Where the site shares the editor's address, only WebGenEngine's own scripts run (standalone.md §8.3).
-const SAME_ORIGIN = '編集画面と公開サイトが同じアドレス（オリジン）にあるため、有効にできません。この構成で有効にできるのは、サイトを見る人のブラウザで動くスクリプトのうち、WebGenEngine に同梱のもの（内容が同一のもの）だけです。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください。';
+const SAME_ORIGIN = words('plugins.note.same-origin');
+
+// Sentences one after another, those there are (English puts a space between them).
+const sentences = (...list) => list.filter((s) => s !== '').join(words('common.sentence.separator'));
+
+// Names as one string: 「A」「B」.
+const quotedNames = (names) => names.map((name) => words('plugins.quoted', { name })).join(words('plugins.quoted.separator'));
+
+// A line in segments (ruleLine says what they are): what the plugin wrote as a segment of its own (value),
+// the table's word cut at its {name}s with the segments given in their places, and lists of them.
+const value = (text) => ({ text: String(text ?? ''), value: true });
+const segments = (key, values = {}) => wordsParts(key, values).flat().map((p) => (typeof p === 'string' ? { text: p } : p));
+const listed = (items, separator) => items.flatMap((item, i) => [...(i > 0 && separator !== '' ? [{ text: separator }] : []), ...item]);
 
 /**
  * Where a plugin comes from, after its id and version (plugins.md §9): WebGenEngine's own (its bytes
@@ -24,9 +39,9 @@ const SAME_ORIGIN = '編集画面と公開サイトが同じアドレス（オ�
  * @param {{bundled?: boolean, from?: string}} plugin
  */
 export function originText(plugin) {
-  if (plugin.from === 'added') return '画面からインポート';
-  if (plugin.bundled === true) return plugin.from === 'wge' ? 'WebGenEngine に同梱' : 'WebGenEngine に同梱（サーバー管理者が置いたコピー）';
-  if (plugin.bundled === false) return plugin.from === 'wge' ? 'WebGenEngine のフォルダにあるが、同梱のものと内容が異なる' : '同梱のものと同じ名前の、サーバー管理者が置いたもの（内容が異なる）';
+  if (plugin.from === 'added') return words('plugins.origin.added');
+  if (plugin.bundled === true) return plugin.from === 'wge' ? words('plugins.origin.bundled') : words('plugins.origin.bundled-copy');
+  if (plugin.bundled === false) return plugin.from === 'wge' ? words('plugins.origin.differs') : words('plugins.origin.same-id');
   return '';
 }
 
@@ -37,36 +52,36 @@ export function originText(plugin) {
 export function describePlugin(plugin) {
   // A new version whose scripts would be past what a page loads waits as one with new rights does (plugins.md §8.6.1 の 5).
   const scriptsMany = plugin.state === 'changed' && plugin.reason === 'scripts-many';
-  const state = plugin.state === 'clash' && plugin.problem?.key === 'parts' ? '無効（共通パーツの名前が重複しています）' : scriptsMany ? '無効（スクリプトの数が上限を超えます）' : (STATES[plugin.state] ?? plugin.state);
+  const state = plugin.state === 'clash' && plugin.problem?.key === 'parts' ? words('plugins.state.clash-parts') : scriptsMany ? words('plugins.state.scripts-many') : (STATES[plugin.state] ?? plugin.state);
   const problem = plugin.problem ? `${plugin.problem.key}: ${plugin.problem.message}` : '';
   // One added from this screen is fixed by whoever made it, and added again (or deleted) here.
-  const fixer = plugin.from === 'added' ? 'プラグインを修正してインポートし直すか、削除してください。' : null;
+  const fixer = plugin.from === 'added' ? words('plugins.fix.added') : null;
   // Not WebGenEngine's own bytes, where only those may run: why, and no button that would be refused.
   if (plugin.sameOrigin === true && (plugin.state === 'off' || plugin.state === 'changed')) {
-    return { state, action: null, note: plugin.bundled === false ? `${SAME_ORIGIN}このプラグインは、同梱のものと同じ名前ですが内容が異なります。` : SAME_ORIGIN };
+    return { state, action: null, note: plugin.bundled === false ? sentences(SAME_ORIGIN, words('plugins.note.same-origin-differs')) : SAME_ORIGIN };
   }
   switch (plugin.state) {
     case 'on':
-      return { state, action: { kind: 'disable', text: '無効にする', primary: false }, note: '' };
+      return { state, action: { kind: 'disable', text: words('plugins.action.disable'), primary: false }, note: '' };
     case 'off':
-      return { state, action: { kind: 'enable', text: '上の権限を許可して有効にする', primary: true }, note: '' };
+      return { state, action: { kind: 'enable', text: words('plugins.action.enable'), primary: true }, note: '' };
     case 'changed': {
       if (scriptsMany) {
-        return { state, action: { kind: 'enable', text: '有効にし直す', primary: true }, note: `${plugin.problem?.message ?? ''}。ほかのスクリプトのプラグインを無効にしてから、有効にし直してください。` };
+        return { state, action: { kind: 'enable', text: words('plugins.action.enable-again'), primary: true }, note: words('plugins.note.scripts-many', { problem: plugin.problem?.message ?? '' }) };
       }
-      const was = (plugin.approved ?? []).join('・') || 'なし';
-      return { state, action: { kind: 'enable', text: '上の権限を許可し直して有効にする', primary: true }, note: `前に許可した権限: ${was}。新しいバージョンが別の権限を必要としているため、許可し直すまで動作しません。` };
+      const was = (plugin.approved ?? []).join(words('plugins.note.changed-separator')) || words('plugins.note.changed-none');
+      return { state, action: { kind: 'enable', text: words('plugins.action.allow-again'), primary: true }, note: words('plugins.note.changed', { permissions: was }) };
     }
     case 'held':
       return {
         state,
-        action: { kind: 'disable', text: '無効にする', primary: false },
-        note: `内容が WebGenEngine に同梱のものと異なるため、公開サイトでは動作していません（ページはこのプラグインなしで表示されます）。サーバー管理者がサーバーの WGE_DATA/plugins/${plugin.id ?? ''}/ にあるコピーを削除すると、同梱のものが使われます。`,
+        action: { kind: 'disable', text: words('plugins.action.disable'), primary: false },
+        note: words('plugins.note.held', { id: plugin.id ?? '' }),
       };
     case 'clash':
-      return { state, action: null, note: `${problem}。${fixer ?? (plugin.problem?.key === 'parts' ? 'サイトの共通パーツか、プラグインの共通パーツの名前を変更してください。' : 'サーバー管理者に、プラグインか types.json のデータの種類の名前を変更するよう依頼してください。')}` };
+      return { state, action: null, note: words('plugins.note.problem', { problem, fix: fixer ?? (plugin.problem?.key === 'parts' ? words('plugins.fix.clash-parts') : words('plugins.fix.clash-types')) }) };
     case 'broken':
-      return { state, action: null, note: `${problem}。${fixer ?? 'サーバー管理者に、プラグインのフォルダの修正を依頼してください。'}` };
+      return { state, action: null, note: words('plugins.note.problem', { problem, fix: fixer ?? words('plugins.fix.broken') }) };
     default:
       return { state, action: null, note: problem };
   }
@@ -74,7 +89,7 @@ export function describePlugin(plugin) {
 
 /** The line after a change, and whether it can be undone from there. */
 export function changedText(name, kind) {
-  return kind === 'enable' ? `「${name}」を有効にしました。` : `「${name}」を無効にしました。入力したデータは削除されていません。もう一度有効にすると元どおり表示されます。`;
+  return kind === 'enable' ? words('plugins.change.enabled', { name }) : words('plugins.change.disabled', { name });
 }
 
 /**
@@ -83,36 +98,36 @@ export function changedText(name, kind) {
  */
 export function offTooText(offToo) {
   if (!Array.isArray(offToo) || offToo.length === 0) return '';
-  return `名前が重なって止まっていたプラグイン${offToo.map((o) => `「${o.name}」`).join('')}も無効にしました（ひとりでに有効にはなりません）。使うときは、一覧でもう一度有効にしてください。`;
+  return words('plugins.change.off-too', { names: quotedNames(offToo.map((o) => o.name)) });
 }
 
 /** Whether a plugin may be deleted here: one added from this screen that is not on (nocode-plugins.md §4.4). */
 export const deletable = (plugin) => plugin?.from === 'added' && plugin.state !== 'on';
 
-// "追加するもの: <kind> 「a」「b」" in segments (as ruleLine's): each name the plugin wrote apart, to be shown
-// isolated (the second review of ⑤b, 低-b); none without any.
-const addsLine = (kind, labels) => (labels.length === 0 ? [] : [{ text: `追加するもの: ${kind} ` }, ...labels.flatMap((l) => [{ text: '「' }, { text: String(l ?? ''), value: true }, { text: '」' }])]);
+// "追加するもの: <kind> 「a」「b」" in segments (as ruleLine's), `key` the word of its kind: each name the
+// plugin wrote apart, to be shown isolated (the second review of ⑤b, 低-b); none without any.
+const addsLine = (key, labels) => (labels.length === 0 ? [] : segments(key, { names: listed(labels.map((l) => segments('plugins.quoted', { name: value(l) })), words('plugins.quoted.separator')) }));
 
 /** What a plugin adds besides types and scripts: its parts, as one line in segments (none without them). */
 export function partsLine(plugin) {
-  return addsLine('共通パーツ', (Array.isArray(plugin?.parts) ? plugin.parts : []).map((p) => p.label));
+  return addsLine('plugins.adds.parts', (Array.isArray(plugin?.parts) ? plugin.parts : []).map((p) => p.label));
 }
 
 /** Its data types, as one line in segments (none without them). */
 export function typesLine(plugin) {
-  return addsLine('データの種類', (Array.isArray(plugin?.types) ? plugin.types : []).map((t) => t.label));
+  return addsLine('plugins.adds.types', (Array.isArray(plugin?.types) ? plugin.types : []).map((t) => t.label));
 }
 
 /** Its stylesheets (plugins.md §12.3), by their files' names, as one line in segments (none without them). */
 export function stylesLine(plugin) {
-  return addsLine('スタイル（CSS）', (Array.isArray(plugin?.styles) ? plugin.styles : []).filter((f) => typeof f === 'string'));
+  return addsLine('plugins.adds.styles', (Array.isArray(plugin?.styles) ? plugin.styles : []).filter((f) => typeof f === 'string'));
 }
 
 // ------------------------------------------------------------ a plugin's rules (nocode-plugins.md §5.9)
 
 // A condition in words, by the field's name (the plugin's list knows no form's labels). As rules-core.mjs
 // says them, kept here so that this page needs no other file.
-const OPS = { equals: 'と等しい', contains: 'を含む', filled: 'が空でない', empty: 'が空' };
+const OPS = { equals: 'plugins.rule.equals', contains: 'plugins.rule.contains', filled: 'plugins.rule.filled', empty: 'plugins.rule.empty' };
 
 /**
  * What one of a plugin's rules does, as it is declared (the admin reads it before allowing its rights),
@@ -130,37 +145,41 @@ const OPS = { equals: 'と等しい', contains: 'を含む', filled: 'が空で�
  * @param {{listed?: boolean}} [options]
  * @returns {{text: string, value?: boolean, state?: 'on'|'off'}[]}
  */
-export function ruleLine(rule, { listed = false } = {}) {
-  const w = (text) => ({ text });
-  const v = (text) => ({ text: String(text ?? ''), value: true });
+export function ruleLine(rule, { listed: inList = false } = {}) {
   const off = rule.enabled === false;
   // In the check of an update, one an admin turned off, or that comes in off (`off`, the review of #216);
   // in the list, one an admin turned off (A18's finding).
-  const state = off ? '無効（プラグインで設定）' : rule.off === true ? (listed ? ADMIN_OFF : '無効') : '有効';
-  const out = [{ text: state, state: state === '有効' ? 'on' : 'off' }, w(' ルール「'), v(rule.label), w('」：フォーム「'), v(rule.on?.form), w('」が送信されたとき')];
+  const state = off ? words('plugins.rule.off-plugin') : rule.off === true ? (inList ? ADMIN_OFF : words('plugins.rule.off')) : words('plugins.rule.on');
   const rows = rule.if?.all ?? rule.if?.any ?? [];
-  rows.forEach((c, i) => {
-    out.push(w(i === 0 ? '（条件: ' : (rule.if?.all ? '、かつ ' : '、または ')), w('欄「'), v(c.field));
-    out.push(...(c.is === 'equals' || c.is === 'contains' ? [w('」が「'), v(c.value), w(`」${OPS[c.is]}`)] : [w(`」${OPS[c.is] ?? ''}`)]));
-    if (i === rows.length - 1) out.push(w('）'));
-  });
-  for (const a of rule.do ?? []) {
-    out.push(w('、'));
-    if (a.action === 'notify') {
-      out.push(w('メールで通知（件名「'), v(a.subject));
-      if (!Array.isArray(a.fields)) out.push(w('」、含める欄: すべての欄）'));
-      else if (a.fields.length === 0) out.push(w('」、内容を含めない）'));
-      else out.push(w('」、含める欄: '), ...a.fields.flatMap((f, i) => [...(i > 0 ? [w('・')] : []), v(f)]), w('）'));
-      continue;
-    }
-    out.push(w('データ「'), v(a.typeLabel ?? a.type));
-    if (a.typeFrom === 'site') out.push(w('」（サイトのデータの種類）'));
-    else if (a.typeFrom === 'self') out.push(w('」（このプラグインのデータの種類）'));
-    else if (a.typeFrom?.plugin) out.push(w('」（プラグイン「'), v(a.typeFrom.plugin), w('」のデータの種類）'));
-    else out.push(w('」（このサイトに無いデータの種類）'));
-    out.push(w('の下書きを作成（コピー: '), ...Object.entries(a.map ?? {}).flatMap(([item, field], i) => [...(i > 0 ? [w('、')] : []), w('欄 '), v(field), w(' → 項目 '), v(item)]), w('）'));
-  }
-  return out;
+  const conditions = rows.map((c) => segments(OPS[c.is] ?? 'plugins.rule.field', { field: value(c.field), value: value(c.value) }));
+  return [
+    { text: state, state: off || rule.off === true ? 'off' : 'on' },
+    { text: ' ' },
+    ...segments('plugins.rule.when', {
+      label: value(rule.label),
+      form: value(rule.on?.form),
+      conditions: rows.length === 0 ? [] : segments('plugins.rule.conditions', { list: listed(conditions, words(rule.if?.all ? 'plugins.rule.and' : 'plugins.rule.or')) }),
+    }),
+    ...(rule.do ?? []).flatMap((a) => [{ text: words('common.list.separator') }, ...(a.action === 'notify' ? notifyLine(a) : entryLine(a))]),
+  ];
+}
+
+// What a rule sends: the subject, and the fields put in (all of them when it names none).
+function notifyLine(a) {
+  const subject = value(a.subject);
+  if (!Array.isArray(a.fields)) return segments('plugins.rule.notify-all', { subject });
+  if (a.fields.length === 0) return segments('plugins.rule.notify-none', { subject });
+  return segments('plugins.rule.notify-fields', { subject, fields: listed(a.fields.map((f) => [value(f)]), words('plugins.rule.notify-fields.separator')) });
+}
+
+// The draft a rule makes: the data type and whose it is, and which field goes in which item.
+function entryLine(a) {
+  const from = a.typeFrom === 'site' ? segments('plugins.rule.type-site')
+    : a.typeFrom === 'self' ? segments('plugins.rule.type-self')
+      : a.typeFrom?.plugin ? segments('plugins.rule.type-plugin', { plugin: value(a.typeFrom.plugin) })
+        : segments('plugins.rule.type-none');
+  const copies = Object.entries(a.map ?? {}).map(([item, field]) => segments('plugins.rule.copy', { field: value(field), item: value(item) }));
+  return segments('plugins.rule.entry', { type: value(a.typeLabel ?? a.type), from, copies: listed(copies, words('common.list.separator')) });
 }
 
 /** Segments as plain words (the tests, and what a screen reader of the whole line reads). */
@@ -172,11 +191,11 @@ export function rulesLines(plugin, options = {}) {
 }
 
 /** A rule an admin turned off on the rules' screen, as the list of plugins says it (A18's finding). */
-export const ADMIN_OFF = '無効（フォームのルールの画面で設定）';
+export const ADMIN_OFF = words('plugins.rule.off-admin');
 
 /** Where to turn back on what an admin turned off, under a plugin's rules in the list; null when none is. */
 export function rulesOffNote(plugin) {
-  return (Array.isArray(plugin?.rules) ? plugin.rules : []).some((r) => r?.off === true) ? '無効にしたルールは、「フォームのルール」の画面で有効に戻せます。' : null;
+  return (Array.isArray(plugin?.rules) ? plugin.rules : []).some((r) => r?.off === true) ? words('plugins.rules.off-note') : null;
 }
 
 /**
@@ -186,14 +205,12 @@ export function rulesOffNote(plugin) {
  */
 export function ruleOffsLines(ruleOffs) {
   const list = (key) => (Array.isArray(ruleOffs?.[key]) ? ruleOffs[key] : []);
-  const named = (before, r, after) => [{ text: before }, { text: String(r?.label ?? ''), value: true }, { text: after }];
+  const named = (key, r) => segments(key, { label: value(r?.label) });
   return [
-    ...list('kept').map((r) => named('ルール「', r, '」は、無効にしてあるため、更新しても無効のままです。')),
-    ...list('gone').map((r) => named('無効にしてあるルール「', r, '」は、この版に無いため無くなります。')),
+    ...list('kept').map((r) => named('plugins.rules.kept', r)),
+    ...list('gone').map((r) => named('plugins.rules.gone', r)),
     // A rule the plugin had off in the version before, on in this one (wasOff; the second review of #216, 低-1).
-    ...list('new').map((r) => (r?.wasOff === true
-      ? named('プラグインが無効にしていたルール「', r, '」は、この版で有効になりますが、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。')
-      : named('新しいルール「', r, '」は、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。'))),
+    ...list('new').map((r) => named(r?.wasOff === true ? 'plugins.rules.woken' : 'plugins.rules.new', r)),
   ];
 }
 
@@ -202,21 +219,21 @@ export function ruleOffsLines(ruleOffs) {
  * (rules-core.mjs's PRIVACY_NOTE; the review of ⑤b, 低-4), without what only the site's own rule's
  * author can do (choose the fields).
  */
-export const RULES_PRIVACY = 'ルールがデータの下書きにコピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴に残り、バックアップとサイトのエクスポートにも含まれます。下書きをゴミ箱に移しても、お問い合わせを削除しても、データベースと変更履歴・バックアップには残ります。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。';
+export const RULES_PRIVACY = words('plugins.rules.privacy');
 
 /** What stays of the drafts the rules made in a plugin's types, said before it is turned off (中-1). */
-const draftsWords = (n) => `このプラグインのデータの種類に、ルールが作成した未確認の下書きが ${n} 件あります。無効にすると表示されなくなり、ルールの下書きの上限にも数えなくなります（データベースには残り、もう一度有効にすると表示されます）。`;
+const draftsWords = (n) => words('plugins.disable.drafts', { count: n });
 
 /** The question before deleting one added from the screen, with what stays of its types' drafts. */
 export function deleteWords(plugin) {
   const n = Number.isInteger(plugin?.ruleDrafts) ? plugin.ruleDrafts : 0;
-  return `プラグイン「${plugin?.name ?? ''}」を削除しますか？\nインポートしたファイルはサーバーから削除され、元に戻せません（もう一度使うときは、zip ファイルをインポートし直します）。${n > 0 ? `\nこのプラグインのデータの種類にある、ルールが作成した未確認の下書き ${n} 件は、データベースに残ります（同じプラグインをインポートして有効にすると、また表示されます）。` : ''}`;
+  return [words('plugins.delete.ask', { name: plugin?.name ?? '' }), ...(n > 0 ? [words('plugins.delete.ask-drafts', { count: n })] : [])].join('\n');
 }
 
 /** Pages as one line: 「A」「B」ほか 2 ページ (the first $max by their titles). */
 export function pagesLine(pages, max = 3) {
-  const titles = (Array.isArray(pages) ? pages : []).map((p) => `「${p.title || p.id}」`);
-  return titles.length > max ? `${titles.slice(0, max).join('')}ほか ${titles.length - max} ページ` : titles.join('');
+  const titles = (Array.isArray(pages) ? pages : []).map((p) => p.title || p.id);
+  return titles.length > max ? words('plugins.pages.more', { list: quotedNames(titles.slice(0, max)), count: titles.length - max }) : quotedNames(titles);
 }
 
 /**
@@ -231,15 +248,15 @@ export function disableCheck(plugin) {
   if (plugin?.state !== 'on' || (pages.length === 0 && drafts === 0)) return null;
   if (pages.length === 0) return { pages, words: '', copy: null, plain: '', drafts: draftsWords(drafts) };
   const live = pages.filter((p) => p.live);
-  const where = live.length > 0 ? `公開中のページ ${live.length} 件（${pagesLine(live)}）` : `下書きのページ ${pages.length} 件（${pagesLine(pages)}）`;
+  const where = live.length > 0 ? words('plugins.disable.live', { count: live.length, pages: pagesLine(live) }) : words('plugins.disable.draft', { count: pages.length, pages: pagesLine(pages) });
   // Its data types go with it either way (only the parts are copied): their lists on the pages empty.
   const types = Array.isArray(plugin.types) ? plugin.types : [];
-  const typesWords = types.length === 0 ? '' : `ただし、このプラグインのデータの種類（${types.map((t) => `「${t.label}」`).join('')}）は無効になるため、ページの「データ一覧」は空になります（入力したデータは削除されません）。`;
+  const typesWords = types.length === 0 ? '' : words('plugins.disable.types', { names: quotedNames(types.map((t) => t.label)) });
   return {
     pages,
-    words: `「${plugin.name}」の共通パーツは、${where}で使われています。`,
-    copy: `「サイトにコピーしてから無効にする」と、同じ名前の作成した共通パーツとしてサイトに残り、ページは今のまま表示されます（おすすめ）。${typesWords}`,
-    plain: '「そのまま無効にする」と、公開中のページは今のファイルのまま残りますが、次にそのページを公開するときに「共通パーツがありません」と断られます。',
+    words: words('plugins.disable.used', { name: plugin.name, where }),
+    copy: sentences(words('plugins.disable.copy-note'), typesWords),
+    plain: words('plugins.disable.plain-note'),
     drafts: drafts > 0 ? draftsWords(drafts) : '',
   };
 }
@@ -247,7 +264,7 @@ export function disableCheck(plugin) {
 /** The line after turning one off with its parts copied to the site. */
 export function copiedText(name, copied) {
   const parts = Array.isArray(copied) ? copied.length : 0;
-  return `「${name}」の共通パーツ ${parts} 個をサイトにコピーしてから、無効にしました。コピーした共通パーツは、ページ一覧の「作成した共通パーツ」で編集できます。`;
+  return words('plugins.change.copied', { name, count: parts });
 }
 
 // ------------------------------------------------------------ adding one from a zip (§4.4)
@@ -255,11 +272,11 @@ export function copiedText(name, copied) {
 /** What the check says of what adding it does: off until turned on, kept on, or waiting for new rights. */
 export function afterWords(after) {
   return {
-    off: 'インポートしたあと、一覧の「上の権限を許可して有効にする」を押すまで動作しません。',
-    on: '有効のまま新しいバージョンに更新します。共通パーツを使っているページは、すぐに新しい内容で更新されます。',
-    changed: '必要な権限が変わるため、インポートすると無効になり、権限を許可し直すまで動作しません。',
+    off: words('plugins.check.after-off'),
+    on: words('plugins.check.after-on'),
+    changed: words('plugins.check.after-changed'),
     // Approved before but left off now, a name taken (the lines below say which): it stays so.
-    clash: '名前がほかのものと重なるため、インポートしても動作しません（理由は下に表示します）。',
+    clash: words('plugins.check.after-clash'),
   }[after] ?? '';
 }
 
@@ -269,19 +286,18 @@ export function checkLines(res) {
   const lines = [];
   // What it adds, each name it wrote apart (segments, shown isolated; the second review of ⑤b, 低-b).
   const what = [
-    ...(p.parts ?? []).map((x) => ['共通パーツ「', x.label]),
-    ...(p.types ?? []).map((x) => ['データの種類「', x.label]),
+    ...(p.parts ?? []).map((x) => segments('plugins.check.part', { label: value(x.label) })),
+    ...(p.types ?? []).map((x) => segments('plugins.check.type', { label: value(x.label) })),
   ];
   if (what.length > 0) {
-    lines.push([{ text: '追加するもの: ' }, ...what.flatMap(([kind, label], i) => [{ text: `${i > 0 ? '、' : ''}${kind}` }, { text: String(label ?? ''), value: true }, { text: '」' }]),
-      ...(p.media > 0 ? [{ text: `（共通パーツが使う画像 ${p.media} 個を含みます）` }] : [])]);
+    lines.push(segments('plugins.check.adds', { list: listed(what, words('common.list.separator')), images: p.media > 0 ? segments('plugins.check.images', { count: p.media }) : [] }));
   }
   // Its rules (§5.9): each as declared, what copying into data means, and what this site makes of them.
   lines.push(...rulesLines(p));
   if ((p.rules ?? []).some((r) => (r.do ?? []).some((a) => a.action === 'entry'))) lines.push(RULES_PRIVACY);
   lines.push(...(Array.isArray(res?.ruleNotes) ? res.ruleNotes : []));
   lines.push(...ruleOffsLines(res?.ruleOffs));
-  if (res?.update) lines.push(`インストール済みの「${res.previous?.name ?? p.name}」${res.previous?.version ? `（バージョン ${res.previous.version}）` : ''}を置き換えます。`);
+  if (res?.update) lines.push(words('plugins.check.replaces', { name: res.previous?.name ?? p.name, version: res.previous?.version ? words('plugins.check.replaces-version', { version: res.previous.version }) : '' }));
   lines.push(afterWords(res?.after));
   // Kept on with the same rights, a new version's rules run as they are now, not approved again (§5.9);
   // those said off above do not (the plugin's, and those an admin turned off or that come in off; the
@@ -289,25 +305,25 @@ export function checkLines(res) {
   const all = p.rules ?? [];
   const running = all.filter((r) => r.enabled !== false && r.off !== true);
   if (res?.update && res.after === 'on' && running.length > 0) {
-    lines.push(`権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます${running.length < all.length ? '（「無効」のルールは実行されません）' : ''}。`);
+    lines.push(words(running.length < all.length ? 'plugins.check.rules-run-some' : 'plugins.check.rules-run'));
   }
-  if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(`共通パーツを使っている ${res.stops.length} ページ（${pagesLine(res.stops)}）は、次に公開するときに「共通パーツがありません」と断られます。`);
+  if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(words('plugins.check.stops', { count: res.stops.length, pages: pagesLine(res.stops) }));
   // The server says which one stops (this one: the one on first keeps the name); the way out is a version renamed.
-  for (const clash of res?.clashes ?? []) lines.push(`${clash}名前を変更した版をインポートしてください。`);
+  for (const clash of res?.clashes ?? []) lines.push(sentences(clash, words('plugins.check.clash')));
   // Those left off by a name this one frees are not turned on by it (the review of 2026-12-11): they are turned off.
-  for (const o of res?.offToo ?? []) lines.push(`名前が重なって止まっていたプラグイン「${o.name}」は、無効になります。使うときは、一覧でもう一度有効にしてください。`);
+  for (const o of res?.offToo ?? []) lines.push(words('plugins.check.off-too', { name: o.name }));
   // The other sites its parts show or link to (the review of 2026-12-11): those past 30 and those whose
   // names cannot be shown are counted, never left out.
   const hosts = Array.isArray(p.external) ? p.external : [];
   const others = Number.isInteger(p.externalOthers) && p.externalOthers > 0 ? p.externalOthers : 0;
-  if (hosts.length + others > 0) lines.push(`ほかのサイトの画像・埋め込み・リンクを含みます: ${[...hosts, ...(others > 0 ? [`ほか ${others} 件`] : [])].join('、')}`);
-  if (Array.isArray(res?.ignored) && res.ignored.length > 0) lines.push(`plugin.json に書かれていないため読み込まないファイル: ${res.ignored.join('、')}`);
+  if (hosts.length + others > 0) lines.push(words('plugins.check.external', { hosts: [...hosts, ...(others > 0 ? [words('plugins.check.external-others', { count: others })] : [])].join(words('common.list.separator')) }));
+  if (Array.isArray(res?.ignored) && res.ignored.length > 0) lines.push(words('plugins.check.ignored', { files: res.ignored.join(words('common.list.separator')) }));
   return lines.filter((l) => l !== '');
 }
 
 // ------------------------------------------------------------ a zip imported into the site (nocode-plugins.md §4.9, v1's A5)
 
-const KIND_WORDS = { parts: '共通パーツ', types: 'データの種類', rules: 'ルール' };
+const WHAT = { parts: 'plugins.adopt.part', types: 'plugins.adopt.type', rules: 'plugins.adopt.rule' };
 
 /**
  * What importing a zip into the site does to each thing (POST /api/plugin-files/adopt's judgement), a
@@ -316,45 +332,36 @@ const KIND_WORDS = { parts: '共通パーツ', types: 'データの種類', rule
  * types it brings. The way back of R1: no plugin is added.
  */
 export function adoptLines(res) {
-  const w = (text) => ({ text });
-  const v = (text) => ({ text: String(text ?? ''), value: true });
   const lines = [];
-  const what = (kind, item) => [w(`${KIND_WORDS[kind]}「`), v(item.label), w('」')];
   const said = (kind, item) => {
+    const line = (key, values = {}) => segments(key, { what: segments(WHAT[kind], { label: value(item.label) }), ...values });
     switch (item.state) {
       case 'new':
-        return kind === 'parts' ? [...what(kind, item), w('を下書きとして作成します（公開するまで、ページには置けません）。')]
-          : kind === 'types' ? [...what(kind, item), w('を追加します。')]
-            : [...what(kind, item), w('を無効のまま追加します。動かすときは、「フォームのルール」の画面で有効にしてください。')];
+        return line(kind === 'parts' ? 'plugins.adopt.new-part' : kind === 'types' ? 'plugins.adopt.new-type' : 'plugins.adopt.new-rule');
       case 'change':
-        return kind === 'parts' ? [...what(kind, item), w('の下書きを、zip の内容に置き換えます（公開はしません。公開中のページは、公開するまで変わりません）。')]
-          : [...what(kind, item), w('を、zip の内容に置き換えます。')];
+        return line(kind === 'parts' ? 'plugins.adopt.change-part' : 'plugins.adopt.change');
       case 'same':
-        return [...what(kind, item), w('：エクスポートしたときから変わっていないため、何もしません。')];
+        return line('plugins.adopt.same');
       case 'already':
-        return [...what(kind, item), w('：サイトの内容と同じため、何もしません。')];
+        return line('plugins.adopt.already');
       case 'conflict':
         // Rules are not exported: one of the same id is the site's own, whatever the zip says.
-        return [...what(kind, item), w(kind === 'rules' ? '：サイトに同じ id のルールがあるため、上書きしません。'
-          : res?.exported === true ? '：エクスポートしたあとにサイトで変更されているため、上書きしません。'
-            : '：サイトに同じ名前のものがあり、エクスポートしたときの記録が無いため、上書きしません。')];
-      default: {
-        const why = item.why === 'plugin' ? [w('：有効なプラグイン「'), v(item.plugin?.name), w('」が同じ名前を使っているため、インポートできません。')]
-          : item.why === 'deleted' ? [w('：ゴミ箱にあるため、インポートできません。ゴミ箱から復元してから、もう一度選択してください。')]
-            : item.why === 'no-forms' ? [w('：このサイトはフォームを受け付けていないため、インポートできません。')]
-              : item.why === 'too-many' ? [w('：ルールは 20 個までのため、インポートできません。')]
-                : [w('：このサイトでは共通パーツを作成できないため、インポートできません。')];
-        return [...what(kind, item), ...why];
-      }
+        return line(kind === 'rules' ? 'plugins.adopt.conflict-rule' : res?.exported === true ? 'plugins.adopt.conflict' : 'plugins.adopt.conflict-unknown');
+      default:
+        return item.why === 'plugin' ? line('plugins.adopt.refused-plugin', { plugin: value(item.plugin?.name) })
+          : item.why === 'deleted' ? line('plugins.adopt.refused-deleted')
+            : item.why === 'no-forms' ? line('plugins.adopt.refused-no-forms')
+              : item.why === 'too-many' ? line('plugins.adopt.refused-too-many')
+                : line('plugins.adopt.refused-parts');
     }
   };
   for (const kind of ['parts', 'types', 'rules']) {
     for (const item of Array.isArray(res?.[kind]) ? res[kind] : []) lines.push(said(kind, item));
   }
   for (const r of Array.isArray(res?.refs) ? res.refs : []) {
-    lines.push([w('データの種類「'), v(r.typeLabel), w('」の項目「'), v(r.field), w('」の参照先を、インポートするデータの種類（このサイトのもの）にします。')]);
+    lines.push(segments('plugins.adopt.ref', { type: value(r.typeLabel), field: value(r.field) }));
   }
-  if (lines.length === 0) lines.push('インポートするものはありません。');
+  if (lines.length === 0) lines.push(words('plugins.adopt.nothing'));
   return lines;
 }
 
@@ -368,22 +375,22 @@ export const adoptWrites = (res) => ['parts', 'types', 'rules'].some((k) => (Arr
 export function adoptedText(res) {
   const t = res?.taken ?? {};
   const failed = [];
-  if (t.types && t.types.ok !== true) failed.push(`データの種類（${t.types.status === 409 ? 'ほかの画面で変更されたため' : t.types.message ?? '保存できなかったため'}）`);
-  if (t.rules && t.rules.ok !== true) failed.push(`ルール（${t.rules.status === 409 ? 'ほかの画面で変更されたため' : t.rules.message ?? '保存できなかったため'}）`);
+  const why = (r) => (r?.status === 409 ? words('plugins.adopted.why-changed') : r?.message ?? words('plugins.adopted.why-not-saved'));
+  if (t.types && t.types.ok !== true) failed.push(words('plugins.adopted.types', { why: why(t.types) }));
+  if (t.rules && t.rules.ok !== true) failed.push(words('plugins.adopted.rules', { why: why(t.rules) }));
   for (const [name, p] of Object.entries(t.parts ?? {})) {
-    if (p?.ok !== true) failed.push(`共通パーツ「${name}」（${p?.status === 409 ? 'ほかの画面で変更されたため' : p?.message ?? '保存できなかったため'}）`);
+    if (p?.ok !== true) failed.push(words('plugins.adopted.part', { name, why: why(p) }));
   }
   const parts = Object.values(t.parts ?? {}).some((p) => p?.ok === true);
-  const done = `サイトにインポートしました。${parts ? '共通パーツは下書きです。「ページ一覧」の「共通パーツ」から確認して公開してください。' : ''}`;
-  return failed.length === 0 ? done : `${done}次のものはインポートしませんでした：${failed.join('、')}。もう一度選択してやり直してください。`;
+  const done = sentences(words('plugins.adopted.done'), parts ? words('plugins.adopted.parts-draft') : '');
+  return failed.length === 0 ? done : sentences(done, words('plugins.adopted.failed', { list: failed.join(words('common.list.separator')) }));
 }
 
 /** Why a zip was not checked or added, in words; null when the reason is not one of these (said as the server says it). */
 export function importRefusal(res) {
   if (['scripts', 'styles', 'reserved-id', 'manifest', 'storage', 'on', 'too-many', 'too-large', 'clash'].includes(res?.reason) && typeof res.message === 'string') return res.message;
   if (res?.reason === 'invalid') {
-    const key = res.problem?.key ?? '';
-    return `プラグインを読み込めません（plugin.json の ${key}）: ${res.problem?.message ?? ''}。`;
+    return words('plugins.import.invalid', { key: res.problem?.key ?? '', message: res.problem?.message ?? '' });
   }
   return null;
 }

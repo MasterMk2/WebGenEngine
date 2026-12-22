@@ -1,32 +1,34 @@
 <!doctype html>
-<html lang="ja" data-words-groups="plugin-ui">
+<html lang="ja" data-words-groups="plugin-ui plugins source">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>プラグイン – WebGenEngine</title>
+<title data-words="plugins.page.title">プラグイン – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 <!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
 <script src="look-boot.js"></script>
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name" id="site-name">プラグイン</span>
+  <span class="page-name" id="site-name" data-words="plugins.page.heading">プラグイン</span>
   <div class="group end"></div>
 </header>
 <main class="posts">
   <section aria-labelledby="plugins-title">
-    <h1 id="plugins-title">プラグイン</h1>
-    <p class="posts-hint">サーバー管理者が追加したプラグインと、WebGenEngine に同梱のプラグイン（WebGenEngine 単独で動かしている場合）、この画面でインポートしたプラグインが表示されます。プラグインは有効にするまで動作しません。有効にするときは、必要な権限を確認してから許可してください。</p>
+    <h1 id="plugins-title" data-words="plugins.page.heading">プラグイン</h1>
+    <p class="posts-hint" data-words="plugins.page.hint">サーバー管理者が追加したプラグインと、WebGenEngine に同梱のプラグイン（WebGenEngine 単独で動かしている場合）、この画面でインポートしたプラグインが表示されます。プラグインは有効にするまで動作しません。有効にするときは、必要な権限を確認してから許可してください。</p>
   </section>
   <p class="posts-status" id="status" role="status" aria-live="polite"></p>
   <ul class="post-list plugin-list" id="plugin-list" aria-labelledby="plugins-title"></ul>
   <!-- A plugin without scripts, added from a zip (nocode-plugins.md §4.4): where WebGenEngine runs on its own. -->
   <section class="ops-section plugin-import" id="import" aria-labelledby="import-title" hidden>
-    <h2 id="import-title">プラグインをインポート</h2>
-    <p class="posts-hint">エクスポートしたプラグイン（zip ファイル）を選択すると、追加されるものと必要な権限を確認できます。インポートしたプラグインは、有効にするまで動作しません。スクリプトを含むプラグインはインポートできません（サーバー管理者がサーバーに置きます）。</p>
+    <h2 id="import-title" data-words="plugins.import.heading">プラグインをインポート</h2>
+    <p class="posts-hint" data-words="plugins.import.hint">エクスポートしたプラグイン（zip ファイル）を選択すると、追加されるものと必要な権限を確認できます。インポートしたプラグインは、有効にするまで動作しません。スクリプトを含むプラグインはインポートできません（サーバー管理者がサーバーに置きます）。</p>
     <div class="ops-actions">
-      <button type="button" id="import-choose">ZIP ファイルを選択…</button>
+      <button type="button" id="import-choose" data-words="plugins.import.choose">ZIP ファイルを選択…</button>
       <input type="file" id="import-file" accept=".zip,application/zip" hidden>
       <span class="posts-hint source-file-name" id="import-name"></span>
     </div>
@@ -35,22 +37,22 @@
       <h3 class="source-summary" id="import-plugin"></h3>
       <p class="plugin-description" id="import-description"></p>
       <div class="plugin-rights">
-        <h3>必要な権限</h3>
+        <h3 data-words="plugins.rights.heading">必要な権限</h3>
         <ul id="import-rights"></ul>
       </div>
       <ul class="plugin-import-lines" id="import-lines"></ul>
       <div class="ops-actions">
-        <button type="button" class="primary" id="import-run">インポート</button>
-        <button type="button" id="adopt-check">サイトにインポート…</button>
+        <button type="button" class="primary" id="import-run" data-words="plugins.import.run">インポート</button>
+        <button type="button" id="adopt-check" data-words="plugins.adopt.check">サイトにインポート…</button>
       </div>
-      <p class="posts-hint">「サイトにインポート…」は、プラグインとしてではなく、中の共通パーツ・データの種類・ルールをこのサイトのものとしてインポートします（各画面で編集できます。プラグインとしてエクスポートして手で直したものを戻すときに使います）。</p>
+      <p class="posts-hint" data-words="plugins.adopt.hint">「サイトにインポート…」は、プラグインとしてではなく、中の共通パーツ・データの種類・ルールをこのサイトのものとしてインポートします（各画面で編集できます。プラグインとしてエクスポートして手で直したものを戻すときに使います）。</p>
     </div>
     <div class="source-report" id="adopt-report" hidden>
-      <h3 class="source-summary">サイトにインポートすると</h3>
+      <h3 class="source-summary" data-words="plugins.adopt.heading">サイトにインポートすると</h3>
       <ul class="plugin-import-lines" id="adopt-lines"></ul>
       <div class="ops-actions">
-        <button type="button" class="primary" id="adopt-run">サイトにインポート</button>
-        <button type="button" id="adopt-cancel">キャンセル</button>
+        <button type="button" class="primary" id="adopt-run" data-words="plugins.adopt.run">サイトにインポート</button>
+        <button type="button" id="adopt-cancel" data-words="common.cancel">キャンセル</button>
       </div>
     </div>
   </section>

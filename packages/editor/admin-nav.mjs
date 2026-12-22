@@ -3,7 +3,7 @@
 // the unified 「サイトを見る」 link in the toolbar, and the edition being edited beside the site's name
 // with the menu to choose another (edition-menu.mjs, docs/design/edition-switcher.md).
 
-import { editionOf, editionPageOf, rememberEdition } from './edition-core.mjs';
+import { editionOf, editionPageOf, rememberEdition, serverRoot } from './edition-core.mjs';
 import { drawEditionMenu } from './edition-menu.mjs';
 import { apiAnswerOf, firstPing } from './first-ping.mjs';
 import { markWords } from './security-core.mjs';
@@ -51,7 +51,6 @@ async function ask(name, ping) {
     case 'cron': return given(`${site}cron`);
     case 'security': return 'yes';
     case 'editions': {
-      const { serverRoot } = await import('./editions-core.mjs').catch(() => ({ serverRoot: () => null }));
       const root = serverRoot(location.pathname);
       if (root === null) return 'no';
       const edition = editionOf(ping);
