@@ -4,17 +4,27 @@
 // Japanese lacks it too; in HTML its text and its values escaped, only the code's Html as it is; and
 // a request's language (its header, its cookie, its browser), taken only when it is one WGE has, so
 // that nothing in it names another file. The tables themselves are checked by words.test.mjs; here,
-// the editor's tables of a language put together as one (StaticFiles::words, admin-english.md §2.7).
+// the editor's tables of a language put together as one (StaticFiles::words, admin-english.md §2.7), and
+// what a source breaks (packages/source) said in either language, with what is published the same (§36).
 // Usage: php packages/server/test-words.php
 
 declare(strict_types=1);
 
 require __DIR__ . '/Words.php';
 require __DIR__ . '/StaticFiles.php';
+foreach (['SourceFormat', 'Renderer', 'Fonts', 'Displays', 'Parts', 'Templates'] as $file) {
+    require_once __DIR__ . "/../source/php/{$file}.php";
+}
 
 use WebGenEngine\Server\Html;
 use WebGenEngine\Server\StaticFiles;
 use WebGenEngine\Server\Words;
+use WebGenEngine\Source\Fonts;
+use WebGenEngine\Source\Renderer;
+use WebGenEngine\Source\RenderError;
+use WebGenEngine\Source\SourceError;
+use WebGenEngine\Source\SourceFormat;
+use WebGenEngine\Source\Templates;
 
 $failures = [];
 $passed = 0;
@@ -129,6 +139,93 @@ check($real->read(null) === '' && $real->read(['word' => 7, 'with' => []]) === '
 check($real->read(['word' => '../../secret.x', 'with' => []]) === '../../secret.x', 'a key that is a path reads no file');
 check($real->read(Words::keep('auth.passphrase-short', ['min' => '{min}<b>'])) === $real->t('auth.passphrase-short', ['min' => '{min}<b>']), 'a value\'s own braces are not read');
 
+// ------------------------------------------------- part 4c: what a source breaks (§36)
+
+$sourceRoot = dirname(__DIR__) . '/source';
+$isJa = static fn (string $text): bool => preg_match('/[\x{3040}-\x{30ff}\x{3400}-\x{9fff}\x{ff01}-\x{ff60}]/u', $text) === 1;
+$json = static fn (string $file): array => json_decode((string) file_get_contents("{$sourceRoot}/{$file}"), true, 512, JSON_THROW_ON_ERROR);
+// Every word both implementations are held to (fixtures/words): as the server reads one kept, in either
+// language. A name someone wrote is not a word of WGE's: Japanese in one is put aside for the English.
+$asKept = static function (array $of, bool $names) use (&$asKept, $isJa): array {
+    return ['word' => $of['word'], 'with' => array_map(static fn (mixed $v): mixed => is_array($v) ? $asKept($v, $names) : (!$names && is_string($v) && $isJa($v) ? 'x' : $v), $of['with'] ?? [])];
+};
+$wrong = [];
+$cases = $json('fixtures/words/errors.json');
+foreach ($cases as $c) {
+    $english = $real->read($asKept($c['expect']['words'], false));
+    if ($jaReal->read($asKept($c['expect']['words'], true)) !== $c['expect']['message'] || $isJa($english) || str_contains($english, 'source-errors.') || preg_match('/\{[A-Za-z]+\}/', $english) === 1) {
+        $wrong[] = "{$c['name']}: {$english}";
+    }
+}
+check($wrong === [] && count($cases) > 150, 'what a source breaks, kept: the Japanese it was before there was a table, and English with none left: ' . json_encode($wrong, JSON_UNESCAPED_UNICODE));
+// The errors themselves are made in the language of now, and keep their words for another.
+$format = SourceFormat::fromSchemaFile($sourceRoot . '/schema.json');
+$broken = static function () use ($format): SourceError {
+    try {
+        $format->parse("<Section>\n");
+    } catch (SourceError $e) {
+        return $e;
+    }
+    throw new LogicException('read');
+};
+$made = static function (?Words $words) use ($broken, $format, $sourceRoot): array {
+    $before = Words::speak($words);
+    try {
+        return [$broken(), (new Templates($format))->templateProblem($format->parse("<Divider />\n"), 'post')['message'], Fonts::fromFile($sourceRoot)->check(['body' => 'no-such-font'])['message'] ?? null];
+    } finally {
+        Words::speak($before);
+    }
+};
+[$inJa, $layoutJa, $fontJa] = $made(null);
+[$inEn, $layoutEn, $fontEn] = $made($real);
+check($inJa->getMessage() === 'E_UNCLOSED_TAG (1:1) <Section> が閉じられていません' && $inEn->getMessage() === 'E_UNCLOSED_TAG (1:1) <Section> is not closed', 'an error is said in the language of the request: ' . $inJa->getMessage() . ' | ' . $inEn->getMessage());
+check($layoutJa === '記事のレイアウトには「本文」を 1 つ置いてください。' && $layoutEn === 'Place 1 “Content” in this layout (Post).', 'a word within a word too: ' . $layoutEn);
+check(is_string($fontJa) && $isJa($fontJa) && is_string($fontEn) && !$isJa($fontEn), 'a problem that is no exception too: ' . json_encode([$fontJa, $fontEn], JSON_UNESCAPED_UNICODE));
+check($broken()->getMessage() === $inJa->getMessage() && $real->read($inJa->words) === '<Section> is not closed' && $jaReal->read(json_decode(json_encode($inEn->words), true)) === '<Section> が閉じられていません', 'then Japanese again; what an error keeps is said in the language of whoever reads it');
+// What is published does not go with the language of who publishes: each page and stylesheet the
+// writer's own cases have, the same to the byte in both, and as they are kept there.
+$theme = $json('theme.default.json');
+$css = (string) file_get_contents($sourceRoot . '/render/base.css');
+$patched = static function (array $base, array $patch) use (&$patched): array {
+    foreach ($patch as $k => $v) {
+        $base[$k] = is_array($v) && !array_is_list($v) && is_array($base[$k] ?? null) ? $patched($base[$k], $v) : $v;
+    }
+    return array_filter($base, static fn (mixed $v): bool => $v !== null);
+};
+$write = static function (array $c, Words $words) use ($format, $theme, $css, $patched, $json): array {
+    $before = Words::speak($words);
+    try {
+        $renderer = new Renderer($format->schema(), $patched($theme, $c['themePatch'] ?? []), $css);
+        $renderer = $renderer->withBlogLinks($c['blogHref'] ?? null, $c['feedHref'] ?? null);
+        if (isset($c['formAction'])) {
+            $renderer = $renderer->withFormAction(static fn (array $props): string => $c['formAction'] . $props['name']);
+        }
+        $p = $c['page'] ?? ['title' => 't'];
+        $doc = $format->parse($c['source']);
+        $part = static fn (string $of) => isset($p[$of]) ? $format->parse($p[$of]) : null;
+        return [
+            $renderer->renderFragment($doc, '', $c['trustRaw'] ?? false, $c['lang'] ?? 'ja'),
+            $renderer->renderPage($doc, $p['title'], $p['lang'] ?? 'ja', $p['stylesheetHref'] ?? 'style.css', $c['trustRaw'] ?? false, $p['head'] ?? [], $part('header'), $part('footer'), $p['scripts'] ?? [], $p['headerLang'] ?? null, $p['footerLang'] ?? null),
+            $renderer->stylesheet(true, true),
+        ];
+    } catch (RenderError $e) {
+        return [$e->errorCode, $e->key];
+    } finally {
+        Words::speak($before);
+    }
+};
+$pages = array_filter($json('fixtures/render/cases.json'), static fn (array $c): bool => isset($c['source']) && !isset($c['unchecked']) && !isset($c['themeRead']));
+$differ = [];
+$written = 0;
+foreach ($pages as $c) {
+    $en = $write($c, $real);
+    if ($en !== $write($c, $jaReal) || (count($en) === 3 && (isset($c['html']) && $en[0] !== $c['html'] || isset($c['pageHtml']) && $en[1] !== $c['pageHtml']))) {
+        $differ[] = $c['name'];
+    }
+    $written += count($en) === 3 ? 1 : 0;
+}
+check($differ === [] && $written > 100, "what is published is the same to the byte in English ({$written} pages): " . json_encode($differ, JSON_UNESCAPED_UNICODE));
+
 // ------------------------------------------------- part 5: the editor's tables of a language as one (§2.7)
 
 $editor = dirname(__DIR__) . '/editor';
@@ -137,7 +234,8 @@ foreach (['ja', 'en'] as $lang) {
     $groups = [];
     $clash = [];
     $expected = [];
-    foreach (glob("{$editor}/words/{$lang}/*.json") ?: [] as $file) {
+    // (And those of packages/source, what a source breaks: §36.)
+    foreach ([...glob("{$editor}/words/{$lang}/*.json") ?: [], ...glob(dirname(__DIR__) . "/source/words/{$lang}/*.json") ?: []] as $file) {
         $table = json_decode((string) file_get_contents($file), true);
         check(is_array($table) && !array_is_list($table) || $table === [], "{$lang}/" . basename($file) . ' is an object');
         foreach (is_array($table) ? $table : [] as $key => $value) {
@@ -152,6 +250,7 @@ foreach (['ja', 'en'] as $lang) {
     $read = StaticFiles::read($editor, "words/{$lang}.json");
     $all = $read === null ? null : json_decode($read[1], true);
     check($read !== null && $read[0] === 'application/json; charset=utf-8' && $all === $expected && count($expected) > 1000, "words/{$lang}.json: every group's words, as they are (" . count($expected) . ' keys)');
+    check(isset($all['source-errors.tag.unclosed']), "words/{$lang}.json has what a source breaks");
     check(!file_exists("{$editor}/words/{$lang}.json"), "words/{$lang}.json is made each time, never a file beside the groups (it could differ from them)");
     check(StaticFiles::read($editor, "words/{$lang}.json") === $read, "words/{$lang}.json: the same each time (its ETag stays)");
 }
@@ -167,6 +266,7 @@ file_put_contents("{$dir}/odd/ja/d.json", '{"y":"why"}');
 $odd = StaticFiles::words("{$dir}/odd/ja");
 check($odd === '{"0":"zero","1":"one","":"none","x.count":{"one":"{count} item","other":"{count} items"},"x.empty":{},"x.list":[1,2],"x.ja":"日本語 / \\\\ \\"q\\"","y":"why"}', 'put together as written: ' . $odd);
 mkdir("{$dir}/odd/en", 0775, true);
+check(StaticFiles::words("{$dir}/odd/en", "{$dir}/odd/ja") === null && StaticFiles::words("{$dir}/odd/ja", "{$dir}/odd/fr", "{$dir}/odd/en") === $odd, 'the source\'s alone are no answer, and without them the editor\'s are');
 check(StaticFiles::words("{$dir}/odd/en") === null && StaticFiles::words("{$dir}/odd/fr") === null, 'no group read, no folder: none (the editor then reads the groups one by one)');
 mkdir("{$dir}/odd/[a] b", 0775, true);
 file_put_contents("{$dir}/odd/[a] b/a.json", '{"z":"zed"}');

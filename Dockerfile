@@ -11,6 +11,8 @@ COPY packages/source/schema.json packages/source/theme.default.json packages/sou
 COPY packages/source/render packages/source/render
 COPY packages/source/js packages/source/js
 COPY packages/source/php packages/source/php
+# The words of what a source breaks, read by both (docs/design/admin-english.md §36).
+COPY packages/source/words packages/source/words
 COPY packages/editor packages/editor
 COPY packages/server/Api.php packages/server/Blog.php packages/server/Data.php packages/server/Front.php packages/server/PageStore.php packages/server/Plugins.php packages/server/Site.php packages/server/StaticFiles.php packages/server/SvcAuth.php packages/server/trusted-front.php packages/server/
 # Publishing at a set time, cron and the backups (docs/design/operations.md): php packages/server/trusted-front.php --cron

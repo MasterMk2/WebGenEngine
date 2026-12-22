@@ -4,7 +4,8 @@
 // to the tables have no Japanese left in their strings (the others are only counted); a page's
 // Japanese is where a key names it, as the Japanese table has it. Then the functions: a word filled
 // once, its form for a number, the Japanese one where English lacks it, the parts for elements to go
-// between, and the language, never a path. The server's side of the same tables: test-words.php.
+// between, and the language, never a path. The server's side of the same tables: test-words.php. The table
+// of packages/source (what a source breaks) is one for its JS and its PHP, which name the same keys (§36).
 // Usage: node --test packages/editor/words.test.mjs
 
 import { test } from 'node:test';
@@ -17,6 +18,7 @@ import { cookieLang, fromBrowser, langOf, LANGS, words, wordsLang, wordsParts } 
 
 const editorDir = fileURLToPath(new URL('./', import.meta.url));
 const serverDir = fileURLToPath(new URL('../server/', import.meta.url));
+const sourceDir = fileURLToPath(new URL('../source/', import.meta.url));
 const JA = /[぀-ヿ㐀-鿿！-｠]/;
 const KEY = /^[a-z0-9-]+(?:\.[a-z0-9-]+){1,3}$/;
 const PLACE = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
@@ -25,10 +27,11 @@ const FILE = /\.(?:html|mjs|js|json|css|php|txt|svg|png|jpg|xml|zip|md|sqlite)$/
 
 const listed = (dir, keep) => readdirSync(dir).filter(keep).sort();
 
-// Each side: its tables, and the code that names their keys.
+// Each side: its tables, a group they have, and the code that names their keys.
 const SIDES = {
-  editor: { tables: join(editorDir, 'words'), dir: editorDir, code: listed(editorDir, (f) => (f.endsWith('.mjs') && !f.endsWith('.test.mjs')) || f.endsWith('.html') || f === 'words-boot.js') },
-  server: { tables: join(serverDir, 'words'), dir: serverDir, code: listed(serverDir, (f) => f.endsWith('.php') && !f.startsWith('test-')) },
+  editor: { tables: join(editorDir, 'words'), has: 'common.json', dir: editorDir, code: listed(editorDir, (f) => (f.endsWith('.mjs') && !f.endsWith('.test.mjs')) || f.endsWith('.html') || f === 'words-boot.js') },
+  server: { tables: join(serverDir, 'words'), has: 'auth.json', dir: serverDir, code: listed(serverDir, (f) => f.endsWith('.php') && !f.startsWith('test-')) },
+  source: { tables: join(sourceDir, 'words'), has: 'source-errors.json', dir: sourceDir, code: ['js', 'php'].flatMap((of) => listed(join(sourceDir, of), (f) => /\.(?:mjs|php)$/.test(f) && !f.startsWith('run-fixtures.')).map((f) => `${of}/${f}`)) },
 };
 
 /**
@@ -69,6 +72,11 @@ const MOVED = {
   server: [
     'Accounts.php',
     'Words.php',
+  ],
+  // All of its code, but the runners of the fixtures (their own cases are Japanese), admin-english.md §36.
+  source: [
+    'js/displays.mjs', 'js/fonts.mjs', 'js/messages.mjs', 'js/parts.mjs', 'js/render.mjs', 'js/sanitize-html.mjs', 'js/source-format.mjs', 'js/templates.mjs',
+    'php/Displays.php', 'php/Fonts.php', 'php/HtmlSanitizer.php', 'php/Messages.php', 'php/Parts.php', 'php/Renderer.php', 'php/SourceFormat.php', 'php/Templates.php',
   ],
 };
 const NOT_YET = {};
@@ -152,21 +160,21 @@ function keysNamed(file, source, groups) {
  */
 function composed(file, source) {
   const found = [];
-  for (const m of source.matchAll(/\b(?:words|wordsParts)\(\s*(`[^`]*`|'[^']*'\s*\+|[A-Za-z_$][\w$.[\]]*\s*\+)/g)) found.push(m[0]);
+  for (const m of source.matchAll(/\b(?:words|wordsParts|said)\(\s*(`[^`]*`|'[^']*'\s*\+|[A-Za-z_$][\w$.[\]]*\s*\+)/g)) found.push(m[0]);
   if (file.endsWith('.php')) {
-    for (const m of source.matchAll(/(?:->(?:t|html)|::(?:say|keep))\(\s*('[^']*'\s*\.|"[^"]*\$[^"]*"|\$[\w>-]+\s*\.)/g)) found.push(m[0]);
+    for (const m of source.matchAll(/(?:->(?:t|html)|::(?:say|keep|said))\(\s*('[^']*'\s*\.|"[^"]*\$[^"]*"|\$[\w>-]+\s*\.)/g)) found.push(m[0]);
   }
   return found;
 }
 
 // ------------------------------------------------------------ the tables
 
-for (const [side, { tables: root }] of Object.entries(SIDES)) {
+for (const [side, { tables: root, has }] of Object.entries(SIDES)) {
   test(`${side}: the tables are there in both languages, the same files and keys, each key in the file of its first segment`, () => {
     const t = tablesOf(root);
     assert.deepEqual(Object.keys(t), ['en', 'ja'], 'one folder for each language WGE has');
     assert.deepEqual(Object.keys(t.en), Object.keys(t.ja), 'the same files');
-    assert.ok(Object.keys(t.ja).includes(side === 'editor' ? 'common.json' : 'auth.json'));
+    assert.ok(Object.keys(t.ja).includes(has));
     for (const file of Object.keys(t.ja)) {
       assert.deepEqual(Object.keys(t.en[file]).sort(), Object.keys(t.ja[file]).sort(), `${file}: the same keys in both`);
       for (const key of Object.keys(t.ja[file])) {
@@ -213,12 +221,27 @@ test('server: a refusal\'s words end a sentence in each language (the screens pu
   for (const [key, value] of sentences(t.ja)) assert.ok(value.endsWith('。'), `${key} ends with 「。」`);
   for (const [key, value] of sentences(t.en)) assert.ok(/[.]$/.test(value), `${key} ends with "."`);
   // The other groups have words a screen ends itself ("{problem}. {fix}"): ended in both languages, or in neither.
-  const en = flat(t.en);
-  for (const [key, value] of Object.entries(flat(t.ja))) {
-    for (const form of typeof en[key] === 'string' ? [en[key]] : Object.values(en[key])) {
-      assert.equal(form.endsWith('.'), value.endsWith('。'), `${key}: ended in both languages, or in neither: ${form.slice(-40)}`);
+  for (const { ja, en } of [t, tablesOf(SIDES.source.tables)].map((of) => ({ ja: flat(of.ja), en: flat(of.en) }))) {
+    for (const [key, value] of Object.entries(ja)) {
+      for (const form of typeof en[key] === 'string' ? [en[key]] : Object.values(en[key])) {
+        assert.equal(form.endsWith('.'), value.endsWith('。'), `${key}: ended in both languages, or in neither: ${form.slice(-40)}`);
+      }
     }
   }
+});
+
+test('source: its JS and its PHP name the same keys, but for what only PHP can meet; no group of its own is another side\'s', () => {
+  const groups = new Set(['source-errors']);
+  const named = (of) => new Set(SIDES.source.code.filter((f) => f.startsWith(of)).flatMap((f) => [...keysNamed(f, readFileSync(join(sourceDir, f), 'utf8'), groups)]));
+  const [js, php] = [named('js/'), named('php/')];
+  assert.ok(js.size > 100, `${js.size} keys`);
+  assert.deepEqual([...js].filter((k) => !php.has(k)), [], 'in JS alone');
+  // Bytes that are no UTF-8 (a JS string has none), and a list for a component's attributes (PHP's array).
+  assert.deepEqual([...php].filter((k) => !js.has(k)).sort(), ['source-errors.edit.props', 'source-errors.encoding'], 'in PHP alone');
+  // An attribute refused is said from its name on, for the editor to put the field's name there (describeError).
+  const en = flat(tablesOf(SIDES.source.tables).en);
+  for (const [key, value] of Object.entries(en).filter(([k]) => k.startsWith('source-errors.value.') && placesOf(en[k]).includes('name'))) assert.match(value, /^\{name\} /, `${key}: ${value}`);
+  for (const other of [SIDES.editor, SIDES.server]) assert.ok(!Object.keys(tablesOf(other.tables).ja).includes('source-errors.json'), other.dir);
 });
 
 // ------------------------------------------------------------ the code's keys
@@ -361,6 +384,7 @@ test('the key checks find what they are for', () => {
   assert.equal(composed('a.php', '$w->t(self::MESSAGES[$r])').length, 0);
   assert.equal(composed('a.php', "Words::say('auth.' . \$r)").length + composed('a.php', 'Words::keep("auth.{$r}")').length, 2);
   assert.equal(composed('a.php', 'Words::say(self::RIGHTS[$r])').length, 0);
+  assert.equal(composed('a.php', "Messages::said('source-errors.' . \$r)").length + composed('a.mjs', 'said(`source-errors.${x}`)').length, 2);
 });
 
 test('editor.mjs puts the shared parts\' names into the preview\'s HTML escaped (§3.1)', () => {

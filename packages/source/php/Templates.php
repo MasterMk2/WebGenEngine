@@ -16,23 +16,27 @@ require_once __DIR__ . '/SourceFormat.php';
 
 final class TemplateError extends \RuntimeException
 {
+    /** @param array{word: string, with: array<string, mixed>} $words why, as a key and what fills it (Messages::said()); the message is that said */
     public function __construct(
         public readonly string $errorCode,
         public readonly ?int $sourceLine,
         public readonly ?int $sourceColumn,
-        string $message,
+        public readonly array $words,
     ) {
-        parent::__construct($errorCode . ($sourceLine === null ? '' : " ({$sourceLine}:{$sourceColumn})") . ' ' . $message);
+        parent::__construct($errorCode . ($sourceLine === null ? '' : " ({$sourceLine}:{$sourceColumn})") . ' ' . Messages::text($words));
     }
 }
 
 final class Templates
 {
     /** The words of the kinds of layout (schema.json's "layouts"), for the messages. */
-    private const KIND_WORDS = ['post' => '記事', 'posts' => '記事一覧', 'page' => 'ページ', 'front' => 'トップページ'];
+    private const KIND_NAMES = [
+        'post' => 'source-errors.layout-kind.post', 'posts' => 'source-errors.layout-kind.posts', 'page' => 'source-errors.layout-kind.page', 'front' => 'source-errors.layout-kind.front',
+    ];
     /** The words of the parts that belong in layouts, for the messages. */
-    private const PART_WORDS = [
-        'Content' => '本文', 'PostTitle' => '記事のタイトル', 'PostDate' => '日付', 'PostTerms' => 'カテゴリー・タグ', 'PostPager' => '前後の記事', 'ListTitle' => '一覧の見出し', 'PostList' => '記事一覧',
+    private const PART_NAMES = [
+        'Content' => 'source-errors.layout-part.content', 'PostTitle' => 'source-errors.layout-part.post-title', 'PostDate' => 'source-errors.layout-part.post-date', 'PostTerms' => 'source-errors.layout-part.post-terms',
+        'PostPager' => 'source-errors.layout-part.post-pager', 'ListTitle' => 'source-errors.layout-part.list-title', 'PostList' => 'source-errors.layout-part.post-list',
     ];
     /** A layout holds no form (its address and ids are a page's own; forms.md §2), as a part does not. */
     private const FORM_PARTS = ['Form', 'Field', 'Submit'];
@@ -61,20 +65,25 @@ final class Templates
         }
     }
 
-    private static function word(string $name): string
+    /** @return string|array{word: string, with: array<string, mixed>} */
+    private static function word(string $name): string|array
     {
-        return self::PART_WORDS[$name] ?? $name;
+        return isset(self::PART_NAMES[$name]) ? Messages::said(self::PART_NAMES[$name]) : $name;
     }
 
-    private static function kindWord(string $kind): string
+    /** @return string|array{word: string, with: array<string, mixed>} */
+    private static function kindWord(string $kind): string|array
     {
-        return self::KIND_WORDS[$kind] ?? $kind;
+        return isset(self::KIND_NAMES[$kind]) ? Messages::said(self::KIND_NAMES[$kind]) : $kind;
     }
 
-    /** @param list<string> $kinds */
-    private static function kindWords(array $kinds): string
+    /**
+     * @param list<string> $kinds
+     * @return string|array{word: string, with: array<string, mixed>}
+     */
+    private static function kindWords(array $kinds): string|array
     {
-        return implode('・', array_map(self::kindWord(...), $kinds));
+        return Messages::listed(array_map(self::kindWord(...), $kinds));
     }
 
     /**
@@ -151,11 +160,11 @@ final class Templates
         return [$nodes, $bytes, $height + 1];
     }
 
-    /** @return array{code:string,line:?int,column:?int,message:string} */
-    private static function problem(Document $doc, ?Node $node, string $code, string $message): array
+    /** @return array{code:string,line:?int,column:?int,words:array{word: string, with: array<string, mixed>}} as Messages::told() takes it */
+    private static function problem(Document $doc, ?Node $node, string $code, array $words): array
     {
         [$line, $column] = $node === null ? ($doc->childrenDirty ? [null, null] : [1, 1]) : self::placeOf($doc, $node);
-        return ['code' => $code, 'line' => $line, 'column' => $column, 'message' => $message];
+        return ['code' => $code, 'line' => $line, 'column' => $column, 'words' => $words];
     }
 
     /**
@@ -171,10 +180,10 @@ final class Templates
         if ($kind !== null && !in_array($kind, $this->kinds, true)) {
             throw new \InvalidArgumentException('kind: one of ' . implode(', ', $this->kinds) . ', or null');
         }
-        return $this->check($doc, $kind, false);
+        return Messages::told($this->check($doc, $kind, false));
     }
 
-    /** $expanding keeps to the rules that hold whatever the kind (expandTemplate). */
+    /** $expanding keeps to the rules that hold whatever the kind (expandTemplate). Its words are not said yet (problem()). */
     private function check(Document $doc, ?string $kind, bool $expanding): ?array
     {
         $layout = $kind !== null || $expanding;
@@ -184,7 +193,7 @@ final class Templates
                 $any = $any || $c->type !== 'comment';
             }
             if (!$any) {
-                return self::problem($doc, null, 'template-empty', 'レイアウトに部品がありません。部品を 1 つ以上置いてください。');
+                return self::problem($doc, null, 'template-empty', Messages::said('source-errors.template.empty'));
             }
         }
         $seen = [];
@@ -194,7 +203,7 @@ final class Templates
         }
         foreach ($this->placed as $name => $p) {
             if ($p['once'] && in_array($kind, $p['kinds'], true) && !isset($seen[$name])) {
-                return self::problem($doc, null, 'template-missing', self::kindWord($kind) . 'のレイアウトには「' . self::word($name) . '」を 1 つ置いてください。');
+                return self::problem($doc, null, 'template-missing', Messages::said('source-errors.template.missing', ['kind' => self::kindWord($kind), 'part' => self::word($name)]));
             }
         }
         return null;
@@ -211,19 +220,19 @@ final class Templates
             if ($p !== null) {
                 $word = self::word($n->type);
                 if (!$layout) {
-                    return self::problem($doc, $n, 'template-only', "「{$word}」は" . self::kindWords($p['kinds']) . 'のレイアウトの中だけで使えます。');
+                    return self::problem($doc, $n, 'template-only', Messages::said('source-errors.template.only', ['part' => $word, 'kinds' => self::kindWords($p['kinds'])]));
                 }
                 if ($kind !== null && !in_array($kind, $p['kinds'], true)) {
-                    return self::problem($doc, $n, 'template-kind', self::kindWord($kind) . "のレイアウトに「{$word}」は置けません。「{$word}」は" . self::kindWords($p['kinds']) . 'のレイアウトで使えます。');
+                    return self::problem($doc, $n, 'template-kind', Messages::said('source-errors.template.kind', ['kind' => self::kindWord($kind), 'part' => $word, 'kinds' => self::kindWords($p['kinds'])]));
                 }
                 if ($p['once'] && isset($seen[$n->type])) {
-                    return self::problem($doc, $n, 'template-twice', "「{$word}」は 1 つのレイアウトに 1 つだけ置けます。");
+                    return self::problem($doc, $n, 'template-twice', Messages::said('source-errors.template.twice', ['part' => $word]));
                 }
                 $seen[$n->type] = true;
             } elseif ($layout && $n->type === 'Heading' && ($n->props['level'] ?? null) === '1') {
-                return self::problem($doc, $n, 'template-heading1', 'レイアウトに見出し 1 は置けません。見出し 2〜6 を使ってください。');
+                return self::problem($doc, $n, 'template-heading1', Messages::said('source-errors.template.heading1'));
             } elseif ($layout && in_array($n->type, self::FORM_PARTS, true)) {
-                return self::problem($doc, $n, 'template-form', 'レイアウトにフォームは置けません。');
+                return self::problem($doc, $n, 'template-form', Messages::said('source-errors.template.form'));
             }
             if ($n->children !== null) {
                 $found = $this->walk($doc, $n->children, $kind, $layout, $seen);
@@ -248,7 +257,7 @@ final class Templates
     {
         $bad = $this->check($template, null, true);
         if ($bad !== null) {
-            throw new TemplateError($bad['code'], $bad['line'], $bad['column'], $bad['message']);
+            throw new TemplateError($bad['code'], $bad['line'], $bad['column'], $bad['words']);
         }
         $run = (object) ['template' => $template, 'fill' => $page === null ? [] : $page->children, 'nodes' => 0, 'bytes' => 0];
         $this->own($run, $template->children);
@@ -297,13 +306,13 @@ final class Templates
                     $height = max($height, $ch);
                 }
                 if ($run->nodes > $this->limits['nodes']) {
-                    $this->tooLarge($run, $n, 'レイアウトにページを入れると、部品が多すぎます。コメントを含めて ' . number_format($this->limits['nodes']) . ' 個までにしてください。');
+                    $this->tooLarge($run, $n, Messages::said('source-errors.template.too-many', ['nodes' => number_format($this->limits['nodes'])]));
                 }
                 if ($level - 1 + $height > $this->limits['depth']) {
-                    $this->tooLarge($run, $n, "レイアウトにページを入れると、部品の入れ子が深すぎます。{$this->limits['depth']} 段までにしてください。");
+                    $this->tooLarge($run, $n, Messages::said('source-errors.template.too-deep', ['depth' => $this->limits['depth']]));
                 }
                 if ($run->bytes > $this->limits['bytes']) {
-                    $this->tooLarge($run, $n, 'レイアウトにページを入れると、ページの文字が多すぎます。' . number_format($this->limits['bytes']) . ' バイトまでにしてください。');
+                    $this->tooLarge($run, $n, Messages::said('source-errors.template.too-large', ['bytes' => number_format($this->limits['bytes'])]));
                 }
                 array_push($out, ...array_map(self::copyOf(...), $run->fill));
             } elseif ($n->type === 'text' || $n->type === 'comment' || $n->children === null) {
@@ -318,9 +327,9 @@ final class Templates
         return $out;
     }
 
-    private function tooLarge(\stdClass $run, Node $content, string $message): never
+    private function tooLarge(\stdClass $run, Node $content, array $words): never
     {
         [$line, $column] = self::placeOf($run->template, $content);
-        throw new TemplateError('template-too-large', $line, $column, $message);
+        throw new TemplateError('template-too-large', $line, $column, $words);
     }
 }

@@ -13,15 +13,16 @@ require_once __DIR__ . '/SourceFormat.php';
 
 final class PartError extends \RuntimeException
 {
+    /** @param array{word: string, with: array<string, mixed>} $words why, as a key and what fills it (Messages::said()); the message is that said */
     public function __construct(
         public readonly string $errorCode,
         public readonly string $part,
         public readonly ?string $slot,
         public readonly ?int $sourceLine,
         public readonly ?int $sourceColumn,
-        string $message,
+        public readonly array $words,
     ) {
-        parent::__construct($errorCode . ($sourceLine === null ? '' : " ({$sourceLine}:{$sourceColumn})") . ' ' . $message);
+        parent::__construct($errorCode . ($sourceLine === null ? '' : " ({$sourceLine}:{$sourceColumn})") . ' ' . Messages::text($words));
     }
 }
 
@@ -55,27 +56,28 @@ final class Parts
         }
     }
 
-    private function tooMany(string $name): string
+    /** @return array{word: string, with: array<string, mixed>} */
+    private function tooMany(string $name): array
     {
-        return "共通パーツ「{$name}」を展開すると、部品が多すぎます。コメントを含めて " . number_format($this->limits['nodes']) . ' 個までにしてください';
+        return Messages::said('source-errors.part.too-many', ['part' => $name, 'nodes' => number_format($this->limits['nodes'])]);
     }
 
-    private function tooDeep(string $name): string
+    private function tooDeep(string $name): array
     {
-        return "共通パーツ「{$name}」を展開すると、部品の入れ子が深すぎます。{$this->limits['depth']} 段までにしてください";
+        return Messages::said('source-errors.part.too-deep', ['part' => $name, 'depth' => $this->limits['depth']]);
     }
 
-    private function tooLarge(string $name): string
+    private function tooLarge(string $name): array
     {
-        return "共通パーツ「{$name}」を展開すると、ページの文字が多すぎます。" . number_format($this->limits['bytes']) . ' バイトまでにしてください';
+        return Messages::said('source-errors.part.too-large', ['part' => $name, 'bytes' => number_format($this->limits['bytes'])]);
     }
 
     /** Why a Fill does not fit, in words rather than the edit's code. */
-    private static function misfit(string $name, string $slot, string $code): string
+    private static function misfit(string $name, string $slot, string $code): array
     {
         return $code === 'E_UNKNOWN_ATTRIBUTE'
-            ? "共通パーツ「{$name}」の「{$slot}」には、画像やリンク先を指定できません。画像（src・alt）は画像に、リンク先（href）はボタンと画像にだけ指定できます"
-            : "共通パーツ「{$name}」の「{$slot}」には、この内容を入れられません。画像に文字、ボタンにリンクなどは入れられません";
+            ? Messages::said('source-errors.part.fill-attribute', ['part' => $name, 'slot' => $slot])
+            : Messages::said('source-errors.part.fill-content', ['part' => $name, 'slot' => $slot]);
     }
 
     /**
@@ -179,11 +181,11 @@ final class Parts
         return false;
     }
 
-    /** @return array{code:string,line:?int,column:?int,message:string} */
-    private static function problem(Document $doc, ?Node $node, string $code, string $message): array
+    /** @return array{code:string,line:?int,column:?int,words:array{word: string, with: array<string, mixed>}} as Messages::told() takes it */
+    private static function problem(Document $doc, ?Node $node, string $code, array $words): array
     {
         [$line, $column] = $node === null ? ($doc->childrenDirty ? [null, null] : [1, 1]) : self::placeOf($doc, $node);
-        return ['code' => $code, 'line' => $line, 'column' => $column, 'message' => $message];
+        return ['code' => $code, 'line' => $line, 'column' => $column, 'words' => $words];
     }
 
     /**
@@ -194,12 +196,18 @@ final class Parts
      */
     public function definitionProblem(Document $def): ?array
     {
+        return Messages::told(self::definitionFault($def));
+    }
+
+    /** definitionProblem() with its words not said yet (problem()). */
+    private static function definitionFault(Document $def): ?array
+    {
         $any = false;
         foreach ($def->children as $c) {
             $any = $any || $c->type !== 'comment';
         }
         if (!$any) {
-            return self::problem($def, null, 'part-empty', '共通パーツに部品がありません。部品を 1 つ以上置いてください');
+            return self::problem($def, null, 'part-empty', Messages::said('source-errors.part.empty'));
         }
         $seen = [];
         return self::definitionWalk($def, $def->children, $seen);
@@ -213,18 +221,18 @@ final class Parts
                 continue;
             }
             if ($n->type === self::PART) {
-                return self::problem($def, $n, 'part-nested', '共通パーツの中に共通パーツは置けません');
+                return self::problem($def, $n, 'part-nested', Messages::said('source-errors.part.nested'));
             }
             if (in_array($n->type, self::FORM_PARTS, true)) {
-                return self::problem($def, $n, 'part-form', '共通パーツの中にフォームは置けません');
+                return self::problem($def, $n, 'part-form', Messages::said('source-errors.part.form'));
             }
             if ($n->type === 'Heading' && ($n->props['level'] ?? null) === '1') {
-                return self::problem($def, $n, 'part-heading1', '共通パーツに見出し 1 は置けません。見出し 2〜6 を使ってください');
+                return self::problem($def, $n, 'part-heading1', Messages::said('source-errors.part.heading1'));
             }
             if (isset($n->props[self::SLOT])) {
                 $slot = $n->props[self::SLOT];
                 if (isset($seen[$slot])) {
-                    return self::problem($def, $n, 'part-slot-twice', "「{$slot}」が 2 回使われています。ページごとに変える内容の名前は、それぞれ別にしてください");
+                    return self::problem($def, $n, 'part-slot-twice', Messages::said('source-errors.part.slot-twice', ['slot' => $slot]));
                 }
                 $seen[$slot] = true;
             }
@@ -248,7 +256,7 @@ final class Parts
      */
     public function pageProblem(Document $doc): ?array
     {
-        return self::pageWalk($doc, $doc->children);
+        return Messages::told(self::pageWalk($doc, $doc->children));
     }
 
     private static function pageWalk(Document $doc, array $list): ?array
@@ -258,7 +266,7 @@ final class Parts
                 continue;
             }
             if (isset($n->props[self::SLOT])) {
-                return self::problem($doc, $n, 'part-slot', 'slot は共通パーツの定義の中だけで書けます');
+                return self::problem($doc, $n, 'part-slot', Messages::said('source-errors.part.slot'));
             }
             if ($n->children !== null) {
                 $found = self::pageWalk($doc, $n->children);
@@ -381,16 +389,16 @@ final class Parts
         return $out;
     }
 
-    private static function fail(\stdClass $run, string $code, string $part, ?string $slot, ?Node $node, string $message): never
+    private static function fail(\stdClass $run, string $code, string $part, ?string $slot, ?Node $node, array $words): never
     {
         [$line, $column] = self::placeOf($run->doc, $node);
-        throw new PartError($code, $part, $slot, $line, $column, $message);
+        throw new PartError($code, $part, $slot, $line, $column, $words);
     }
 
-    private static function note(\stdClass $run, string $code, string $part, ?string $slot, Node $node, string $message): void
+    private static function note(\stdClass $run, string $code, string $part, ?string $slot, Node $node, array $words): void
     {
         [$line, $column] = self::placeOf($run->doc, $node);
-        $run->notices[] = ['code' => $code, 'part' => $part, 'slot' => $slot, 'line' => $line, 'column' => $column, 'message' => $message];
+        $run->notices[] = Messages::told(['code' => $code, 'part' => $part, 'slot' => $slot, 'line' => $line, 'column' => $column, 'words' => $words]);
     }
 
     /** @param array<string, list<int>> $slots each slot's path in the copy, the first of each name */
@@ -430,18 +438,18 @@ final class Parts
     {
         $name = $part->props['name'];
         if (!array_key_exists($name, $run->parts)) {
-            self::fail($run, 'part-missing', $name, null, $part, "共通パーツ「{$name}」がありません。名前を確認してください");
+            self::fail($run, 'part-missing', $name, null, $part, Messages::said('source-errors.part.missing', ['part' => $name]));
         }
         $def = $run->parts[$name];
         if (!$def instanceof Document) {
             throw new \InvalidArgumentException("parts.{$name}: a document");
         }
         if (!array_key_exists($name, $run->checked)) {
-            $run->checked[$name] = $this->definitionProblem($def);
+            $run->checked[$name] = self::definitionFault($def);
         }
         $bad = $run->checked[$name];
         if ($bad !== null) {
-            self::fail($run, $bad['code'], $name, null, $part, "共通パーツ「{$name}」は使えません。{$bad['message']}");
+            self::fail($run, $bad['code'], $name, null, $part, Messages::said('source-errors.part.refused', ['part' => $name, 'why' => $bad['words']]));
         }
 
         // A copy of the definition, in a document of its own, where the edit operations apply the
@@ -456,7 +464,7 @@ final class Parts
             }
             $slot = $fill->props[self::SLOT];
             if (!array_key_exists($slot, $slots)) {
-                self::note($run, 'part-unused', $name, $slot, $fill, "共通パーツ「{$name}」には「{$slot}」がありません。この内容は表示されません");
+                self::note($run, 'part-unused', $name, $slot, $fill, Messages::said('source-errors.part.unused', ['part' => $name, 'slot' => $slot]));
                 continue;
             }
             $path = $slots[$slot];
@@ -479,14 +487,14 @@ final class Parts
                 if ($e->errorCode === 'E_TOO_MANY' || $e->errorCode === 'E_TOO_DEEP') {
                     self::fail($run, 'part-too-large', $name, $slot, $part, $e->errorCode === 'E_TOO_MANY' ? $this->tooMany($name) : $this->tooDeep($name));
                 }
-                $message = self::misfit($name, $slot, $e->errorCode);
+                $words = self::misfit($name, $slot, $e->errorCode);
                 if (!$run->lenient) {
-                    self::fail($run, 'part-fill', $name, $slot, $fill, $message);
+                    self::fail($run, 'part-fill', $name, $slot, $fill, $words);
                 }
                 $target->props = $beforeProps;
                 $target->children = $beforeChildren;
                 $scratch->nodeCount = null;
-                self::note($run, 'part-fill', $name, $slot, $fill, $message);
+                self::note($run, 'part-fill', $name, $slot, $fill, $words);
             }
         }
 

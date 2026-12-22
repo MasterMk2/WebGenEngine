@@ -5,12 +5,16 @@
 import { createSanitizer, rawHtmlProblem } from './sanitize-html.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates } from './templates.mjs';
+import { said, textOf } from './messages.mjs';
 
+// `key` is where the value refused is (theme.color, head.url…); `words` is why, as a key and what fills
+// it (messages.mjs); the message is that said.
 export class RenderError extends Error {
-  constructor(code, key, message) {
-    super(`${code} ${key}: ${message}`);
+  constructor(code, key, words) {
+    super(`${code} ${key}: ${textOf(words)}`);
     this.code = code;
     this.key = key;
+    this.words = words;
   }
 }
 
@@ -83,7 +87,7 @@ const BLOG_HREF = /^(?:https?:\/\/[^\x00-\x20\x7f"<>\\]+|(?![A-Za-z][A-Za-z0-9+.
 // The addresses of the blog and its feed for the links to them (null: none), checked.
 function blogHrefs({ blogHref = null, feedHref = null }) {
   for (const [key, v] of [['blogHref', blogHref], ['feedHref', feedHref]]) {
-    if (v !== null && v !== undefined && (typeof v !== 'string' || !BLOG_HREF.test(v))) throw new RenderError('E_BLOG_HREF', key, '使えないリンク先です');
+    if (v !== null && v !== undefined && (typeof v !== 'string' || !BLOG_HREF.test(v))) throw new RenderError('E_BLOG_HREF', key, said('source-errors.page.blog-link'));
   }
   return { blogHref: blogHref ?? null, feedHref: feedHref ?? null };
 }
@@ -96,24 +100,24 @@ function blogHrefs({ blogHref = null, feedHref = null }) {
 function scriptLines(scripts, analytics = false, tagManager = false) {
   // As PHP reads them, an empty list and an empty object are both none.
   if (scripts == null || (typeof scripts === 'object' && Object.keys(scripts).length === 0)) return [[], []];
-  if (typeof scripts !== 'object' || Array.isArray(scripts)) throw new RenderError('E_SCRIPTS', 'scripts', 'オブジェクトにしてください');
+  if (typeof scripts !== 'object' || Array.isArray(scripts)) throw new RenderError('E_SCRIPTS', 'scripts', said('source-errors.scripts.object'));
   for (const k of Object.keys(scripts)) {
-    if (k !== 'source' && k !== 'files') throw new RenderError('E_SCRIPTS', `scripts.${k}`, '知らない項目です');
+    if (k !== 'source' && k !== 'files') throw new RenderError('E_SCRIPTS', `scripts.${k}`, said('source-errors.option.unknown'));
   }
   const { source, files } = scripts;
-  if (typeof source !== 'string' || !SCRIPT_SOURCE.test(source)) throw new RenderError('E_SCRIPTS', 'scripts.source', '使えない読み込み元です');
-  if (!Array.isArray(files) || files.length === 0 || files.length > MAX_SCRIPTS) throw new RenderError('E_SCRIPTS', 'scripts.files', `1〜${MAX_SCRIPTS} 個のファイルの並びにしてください`);
+  if (typeof source !== 'string' || !SCRIPT_SOURCE.test(source)) throw new RenderError('E_SCRIPTS', 'scripts.source', said('source-errors.scripts.source'));
+  if (!Array.isArray(files) || files.length === 0 || files.length > MAX_SCRIPTS) throw new RenderError('E_SCRIPTS', 'scripts.files', said('source-errors.scripts.files', { max: MAX_SCRIPTS }));
   const tags = files.map((f, i) => {
     const src = f !== null && typeof f === 'object' && !Array.isArray(f) ? f.src : undefined;
-    if (typeof src !== 'string' || !SCRIPT_SRC.test(src)) throw new RenderError('E_SCRIPTS', `scripts.files[${i}].src`, 'プラグインのスクリプトの場所にしてください');
-    if (typeof f.integrity !== 'string' || !INTEGRITY.test(f.integrity)) throw new RenderError('E_SCRIPTS', `scripts.files[${i}].integrity`, 'sha384 のハッシュにしてください');
-    if (Object.keys(f).length !== 2) throw new RenderError('E_SCRIPTS', `scripts.files[${i}]`, 'src と integrity だけにしてください');
+    if (typeof src !== 'string' || !SCRIPT_SRC.test(src)) throw new RenderError('E_SCRIPTS', `scripts.files[${i}].src`, said('source-errors.scripts.src'));
+    if (typeof f.integrity !== 'string' || !INTEGRITY.test(f.integrity)) throw new RenderError('E_SCRIPTS', `scripts.files[${i}].integrity`, said('source-errors.scripts.integrity'));
+    if (Object.keys(f).length !== 2) throw new RenderError('E_SCRIPTS', `scripts.files[${i}]`, said('source-errors.scripts.only'));
     return `<script src="${escapeAttr(src)}" integrity="${f.integrity}" defer></script>`;
   });
   let sources = source;
-  for (const [on, file, words] of [[analytics, 'analytics.js', 'アクセス解析のファイル（_wge/analytics.js）'], [tagManager, 'tag-manager.js', 'タグ マネージャーのファイル（_wge/tag-manager.js）']]) {
+  for (const [on, file, words] of [[analytics, 'analytics.js', 'source-errors.scripts.analytics'], [tagManager, 'tag-manager.js', 'source-errors.scripts.tag-manager']]) {
     if (!on) continue;
-    if (source !== "'self'" && !source.endsWith('/_wge/plugins/')) throw new RenderError('E_SCRIPTS', 'scripts.source', `${words}を読み込めない読み込み元です`);
+    if (source !== "'self'" && !source.endsWith('/_wge/plugins/')) throw new RenderError('E_SCRIPTS', 'scripts.source', said(words));
     sources += `${source === "'self'" ? '' : ` ${source.slice(0, -'plugins/'.length)}${file}`} ${GOOGLE_TAG}`;
   }
   return [[`<meta http-equiv="Content-Security-Policy" content="script-src ${escapeAttr(sources)}; object-src 'none'; base-uri 'none'">`], tags];
@@ -237,7 +241,7 @@ function alternatesOk(v) {
 function headLines(title, head, lang) {
   const has = (k) => Object.prototype.hasOwnProperty.call(head, k) && head[k] !== null && head[k] !== undefined;
   for (const k of [...HEAD_KEYS, ...Object.keys(head)]) {
-    if (!HEAD_KEYS.includes(k)) throw new RenderError('E_HEAD', `head.${k}`, '知らない項目です');
+    if (!HEAD_KEYS.includes(k)) throw new RenderError('E_HEAD', `head.${k}`, said('source-errors.option.unknown'));
     if (!has(k)) continue;
     const v = head[k];
     const ok = k === 'url' || k === 'image' ? typeof v === 'string' && ABSOLUTE_URL.test(v)
@@ -250,11 +254,11 @@ function headLines(title, head, lang) {
                   : k === 'tagManager' ? googleTagOk(v, CONTAINER_ID, TAG_MANAGER_SRC)
                     : k === 'structuredData' ? structuredDataOk(v)
                       : typeof v === 'string';
-    if (!ok) throw new RenderError('E_HEAD', `head.${k}`, '使えない値です');
+    if (!ok) throw new RenderError('E_HEAD', `head.${k}`, said('source-errors.option.value'));
   }
   // Both would queue Google's start twice in one dataLayer (and count each view twice when the
   // container has Google Analytics too): one or the other (tag-manager.md §4).
-  if (has('analytics') && has('tagManager')) throw new RenderError('E_HEAD', 'head.tagManager', 'Google アナリティクス（head.analytics）と一緒には使えません');
+  if (has('analytics') && has('tagManager')) throw new RenderError('E_HEAD', 'head.tagManager', said('source-errors.page.analytics-both'));
   const meta = (attr, name, content) => `<meta ${attr}="${name}" content="${escapeAttr(content)}">`;
   const description = has('description') ? head.description : '';
   // Next to the canonical address, or after the description when the page has no address.
@@ -327,23 +331,23 @@ const isObject = (v) => v !== null && typeof v === 'object' && (!Array.isArray(v
 // `optional` names keys that may be left out, each with its own pattern (or a test of its own).
 function checkGroup(theme, group, keys, re, optional = {}) {
   const values = theme[group];
-  if (!isObject(values)) throw new RenderError('E_THEME', group, 'オブジェクトで指定してください');
+  if (!isObject(values)) throw new RenderError('E_THEME', group, said('source-errors.option.object'));
   for (const k of keys) {
-    if (!Object.prototype.hasOwnProperty.call(values, k)) throw new RenderError('E_THEME', `${group}.${k}`, '値がありません');
-    if (typeof values[k] !== 'string' || !re.test(values[k])) throw new RenderError('E_THEME', `${group}.${k}`, '使えない値です');
+    if (!Object.prototype.hasOwnProperty.call(values, k)) throw new RenderError('E_THEME', `${group}.${k}`, said('source-errors.option.missing'));
+    if (typeof values[k] !== 'string' || !re.test(values[k])) throw new RenderError('E_THEME', `${group}.${k}`, said('source-errors.option.value'));
   }
   for (const [k, okRe] of Object.entries(optional)) {
     if (!Object.prototype.hasOwnProperty.call(values, k)) continue;
     const ok = typeof okRe === 'function' ? okRe(values[k]) : typeof values[k] === 'string' && okRe.test(values[k]);
-    if (!ok) throw new RenderError('E_THEME', `${group}.${k}`, '使えない値です');
+    if (!ok) throw new RenderError('E_THEME', `${group}.${k}`, said('source-errors.option.value'));
   }
   for (const k of Object.keys(values)) {
-    if (!keys.includes(k) && !Object.prototype.hasOwnProperty.call(optional, k)) throw new RenderError('E_THEME', `${group}.${k}`, '使えない項目です');
+    if (!keys.includes(k) && !Object.prototype.hasOwnProperty.call(optional, k)) throw new RenderError('E_THEME', `${group}.${k}`, said('source-errors.option.key'));
   }
 }
 
 function checkScalar(theme, key, re) {
-  if (typeof theme[key] !== 'string' || !re.test(theme[key])) throw new RenderError('E_THEME', key, '使えない値です');
+  if (typeof theme[key] !== 'string' || !re.test(theme[key])) throw new RenderError('E_THEME', key, said('source-errors.option.value'));
 }
 
 // A theme's groups, each [the keys it must have, their check, the keys it may have with theirs]: what
@@ -365,7 +369,7 @@ const THEME_SCALARS = { radius: LENGTH, breakpoint: BREAKPOINT };
 
 // Throws RenderError on the first problem, in a fixed order shared with PHP.
 export function validateTheme(schema, theme) {
-  if (!isObject(theme)) throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
+  if (!isObject(theme)) throw new RenderError('E_THEME', '', said('source-errors.theme.object'));
   const groups = themeGroups(schema);
   checkGroup(theme, 'space', ...groups.space);
   checkGroup(theme, 'fontSize', ...groups.fontSize);
@@ -379,7 +383,7 @@ export function validateTheme(schema, theme) {
   if (has('logo')) checkGroup(theme, 'logo', ...groups.logo);
   const known = [...Object.keys(groups), ...Object.keys(THEME_SCALARS)];
   for (const k of Object.keys(theme)) {
-    if (!known.includes(k)) throw new RenderError('E_THEME', k, '使えない項目です');
+    if (!known.includes(k)) throw new RenderError('E_THEME', k, said('source-errors.option.key'));
   }
 }
 
@@ -843,9 +847,9 @@ export function createRenderer(schema, theme, baseCss) {
   // `headerLang` and `footerLang` are the languages the header and footer are written in, when the
   // server knows them (i18n.md §5): one other than the page's says so on its element (rendering.md §7.22).
   function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false, template = null, blogHref = null, feedHref = null, headerLang = null, footerLang = null }) {
-    if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
+    if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', said('source-errors.page.lang'));
     for (const [key, value] of [['headerLang', headerLang], ['footerLang', footerLang]]) {
-      if (value !== null && (typeof value !== 'string' || !LANG.test(value))) throw new RenderError('E_LANG', key, '使えない言語コードです');
+      if (value !== null && (typeof value !== 'string' || !LANG.test(value))) throw new RenderError('E_LANG', key, said('source-errors.page.lang'));
     }
     const partLang = { header: headerLang ?? lang, footer: footerLang ?? lang };
     const given = (k) => head?.[k] !== null && head?.[k] !== undefined;
@@ -930,11 +934,11 @@ export function createRenderer(schema, theme, baseCss) {
   // The plugins' styles as lines of the stylesheet (plugins.md §12), after a line naming each plugin:
   // checked again after the server's checker (E_STYLES), as the PHP's pluginStyleLines.
   function pluginStyleLines(styles) {
-    if (!Array.isArray(styles)) throw new RenderError('E_STYLES', 'pluginStyles', '{id, css} の並びにしてください');
+    if (!Array.isArray(styles)) throw new RenderError('E_STYLES', 'pluginStyles', said('source-errors.styles.list'));
     return styles.flatMap((s, i) => {
-      if (s === null || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).join(',') !== 'id,css') throw new RenderError('E_STYLES', `pluginStyles[${i}]`, 'id と css だけにしてください');
-      if (typeof s.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(s.id)) throw new RenderError('E_STYLES', `pluginStyles[${i}].id`, 'プラグインの id にしてください');
-      if (typeof s.css !== 'string' || !stylesGuarded(s.css)) throw new RenderError('E_STYLES', `pluginStyles[${i}].css`, 'WebGenEngine が検査した CSS にしてください');
+      if (s === null || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).join(',') !== 'id,css') throw new RenderError('E_STYLES', `pluginStyles[${i}]`, said('source-errors.styles.only'));
+      if (typeof s.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(s.id)) throw new RenderError('E_STYLES', `pluginStyles[${i}].id`, said('source-errors.styles.id'));
+      if (typeof s.css !== 'string' || !stylesGuarded(s.css)) throw new RenderError('E_STYLES', `pluginStyles[${i}].css`, said('source-errors.styles.checked'));
       return [`/* plugin ${s.id} */`, s.css];
     });
   }

@@ -8,24 +8,28 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Source;
 
+require_once __DIR__ . '/Messages.php';
+
 // Exception already owns $line (the PHP line), hence sourceLine / sourceColumn.
 final class SourceError extends \RuntimeException
 {
+    /** @param array{word: string, with: array<string, mixed>} $words why, as a key and what fills it (Messages::said()); the message is that said */
     public function __construct(
         public readonly string $errorCode,
         public readonly int $sourceLine,
         public readonly int $sourceColumn,
-        string $message,
+        public readonly array $words,
     ) {
-        parent::__construct("{$errorCode} ({$sourceLine}:{$sourceColumn}) {$message}");
+        parent::__construct("{$errorCode} ({$sourceLine}:{$sourceColumn}) " . Messages::text($words));
     }
 }
 
 final class EditError extends \RuntimeException
 {
-    public function __construct(public readonly string $errorCode, string $message)
+    /** @param array{word: string, with: array<string, mixed>} $words why (as SourceError's) */
+    public function __construct(public readonly string $errorCode, public readonly array $words)
     {
-        parent::__construct("{$errorCode} {$message}");
+        parent::__construct("{$errorCode} " . Messages::text($words));
     }
 }
 
@@ -84,9 +88,10 @@ final class SourceFormat
     private array $embedSources;
     /** @var array{bytes:int,nodes:int,depth:int} what one page may hold (source-format.md §12) */
     private array $limits;
-    private string $tooLarge;
-    private string $tooMany;
-    private string $tooDeep;
+    /** @var array{word: string, with: array<string, mixed>} what a page past each limit is told */
+    private array $tooLarge;
+    private array $tooMany;
+    private array $tooDeep;
     /** @var list<string> the first folders of this site's pages an Embed may not load from (lower case) */
     private array $embedReserved;
 
@@ -110,9 +115,9 @@ final class SourceFormat
             throw new \InvalidArgumentException('schema.limits is missing');
         }
         $this->limits = $schema['limits'];
-        $this->tooLarge = 'ページのソースが大きすぎます。' . number_format($this->limits['bytes']) . ' バイトまでにしてください';
-        $this->tooMany = '部品が多すぎます。コメントを含めて ' . number_format($this->limits['nodes']) . ' 個までにしてください';
-        $this->tooDeep = '部品の入れ子が深すぎます。' . $this->limits['depth'] . ' 段までにしてください';
+        $this->tooLarge = Messages::said('source-errors.too-large', ['bytes' => number_format($this->limits['bytes'])]);
+        $this->tooMany = Messages::said('source-errors.too-many', ['nodes' => number_format($this->limits['nodes'])]);
+        $this->tooDeep = Messages::said('source-errors.too-deep', ['depth' => $this->limits['depth']]);
         $this->embedReserved = $schema['embedReserved'] ?? [];
     }
 
@@ -311,45 +316,45 @@ final class SourceFormat
         return null;
     }
 
-    /** @return array{0:string,1:string}|null [code, message] when invalid */
+    /** @return array{0:string,1:array}|null [code, words] when invalid */
     private function checkValue(array $attr, string $value): ?array
     {
         if (preg_match(self::LONE_CR, $value) === 1) {
-            return ['E_LONE_CR', '改行は \n か \r\n にしてください'];
+            return ['E_LONE_CR', Messages::said('source-errors.value.line-break')];
         }
         $name = $attr['name'];
         switch ($attr['type']) {
             case 'space':
                 return in_array($value, $this->spaceTokens, true) ? null
-                    : ['E_INVALID_VALUE', "{$name} には " . implode(' / ', $this->spaceTokens) . ' のどれかを指定してください'];
+                    : ['E_INVALID_VALUE', Messages::said('source-errors.value.choice', ['name' => $name, 'values' => implode(' / ', $this->spaceTokens)])];
             case 'enum':
                 return in_array($value, $attr['values'], true) ? null
-                    : ['E_INVALID_VALUE', "{$name} には " . implode(' / ', $attr['values']) . ' のどれかを指定してください'];
+                    : ['E_INVALID_VALUE', Messages::said('source-errors.value.choice', ['name' => $name, 'values' => implode(' / ', $attr['values'])])];
             case 'int':
                 // D: without it PHP's $ also matches before a trailing "\n", unlike JS.
                 $ok = preg_match('/^(0|[1-9][0-9]*)$/D', $value) === 1 && (int) $value >= $attr['min'] && (int) $value <= $attr['max'];
-                return $ok ? null : ['E_INVALID_VALUE', "{$name} には {$attr['min']} から {$attr['max']} の整数を指定してください"];
+                return $ok ? null : ['E_INVALID_VALUE', Messages::said('source-errors.value.int', ['name' => $name, 'min' => $attr['min'], 'max' => $attr['max']])];
             case 'url':
                 if ($value === '' || preg_match('/[\x00-\x20\x7f]/', $value) === 1) {
-                    return ['E_INVALID_VALUE', "{$name} に空白や制御文字は使えません"];
+                    return ['E_INVALID_VALUE', Messages::said('source-errors.value.url', ['name' => $name])];
                 }
                 if (preg_match('/^([A-Za-z][A-Za-z0-9+.\-]*):/', $value, $m) === 1 && !in_array(strtolower($m[1]), $this->urlSchemes, true)) {
-                    return ['E_UNSAFE_URL', "{$name} に {$m[1]}: は使えません"];
+                    return ['E_UNSAFE_URL', Messages::said('source-errors.value.scheme', ['name' => $name, 'scheme' => $m[1]])];
                 }
                 return null;
             case 'embed':
                 if ($value === '' || preg_match('/[\x00-\x20\x7f\\\\]/', $value) === 1) {
-                    return ['E_INVALID_VALUE', "{$name} に空白・制御文字・\\ は使えません"];
+                    return ['E_INVALID_VALUE', Messages::said('source-errors.value.embed', ['name' => $name])];
                 }
                 if ($this->embedAllowed($value)) {
                     return null;
                 }
-                return ['E_UNSAFE_URL', $this->sitePageForm($value) ? "{$name} に「.」「..」の階層と、" . implode('・', $this->embedReserved) . ' のフォルダは使えません。埋め込むページのアドレスを、/ からフォルダ名で順に書いてください'
-                    : "{$name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます"];
+                return ['E_UNSAFE_URL', $this->sitePageForm($value) ? Messages::said('source-errors.value.embed-page', ['name' => $name, 'folders' => Messages::listed($this->embedReserved)])
+                    : Messages::said('source-errors.value.embed-source', ['name' => $name])];
             // The length first, so the pattern never reads a long value.
             case 'ident':
                 return strlen($value) <= self::MAX_IDENT && preg_match(self::IDENT, $value) === 1 ? null
-                    : ['E_INVALID_VALUE', "{$name} には、英小文字で始まる英小文字・数字・ハイフンの名前（" . self::MAX_IDENT . ' 文字まで）を書いてください'];
+                    : ['E_INVALID_VALUE', Messages::said('source-errors.value.ident', ['name' => $name, 'max' => self::MAX_IDENT])];
             // Choices separated by "|" (a select field's): each one once, none empty, no space at either end.
             // Split into at most one more than allowed: a value of many "|" makes no long list.
             case 'choices':
@@ -358,7 +363,7 @@ final class SourceFormat
                 foreach ($items as $x) {
                     $ok = $ok && $x !== '' && preg_match('/^ | $/D', $x) !== 1 && preg_match('/[\x00-\x1f\x7f]/', $x) !== 1 && mb_strlen($x, 'UTF-8') <= $attr['maxLength'];
                 }
-                return $ok ? null : ['E_INVALID_VALUE', "{$name} には、| で区切った選択肢（{$attr['max']} 個まで。各 {$attr['maxLength']} 文字まで。前後に空白を置かず、同じものは 1 度だけ）を書いてください"];
+                return $ok ? null : ['E_INVALID_VALUE', Messages::said('source-errors.value.choices', ['name' => $name, 'max' => $attr['max'], 'length' => $attr['maxLength']])];
             default:
                 return null;
         }
@@ -395,10 +400,10 @@ final class SourceFormat
             $this->fail('E_TOO_LARGE', $at, $this->tooLarge);
         }
         if (preg_match('//u', $src) !== 1) {
-            throw new SourceError('E_ENCODING', 1, 1, 'UTF-8 で保存してください');
+            throw new SourceError('E_ENCODING', 1, 1, Messages::said('source-errors.encoding'));
         }
         if (preg_match(self::LONE_CR, $src, $m, PREG_OFFSET_CAPTURE) === 1) {
-            $this->fail('E_LONE_CR', $m[0][1], '改行は \n か \r\n で書いてください');
+            $this->fail('E_LONE_CR', $m[0][1], Messages::said('source-errors.line-break'));
         }
         $newline = preg_match('/\r?\n/', $src, $nl) === 1 ? $nl[0] : "\n";
         $doc = new Document($src, $newline);
@@ -414,7 +419,7 @@ final class SourceFormat
         }
     }
 
-    private function fail(string $code, int $offset, string $message): never
+    private function fail(string $code, int $offset, array $words): never
     {
         $line = 1;
         $lineStart = $this->bom;
@@ -430,7 +435,7 @@ final class SourceFormat
                 $column++;
             }
         }
-        throw new SourceError($code, $line, $column, $message);
+        throw new SourceError($code, $line, $column, $words);
     }
 
     private function startsWith(string $s): bool
@@ -463,17 +468,17 @@ final class SourceFormat
     {
         $start = $this->pos;
         if (preg_match('/^&(?:([a-z]+)|#([0-9]{1,7})|#x([0-9a-fA-F]{1,6}));/', substr($this->src, $this->pos, 12), $m) !== 1) {
-            $this->fail('E_BAD_ENTITY', $start, '& は &amp; と書いてください');
+            $this->fail('E_BAD_ENTITY', $start, Messages::said('source-errors.entity.ampersand'));
         }
         if (($m[1] ?? '') !== '') {
             $ch = self::NAMED_ENTITIES[$m[1]] ?? null;
             if ($ch === null) {
-                $this->fail('E_BAD_ENTITY', $start, "&{$m[1]}; は使えません");
+                $this->fail('E_BAD_ENTITY', $start, Messages::said('source-errors.entity.unknown', ['name' => $m[1]]));
             }
         } else {
             $cp = ($m[2] ?? '') !== '' ? (int) $m[2] : hexdec($m[3]);
             if ($cp === 0 || $cp > 0x10FFFF || ($cp >= 0xD800 && $cp <= 0xDFFF)) {
-                $this->fail('E_BAD_ENTITY', $start, '使えない文字番号です');
+                $this->fail('E_BAD_ENTITY', $start, Messages::said('source-errors.entity.number'));
             }
             $ch = self::utf8($cp);
         }
@@ -487,7 +492,7 @@ final class SourceFormat
         $this->counted($start);
         $end = strpos($this->src, '-->', $this->pos + 4);
         if ($end === false) {
-            $this->fail('E_UNCLOSED_COMMENT', $start, 'コメントが --> で閉じられていません');
+            $this->fail('E_UNCLOSED_COMMENT', $start, Messages::said('source-errors.comment.unclosed'));
         }
         $this->pos = $end + 3;
         $n = new Node('comment');
@@ -503,13 +508,13 @@ final class SourceFormat
         $closeName = $this->readName('/[A-Za-z0-9]/');
         $this->skipWs();
         if ($this->ch() !== '>') {
-            $this->fail('E_UNEXPECTED_CHAR', $this->pos, '終了タグは </名前> と書いてください');
+            $this->fail('E_UNEXPECTED_CHAR', $this->pos, Messages::said('source-errors.closing.form'));
         }
         if ($closeName !== $name) {
             if ($name === null) {
-                $this->fail('E_UNEXPECTED_CLOSE', $start, "対応する <{$closeName}> がありません");
+                $this->fail('E_UNEXPECTED_CLOSE', $start, Messages::said('source-errors.closing.unexpected', ['name' => $closeName]));
             }
-            $this->fail('E_MISMATCHED_CLOSE', $start, "</{$name}> が来るはずの場所に </{$closeName}> があります");
+            $this->fail('E_MISMATCHED_CLOSE', $start, Messages::said('source-errors.closing.mismatched', ['expected' => $name, 'found' => $closeName]));
         }
         $this->pos++;
         return $start;
@@ -525,7 +530,7 @@ final class SourceFormat
             $leading = substr($this->src, $wsStart, $this->pos - $wsStart);
             if ($this->pos >= $this->len) {
                 if ($closeName !== null) {
-                    $this->fail('E_UNCLOSED_TAG', $parentStart, "<{$closeName}> が閉じられていません");
+                    $this->fail('E_UNCLOSED_TAG', $parentStart, Messages::said('source-errors.tag.unclosed', ['name' => $closeName]));
                 }
                 $parent->innerTrailing = $leading;
                 $parent->origCount = $index;
@@ -544,7 +549,7 @@ final class SourceFormat
             } elseif ($this->ch() === '<') {
                 $node = $this->parseElement('block', [], $parent->type, $depth + 1);
             } else {
-                $this->fail('E_TEXT_IN_BLOCK', $this->pos, '文字は Text などの部品の中に書いてください');
+                $this->fail('E_TEXT_IN_BLOCK', $this->pos, Messages::said('source-errors.place.text'));
             }
             $node->leading = $leading;
             $node->origIndex = $index++;
@@ -562,13 +567,13 @@ final class SourceFormat
         $parts = [];
         for (;;) {
             if ($this->pos >= $this->len) {
-                $this->fail('E_UNCLOSED_TAG', $el->span[0], "<{$closeName}> が閉じられていません");
+                $this->fail('E_UNCLOSED_TAG', $el->span[0], Messages::said('source-errors.tag.unclosed', ['name' => $closeName]));
             }
             if ($this->startsWith('</')) {
                 return [$parts, $this->parseClose($closeName)];
             }
             if ($this->startsWith('<!--')) {
-                $this->fail('E_COMMENT_IN_INLINE', $this->pos, '文の途中にはコメントを書けません');
+                $this->fail('E_COMMENT_IN_INLINE', $this->pos, Messages::said('source-errors.comment.in-text'));
             }
             if ($this->ch() === '<') {
                 $parts[] = $this->parseElement('inline', $excluded, null, $depth + 1);
@@ -597,21 +602,20 @@ final class SourceFormat
         }
         $this->pos++;
         if (preg_match('/[A-Za-z]/', $this->ch()) !== 1) {
-            $this->fail('E_UNEXPECTED_CHAR', $this->pos, '< の後には部品の名前を書いてください');
+            $this->fail('E_UNEXPECTED_CHAR', $this->pos, Messages::said('source-errors.tag.name'));
         }
         $name = $this->readName('/[A-Za-z0-9]/');
         $comp = $this->components[$name] ?? null;
         if ($comp === null) {
-            $hint = preg_match('/^[a-z]/', $name) === 1 ? '（HTML のタグはそのままでは使えません。部品の名前は大文字で始まります）' : '';
-            $this->fail('E_UNKNOWN_COMPONENT', $start, "<{$name}> という部品はありません{$hint}");
+            // A small letter first: a tag of HTML, most often.
+            $this->fail('E_UNKNOWN_COMPONENT', $start, preg_match('/^[a-z]/', $name) === 1 ? Messages::said('source-errors.tag.unknown-html', ['name' => $name]) : Messages::said('source-errors.tag.unknown', ['name' => $name]));
         }
         $allowed = $context === 'block' ? self::BLOCK_KINDS : self::INLINE_KINDS;
         if (!in_array($comp['kind'], $allowed, true) || in_array($name, $excluded, true)) {
-            $this->fail('E_NOT_ALLOWED_HERE', $start, "<{$name}> はここには置けません");
+            $this->fail('E_NOT_ALLOWED_HERE', $start, Messages::said('source-errors.place.here', ['name' => $name]));
         }
         if ($context === 'block' && !$this->placementOk((string) $parentType, $comp)) {
-            $where = $parentType === 'document' ? 'ページの直下' : "<{$parentType}> の中";
-            $this->fail('E_NOT_ALLOWED_HERE', $start, "<{$name}> は {$where}には置けません");
+            $this->fail('E_NOT_ALLOWED_HERE', $start, $parentType === 'document' ? Messages::said('source-errors.place.page', ['name' => $name]) : Messages::said('source-errors.place.parent', ['name' => $name, 'parent' => $parentType]));
         }
 
         $props = [];
@@ -620,7 +624,7 @@ final class SourceFormat
             $beforeWs = $this->pos;
             $this->skipWs();
             if ($this->pos >= $this->len) {
-                $this->fail('E_EOF_IN_TAG', $start, "<{$name}> のタグが > で閉じられていません");
+                $this->fail('E_EOF_IN_TAG', $start, Messages::said('source-errors.tag.open', ['name' => $name]));
             }
             if ($this->startsWith('/>')) {
                 $this->pos += 2;
@@ -632,30 +636,30 @@ final class SourceFormat
                 break;
             }
             if ($beforeWs === $this->pos || preg_match('/[A-Za-z]/', $this->ch()) !== 1) {
-                $this->fail('E_UNEXPECTED_CHAR', $this->pos, 'タグの書き方が正しくありません');
+                $this->fail('E_UNEXPECTED_CHAR', $this->pos, Messages::said('source-errors.tag.form'));
             }
             $nameStart = $this->pos;
             $attrName = $this->readName('/[A-Za-z0-9-]/');
             $attr = self::findAttr($comp, $attrName);
             if ($attr === null) {
-                $this->fail('E_UNKNOWN_ATTRIBUTE', $nameStart, "<{$name}> に {$attrName} という属性はありません");
+                $this->fail('E_UNKNOWN_ATTRIBUTE', $nameStart, Messages::said('source-errors.attribute.unknown', ['name' => $name, 'attribute' => $attrName]));
             }
             if (array_key_exists($attrName, $props)) {
-                $this->fail('E_DUPLICATE_ATTRIBUTE', $nameStart, "{$attrName} が 2 回書かれています");
+                $this->fail('E_DUPLICATE_ATTRIBUTE', $nameStart, Messages::said('source-errors.attribute.twice', ['attribute' => $attrName]));
             }
             if ($this->ch() !== '=') {
-                $this->fail('E_UNQUOTED_ATTRIBUTE', $this->pos, "{$attrName}=\"値\" の形で書いてください");
+                $this->fail('E_UNQUOTED_ATTRIBUTE', $this->pos, Messages::said('source-errors.attribute.form', ['attribute' => $attrName]));
             }
             $this->pos++;
             if ($this->ch() !== '"') {
-                $this->fail('E_UNQUOTED_ATTRIBUTE', $this->pos, '値は " で囲んでください');
+                $this->fail('E_UNQUOTED_ATTRIBUTE', $this->pos, Messages::said('source-errors.attribute.quotes'));
             }
             $valueStart = $this->pos;
             $this->pos++;
             $value = '';
             for (;;) {
                 if ($this->pos >= $this->len) {
-                    $this->fail('E_EOF_IN_TAG', $start, "<{$name}> のタグが > で閉じられていません");
+                    $this->fail('E_EOF_IN_TAG', $start, Messages::said('source-errors.tag.open', ['name' => $name]));
                 }
                 $c = $this->src[$this->pos];
                 if ($c === '"') {
@@ -677,12 +681,12 @@ final class SourceFormat
         }
         foreach ($comp['attributes'] as $a) {
             if (($a['required'] ?? false) && !array_key_exists($a['name'], $props)) {
-                $this->fail('E_MISSING_ATTRIBUTE', $start, "<{$name}> には {$a['name']} が必要です");
+                $this->fail('E_MISSING_ATTRIBUTE', $start, Messages::said('source-errors.attribute.missing', ['name' => $name, 'attribute' => $a['name']]));
             }
         }
         $kind = $comp['kind'];
         if (($kind === 'void' || $kind === 'inline-void') && !$selfClosing) {
-            $this->fail('E_VOID_NOT_SELF_CLOSED', $start, "<{$name} … /> のように /> で閉じてください");
+            $this->fail('E_VOID_NOT_SELF_CLOSED', $start, Messages::said('source-errors.tag.void', ['name' => $name]));
         }
 
         $el = new Node($name);
@@ -703,7 +707,7 @@ final class SourceFormat
             } elseif ($kind === 'raw') {
                 $close = strpos($this->src, '</Html>', $this->pos);
                 if ($close === false) {
-                    $this->fail('E_UNCLOSED_RAW', $start, '<Html> が </Html> で閉じられていません');
+                    $this->fail('E_UNCLOSED_RAW', $start, Messages::said('source-errors.tag.raw'));
                 }
                 $el->raw = str_replace("\r\n", "\n", substr($this->src, $this->pos, $close - $this->pos));
                 $el->closeStart = $close;
@@ -1016,19 +1020,19 @@ final class SourceFormat
     private function fromJSON(mixed $json, string $context, array $excluded, ?string $parentType, int $depth, int &$left): Node
     {
         if (!is_array($json) || !isset($json['type']) || !is_string($json['type'])) {
-            throw new EditError('E_INVALID_NODE', 'ノードはオブジェクトで渡してください');
+            throw new EditError('E_INVALID_NODE', Messages::said('source-errors.edit.node'));
         }
         if ($json['type'] === 'comment') {
             if ($context !== 'block') {
-                throw new EditError('E_COMMENT_IN_INLINE', '文の途中にはコメントを置けません');
+                throw new EditError('E_COMMENT_IN_INLINE', Messages::said('source-errors.edit.comment-in-text'));
             }
             $value = $json['value'] ?? null;
             // A trailing "-" would read back as part of the closing "-->".
             if (!is_string($value) || str_contains($value, '-->') || str_ends_with($value, '-')) {
-                throw new EditError('E_INVALID_VALUE', 'コメントに --> は含められず、- で終われません');
+                throw new EditError('E_INVALID_VALUE', Messages::said('source-errors.edit.comment'));
             }
             if (preg_match(self::LONE_CR, $value) === 1) {
-                throw new EditError('E_LONE_CR', '改行は \n か \r\n にしてください');
+                throw new EditError('E_LONE_CR', Messages::said('source-errors.value.line-break'));
             }
             $this->spend($left);
             $n = new Node('comment');
@@ -1037,35 +1041,35 @@ final class SourceFormat
         }
         if ($json['type'] === 'text') {
             if ($context !== 'inline') {
-                throw new EditError('E_TEXT_IN_BLOCK', '文字は Text などの部品の中に置いてください');
+                throw new EditError('E_TEXT_IN_BLOCK', Messages::said('source-errors.edit.text'));
             }
             if (!is_string($json['value'] ?? null)) {
-                throw new EditError('E_INVALID_VALUE', 'value は文字列で渡してください');
+                throw new EditError('E_INVALID_VALUE', Messages::said('source-errors.edit.string', ['name' => 'value']));
             }
             return self::textNode(self::normalizeWhitespace($json['value']));
         }
         $comp = $this->components[$json['type']] ?? null;
         if ($comp === null) {
-            throw new EditError('E_UNKNOWN_COMPONENT', "{$json['type']} という部品はありません");
+            throw new EditError('E_UNKNOWN_COMPONENT', Messages::said('source-errors.edit.unknown', ['name' => $json['type']]));
         }
         $allowed = $context === 'block' ? self::BLOCK_KINDS : self::INLINE_KINDS;
         if (!in_array($comp['kind'], $allowed, true) || in_array($comp['name'], $excluded, true)) {
-            throw new EditError('E_NOT_ALLOWED_HERE', "{$comp['name']} はここには置けません");
+            throw new EditError('E_NOT_ALLOWED_HERE', Messages::said('source-errors.edit.here', ['name' => $comp['name']]));
         }
         if ($context === 'block' && !$this->placementOk((string) $parentType, $comp)) {
-            throw new EditError('E_NOT_ALLOWED_HERE', "{$comp['name']} は {$parentType} の中には置けません");
+            throw new EditError('E_NOT_ALLOWED_HERE', Messages::said('source-errors.edit.parent', ['name' => $comp['name'], 'parent' => (string) $parentType]));
         }
         $props = $json['props'] ?? [];
         if (!is_array($props)) {
-            throw new EditError('E_INVALID_NODE', 'props はオブジェクトで渡してください');
+            throw new EditError('E_INVALID_NODE', Messages::said('source-errors.edit.props'));
         }
         foreach ($props as $k => $v) {
             $attr = self::findAttr($comp, (string) $k);
             if ($attr === null) {
-                throw new EditError('E_UNKNOWN_ATTRIBUTE', "{$comp['name']} に {$k} という属性はありません");
+                throw new EditError('E_UNKNOWN_ATTRIBUTE', Messages::said('source-errors.edit.unknown-attribute', ['name' => $comp['name'], 'attribute' => (string) $k]));
             }
             if (!is_string($v)) {
-                throw new EditError('E_INVALID_VALUE', "{$k} は文字列で渡してください");
+                throw new EditError('E_INVALID_VALUE', Messages::said('source-errors.edit.string', ['name' => (string) $k]));
             }
             $problem = $this->checkValue($attr, $v);
             if ($problem !== null) {
@@ -1074,7 +1078,7 @@ final class SourceFormat
         }
         foreach ($comp['attributes'] as $a) {
             if (($a['required'] ?? false) && !array_key_exists($a['name'], $props)) {
-                throw new EditError('E_MISSING_ATTRIBUTE', "{$comp['name']} には {$a['name']} が必要です");
+                throw new EditError('E_MISSING_ATTRIBUTE', Messages::said('source-errors.edit.missing-attribute', ['name' => $comp['name'], 'attribute' => $a['name']]));
             }
         }
         $this->spend($left);
@@ -1101,7 +1105,7 @@ final class SourceFormat
     private static function listOf(mixed $list): array
     {
         if (!is_array($list) || !array_is_list($list)) {
-            throw new EditError('E_INVALID_NODE', 'children は配列で渡してください');
+            throw new EditError('E_INVALID_NODE', Messages::said('source-errors.edit.children'));
         }
         return $list;
     }
@@ -1128,10 +1132,10 @@ final class SourceFormat
     private static function checkRaw(mixed $raw): string
     {
         if (!is_string($raw) || str_contains($raw, '</Html>')) {
-            throw new EditError('E_INVALID_VALUE', 'Html の中身に </Html> は含められません');
+            throw new EditError('E_INVALID_VALUE', Messages::said('source-errors.edit.raw'));
         }
         if (preg_match(self::LONE_CR, $raw) === 1) {
-            throw new EditError('E_LONE_CR', '改行は \n か \r\n にしてください');
+            throw new EditError('E_LONE_CR', Messages::said('source-errors.value.line-break'));
         }
         return str_replace("\r\n", "\n", $raw);
     }
@@ -1145,7 +1149,7 @@ final class SourceFormat
         $n = $doc;
         foreach ($path as $i) {
             if ($n->children === null || !is_int($i) || $i < 0 || $i >= count($n->children)) {
-                throw new EditError('E_BAD_PATH', '位置 ' . json_encode($path) . ' に部品がありません');
+                throw new EditError('E_BAD_PATH', Messages::said('source-errors.edit.no-part', ['path' => (string) json_encode($path)]));
             }
             $n = $n->children[$i];
             $chain[] = $n;
@@ -1166,7 +1170,7 @@ final class SourceFormat
         $chain = self::walk($doc, $path);
         $parent = $chain[count($chain) - 1];
         if ($parent->type !== 'document' && $this->kind($parent->type) !== 'container') {
-            throw new EditError('E_NOT_ALLOWED_HERE', "{$parent->type} には子を置けません");
+            throw new EditError('E_NOT_ALLOWED_HERE', Messages::said('source-errors.edit.no-children', ['name' => $parent->type]));
         }
         return $chain;
     }
@@ -1178,7 +1182,7 @@ final class SourceFormat
         $n = $chain[count($chain) - 1];
         $comp = $this->components[$n->type] ?? null;
         if ($comp === null) {
-            throw new EditError('E_BAD_PATH', '位置 ' . json_encode($path) . ' は部品ではありません');
+            throw new EditError('E_BAD_PATH', Messages::said('source-errors.edit.not-part', ['path' => (string) json_encode($path)]));
         }
         return [$chain, $n, $comp];
     }
@@ -1198,7 +1202,7 @@ final class SourceFormat
     private static function checkIndex(mixed $index, int $max): void
     {
         if (!is_int($index) || $index < 0 || $index > $max) {
-            throw new EditError('E_BAD_PATH', '位置 ' . json_encode($index) . ' には入れられません');
+            throw new EditError('E_BAD_PATH', Messages::said('source-errors.edit.index', ['index' => (string) json_encode($index)]));
         }
     }
 
@@ -1207,16 +1211,16 @@ final class SourceFormat
         [$chain, $n, $comp] = $this->elementAt($doc, $path);
         $attr = self::findAttr($comp, $name);
         if ($attr === null) {
-            throw new EditError('E_UNKNOWN_ATTRIBUTE', "{$comp['name']} に {$name} という属性はありません");
+            throw new EditError('E_UNKNOWN_ATTRIBUTE', Messages::said('source-errors.edit.unknown-attribute', ['name' => $comp['name'], 'attribute' => $name]));
         }
         if ($value === null) {
             if ($attr['required'] ?? false) {
-                throw new EditError('E_MISSING_ATTRIBUTE', "{$name} は消せません");
+                throw new EditError('E_MISSING_ATTRIBUTE', Messages::said('source-errors.edit.keep-attribute', ['name' => $name]));
             }
             unset($n->props[$name]);
         } else {
             if (!is_string($value)) {
-                throw new EditError('E_INVALID_VALUE', "{$name} は文字列で渡してください");
+                throw new EditError('E_INVALID_VALUE', Messages::said('source-errors.edit.string', ['name' => $name]));
             }
             $problem = $this->checkValue($attr, $value);
             if ($problem !== null) {
@@ -1248,7 +1252,7 @@ final class SourceFormat
     public function remove(Document $doc, array $path): void
     {
         if ($path === []) {
-            throw new EditError('E_BAD_PATH', 'ページそのものは消せません');
+            throw new EditError('E_BAD_PATH', Messages::said('source-errors.edit.remove-page'));
         }
         $chain = $this->blockParent($doc, array_slice($path, 0, -1));
         $gone = self::walk($doc, $path)[count($path)];
@@ -1261,7 +1265,7 @@ final class SourceFormat
     public function move(Document $doc, array $fromPath, array $parentPath, mixed $index): void
     {
         if ($fromPath === []) {
-            throw new EditError('E_BAD_PATH', 'ページそのものは動かせません');
+            throw new EditError('E_BAD_PATH', Messages::said('source-errors.edit.move-page'));
         }
         $fromChain = $this->blockParent($doc, array_slice($fromPath, 0, -1));
         $moving = self::walk($doc, $fromPath)[count($fromPath)];
@@ -1271,13 +1275,13 @@ final class SourceFormat
         try {
             $toChain = $this->blockParent($doc, $parentPath);
             if (in_array($moving, $toChain, true)) {
-                throw new EditError('E_BAD_PATH', '部品を自分の中には動かせません');
+                throw new EditError('E_BAD_PATH', Messages::said('source-errors.edit.move-inside'));
             }
             $to = $toChain[count($toChain) - 1];
             self::checkIndex($index, count($to->children));
             $movingComp = $this->components[$moving->type] ?? null;
             if ($movingComp !== null && !$this->placementOk($to->type, $movingComp)) {
-                throw new EditError('E_NOT_ALLOWED_HERE', "{$moving->type} は {$to->type} の中には置けません");
+                throw new EditError('E_NOT_ALLOWED_HERE', Messages::said('source-errors.edit.parent', ['name' => $moving->type, 'parent' => $to->type]));
             }
             // $to stands at level count($toChain) - 1; the moved part's deepest one goes that far below it.
             if (count($toChain) - 1 + self::heightOf($moving) > $this->limits['depth']) {
@@ -1297,7 +1301,7 @@ final class SourceFormat
     {
         [$chain, $n, $comp] = $this->elementAt($doc, $path);
         if ($comp['kind'] !== 'text' && $comp['kind'] !== 'inline') {
-            throw new EditError('E_NOT_ALLOWED_HERE', "{$comp['name']} は文を持てません");
+            throw new EditError('E_NOT_ALLOWED_HERE', Messages::said('source-errors.edit.no-text', ['name' => $comp['name']]));
         }
         // The words replaced give back what their parts took.
         $left = $this->limits['nodes'] - (self::total($doc) - self::countNodes($n->children));
@@ -1311,7 +1315,7 @@ final class SourceFormat
     {
         [$chain, $n, $comp] = $this->elementAt($doc, $path);
         if ($comp['kind'] !== 'raw') {
-            throw new EditError('E_NOT_ALLOWED_HERE', "{$comp['name']} は Html ではありません");
+            throw new EditError('E_NOT_ALLOWED_HERE', Messages::said('source-errors.edit.not-html', ['name' => $comp['name']]));
         }
         $n->raw = self::checkRaw($raw);
         $n->contentDirty = true;

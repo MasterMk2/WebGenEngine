@@ -1,6 +1,7 @@
 // node --test packages/editor/source-core.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { exportRefusal, failedWords, fileRefusal, filenameOf, groupItems, importable, itemLabel, itemNote, mediaNote, resultLine, skippedNote, sourcesTooLarge, summaryLine, zipRefusal } from './source-core.mjs';
 
@@ -147,4 +148,42 @@ test('the file name the download says, or a plain one', () => {
   assert.equal(filenameOf('attachment; filename="webgenengine-draft-20261209-1530.zip"'), 'webgenengine-draft-20261209-1530.zip');
   assert.equal(filenameOf('attachment; filename="../x"'), 'webgenengine-source.zip');
   assert.equal(filenameOf(null), 'webgenengine-source.zip');
+});
+
+test('what the parser and the edits refuse is said in the language of the screen (admin-english.md §36)', () => {
+  // As an editor of each language: words.mjs read, then the source's own code; a line as editor.mjs says it.
+  const print = `
+    import { readFileSync } from 'node:fs';
+    import { words } from './packages/editor/words.mjs';
+    import { textOf } from './packages/source/js/messages.mjs';
+    import { createSourceFormat, SourceError, EditError } from './packages/source/js/source-format.mjs';
+    import { createTemplates } from './packages/source/js/templates.mjs';
+    const schema = JSON.parse(readFileSync('./packages/source/schema.json', 'utf8'));
+    const format = createSourceFormat(schema);
+    const body = /\\nfunction describeError\\(e, field = null\\) \\{\\n([\\s\\S]*?)\\n\\}/.exec(readFileSync('./packages/editor/editor.mjs', 'utf8'))[1];
+    const describeError = new Function('words', 'SourceError', 'EditError', 'e', 'field', body).bind(null, words, SourceError, EditError);
+    const thrown = (run) => { try { run(); } catch (e) { return e; } throw new Error('nothing refused'); };
+    const page = format.parse('<Embed src="/a/" title="t" />\\n');
+    const ja = /[\\u3040-\\u30ff\\u3400-\\u9fff\\uff01-\\uff60]/;
+    const plain = ({ word, with: values = {} }) => ({ word, with: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v !== null && typeof v === 'object' ? plain(v) : ja.test(v) ? 'x' : v])) });
+    console.log(JSON.stringify({
+      parsed: describeError(thrown(() => format.parse('<Section>\\n  <Txt>a</Txt>\\n</Section>\\n')), null),
+      edited: describeError(thrown(() => format.edit.setProp(page, [0], 'nope', 'x')), null),
+      field: describeError(thrown(() => format.edit.setProp(page, [0], 'src', 'https://other.example/')), { name: 'src', words: 'FIELD' }),
+      layout: createTemplates(schema).templateProblem(format.parse('<PostDate />\\n'), null).message,
+      every: JSON.parse(readFileSync('./packages/source/fixtures/words/errors.json', 'utf8')).map((c) => textOf(plain(c.expect.words))),
+    }));`;
+  const cwd = new URL('../../', import.meta.url);
+  const [ja, en] = ['ja', 'en'].map((lang) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', print], { cwd, env: { ...process.env, WGE_LANG: lang }, encoding: 'utf8' })));
+  assert.match(ja.parsed, /^2 行 3 列: <Txt> という部品はありません/);
+  assert.match(en.parsed, /2.*3.*There is no block named <Txt>/);
+  assert.equal(ja.edited, 'Embed に nope という属性はありません');
+  assert.equal(en.edited, 'Embed has no attribute named nope');
+  assert.equal(ja.field, '「FIELD」には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます');
+  assert.equal(en.field, '“FIELD” can only embed the supported map and video services, or pages of this site');
+  assert.match(ja.layout, /^「日付」は/);
+  assert.match(en.layout, /^“Date” can be used only in these layouts: /);
+  const japanese = /[\u3040-\u30ff\u3400-\u9fff\uff01-\uff60]/;
+  assert.ok(ja.every.length > 150 && ja.every.every((text) => japanese.test(text)), 'every word in Japanese');
+  assert.deepEqual([en.parsed, en.edited, en.field, en.layout, ...en.every].filter((text) => japanese.test(text) || text.includes('source-errors.')), [], 'and in English with none left');
 });

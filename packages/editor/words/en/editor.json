@@ -1,6 +1,6 @@
 {
   "editor.source.error-at": "Line {line}, column {column}: {message}",
-  "editor.field.refused": "“{field}”{rest}",
+  "editor.field.refused": "“{field}” {rest}",
   "editor.source.diff": "Last change: −{removed} lines +{added} lines (from line {first})",
   "editor.source.error.edit": "The source has an error. Fix it, then try again",
   "editor.source.read-back": "The saved source reads back differently (a bug)",

@@ -16,13 +16,14 @@ require_once __DIR__ . '/SourceFormat.php';
 
 final class DisplayError extends \RuntimeException
 {
+    /** @param array{word: string, with: array<string, mixed>} $words why, as a key and what fills it (Messages::said()); the message is that said */
     public function __construct(
         public readonly string $errorCode,
         public readonly ?int $sourceLine,
         public readonly ?int $sourceColumn,
-        string $message,
+        public readonly array $words,
     ) {
-        parent::__construct($errorCode . ($sourceLine === null ? '' : " ({$sourceLine}:{$sourceColumn})") . ' ' . $message);
+        parent::__construct($errorCode . ($sourceLine === null ? '' : " ({$sourceLine}:{$sourceColumn})") . ' ' . Messages::text($words));
     }
 }
 
@@ -72,11 +73,14 @@ final class Displays
     /** Spaces at the ends, ASCII's only (as the JS trims them). */
     private const SPACES = " \t\n\r\f\v";
     /** The parts refused, by the names the editor gives them (editor.mjs NAMES; wording.md). */
-    private const WORDS = [
-        'Section' => 'セクション', 'Embed' => '埋め込み（地図・動画）', 'Html' => 'HTML', 'Collection' => 'データ一覧', 'Part' => '共通パーツ', 'Fill' => '差し込み口', 'Form' => 'お問い合わせフォーム', 'Field' => '欄', 'Submit' => '送信ボタン',
-        'Details' => '折りたたみ', 'Table' => '表', 'Row' => '行', 'HeaderCell' => '見出しセル', 'Cell' => 'セル', 'Nav' => 'メニュー', 'NavLink' => 'メニューの項目', 'LangSwitch' => '言語切り替え',
-        'BlogLink' => 'ブログへのリンク', 'SkipLink' => '「本文へ移動」リンク', 'Aside' => 'サイドバー', 'RecentPosts' => '最近の記事', 'TermList' => 'カテゴリー・タグの一覧',
-        'Content' => '本文', 'PostTitle' => '記事のタイトル', 'PostDate' => '日付', 'PostTerms' => '記事のカテゴリー・タグ', 'PostPager' => '前後の記事', 'ListTitle' => '一覧の見出し', 'PostList' => '記事の一覧',
+    private const PART_NAMES = [
+        'Section' => 'source-errors.part-name.section', 'Embed' => 'source-errors.part-name.embed', 'Html' => 'source-errors.part-name.raw-html', 'Collection' => 'source-errors.part-name.collection',
+        'Part' => 'source-errors.part-name.part', 'Fill' => 'source-errors.part-name.fill', 'Form' => 'source-errors.part-name.form', 'Field' => 'source-errors.part-name.field', 'Submit' => 'source-errors.part-name.submit',
+        'Details' => 'source-errors.part-name.details', 'Table' => 'source-errors.part-name.table', 'Row' => 'source-errors.part-name.row', 'HeaderCell' => 'source-errors.part-name.header-cell', 'Cell' => 'source-errors.part-name.cell',
+        'Nav' => 'source-errors.part-name.nav', 'NavLink' => 'source-errors.part-name.nav-link', 'LangSwitch' => 'source-errors.part-name.lang-switch', 'BlogLink' => 'source-errors.part-name.blog-link',
+        'SkipLink' => 'source-errors.part-name.skip-link', 'Aside' => 'source-errors.part-name.aside', 'RecentPosts' => 'source-errors.part-name.recent-posts', 'TermList' => 'source-errors.part-name.term-list',
+        'Content' => 'source-errors.part-name.content', 'PostTitle' => 'source-errors.part-name.post-title', 'PostDate' => 'source-errors.part-name.post-date', 'PostTerms' => 'source-errors.part-name.post-terms',
+        'PostPager' => 'source-errors.part-name.post-pager', 'ListTitle' => 'source-errors.part-name.list-title', 'PostList' => 'source-errors.part-name.post-list',
     ];
 
     public function __construct(private readonly SourceFormat $format)
@@ -114,11 +118,11 @@ final class Displays
         return [$line, $column];
     }
 
-    /** @return array{code:string,line:?int,column:?int,message:string} */
-    private static function problem(Document $doc, ?Node $node, string $code, string $message): array
+    /** @return array{code:string,line:?int,column:?int,words:array{word: string, with: array<string, mixed>}} as Messages::told() takes it */
+    private static function problem(Document $doc, ?Node $node, string $code, array $words): array
     {
         [$line, $column] = $node === null ? ($doc->childrenDirty ? [null, null] : [1, 1]) : self::placeOf($doc, $node);
-        return ['code' => $code, 'line' => $line, 'column' => $column, 'message' => $message];
+        return ['code' => $code, 'line' => $line, 'column' => $column, 'words' => $words];
     }
 
     private static function copyOf(Node $n): Node
@@ -203,12 +207,18 @@ final class Displays
      */
     public function displayProblem(Document $def, mixed $fields, ?array $declaration = null): ?array
     {
+        return Messages::told(self::displayFault($def, $fields, $declaration));
+    }
+
+    /** displayProblem() with its words not said yet (problem()). */
+    private static function displayFault(Document $def, mixed $fields, ?array $declaration): ?array
+    {
         $any = false;
         foreach ($def->children as $c) {
             $any = $any || $c->type !== 'comment';
         }
         if (!$any) {
-            return self::problem($def, null, 'display-empty', '表示の形に部品がありません。部品を 1 つ以上置いてください');
+            return self::problem($def, null, 'display-empty', Messages::said('source-errors.display.empty'));
         }
         $run = (object) ['slots' => [], 'parts' => 0, 'found' => null];
         self::walk($def, $def->children, $run);
@@ -216,7 +226,7 @@ final class Displays
             return $run->found;
         }
         if ($run->parts > self::DISPLAY_PARTS) {
-            return self::problem($def, null, 'display-too-large', '表示の形の部品が多すぎます。' . self::DISPLAY_PARTS . ' 個までにしてください（件の数だけ繰り返して書くため）');
+            return self::problem($def, null, 'display-too-large', Messages::said('source-errors.display.too-large', ['max' => self::DISPLAY_PARTS]));
         }
         $given = is_array($fields) && !array_is_list($fields) || $fields === [] ? array_map('strval', array_keys($fields)) : null;
         $named = $given !== null;
@@ -224,17 +234,17 @@ final class Displays
             $named = $named && is_string($fields[$k]) && $fields[$k] !== '';
         }
         if (!$named) {
-            return self::problem($def, null, 'display-fields', 'fields は、差し込み口の名前と項目の名前の組で書いてください');
+            return self::problem($def, null, 'display-fields', Messages::said('source-errors.display.fields'));
         }
         foreach ($run->slots as $s) {
             if (!in_array($s['name'], $given, true)) {
-                return self::problem($def, $s['node'], 'display-fields', "差し込み口「{$s['name']}」に当てる項目が fields にありません");
+                return self::problem($def, $s['node'], 'display-fields', Messages::said('source-errors.display.no-field', ['slot' => $s['name']]));
             }
         }
         $slotNames = array_column($run->slots, 'name');
         foreach ($given as $k) {
             if (!in_array($k, $slotNames, true)) {
-                return self::problem($def, null, 'display-fields', "fields の「{$k}」は、定義に無い差し込み口です");
+                return self::problem($def, null, 'display-fields', Messages::said('source-errors.display.no-slot', ['slot' => $k]));
             }
         }
         if ($declaration === null) {
@@ -244,11 +254,11 @@ final class Displays
             $field = $fields[$s['name']];
             $decl = array_key_exists($field, $declaration) ? $declaration[$field] : null;
             if (!is_array($decl)) {
-                return self::problem($def, $s['node'], 'display-field-missing', "差し込み口「{$s['name']}」に当てる項目「{$field}」が、データの種類にありません");
+                return self::problem($def, $s['node'], 'display-field-missing', Messages::said('source-errors.display.field-missing', ['slot' => $s['name'], 'field' => $field]));
             }
             if (!in_array($decl['type'] ?? null, self::TAKES[$s['node']->type] ?? [], true)) {
                 $kind = is_string($decl['type'] ?? null) ? $decl['type'] : '?';
-                return self::problem($def, $s['node'], 'display-field-kind', "差し込み口「{$s['name']}」（{$s['node']->type}）には、項目「{$field}」（入力形式 {$kind}）を当てられません。見出しと文章には入力形式が text・choice・int・longtext の項目、画像には image、ボタンには url の項目を当ててください");
+                return self::problem($def, $s['node'], 'display-field-kind', Messages::said('source-errors.display.field-kind', ['slot' => $s['name'], 'name' => $s['node']->type, 'field' => $field, 'kind' => $kind]));
             }
         }
         return null;
@@ -266,11 +276,11 @@ final class Displays
             }
             $run->parts++;
             if (!in_array($n->type, self::ALLOWED, true)) {
-                $run->found = self::problem($def, $n, 'display-part', '表示の形には「' . (self::WORDS[$n->type] ?? $n->type) . "」（{$n->type}）は置けません。置けるのは、グループ・グリッド・見出し・文章・ボタン・画像・区切り線・引用・リストと、文の中の飾りとリンクだけです");
+                $run->found = self::problem($def, $n, 'display-part', Messages::said('source-errors.display.part', ['part' => isset(self::PART_NAMES[$n->type]) ? Messages::said(self::PART_NAMES[$n->type]) : $n->type, 'name' => $n->type]));
                 return;
             }
             if ($n->type === 'Heading' && ($n->props['level'] ?? null) === '1') {
-                $run->found = self::problem($def, $n, 'display-heading1', '表示の形に見出し 1 は置けません。見出し 2〜6 を使ってください');
+                $run->found = self::problem($def, $n, 'display-heading1', Messages::said('source-errors.display.heading1'));
                 return;
             }
             $slot = array_key_exists(self::SLOT, $n->props) ? $n->props[self::SLOT] : null;
@@ -278,14 +288,14 @@ final class Displays
                 $src = $n->props['src'] ?? '';
                 if (preg_match(self::MEDIA, $src) !== 1 && !($slot !== null && preg_match(self::SAMPLE, $src) === 1)) {
                     $run->found = self::problem($def, $n, 'display-image', $slot === null
-                        ? '表示の形の画像は、プラグインの media/ の画像（../media/…）だけにしてください。外のアドレスの画像と、仮の画像（sample/…）は置けません'
-                        : '表示の形の画像の差し込み口には、プラグインの media/ の画像か、仮の画像（sample/…）を書いてください。外のアドレスの画像は置けません');
+                        ? Messages::said('source-errors.display.image')
+                        : Messages::said('source-errors.display.image-slot'));
                     return;
                 }
             }
             if ($slot !== null) {
                 if (in_array($slot, array_column($run->slots, 'name'), true)) {
-                    $run->found = self::problem($def, $n, 'display-slot-twice', "「{$slot}」が 2 回使われています。差し込み口の名前は、それぞれ別にしてください");
+                    $run->found = self::problem($def, $n, 'display-slot-twice', Messages::said('source-errors.display.slot-twice', ['slot' => $slot]));
                     return;
                 }
                 $run->slots[] = ['name' => $slot, 'node' => $n];
@@ -310,9 +320,9 @@ final class Displays
      */
     public function fillDisplay(Document $def, mixed $fields, array $item, array $declaration, int $titleLevel = 2, string $title = ''): Document
     {
-        $bad = $this->displayProblem($def, $fields, $declaration);
+        $bad = self::displayFault($def, $fields, $declaration);
         if ($bad !== null) {
-            throw new DisplayError($bad['code'], $bad['line'], $bad['column'], $bad['message']);
+            throw new DisplayError($bad['code'], $bad['line'], $bad['column'], $bad['words']);
         }
         if ($titleLevel < 2 || $titleLevel > 6) {
             throw new \InvalidArgumentException('titleLevel: 2 to 6');

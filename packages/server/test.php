@@ -740,6 +740,9 @@ check(($body['parts'] ?? null) === [['id' => 'part-header', 'loaded' => false, '
 // Another name is a part people make (nocode-plugins.md §2.6, part 26): an empty one is not made.
 [$status, $body] = $spost('/api/pages/part-menu/load', ['initialSource' => '']);
 check($status === 422 && ($body['reason'] ?? null) === 'part-empty', 'another part is one people make, never an empty one');
+// What a source breaks is said in the language of the request (admin-english.md §36): the same answer but its words.
+[$statusEn, $bodyEn] = $siteApi->handle('POST', '/api/pages/part-menu/load', json_encode(['initialSource' => '']), ['x-wge-lang' => 'en'] + $json);
+check($statusEn === 422 && ($bodyEn['message'] ?? null) === 'The shared part has no blocks. Add at least 1 block' && ($body['message'] ?? null) === '共通パーツに部品がありません。部品を 1 つ以上置いてください' && array_diff_key($bodyEn, ['message' => 1]) === array_diff_key($body, ['message' => 1]), 'a part refused is said in English to who reads English: ' . json_encode([$body, $bodyEn], JSON_UNESCAPED_UNICODE));
 [$status, $body] = $spost('/api/pages/part-header/load', ['initialSource' => '', 'meta' => ['title' => 'ヘッダー', 'path' => 'header.html']]);
 check($status === 409 && $body['reason'] === 'part', 'a part has no title nor path');
 $header = "<Section padding=\"sm\">\n  <Stack direction=\"horizontal\">\n    <Text><Link href=\"/\">合成の祭</Link></Text>\n  </Stack>\n  <Image src=\"../media/fedcba9876543210.png\" alt=\"ロゴ\" />\n  <Text><Link href=\"/exhibitors-2026.html\">出展</Link></Text>\n</Section>\n";
