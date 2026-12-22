@@ -13,6 +13,7 @@
 // measured page's outline (skeleton) and address in place of its tree (forScreen).
 
 import { classicPlan, openExport, skeleton } from './classic-import-core.mjs';
+import { words } from './words.mjs';
 
 /**
  * Where each part of the work ends, as a share of the whole (0 to 1), for the progress shown:
@@ -22,7 +23,7 @@ import { classicPlan, openExport, skeleton } from './classic-import-core.mjs';
 export const SHARES = { open: 0.1, check: 0.4, plan: 0.97 };
 
 /** The refusal when the zip could not be read at all (as the screen said it before B15). */
-export const UNREADABLE = { ok: false, code: 'unreadable', why: 'zip を読み込めませんでした。もう一度選択してください。' };
+export const UNREADABLE = { ok: false, code: 'unreadable', why: words('classic.refused.unreadable') };
 
 // The answers of a Worker that mean the Worker could not do it, not that the zip is wrong: the page
 // does the work again (a browser whose Worker has no DecompressionStream; anything thrown in it).

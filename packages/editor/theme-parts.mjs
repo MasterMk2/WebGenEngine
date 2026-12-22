@@ -16,8 +16,9 @@ import { previewDocument, previewFailed } from './preview-core.mjs';
 import { call, offerSignIn, signedOut } from './session.mjs';
 import {
   actionWords, AREA_WORDS, canImport, confirmNeeded, folderFiles, hasLayouts, ignoredLines, importBody, LAYOUT_AREAS, navigationBytes, navigationPosts, navigationsSent, navigationWords,
-  nowWords, partFiles, partHref, partWords, previewPlan, previewSources, resultLines, siteEditorFiles, siteEditorWords, templateFiles, themeFilesProblem, themeSummary,
+  nowWords, partFiles, partHref, partWords, previewPlan, previewSources, resultLines, sentences, siteEditorFiles, siteEditorWords, templateFiles, themeFilesProblem, themeSummary,
 } from './theme-parts-core.mjs';
+import { words, wordsParts } from './words.mjs';
 import { BLOCK_HAND_KEY, GS_LIMITS, globalStylesOf, globalStylesWords, handOverBlock } from './wp-global-styles-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -66,7 +67,7 @@ export async function setUpThemeParts() {
   }
   if (!state.available) {
     // As the server refuses one (WpThemeParts: import-unavailable).
-    status($('theme-status'), 'このサーバーの PHP には、テーマのファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）。', 'error');
+    status($('theme-status'), words('theme-parts.unavailable'), 'error');
     disable(true);
     return;
   }
@@ -87,14 +88,14 @@ const colorsFound = () => globalStylesOf(exportItems ?? [], { folder: folderName
 function drawColors() {
   const found = colorsFound();
   const lines = [];
-  if (themeJson !== null) lines.push('テーマのフォルダの theme.json を使います。');
+  if (themeJson !== null) lines.push(words('theme-parts.colors.from-folder'));
   else if (themeJsonWhy !== '') lines.push(themeJsonWhy);
-  else if (folderName !== '') lines.push('テーマのフォルダに theme.json がありません。');
+  else if (folderName !== '') lines.push(words('theme-parts.colors.none-in-folder'));
   if (exportItems !== null) lines.push(globalStylesWords(found, themeJson !== null));
   const ready = themeJson !== null || found.item !== null;
-  if (ready) lines.push('「色・スタイル」の画面で、変わるところと読みやすさを確認して反映し、「保存」すると、サイトの色とスタイルが変わります。');
+  if (ready) lines.push(words('theme-parts.colors.how'));
   $('theme-colors').hidden = lines.length === 0;
-  $('theme-colors-note').textContent = lines.join('');
+  $('theme-colors-note').textContent = sentences(lines);
   $('theme-colors-open').setAttribute('aria-disabled', String(!ready));
   status($('theme-colors-status'), '');
 }
@@ -110,7 +111,7 @@ function handColors(event) {
     sessionStorage.setItem(BLOCK_HAND_KEY, handOverBlock({ theme: themeJson, user: found.item === null ? null : { theme: found.theme, text: found.item.text } }, Date.now()));
   } catch {
     event.preventDefault();
-    status($('theme-colors-status'), 'このブラウザでは一時的な保存が使えないため、「色・スタイル」の画面に渡せませんでした。「色・スタイル」の画面の「WordPress のテーマをインポート」で、theme.json を選択してください。', 'error');
+    status($('theme-colors-status'), words('theme-parts.colors.no-hand-over'), 'error');
   }
 }
 
@@ -120,13 +121,13 @@ async function readThemeJson(file) {
   themeJsonWhy = '';
   if (file === null) return;
   if (!(file.size <= GS_LIMITS.bytes)) {
-    themeJsonWhy = 'テーマのフォルダの theme.json は大きすぎるため、使いません（1 MB まで）。';
+    themeJsonWhy = words('theme-parts.colors.too-large');
     return;
   }
   try {
     themeJson = { name: 'theme.json', text: await file.text() };
   } catch {
-    themeJsonWhy = 'テーマのフォルダの theme.json を読めませんでした。';
+    themeJsonWhy = words('theme-parts.colors.unread');
   }
 }
 
@@ -162,14 +163,14 @@ async function chosen(from) {
     ? folder.picked.map((p) => ({ name: p.name, size: p.file.size, file: p.file.file }))
     : all.map((f) => ({ name: f.name, size: f.size, file: f }));
   const problem = list.length === 0
-    ? 'テーマのフォルダに parts・templates・patterns フォルダがありません。WordPress のテーマのフォルダ（wp-content/themes の中のフォルダ）を選択してください。'
+    ? words('theme-parts.problem.no-folders')
     : themeFilesProblem([...list, ...editedFiles.map((f) => ({ name: f.name, size: new TextEncoder().encode(f.text).length }))], limits);
   noteFiles(problem);
   if (problem) return;
   try {
     themeFiles = await Promise.all(list.map(async (f) => ({ name: f.name, text: await f.file.text() })));
   } catch {
-    status($('theme-status'), 'ファイルを読めませんでした。もう一度選択してください。', 'error');
+    status($('theme-status'), words('import.file.unread'), 'error');
     return;
   }
   if (!sendable()) return;
@@ -186,7 +187,7 @@ async function exportChosen() {
   if (file === undefined) {
     noteExport(null);
   } else if (file.size > MAX_EXPORT) {
-    noteExport('エクスポートファイルが大きすぎるため、この画面では読めません（100 MB まで）。', true);
+    noteExport(words('theme-parts.wxr-too-large'), true);
   } else {
     let read = null;
     try {
@@ -195,7 +196,7 @@ async function exportChosen() {
       read = null;
     }
     if (read === null) {
-      noteExport('WordPress のエクスポートファイルとして読めませんでした。WordPress の「ツール → エクスポート」でエクスポートした .xml ファイルを選択してください。', true);
+      noteExport(words('theme-parts.wxr-unread'), true);
     } else {
       const taken = siteEditorFiles(read.items, limits);
       editedFiles = taken.files;
@@ -203,7 +204,7 @@ async function exportChosen() {
       siteTheme = taken.theme ?? '';
       // Its menus (theme-import.md §14): sent with the files, those they name and the newest.
       navigations = navigationPosts(read.items, read.site, limits);
-      noteExport([siteEditorWords(taken), navigationWords(navigations)].filter(Boolean).join(''));
+      noteExport(sentences([siteEditorWords(taken), navigationWords(navigations)]));
     }
   }
   drawColors();
@@ -244,8 +245,8 @@ function siteEditorItems(xml) {
   return { items, site: { blog: own('wp:base_blog_url'), link: own('link'), site: own('wp:base_site_url') } };
 }
 
-function noteExport(words, problem = false) {
-  $('theme-wxr-note').textContent = words ?? 'サイトエディターで変更したテンプレート・パーツと色・スタイル、ナビゲーション（メニュー）を、テーマのファイルより先に使います。ファイルはこの画面の中で読み、サーバーに送るのはテンプレート・パーツとナビゲーションだけです。';
+function noteExport(line, problem = false) {
+  $('theme-wxr-note').textContent = line ?? words('theme-parts.wxr-hint');
   $('theme-wxr-note').classList.toggle('problem', problem);
   $('theme-wxr').setAttribute('aria-invalid', String(problem));
 }
@@ -256,7 +257,7 @@ async function check(assign) {
   if (sent === null) return;
   busy = true;
   disable(true);
-  status($('theme-status'), '変換して、事前チェックしています…');
+  status($('theme-status'), words('theme-parts.checking'));
   const navs = navigationsNow();
   const res = await call('/import/theme-parts', { files: sent, dryRun: true, ...(assign === undefined ? {} : { assign }), ...(navs === undefined ? {} : { navigations: navs }) });
   busy = false;
@@ -274,7 +275,7 @@ async function check(assign) {
 }
 
 function noteFiles(problem) {
-  $('theme-files-note').textContent = problem ?? '選択すると、変換した結果を事前チェックします（まだ下書きは作成しません）。';
+  $('theme-files-note').textContent = problem ?? words('theme-parts.files-hint');
   $('theme-files-note').classList.toggle('problem', problem !== null);
   for (const id of ['theme-folder', 'theme-files']) $(id).setAttribute('aria-invalid', String(problem !== null));
 }
@@ -283,10 +284,10 @@ function showCheck(first) {
   $('theme-summary').replaceChildren(...themeSummary(report).map((line) => text('li', '', line)));
   $('theme-parts').replaceChildren(...report.parts.map(partBlock));
   const ignored = ignoredLines(report);
-  $('theme-ignored').replaceChildren(...(ignored.length > 0 ? [h('details', { class: 'wpi-more' }, text('summary', '', `読み込まなかったファイル（${ignored.length} 個）`), h('ul', { class: 'wpi-summary' }, ignored.map((line) => text('li', '', line))))] : []));
+  $('theme-ignored').replaceChildren(...(ignored.length > 0 ? [h('details', { class: 'wpi-more' }, text('summary', '', words('theme-parts.ignored.list', { count: ignored.length })), h('ul', { class: 'wpi-summary' }, ignored.map((line) => text('li', '', line))))] : []));
   $('theme-preview-pick').hidden = !hasLayouts(report);
   drawPreview();
-  $('theme-run').textContent = '下書きとしてインポート';
+  $('theme-run').textContent = words('import.start');
   updateRun();
   $('theme-check').hidden = false;
   if (first) $('theme-check-title').focus();
@@ -298,18 +299,18 @@ function partBlock(part) {
   const key = part.area === 'part' ? `part-${part.name}` : part.area;
   const children = [];
   if (part.area === 'part') {
-    children.push(text('p', 'wpi-detail', `ファイル：${part.file ?? ''}（レイアウトのサイドバーで使われているパーツ）`));
+    children.push(text('p', 'wpi-detail', words('theme-parts.part.sidebar', { file: part.file ?? '' })));
   } else {
     const layout = LAYOUT_AREAS.includes(part.area);
     const select = h('select', { id: `theme-${key}-file` },
-      h('option', { value: '', text: `${name}は変更しない` }),
+      h('option', { value: '', text: words('theme-parts.part.keep', { part: name }) }),
       (layout ? templateFiles(report) : partFiles(report)).map((file) => h('option', { value: file, text: file })));
     select.value = part.file ?? '';
     select.addEventListener('change', () => {
       const assign = { ...report.assign, [part.area]: select.value === '' ? null : select.value };
       check(assign);
     });
-    children.push(h('div', { class: 'form-field' }, h('label', { for: select.id, text: `${name}にする${layout ? 'テンプレート' : 'ファイル'}` }), select));
+    children.push(h('div', { class: 'form-field' }, h('label', { for: select.id, text: words(layout ? 'theme-parts.part.from-template' : 'theme-parts.part.from-file', { part: name }) }), select));
   }
   children.push(text('p', 'wpi-detail', nowWords(part.area, part.now, name)));
   children.push(text('p', part.action === 'refused' ? 'wpi-action problem' : 'wpi-action', actionWords(part)));
@@ -320,15 +321,16 @@ function partBlock(part) {
       else confirmed.delete(part.id);
       updateRun();
     });
-    children.push(h('label', { class: 'wpi-confirm', for: box.id }, box, `今の${name}の下書きを置き換える`));
+    children.push(h('label', { class: 'wpi-confirm', for: box.id }, box, words('theme-parts.part.replace', { part: name })));
   }
   const notes = groupNotes(part.notes ?? []);
   const images = part.imageCount ?? 0;
   if (notes.length > 0 || images > 0) {
-    const items = notes.map((g) => h('li', {}, text('strong', '', g.label), `（${g.count} か所）：${g.message}`, ...(g.details.length > 0 ? [text('span', 'wpi-detail', g.details.join(' ／ '))] : [])));
-    if (images > 0) items.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${images} 枚）：公開する前に、本物の画像に差し替えてください。`));
+    const items = notes.map((g) => h('li', {}, wordsParts('import.fix.line', { label: text('strong', '', g.label), count: g.count, message: g.message }),
+      ...(g.details.length > 0 ? [text('span', 'wpi-detail', g.details.join(words('import.fix.detail-separator')))] : [])));
+    if (images > 0) items.unshift(h('li', {}, wordsParts('theme-parts.part.placeholder-line', { label: text('strong', '', words('import.fix.placeholder')), count: images })));
     const count = (part.notes ?? []).length + images;
-    children.push(h('details', { class: 'wpi-more', open: part.action === 'refused' }, text('summary', '', `変換できなかった箇所（${count} か所）`), h('ul', { class: 'wpi-notes' }, items)));
+    children.push(h('details', { class: 'wpi-more', open: part.action === 'refused' }, text('summary', '', words('theme-parts.part.unconverted', { count })), h('ul', { class: 'wpi-notes' }, items)));
   }
   return h('fieldset', { class: 'wpi-part' }, h('legend', { text: name }), ...children);
 }
@@ -357,8 +359,8 @@ async function drawPreview() {
     if (!layouts) {
       // The parts as published, inert: Html and embeds as frames (placeholders), nothing else loaded.
       const sources = previewSources(report);
-      parts = { header: sources.header, main: null, note: 'ページの本文', footer: sources.footer };
-      $('theme-preview-note').textContent = '変換したヘッダーとフッターを、このサイトの色・スタイルで表示しています。見た目の確認用で、プレビューの中は操作できません。';
+      parts = { header: sources.header, main: null, note: words('theme-parts.preview.body'), footer: sources.footer };
+      $('theme-preview-note').textContent = words('theme-parts.preview.note');
     } else {
       // A layout as the server puts a page in it (as the classic theme's preview, classic-theme-import.md
       // §2.9.7): its sidebars in place of their Parts, the page's body as a band where its Content is,
@@ -366,12 +368,12 @@ async function drawPreview() {
       parts = previewParts(previewPlan(report), $('theme-preview-kind').value);
       const defs = Object.fromEntries(parts.sidebars.map((s) => [s.name, sf.parse(s.source)]));
       options = { inert: true, parts: defs, partsLenient: true, layoutLabel: frameWords, contentHtml: `<p class="wpi-preview-main">${parts.content}</p>` };
-      $('theme-preview-note').textContent = parts.main === null ? parts.explain : `${parts.explain}変換したヘッダー・レイアウト・フッターを、このサイトの色・スタイルで表示しています。点線の枠には、ページごとの内容（本文・日付・記事の一覧など）が入ります。プレビューの中は操作できません。`;
+      $('theme-preview-note').textContent = parts.main === null ? parts.explain : sentences([parts.explain, words('theme-parts.preview.layout-note')]);
     }
     frame.srcdoc = previewDocument(parts, { fragment: (source) => renderer.renderFragment(sf.parse(source), '  ', options), stylesheet: renderer.stylesheet({ forms: true, layout: layouts }) });
   } catch {
     drawing = null;
-    frame.srcdoc = previewFailed('プレビューを表示できませんでした。下書きとしてインポートしたあと、エディタで確認してください。');
+    frame.srcdoc = previewFailed(words('theme-parts.preview.failed'));
   }
 }
 
@@ -403,12 +405,12 @@ async function run() {
   busy = true;
   disable(true);
   $('theme-run').setAttribute('aria-disabled', 'true');
-  $('theme-run').textContent = 'インポートしています…';
+  $('theme-run').textContent = words('import.running');
   status($('theme-run-status'), '');
   const res = await call('/import/theme-parts', importBody(files(), report, confirmed, navigationsNow()));
   busy = false;
   disable(false);
-  $('theme-run').textContent = '下書きとしてインポート';
+  $('theme-run').textContent = words('import.start');
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(run);
     updateRun();
@@ -426,7 +428,7 @@ async function run() {
   $('theme-check').hidden = true;
   const byId = new Map((res.parts ?? []).map((p) => [p.id, p]));
   $('theme-result-lines').replaceChildren(...resultLines(res).map((line) => text('li', '', line)));
-  $('theme-result-open').replaceChildren(...(res.written ?? []).map((w) => h('a', { class: 'link', href: partHref(w.id), text: `${byId.has(w.id) ? partWords(byId.get(w.id)) : AREA_WORDS[w.area]}をエディタで開く` })));
+  $('theme-result-open').replaceChildren(...(res.written ?? []).map((w) => h('a', { class: 'link', href: partHref(w.id), text: words('theme-parts.open', { part: byId.has(w.id) ? partWords(byId.get(w.id)) : AREA_WORDS[w.area] }) })));
   $('theme-result').hidden = false;
   $('theme-result-title').focus();
 }

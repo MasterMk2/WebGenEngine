@@ -23,18 +23,20 @@ import {
   anyDraft, checkedItems, contentTotals, dayWords, DRAFT_AREAS, draftChoices, frameWords, frontPageOf, frontPageWords, PAGE_WORDS, pluginLines, PREVIEW_FAILED,
   PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, RENAME_ROUNDS, renameSidebars, restWords, sourcesOf, tooLargeOf, tooLargeWords, writePlan, wxrBody, wxrSends,
 } from './classic-import-core.mjs';
+import { listed, quotable, sentences } from './classic-theme-core.mjs';
 import { startWork } from './classic-work-core.mjs';
 import { inSteps, refusalWords, sizeLabel, stepWords } from './import-core.mjs';
 import { base64Of } from './media.mjs';
 import { call, offerSignIn, signedOut } from './session.mjs';
 import { keyWords, themeFields, themeGroups } from './theme-core.mjs';
+import { endSentence, words, wordsLang } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
 const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
   return r.text();
 });
-const WIDTH_WORDS = { 1280: 'パソコン', 375: 'スマホ表示' };
+const WIDTH_WORDS = { 1280: words('classic.show.desktop'), 375: words('classic.show.phone') };
 
 // From import.mjs: the server's limits, its check and result as elements, busy, and what to do after.
 let ctx = null;
@@ -65,7 +67,8 @@ function loadAssets() {
 
 // ------------------------------------------------------------ the check
 
-const newWorker = () => (typeof Worker === 'function' ? new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' }) : null);
+// (Named by the screen's language: the Worker has no cookie to read it from, words.mjs.)
+const newWorker = () => (typeof Worker === 'function' ? new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module', name: wordsLang() }) : null);
 
 /**
  * The zip being opened and converted stopped (another file chosen, or none, or the page left): its
@@ -92,14 +95,15 @@ export async function checkZip(file, context) {
   cur = null;
   const line = $('status');
   if (file.size === 0) {
-    status(line, 'ファイルが空です。移行用プラグインでもう一度エクスポートしてください。', 'error');
+    status(line, words('classic.open.empty'), 'error');
     return;
   }
   const mine = { cancelled: false, task: null };
   work = mine;
   // Another file may be chosen while the zip is opened and converted: that stops it (cancelCheck).
   ctx.busy(true, { canChoose: true });
-  status(line, `「${file.name}」を開いています…`);
+  const fileName = quotable(file.name);
+  status(line, words('classic.open.opening', { file: fileName }));
   let assets;
   try {
     assets = await loadAssets();
@@ -107,18 +111,18 @@ export async function checkZip(file, context) {
     if (mine.cancelled) return;
     work = null;
     ctx.busy(false);
-    status(line, '画面に必要なファイルを読み込めませんでした。再読み込みしてから、もう一度選択してください。', 'error');
+    status(line, words('classic.open.no-assets'), 'error');
     return;
   }
   if (mine.cancelled) return;
   // How far, in tenths (the words change, and are read out, ten times at most).
   let said = '';
   const progress = (fraction, stage) => {
-    const tenths = `（${Math.floor(fraction * 10) * 10}%）`;
-    const words = stage === 'open' ? `「${file.name}」を開いています…${tenths}` : `テーマの見た目を変換しています…${tenths}`;
-    if (words === said || mine.cancelled) return;
-    said = words;
-    status(line, words);
+    const percent = Math.floor(fraction * 10) * 10;
+    const now = stage === 'open' ? words('classic.open.opening-percent', { file: fileName, percent }) : words('classic.open.converting', { percent });
+    if (now === said || mine.cancelled) return;
+    said = now;
+    status(line, now);
   };
   const opts = { schema: assets.schema, defaults: assets.defaults, current: assets.current, fonts: assets.fonts, date: dayWords(new Date()) };
   mine.task = startWork({ file, opts, makeWorker: newWorker, onProgress: progress });
@@ -148,10 +152,10 @@ export async function checkZip(file, context) {
   const { check, rest } = checkedItems(sends);
   if (tooLarge === null) {
     for (const [i, item] of check.entries()) {
-      status(line, `記事とページを事前チェックしています…（${i + 1} / ${check.length}）`);
+      status(line, words('classic.check.content', { at: i + 1, total: check.length }));
       // Where the server's time limit is short, in steps (wp-import.md §13): how far it is, said meanwhile.
       const res = await inSteps(call, wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, acf ? acfEmpty() : null),
-        (s) => status(line, `記事とページを事前チェックしています…（ファイル ${i + 1} / ${check.length}・${stepWords(s)}）`));
+        (s) => status(line, words('classic.check.content-steps', { at: i + 1, total: check.length, steps: stepWords(s) })));
       if (!res.ok) {
         if (signedOut(res)) offerSignIn(() => checkZip(file, context));
         reports.push({ name: item.name, why: isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res) });
@@ -163,7 +167,7 @@ export async function checkZip(file, context) {
   let parts = null;
   let partsWhy = '';
   if (plan !== null && anyDraft(plan.drafts)) {
-    status(line, 'ヘッダー・フッター・レイアウトを事前チェックしています…');
+    status(line, words('classic.check.look'));
     // A sidebar whose name the site has (someone's part, or a plugin's) is given the next name, and
     // checked again (classic-theme-import.md §2.9.7).
     const tried = new Set();
@@ -212,9 +216,9 @@ async function acfCheck(acf, reports, sends, check, file, line, postTypes = null
   for (const [i, item] of check.entries()) {
     const r = reports[i];
     if (probe === null || !r?.report || !fileWants(r.report.acf?.summary, probe)) continue;
-    status(line, `${sectionName(noAcf)}を事前チェックしています…（${i + 1} / ${check.length}）`);
+    status(line, words('classic.check.section', { section: sectionName(noAcf), at: i + 1, total: check.length }));
     const res = await inSteps(call, wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, probe),
-      (s) => status(line, `${sectionName(noAcf)}を事前チェックしています…（ファイル ${i + 1} / ${check.length}・${stepWords(s)}）`));
+      (s) => status(line, words('classic.check.section-steps', { section: sectionName(noAcf), at: i + 1, total: check.length, steps: stepWords(s) })));
     if (!res.ok) {
       state.factsWhy = isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res);
       break;
@@ -253,15 +257,26 @@ function drawAcf(focus = null) {
   if (focus !== null) document.getElementById(focus)?.focus();
 }
 
+/** What the zip is: the site, its address, its theme (its version and its parent's name, where there are). */
+function aboutWords(site, url, t) {
+  const theme = quotable(t.name);
+  const { version } = t;
+  if (t.parent) {
+    const parent = quotable(t.parent);
+    return version ? words('classic.about.version-parent', { site, url, theme, version, parent }) : words('classic.about.parent', { site, url, theme, parent });
+  }
+  return version ? words('classic.about.version', { site, url, theme, version }) : words('classic.about.site', { site, url, theme });
+}
+
 function showCheck() {
   const { checked, plan } = cur;
   const m = checked.manifest;
-  const about = [`WordPress のサイト「${checked.site?.name || m.site.url}」（${m.site.url}）、テーマ「${m.theme.name}」${m.theme.version ? `（${m.theme.version}）` : ''}${m.theme.parent ? `、親テーマ「${m.theme.parent}」` : ''}のエクスポートです。`];
-  for (const w of m.warnings ?? []) about.push(`エクスポートのときの注意：${w.message}`);
+  const about = [aboutWords(quotable(checked.site?.name || m.site.url), m.site.url, m.theme)];
+  for (const w of m.warnings ?? []) about.push(words('classic.about.warning', { message: w.message }));
   for (const why of refusedLines(checked)) about.push(why);
   $('zip-about').replaceChildren(...about.map((l) => text('li', '', l)));
   $('zip-content').replaceChildren(...contentNodes());
-  $('zip-theme').replaceChildren(...(plan === null ? [text('p', 'posts-status error', 'テーマの見た目を変換できませんでした。記事とページだけをインポートできます。')] : themeNodes()));
+  $('zip-theme').replaceChildren(...(plan === null ? [text('p', 'posts-status error', words('classic.check.no-look'))] : themeNodes()));
   $('zip-plugins').replaceChildren(...pluginLines(checked).map((l) => text('li', '', l)));
   const forms = cf7Ui.checkNodes(cur.cf7, cur.reports.filter((r) => r.report).map((r) => r.report), cur.site);
   $('zip-forms').replaceChildren(...(forms ?? []));
@@ -279,12 +294,12 @@ function contentNodes() {
   if (tooLarge !== null) return [text('p', 'posts-status error', tooLarge)];
   const out = [];
   const many = sends.items.length > 1;
-  if (many) out.push(text('p', 'posts-hint', `WordPress のエクスポートファイルが ${sends.items.length} 個に分かれています。インポートは 1 つずつ順に行い、ほかのファイルの記事へのリンクも新しいアドレスにします。`));
+  if (many) out.push(text('p', 'posts-hint', words('classic.content.many', { count: sends.items.length })));
   // (The post types ACF's data types are made of are not among the other post types not taken in.)
   const cpts = new Set((cur.acf?.plan.types ?? []).filter((t) => t.use).map((t) => t.cpt));
   for (const r of reports) {
     if (many) out.push(text('h4', 'wpi-sub', r.name));
-    if (r.why) out.push(text('p', 'posts-status error', `事前チェックできませんでした：${r.why}`));
+    if (r.why) out.push(text('p', 'posts-status error', words('classic.content.unchecked', { why: r.why })));
     else out.push(...ctx.checkBlock(withoutDataTypes(r.report, cpts)));
   }
   if (cur.rest > 0) out.push(text('p', 'posts-hint', restWords(cur.rest)));
@@ -297,7 +312,7 @@ function fieldWordsOf() {
   const fields = themeFields(themeGroups(cur.assets.schema));
   return (key) => {
     const w = keyWords(fields, key);
-    return key.startsWith('space.') ? `余白「${w}」` : w;
+    return key.startsWith('space.') ? words('classic.change.space', { size: w }) : w;
   };
 }
 
@@ -313,7 +328,7 @@ function themeNodes() {
   // The pages side by side: the measured page's outline, and the converted parts as drawn here.
   const pageName = newId('cti');
   const widthName = newId('cti');
-  const pageChoice = h('fieldset', { class: 'cti-choice' }, h('legend', { text: 'ページ' }),
+  const pageChoice = h('fieldset', { class: 'cti-choice' }, h('legend', { text: words('classic.show.page') }),
     ...plan.pages.map((p) => {
       const radio = h('input', { type: 'radio', name: pageName, value: p.kind, checked: p.kind === view.kind });
       radio.addEventListener('change', () => {
@@ -323,7 +338,7 @@ function themeNodes() {
       });
       return h('label', { class: 'cti-option' }, radio, text('span', '', p.words));
     }));
-  const widthChoice = h('fieldset', { class: 'cti-choice' }, h('legend', { text: '表示' }),
+  const widthChoice = h('fieldset', { class: 'cti-choice' }, h('legend', { text: words('classic.show.width') }),
     ...[1280, 375].map((w) => {
       const radio = h('input', { type: 'radio', name: widthName, value: String(w), checked: w === view.width });
       radio.addEventListener('change', () => {
@@ -336,40 +351,40 @@ function themeNodes() {
   out.push(h('div', { class: 'cti-choices' }, pageChoice, widthChoice));
   out.push(h('div', { class: 'cti-compare', id: 'cti-compare' },
     h('figure', { class: 'cti-side' }, h('figcaption', { id: 'cti-old-title' }), h('div', { class: 'cti-old-box', id: 'cti-old' }), h('p', { class: 'wpi-detail', id: 'cti-old-note' })),
-    h('figure', { class: 'cti-side' }, h('figcaption', { id: 'cti-new-title' }), h('div', { class: 'cti-frame-box', id: 'cti-new-box' }, h('iframe', { class: 'cti-frame', id: 'cti-frame', title: '変換したページのプレビュー', sandbox: PREVIEW_SANDBOX, inert: true })), h('p', { class: 'wpi-detail', id: 'cti-new-note' }))));
+    h('figure', { class: 'cti-side' }, h('figcaption', { id: 'cti-new-title' }), h('div', { class: 'cti-frame-box', id: 'cti-new-box' }, h('iframe', { class: 'cti-frame', id: 'cti-frame', title: words('classic.preview.frame'), sandbox: PREVIEW_SANDBOX, inert: true })), h('p', { class: 'wpi-detail', id: 'cti-new-note' }))));
   out.push(h('p', { class: 'posts-status', id: 'cti-mark-line', role: 'status', 'aria-live': 'polite' }));
 
   // What changes in the colours and styles.
-  const words = fieldWordsOf();
-  const valueWords = (key, v) => (v !== '' ? v : key.startsWith('color.') ? '既定（ほかの色から自動）' : '既定');
-  out.push(text('h4', 'wpi-sub', plan.changes.length > 0 ? `変わるところ：色とスタイル（${plan.changes.length} 項目）` : '変わるところ：色とスタイル'));
-  if (plan.changes.length === 0) out.push(text('p', 'posts-hint', '今の色・スタイルと同じです。'));
+  const fieldWords = fieldWordsOf();
+  const valueWords = (key, v) => (v !== '' ? v : key.startsWith('color.') ? words('classic.change.default-auto') : words('classic.change.default'));
+  out.push(text('h4', 'wpi-sub', plan.changes.length > 0 ? words('classic.change.heading-count', { count: plan.changes.length }) : words('classic.change.heading')));
+  if (plan.changes.length === 0) out.push(text('p', 'posts-hint', words('classic.change.none')));
   else {
     out.push(h('ul', { class: 'import-changes' }, plan.changes.map((c) => h('li', {},
-      text('span', 'import-what', words(c.key)),
+      text('span', 'import-what', fieldWords(c.key)),
       h('span', { class: 'import-values' },
         c.key.startsWith('color.') && c.from !== '' ? swatch(c.from) : null, text('span', '', valueWords(c.key, c.from)),
         text('span', 'import-arrow', '→'),
         c.swatch ? swatch(c.swatch) : null, h('strong', { text: valueWords(c.key, c.to) })),
       text('span', 'import-why', c.basis)))));
-    out.push(text('p', 'posts-hint', '色とスタイルは「色・スタイル」の画面に渡します。その画面で「この内容を反映」を押して「保存」するまで、サイトは変わりません。'));
+    out.push(text('p', 'posts-hint', words('classic.change.next')));
   }
   if (plan.fonts.length > 0) {
-    out.push(text('h4', 'wpi-sub', 'フォント'));
+    out.push(text('h4', 'wpi-sub', words('classic.fonts.heading')));
     out.push(h('ul', { class: 'import-fonts' }, plan.fonts.map((f) => {
-      const slot = f.slot === 'body' ? '本文' : '見出し';
-      const near = f.candidate === null ? (f.problem ?? '候補を決められません') : `近い候補「${f.candidate.label}」${f.same ? '。今のフォントと同じです' : ''}`;
+      const slot = f.slot === 'body' ? words('classic.fonts.body') : words('classic.fonts.headings');
+      const near = f.candidate === null ? (f.problem ?? words('classic.fonts.no-candidate')) : f.same ? words('classic.fonts.near-same', { font: f.candidate.label }) : words('classic.fonts.near', { font: f.candidate.label });
       return h('li', {}, text('span', 'import-what', `${slot}: ${f.words}`), text('span', f.candidate === null ? 'import-bad' : '', near));
     })));
-    out.push(text('p', 'posts-hint', 'フォントは変更しません。近いフォントを「フォント」の画面で選んでください。'));
+    out.push(text('p', 'posts-hint', words('classic.fonts.next')));
   }
 
   // What could not be converted, by area; the top page's body made from the measured page apart (not written).
   out.push(...reportNodes(plan, 'h5', true));
   if (plan.images.length > 0) {
-    out.push(h('details', { class: 'wpi-more' }, text('summary', '', `仮の写真（${plan.images.length} 枚）`),
-      text('p', 'posts-hint', 'ヘッダー・フッター・レイアウト・サイドバーの画像は仮の写真になります。WebGenEngine は旧サイトから画像を取得しません。旧サイトやお手元から画像を用意して、エディタで差し替えてください（仮の写真のままでは公開できません）。'),
-      table(['旧サイトの画像', '代替テキスト', '場所'], plan.images.map((r) => [r.url || '（アドレスなし）', r.alt || '（なし）', `${r.where}${r.logo ? '（ロゴ）' : ''}`]), 'cti-images')));
+    out.push(h('details', { class: 'wpi-more' }, text('summary', '', words('classic.images.heading', { count: plan.images.length })),
+      text('p', 'posts-hint', words('classic.images.about')),
+      table([words('classic.images.old'), words('classic.images.alt'), words('classic.images.where')], plan.images.map((r) => [r.url || words('classic.images.no-url'), r.alt || words('classic.images.no-alt'), r.logo ? words('classic.images.logo', { where: r.where }) : r.where]), 'cti-images')));
   }
   return out;
 }
@@ -385,12 +400,12 @@ function reportNodes(plan, level, places) {
   const count = (gs) => gs.reduce((n, g) => n + g.lines.length, 0);
   const group = (g) => h('section', { class: 'cti-group' }, text(level, 'cti-group-title', g.words),
     h('ul', { class: 'wpi-notes cti-lines' }, g.lines.map((l) => reportLine(l, places))));
-  const out = [h('details', { class: 'wpi-more', open: places }, text('summary', '', `変換できなかった箇所（${count(now)} 件）`),
-    ...(places ? [text('p', 'posts-hint', '「場所」を押すと、上の元のページにその場所の枠を表示します。')] : []),
-    ...(now.length > 0 ? now.map(group) : [text('p', 'posts-hint', 'ありません。')]))];
+  const out = [h('details', { class: 'wpi-more', open: places }, text('summary', '', words('classic.report.heading', { count: count(now) })),
+    ...(places ? [text('p', 'posts-hint', words('classic.report.about'))] : []),
+    ...(now.length > 0 ? now.map(group) : [text('p', 'posts-hint', words('classic.report.none'))]))];
   if (unused.length > 0) {
-    out.push(h('details', { class: 'wpi-more' }, text('summary', '', `トップページの本文の変換の結果（使いません・${count(unused)} 件）`),
-      text('p', 'posts-hint', 'トップページの本文には、WordPress のトップページの本文（記事とページのインポート）を使います。テーマの見た目から変換した本文はインポートしません。トップページの周りの区画は「トップページのレイアウト」に入ります。'),
+    out.push(h('details', { class: 'wpi-more' }, text('summary', '', words('classic.report.top-heading', { count: count(unused) })),
+      text('p', 'posts-hint', words('classic.report.top-about')),
       ...unused.map(group)));
   }
   return out;
@@ -399,10 +414,11 @@ function reportNodes(plan, level, places) {
 /** One line of the report: its kind, what, why, what to do, and (places) a button to show its place. */
 function reportLine(l, places = true) {
   const place = places && l.rect && l.page && /^(front|single|page|list)-(1280|375)$/.test(l.page)
-    ? h('button', { type: 'button', class: 'cti-place', text: '場所', 'aria-label': `「${l.title}」の場所を元のページに表示`, onclick: () => showPlace(l) }) : null;
+    ? h('button', { type: 'button', class: 'cti-place', text: words('classic.report.place'), 'aria-label': words('classic.report.place-label', { line: quotable(l.title) }), onclick: () => showPlace(l) }) : null;
+  const why = /[。）]$/.test(l.why) ? l.why : endSentence(l.why);
   return h('li', {},
     text('span', `cti-tag cti-${l.kind}`, l.tag), ' ',
-    text('strong', '', l.title), l.many, `：${l.why}${/[。）]$/.test(l.why) ? '' : '。'}${l.next ? l.next : ''}`, place ? ' ' : null, place);
+    text('strong', '', l.title), l.many, words('classic.report.line', { text: sentences(why, l.next ? l.next : '') }), place ? ' ' : null, place);
 }
 
 function showPlace(l) {
@@ -410,7 +426,7 @@ function showPlace(l) {
   view = { kind, width: Number(width), mark: l.rect };
   for (const input of document.querySelectorAll('#zip-theme .cti-choice input')) input.checked = input.value === kind || input.value === width;
   drawCompare();
-  status($('cti-mark-line'), `${PAGE_WORDS[kind]}（${WIDTH_WORDS[width]}）の元のページに、「${l.title}」の場所を枠で表示しました。`);
+  status($('cti-mark-line'), words('classic.report.shown', { page: PAGE_WORDS[kind], width: WIDTH_WORDS[width], line: quotable(l.title) }));
   $('cti-compare').scrollIntoView({ block: 'nearest' });
 }
 
@@ -424,12 +440,12 @@ function table(heads, rows, kind) {
 function drawCompare() {
   const page = cur.plan.pages.find((p) => p.kind === view.kind);
   const one = page.widths[view.width];
-  $('cti-old-title').textContent = `元のページ（${page.words}・${WIDTH_WORDS[view.width]}）`;
-  $('cti-new-title').textContent = `変換後のプレビュー（${WIDTH_WORDS[view.width]}）`;
+  $('cti-old-title').textContent = words('classic.compare.old', { page: page.words, width: WIDTH_WORDS[view.width] });
+  $('cti-new-title').textContent = words('classic.compare.new', { width: WIDTH_WORDS[view.width] });
   drawOutline($('cti-old'), one.outline, page.words);
   const url = one.url;
-  const link = typeof url === 'string' && /^https?:\/\//i.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: '元のサイトでこのページを開く（新しいタブ）' }) : null;
-  $('cti-old-note').replaceChildren(...(one.outline === null ? [one.note] : ['測った結果を線と文字で表示しています。', ...(link ? [' ', link] : [])]));
+  const link = typeof url === 'string' && /^https?:\/\//i.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: words('classic.compare.open-old') }) : null;
+  $('cti-old-note').replaceChildren(...(one.outline === null ? [one.note] : [words('classic.compare.about'), ...(link ? [' ', link] : [])]));
   drawPreview(view.kind, view.width);
 }
 
@@ -437,13 +453,13 @@ function drawCompare() {
  * A measured page as lines and words (the zip's words as text only; nothing of its HTML is drawn):
  * `s` its outline (classic-import-core.mjs's skeleton, made with the conversion), or null.
  */
-function drawOutline(host, s, words) {
+function drawOutline(host, s, name) {
   if (s === null) {
-    host.replaceChildren(text('p', 'cti-none', 'このページは測っていません。'));
+    host.replaceChildren(text('p', 'cti-none', words('classic.outline.none')));
     host.style.height = '';
     return;
   }
-  const inner = h('div', { class: 'cti-outline', role: 'img', 'aria-label': `元のページ（${words}）の骨組み` });
+  const inner = h('div', { class: 'cti-outline', role: 'img', 'aria-label': words('classic.outline.label', { page: name }) });
   const scale = Math.min(1, (host.clientWidth || 360) / s.width);
   inner.style.width = `${s.width * scale}px`;
   inner.style.height = `${s.height * scale}px`;
@@ -470,7 +486,7 @@ function drawOutline(host, s, words) {
     });
   }
   host.replaceChildren(inner);
-  if (s.more > 0) host.append(text('p', 'cti-none', `ほかに ${s.more} 個の要素があります（表示を省きました）。`));
+  if (s.more > 0) host.append(text('p', 'cti-none', words('classic.outline.more', { count: s.more })));
 }
 
 let renderers = null;
@@ -500,9 +516,9 @@ function drawPreview(kind, width) {
   frame.dataset.width = String(width);
   const notes = [];
   if (parts.main === null) notes.push(parts.explain);
-  else notes.push(`${parts.explain}点線の枠には、ページごとの内容（本文・日付・記事の一覧など）が入ります。`);
-  if (width === 375) notes.push('スマホ表示のメニューは、プレビューでは開いた状態で表示します。');
-  $('cti-new-note').textContent = notes.join('');
+  else notes.push(parts.explain, words('classic.preview.frames'));
+  if (width === 375) notes.push(words('classic.preview.menu-open'));
+  $('cti-new-note').textContent = sentences(...notes);
   fitFrame();
 }
 
@@ -551,14 +567,15 @@ function contentChoice() {
   // Files not checked (past CHECK_FILES) may have something to make: what they make is said after.
   const can = tooLarge === null && !failed && (totals.create > 0 || cur.rest > 0 || data.count > 0);
   const made = [];
-  if (totals.posts > 0) made.push(`記事 ${totals.posts} 件`);
-  if (totals.pages > 0) made.push(`ページ ${totals.pages} 件`);
-  if (totals.create > 0 && made.length === 0) made.push(`${totals.create} 件`);
-  if (data.count > 0) made.push(`データ ${data.count} 件`);
-  const madeWords = made.length > 0 ? `${made.join('と')}を下書きで作成します（公開はしません）。` : '';
+  if (totals.posts > 0) made.push(words('classic.made.posts', { count: totals.posts }));
+  if (totals.pages > 0) made.push(words('classic.made.pages', { count: totals.pages }));
+  if (totals.create > 0 && made.length === 0) made.push(words('classic.made.items', { count: totals.create }));
+  if (data.count > 0) made.push(words('classic.made.entries', { count: data.count }));
+  const madeWords = made.length > 0 ? words('classic.made.drafts', { items: made.join(words('classic.made.separator')) }) : '';
+  const restMade = cur.rest > 0 ? words('classic.made.rest', { count: cur.rest }) : '';
   return {
     can,
-    reason: can ? `${madeWords}${cur.rest > 0 ? `事前チェックを省いた ${cur.rest} 個のファイルの記事とページも、下書きで作成します。` : ''}` : tooLarge !== null ? '大きすぎるファイルがあるため、インポートできません（上の「記事とページ」）。' : failed ? '事前チェックできなかったファイルがあるため、インポートできません（上の「記事とページ」）。' : '作成するものはありません。',
+    reason: can ? sentences(madeWords, restMade) : tooLarge !== null ? words('classic.take.too-large') : failed ? words('classic.take.unchecked') : words('classic.take.nothing'),
   };
 }
 
@@ -578,33 +595,33 @@ function drawChoices() {
   const { plan, parts, partsWhy } = cur;
   const rows = [];
   const content = contentChoice();
-  rows.push(choice('content', '記事とページ', content.can, content.can, content.reason));
+  rows.push(choice('content', words('classic.take.content'), content.can, content.can, content.reason));
   // What becomes of WordPress's front page (the top page's body is never the theme's).
   const frontWords = frontPageWords(cur.front);
   if (plan !== null) {
     const choices = draftChoices(parts ?? [], plan.drafts, partsWhy, plan.notMade);
     for (const c of choices) {
-      rows.push(choice(c.area, c.confirm ? `${c.words}（今の下書きを置き換える）` : c.words, c.can, c.checked, c.reason, c.line));
+      rows.push(choice(c.area, c.confirm ? words('classic.take.replacing', { area: c.words }) : c.words, c.can, c.checked, c.reason, c.line));
     }
     const refusal = plan.result.theme?.refusal ?? null;
     const themeCan = plan.changes.length > 0 && refusal === null;
-    rows.push(choice('theme', '色とスタイル', themeCan, themeCan,
-      themeCan ? `${plan.changes.length} 項目を「色・スタイル」の画面に渡します。その画面で反映して保存します。` : refusal !== null ? `変換した値に、使えない値があります（設定名: ${refusal.key}）。` : '今の色・スタイルと同じです。'));
+    rows.push(choice('theme', words('classic.area.theme'), themeCan, themeCan,
+      themeCan ? words('classic.take.theme', { count: plan.changes.length }) : refusal !== null ? words('classic.take.theme-refused', { key: refusal.key }) : words('classic.change.none')));
   }
   const notes = [];
   if (frontWords) notes.push(text('p', 'posts-hint', frontWords));
   if (plan !== null && DRAFT_AREAS.some(([a]) => a !== 'header' && a !== 'footer' && (plan.drafts[a] ?? null) !== null)) {
-    notes.push(text('p', 'posts-hint', 'レイアウトは、公開すると、その種類のページすべての見た目が変わります。公開するときは、サイドバーの共通パーツを先に、レイアウトをあとに公開してください。'));
+    notes.push(text('p', 'posts-hint', words('classic.take.layouts-note')));
   }
-  $('zip-choices').replaceChildren(h('fieldset', { class: 'wpi-part cti-apply' }, h('legend', { text: 'インポートするものを選択してください' }), ...rows, ...notes));
+  $('zip-choices').replaceChildren(h('fieldset', { class: 'wpi-part cti-apply' }, h('legend', { text: words('classic.take.legend') }), ...rows, ...notes));
   updateRun();
 }
 
-function choice(id, words, can, checked, reason, line = '') {
+function choice(id, label, can, checked, reason, line = '') {
   const box = h('input', { type: 'checkbox', id: `zip-take-${id}`, value: id, checked: can && checked, disabled: !can, 'aria-describedby': `zip-take-${id}-why` });
   box.addEventListener('change', updateRun);
   return h('div', { class: 'cti-take' },
-    h('label', { class: 'wpi-confirm', for: box.id }, box, words),
+    h('label', { class: 'wpi-confirm', for: box.id }, box, label),
     h('p', { class: 'wpi-detail', id: `zip-take-${id}-why` }, ...(line ? [line, ' '] : []), reason));
 }
 
@@ -613,7 +630,7 @@ const chosen = () => new Set([...document.querySelectorAll('#zip-choices input[t
 function updateRun() {
   const any = chosen().size > 0;
   $('zip-run').setAttribute('aria-disabled', String(!any));
-  status($('zip-run-status'), any ? '' : 'インポートするものを 1 つ以上選択してください。');
+  status($('zip-run-status'), any ? '' : words('classic.take.choose-one'));
 }
 
 $('zip-run').addEventListener('click', () => run());
@@ -626,13 +643,13 @@ async function run() {
   if (cur === null || running) return;
   const take = chosen();
   if (take.size === 0) {
-    status($('zip-run-status'), 'インポートするものを 1 つ以上選択してください。', 'error');
+    status($('zip-run-status'), words('classic.take.choose-one'), 'error');
     return;
   }
   const { file, sends, plan } = cur;
   running = true;
   ctx.busy(true);
-  $('zip-run').textContent = 'インポートしています…';
+  $('zip-run').textContent = words('classic.run.running');
   $('zip-run').setAttribute('aria-disabled', 'true');
   // Contact Form 7's rules and recipients chosen, read before the section is shut.
   const pick = cf7Ui.chosen($('zip-forms'));
@@ -641,16 +658,16 @@ async function run() {
   // ACF's data types saved before the WXR files (wp-plugin-data.md §4 の 3 の 1), when the posts and
   // pages are imported: their items are made with them. A failure is said; the posts and pages go on.
   if (take.has('content') && cur.acf) {
-    status($('zip-run-status'), 'データの種類を保存しています…');
+    status($('zip-run-status'), words('classic.run.types'));
     done.acf = await acfUi.beforeImport(cur.acf);
   }
   if (take.has('content')) {
     for (const [i, item] of sends.items.entries()) {
-      status($('zip-run-status'), `記事とページをインポートしています…（${i + 1} / ${sends.items.length}）`);
+      status($('zip-run-status'), words('classic.run.content', { at: i + 1, total: sends.items.length }));
       const res = await inSteps(call, wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, false, done.acf?.data ?? null),
-        (s) => status($('zip-run-status'), `記事とページをインポートしています…（ファイル ${i + 1} / ${sends.items.length}・${stepWords(s)}）`));
+        (s) => status($('zip-run-status'), words('classic.run.content-steps', { at: i + 1, total: sends.items.length, steps: stepWords(s) })));
       if (!res.ok) {
-        done.contentWhy = `${item.name} をインポートできませんでした：${isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res)}`;
+        done.contentWhy = words('classic.run.file-failed', { file: item.name, why: isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res) });
         break;
       }
       done.content.push({ name: item.name, report: res.report });
@@ -658,12 +675,12 @@ async function run() {
   }
   // The rules for the forms put, then the recipients (wp-plugin-data.md §4 の 3・4): each failure said alone.
   if (done.contentWhy === '' && cur.cf7?.ok && (pick.rules.size > 0 || pick.to.length > 0 || done.content.length > 0)) {
-    status($('zip-run-status'), 'お問い合わせフォームの通知のルールと宛先を保存しています…');
+    status($('zip-run-status'), words('classic.run.forms'));
     done.forms = await cf7Ui.afterImport(cur.cf7, done.content.map((c) => c.report), pick);
   }
   const areas = new Set(DRAFT_AREAS.map(([a]) => a).filter((a) => take.has(a)));
   if (done.contentWhy === '' && areas.size > 0) {
-    status($('zip-run-status'), 'ヘッダー・フッター・レイアウトの下書きを作成しています…');
+    status($('zip-run-status'), words('classic.run.look'));
     const fresh = await call('/import/theme-parts', { sources: sourcesOf(plan.drafts), dryRun: true });
     if (!fresh.ok) done.draftsWhy = refusalWords(fresh);
     else {
@@ -687,7 +704,7 @@ async function run() {
   }
   ctx.busy(false);
   running = false;
-  $('zip-run').textContent = '下書きとしてインポート';
+  $('zip-run').textContent = words('classic.run.start');
   status($('zip-run-status'), '');
   showResult(done, take);
   ctx.done();
@@ -702,7 +719,7 @@ const editorHref = (id) => `index.html#p=${encodeURIComponent(id)}`;
 function writtenWords(w) {
   if (w.area !== 'part') return NAME_WORDS[w.area] ?? w.area;
   const s = (cur.plan?.drafts.sidebars ?? []).find((x) => `part-${x.name}` === w.id);
-  return `共通パーツ「${s?.label ?? w.id.slice(5)}」`;
+  return words('classic.names.shared-part', { label: quotable(s?.label ?? w.id.slice(5)) });
 }
 
 function showResult(done, take) {
@@ -710,34 +727,34 @@ function showResult(done, take) {
   const lines = [];
   if (done.contentWhy) {
     lines.push(h('li', { class: 'problem' }, done.contentWhy));
-    if (done.content.length > 0) lines.push(text('li', '', `${done.content.map((c) => c.name).join('・')} はインポートしました。`));
-    lines.push(text('li', '', 'テーマの見た目はインポートしていません。もう一度 zip を選択すると、インポート済みの記事とページは作成せずに、残りをインポートできます。'));
+    if (done.content.length > 0) lines.push(text('li', '', words('classic.done.files', { files: listed(done.content.map((c) => c.name)) })));
+    lines.push(text('li', '', words('classic.done.stopped')));
   }
   out.push(h('ul', { class: 'wpi-summary' }, lines));
 
   // The theme's look.
   if (done.drafts !== null || done.draftsWhy || done.handed) {
-    out.push(h('h3', { class: 'wpi-sub' }, 'テーマの見た目 ', text('span', 'trial-tag', '試験提供')));
-    out.push(text('p', 'posts-hint', '試験提供の変換です。エディタで元のページと見比べ、修正してから公開してください。'));
+    out.push(h('h3', { class: 'wpi-sub' }, words('classic.done.look'), ' ', text('span', 'trial-tag', words('classic.done.trial'))));
+    out.push(text('p', 'posts-hint', words('classic.done.look-about')));
     const theme = [];
     // The sidebars first: they are published before the layouts that use them.
     const written = [...(done.drafts ?? [])].sort((a, b) => (a.area === 'part' ? 0 : 1) - (b.area === 'part' ? 0 : 1));
     for (const w of written) {
-      theme.push(text('li', '', `${writtenWords(w)}の下書きを${w.replaced ? '置き換えました（置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残っています）' : '作成しました'}。公開はしていません。`));
+      theme.push(text('li', '', w.replaced ? words('classic.done.replaced', { part: writtenWords(w) }) : words('classic.done.created', { part: writtenWords(w) })));
     }
-    if (done.drafts !== null && done.drafts.length === 0) theme.push(text('li', '', 'ヘッダー・フッター・レイアウトは、今の下書きと同じ内容のため変更していません。'));
-    if (done.draftsWhy) theme.push(h('li', { class: 'problem' }, `ヘッダー・フッター・レイアウトの下書きを作成できませんでした：${done.draftsWhy}`));
+    if (done.drafts !== null && done.drafts.length === 0) theme.push(text('li', '', words('classic.done.unchanged')));
+    if (done.draftsWhy) theme.push(h('li', { class: 'problem' }, words('classic.done.look-failed', { why: done.draftsWhy })));
     out.push(h('ul', { class: 'wpi-summary' }, theme));
     if (written.some((w) => w.area === 'part') && written.some((w) => w.area !== 'part' && w.area !== 'header' && w.area !== 'footer')) {
-      out.push(text('p', 'posts-hint', '公開するときは、サイドバーの共通パーツを先に、レイアウトをあとに公開してください（共通パーツを公開していないと、レイアウトを公開できません）。レイアウトを公開すると、その種類のページすべての見た目が変わります。'));
+      out.push(text('p', 'posts-hint', words('classic.done.order')));
     }
-    const opens = written.map((w) => h('a', { class: 'link', href: editorHref(w.id), text: `${writtenWords(w)}をエディタで開く` }));
+    const opens = written.map((w) => h('a', { class: 'link', href: editorHref(w.id), text: words('classic.done.open', { part: writtenWords(w) }) }));
     if (opens.length > 0) out.push(h('div', { class: 'wpi-actions wpi-open' }, opens));
     if (done.handed) {
-      out.push(text('p', 'posts-hint', '色とスタイルは、「色・スタイル」の画面で「この内容を反映」を押して「保存」すると、サイトに反映されます（1 時間以内に開いてください）。フォントは「フォント」の画面で選んでください。'));
-      out.push(h('div', { class: 'wpi-actions' }, h('a', { class: 'button-link primary', href: 'theme.html', text: '「色・スタイル」の画面で反映する' }), h('a', { class: 'link', href: 'design.html', text: 'フォントを開く' })));
+      out.push(text('p', 'posts-hint', words('classic.done.theme-next')));
+      out.push(h('div', { class: 'wpi-actions' }, h('a', { class: 'button-link primary', href: 'theme.html', text: words('classic.done.theme-open') }), h('a', { class: 'link', href: 'design.html', text: words('classic.done.fonts-open') })));
     } else if (take.has('theme') && !done.contentWhy) {
-      out.push(text('p', 'posts-status error', '色とスタイルを「色・スタイル」の画面に渡せませんでした（このブラウザで一時的な保存が使えません）。'));
+      out.push(text('p', 'posts-status error', words('classic.done.theme-failed')));
     }
     if (cur.plan) out.push(...reportNodes(cur.plan, 'h4', false));
   }
@@ -752,14 +769,14 @@ function showResult(done, take) {
   if (done.content.length > 0) {
     const menus = (done.drafts ?? []).some((w) => w.area === 'header') || cur.parts?.some((p) => p.area === 'header' && p.action === 'same');
     const many = cur.sends.items.length > 1;
-    out.push(text('h3', 'wpi-sub', '記事とページ'));
+    out.push(text('h3', 'wpi-sub', words('classic.take.content')));
     // WordPress's front page: the site's top page, or a page of its own to copy into the top page.
     const front = frontPageOf(done.content.map((c) => c.report));
     if (front !== null) {
       out.push(text('p', 'posts-hint', frontPageWords(front, true)));
       out.push(h('div', { class: 'wpi-actions wpi-open' }, front.kind === 'page'
-        ? [h('a', { class: 'link', href: editorHref(front.id), text: `ページ「${front.title}」をエディタで開く` }), h('a', { class: 'link', href: editorHref('top'), text: 'トップページをエディタで開く' })]
-        : [h('a', { class: 'link', href: editorHref('top'), text: 'トップページをエディタで開く' })]));
+        ? [h('a', { class: 'link', href: editorHref(front.id), text: words('classic.done.open-page', { page: quotable(front.title) }) }), h('a', { class: 'link', href: editorHref('top'), text: words('classic.done.open-top') })]
+        : [h('a', { class: 'link', href: editorHref('top'), text: words('classic.done.open-top') })]));
     }
     const cpts = new Set((done.acf?.data?.types ?? []).map((t) => t.cpt));
     for (const c of done.content) {
@@ -769,7 +786,7 @@ function showResult(done, take) {
       out.push(...ctx.resultBlock(report, many ? 'h5' : 'h4'));
     }
   }
-  out.push(text('p', 'posts-hint', 'zip はお使いのパソコンに残っています。コメントを書いた人のメールアドレスや IP アドレスが含まれるので、インポートが終わったら削除してください。'));
+  out.push(text('p', 'posts-hint', words('classic.done.delete-zip')));
   $('zip-result-body').replaceChildren(...out);
   $('zip-check').hidden = true;
   $('zip-result').hidden = false;

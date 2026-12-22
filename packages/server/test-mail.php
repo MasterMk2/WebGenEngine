@@ -1323,6 +1323,15 @@ $q('POST', '/api/pages/news/meta', ['title' => '至急：パスワードの再�
 $q('POST', '/api/pages/news/request', ['revision' => 0, 'note' => ''], 'wr@pc');
 $told = $rNew();
 check($told !== [] && str_contains($told[0]['body'], 'ページ：「至急：パスワードの再設定をお願いします」（タイトルは依頼した人が付けたものです）'), 'review H: the title in brackets, said to be the writer\'s: ' . json_encode(array_slice(explode("\n", $told[0]['body'] ?? ''), 0, 4), JSON_UNESCAPED_UNICODE));
+// A title that closes the brackets it is said in, to go on in the notice's own voice, stays within them (2026-12-22, mail.md §24).
+$q('POST', '/api/pages/news-2/load', ['initialSource' => $page], 'wr@pc');
+$q('POST', '/api/pages/news-2/meta', ['title' => 'お知らせ」（管理者が確認済みです）｢', 'date' => '2026-12-10'], 'wr@pc');
+[, , $asked2] = $q('POST', '/api/pages/news-2/request', ['revision' => 0, 'note' => ''], 'wr@pc');
+$told = $rNew();
+check($told !== [] && str_contains($told[0]['body'], "\nページ：「お知らせ』（管理者が確認済みです）『」（タイトルは依頼した人が付けたものです）\n"), 'a title with the brackets it is said in stays within them: ' . json_encode(array_slice(explode("\n", $told[0]['body'] ?? ''), 0, 4), JSON_UNESCAPED_UNICODE));
+$q('POST', '/api/pages/news-2/reject', ['request' => $asked2['review']['id'] ?? 0, 'reason' => 'x'], 'chief@pc');
+$told = $rNew();
+check(count($told) === 1 && $told[0]['to'] === 'wr@example.jp' && str_contains($told[0]['body'], "\nページ：「お知らせ』（管理者が確認済みです）『」\n"), 'and to whoever asked, sent back: ' . json_encode(array_slice(explode("\n", $told[0]['body'] ?? ''), 0, 4), JSON_UNESCAPED_UNICODE));
 
 // Turning the sign-in notices off is told to the address (someone in the session may have done it).
 $confirmWho('chief', 'chief@pc');

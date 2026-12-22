@@ -5,7 +5,7 @@
 // account.mjs starts it, giving its way of sending (a session that ran out offers to sign in again)
 // and of asking who one is before a weighty change.
 
-import { bearerValue, canIssue, claudeCodeCommand, DEFAULT_MAX, defaultScope, hintText, keyMeta, keysAbsent, labelProblem, limitNote, SCOPES, scopeChoices, shownAbout, sortKeys, stateLine } from './access-keys-core.mjs';
+import { bearerValue, canIssue, claudeCodeCommand, DEFAULT_MAX, defaultScope, hintText, keyMeta, keysAbsent, labelProblem, limitNote, quotedName, SCOPES, scopeChoices, shownAbout, sortKeys, stateLine } from './access-keys-core.mjs';
 import { askBeforeLeaving } from './recovery-core.mjs';
 import { said } from './session.mjs';
 import { words } from './words.mjs';
@@ -90,14 +90,14 @@ export async function start({ send, weighty }) {
     const side = document.createElement('span');
     side.className = 'post-side';
     const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: words('access-keys.delete') });
-    remove.setAttribute('aria-label', words('access-keys.delete-label', { name: key.label }));
+    remove.setAttribute('aria-label', words('access-keys.delete-label', { name: quotedName(key.label) }));
     remove.addEventListener('click', async () => {
-      if (!window.confirm(words('access-keys.delete-ask', { name: key.label }))) return;
+      if (!window.confirm(words('access-keys.delete-ask', { name: quotedName(key.label) }))) return;
       const at = [...$('access-key-list').querySelectorAll('button')].indexOf(remove);
       remove.disabled = true;
       const res = await weighty(`/account/access-keys/${encodeURIComponent(key.id)}/delete`, {});
       remove.disabled = false;
-      status(res.ok ? words('access-keys.deleted', { name: key.label }) : said(res, words('access-keys.delete-failed')), res.ok ? 'ok' : 'error');
+      status(res.ok ? words('access-keys.deleted', { name: quotedName(key.label) }) : said(res, words('access-keys.delete-failed')), res.ok ? 'ok' : 'error');
       // Gone (or someone else's, which the server does not tell apart: no-key): the list as it is now.
       if (res.ok || res.reason === 'no-key') {
         await load();

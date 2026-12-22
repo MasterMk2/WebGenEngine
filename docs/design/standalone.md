@@ -125,6 +125,7 @@
 | POST | `/api/account/reauth/external` | ログインしていれば（外のアカウントだけ。発行元で本人確認し直す。external-login.md §7） |
 | GET | `/api/pages/{id}/draft` | `edit`（下書きと題名などを読むだけ。`load` と同じ答えで、無いページを作らない。2026-12-18、mcp.md §3） |
 | GET・POST | 自分のアクセスキー（GET `/api/account/access-keys`、POST `/api/account/access-keys`・`…/{16 桁}/delete`） | ログインしていれば（発行は 10 分以内の本人確認が要り、2 段階認証の設定待ちでは断る。削除は自分のキーだけ。2026-12-18、mcp.md §3.1） |
+| GET・POST | ほかの人のアクセスキー（GET `/api/users/{名前}/access-keys`、POST `…/{16 桁}/delete`） | `admin`（一覧と、1 つずつの削除。削除は 10 分以内の本人確認が要り、自分には使えない。発行の道は無い。アクセスキーからは届かない。2026-12-22、mcp.md §3.2） |
 | POST | `/api/mcp` | だれでも。AI エージェントの入口（MCP）。§4.8 の例外：`FORM_POST` と同じく表を引いたらすぐ分け、Cookie を読まず出さない。だれかはアクセスキーで決め、道具ごとの要求を、キーの持ち主として、ふつうの道と同じ判定（`Standalone::gated()`）に通す（2026-12-18、mcp.md §4） |
 | GET・DELETE | `/api/mcp` | だれでも（405。SSE とセッションを持たない。Cookie を読まず出さない。mcp.md §2） |
 
@@ -236,6 +237,7 @@ server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道
 - 読み出し（GET）は残さない
 - 色・スタイル・データの種類・サイト設定を変更履歴の版に戻したときは、その行に戻した版の名前 `restored` を足す（下見 `dryRun` の行には足さない。2026-12-13、site-settings.md §6.2.5）
 - AI エージェントがアクセスキーで行った変更（道具の POST）は、キーの持ち主の名前で、行に `via: mcp:<キーの id>` を足す。入口の `POST /api/mcp` そのものは残さない（キーの照合で断ったものも。2026-12-18、mcp.md §2）
+- アクセスキーの発行の行には `key`（キーの id）・`scope`・`days`、管理者がほかの人のキーを削除した行には `user`（だれの）・`key` を足す（キーそのものは書かない。2026-12-18・2026-12-22、mcp.md §3.1・§3.2）
 
 ### 4.10 そのほか
 
@@ -495,7 +497,7 @@ style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typeki
 
 - 本物のレンタルサーバー（LiteSpeed、前段のキャッシュ）の下での 304 と、前段が ETag を書き換える形（Apache の mod_deflate の `-gzip` は `test-apache.php` で確かめた）
 - OPcache ありでの差（手元のイメージは OPcache が有効。1 本 約 2ms の中での差は測っていない）
-- `classic-worker.mjs`（WordPress からインポートの Worker）：変える前も後も、Chromium で `new Worker(…, {type: 'module'})` が `node:fs` の読み込みで止まる（`words.mjs` が Worker の中を node と見なすため）。CSP とは関係なく、この変更の前からのこと（同じ確かめを変える前の入口でもして、同じ止まり方だった）。そのとき画面が Worker の無いときの道に戻るかは見ていない
+- `classic-worker.mjs`（WordPress からインポートの Worker）：変える前も後も、Chromium で `new Worker(…, {type: 'module'})` が `node:fs` の読み込みで止まる（`words.mjs` が Worker の中を node と見なすため）。CSP とは関係なく、この変更の前からのこと（同じ確かめを変える前の入口でもして、同じ止まり方だった）。そのとき画面が Worker の無いときの道に戻るかは見ていない（→ 2026-12-22、段 4b で見た：`error` で主スレッドの道に落ち、変換は終わる。Worker でも言葉の表を読むようにする直しは admin-english.md §28.3）
 - 前段の形で、前段のアプリが `/editor/words/<言語>.json` を通すか（通さなければ、画面はまとまりごとの読み方に戻る。`words-load.test.mjs`）
 
 ## 8. レンタルサーバーに置く（2026-11-30）

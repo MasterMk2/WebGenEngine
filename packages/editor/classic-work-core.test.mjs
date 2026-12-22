@@ -432,6 +432,13 @@ test('classic-worker.mjs: where it is not a dedicated Worker it throws before it
   }
 });
 
+test('classic-worker.mjs imports nothing at its head: the modules it needs wait for the words (words.mjs), and a request that came meanwhile would be lost', () => {
+  const text = readFileSync(new URL('./classic-worker.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(text, /^\s*(?:import|export)\b(?!\s*\()/m);
+  // Read once a request comes; where that fails, the page is told on the request's port (startWork: the page does the work).
+  assert.match(text, /import\('\.\/classic-work-core\.mjs'\)\.then\([^;]+\{ type: 'failed' \}\)\);/);
+});
+
 test('answerOf: the shapes taken and refused', () => {
   assert.equal(answerOf(null), null);
   assert.equal(answerOf({ type: 'progress', value: 1 }), null);

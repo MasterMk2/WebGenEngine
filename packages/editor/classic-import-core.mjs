@@ -14,16 +14,18 @@
 // time on the page and a Buffer in the tests.
 
 import { formsBytes, mentionsCf7 } from './cf7-import-core.mjs';
-import { inferClassicTheme, plainLabel } from './classic-theme-core.mjs';
+import { inferClassicTheme, listed, plainLabel, quotable, sentences } from './classic-theme-core.mjs';
+import { SIDEBAR_LABEL } from './import-site-words.mjs';
 import { previewFailed } from './preview-core.mjs';
+import { endSentence, words } from './words.mjs';
 import { checkEntries, checkExport, LIMITS, shownName } from './wp-export-core.mjs';
 
 // The previews' frame and document, shared with the block theme's (preview-core.mjs).
 export { PREVIEW_CSP, PREVIEW_SANDBOX, previewDocument } from './preview-core.mjs';
 
-const AGAIN = '移行用プラグインでもう一度エクスポートし、作成された zip を選択してください。';
+const AGAIN = words('classic.refused.again');
 const refuse = (code, why) => ({ ok: false, code, why });
-const notZip = () => refuse('not-zip', `zip の形式ではありません。${AGAIN}`);
+const notZip = () => refuse('not-zip', sentences(words('classic.refused.not-zip'), AGAIN));
 
 // ------------------------------------------------------------ the zip
 
@@ -60,7 +62,7 @@ export function crc32(bytes) {
  */
 export async function readDirectory(read, size) {
   if (!(Number.isInteger(size) && size >= EOCD)) return notZip();
-  if (size > LIMITS.zipBytes) return refuse('zip-too-large', 'zip が大きすぎます（1 GB まで）。');
+  if (size > LIMITS.zipBytes) return refuse('zip-too-large', words('classic.refused.too-large'));
   const from = Math.max(0, size - TAIL);
   const tail = await read(from, size);
   let at = -1;
@@ -71,16 +73,16 @@ export async function readDirectory(read, size) {
     }
   }
   if (at < 0) return notZip();
-  if (at >= 20 && u32(tail, at - 20) === SIG.zip64Locator) return refuse('zip64', `この zip は読めない形式（ZIP64）です。${AGAIN}`);
+  if (at >= 20 && u32(tail, at - 20) === SIG.zip64Locator) return refuse('zip64', sentences(words('classic.refused.zip64'), AGAIN));
   const disk = u16(tail, at + 4);
   const cdDisk = u16(tail, at + 6);
   const onDisk = u16(tail, at + 8);
   const count = u16(tail, at + 10);
   const cdSize = u32(tail, at + 12);
   const cdOffset = u32(tail, at + 16);
-  if (count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) return refuse('zip64', `この zip は読めない形式（ZIP64）です。${AGAIN}`);
-  if (disk !== 0 || cdDisk !== 0 || onDisk !== count) return refuse('disks', `複数のファイルに分けた zip は読めません。${AGAIN}`);
-  if (count > LIMITS.entries) return refuse('too-many-files', `zip の中のファイルが多すぎます（${LIMITS.entries} 個まで）。`);
+  if (count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) return refuse('zip64', sentences(words('classic.refused.zip64'), AGAIN));
+  if (disk !== 0 || cdDisk !== 0 || onDisk !== count) return refuse('disks', sentences(words('classic.refused.disks'), AGAIN));
+  if (count > LIMITS.entries) return refuse('too-many-files', words('classic.refused.too-many', { max: LIMITS.entries }));
   const eocdAt = from + at;
   if (cdOffset + cdSize !== eocdAt || cdSize > MAX_DIRECTORY) return notZip();
   const cd = await read(cdOffset, eocdAt);
@@ -98,8 +100,8 @@ export async function readDirectory(read, size) {
     const compressedSize = u32(cd, p + 20);
     const fileSize = u32(cd, p + 24);
     const local = u32(cd, p + 42);
-    if (compressedSize === 0xffffffff || fileSize === 0xffffffff || local === 0xffffffff) return refuse('zip64', `この zip は読めない形式（ZIP64）です。${AGAIN}`);
-    if (u16(cd, p + 34) !== 0) return refuse('disks', `複数のファイルに分けた zip は読めません。${AGAIN}`);
+    if (compressedSize === 0xffffffff || fileSize === 0xffffffff || local === 0xffffffff) return refuse('zip64', sentences(words('classic.refused.zip64'), AGAIN));
+    if (u16(cd, p + 34) !== 0) return refuse('disks', sentences(words('classic.refused.disks'), AGAIN));
     const flags = u16(cd, p + 8);
     const nameBytes = cd.slice(p + 46, p + 46 + nameLength);
     entries.push({
@@ -121,7 +123,7 @@ const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i
  */
 export async function locate(read, entry, directory) {
   const shown = shownName(entry.name);
-  const broken = refuse('local', `zip の中のファイル（${shown}）の情報が一致しません。zip が壊れている可能性があります。${AGAIN}`);
+  const broken = refuse('local', sentences(words('classic.refused.local', { file: shown }), AGAIN));
   if (entry.local + 30 > directory) return broken;
   const head = await read(entry.local, entry.local + 30);
   if (head.length !== 30 || u32(head, 0) !== SIG.local) return broken;
@@ -185,19 +187,19 @@ export async function extract(read, entry, place, inflate = inflateRaw) {
   const shown = shownName(entry.name);
   // Deflate makes data a little larger at worst: more than that is no deflate of this size.
   if (entry.method === 0 ? entry.compressedSize !== entry.size : entry.compressedSize > entry.size + Math.ceil(entry.size / 100) + 1024) {
-    return refuse('local', `zip の中のファイル（${shown}）の情報が一致しません。zip が壊れている可能性があります。${AGAIN}`);
+    return refuse('local', sentences(words('classic.refused.local', { file: shown }), AGAIN));
   }
   const data = await read(place.start, place.end);
   if (data.length !== entry.compressedSize) return notZip();
   let bytes = data;
   if (entry.method === 8) {
     const got = await inflate(data, entry.size);
-    if (!got.ok && got.code === 'no-stream') return refuse('no-stream', 'このブラウザでは zip を開けません。最新の Chrome・Edge・Firefox・Safari で開いてください。');
-    if (!got.ok && got.code === 'over') return refuse('over', `zip の中のファイル（${shown}）は、目録の大きさより大きく展開されるため、読み込みを止めました。${AGAIN}`);
-    if (!got.ok) return refuse('broken', `zip の中のファイル（${shown}）を展開できません。zip が壊れている可能性があります。${AGAIN}`);
+    if (!got.ok && got.code === 'no-stream') return refuse('no-stream', words('classic.refused.no-stream'));
+    if (!got.ok && got.code === 'over') return refuse('over', sentences(words('classic.refused.over', { file: shown }), AGAIN));
+    if (!got.ok) return refuse('broken', sentences(words('classic.refused.broken', { file: shown }), AGAIN));
     bytes = got.bytes;
   }
-  if (bytes.length !== entry.size || crc32(bytes) !== entry.crc) return refuse('size', `zip の中のファイル（${shown}）の内容が一致しません。zip が壊れている可能性があります。${AGAIN}`);
+  if (bytes.length !== entry.size || crc32(bytes) !== entry.crc) return refuse('size', sentences(words('classic.refused.size', { file: shown }), AGAIN));
   return { ok: true, bytes };
 }
 
@@ -223,7 +225,7 @@ export async function openExport(read, size, { inflate = inflateRaw, onProgress 
   }
   const sorted = [...places].sort((a, b) => a.e.local - b.e.local);
   for (let i = 1; i < sorted.length; i++) {
-    if (sorted[i].e.local < sorted[i - 1].place.end) return refuse('local', `zip の中のファイルが重なっています。zip が壊れている可能性があります。${AGAIN}`);
+    if (sorted[i].e.local < sorted[i - 1].place.end) return refuse('local', sentences(words('classic.refused.overlap'), AGAIN));
   }
   const files = new Map();
   let done = 0;
@@ -280,7 +282,7 @@ export const CHECK_FILES = 20;
 export const checkedItems = (sends) => ({ check: sends.items.slice(0, CHECK_FILES), rest: Math.max(0, sends.items.length - CHECK_FILES) });
 
 /** What the check says of the files it did not check. */
-export const restWords = (rest) => `ファイルが多いため、${CHECK_FILES + 1} 個目からの ${rest} 個は、事前チェックを省きました。インポートのときに作成します。`;
+export const restWords = (rest) => words('classic.content.rest', { from: CHECK_FILES + 1, count: rest });
 
 /**
  * The body of POST /api/import for one WXR file of the zip (its data in base64), with the forms when it
@@ -313,16 +315,16 @@ export function contentTotals(reports) {
 /** Why the posts and pages cannot be imported from this screen (a file too large), or null. */
 export function tooLargeWords(sends, limit, sizeLabel) {
   if (sends.tooLarge.length === 0) return null;
-  return `${sends.tooLarge.join('・')} は、アドレスの対応表・SEO プラグインのデータと合わせると大きすぎるため、画面からはインポートできません（このサーバーでは ${sizeLabel(limit)} まで）。記事とページは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast --aioseo）。`;
+  return words('classic.content.too-large', { files: listed(sends.tooLarge), limit: sizeLabel(limit) });
 }
 
 // ------------------------------------------------------------ the theme's look
 
 /** The areas of the report in the order the screen lists them, in its words. */
 export const REPORT_AREAS = [
-  ['page', '測ったページ'], ['header', 'ヘッダー'], ['footer', 'フッター'], ['theme', '色とスタイル'],
-  ['sidebar', 'サイドバー'], ['layout-post', '記事のレイアウト'], ['layout-posts', '記事一覧のレイアウト'], ['layout-page', 'ページのレイアウト'], ['layout-front', 'トップページのレイアウト'],
-  ['top', 'トップページの本文'],
+  ['page', words('classic.no-pages.what')], ['header', words('classic.area.header')], ['footer', words('classic.area.footer')], ['theme', words('classic.area.theme')],
+  ['sidebar', words('classic.area.sidebar')], ['layout-post', words('classic.area.layout-post')], ['layout-posts', words('classic.area.layout-posts')], ['layout-page', words('classic.area.layout-page')], ['layout-front', words('classic.area.layout-front')],
+  ['top', words('classic.no-top.what')],
 ];
 /**
  * The areas whose conversion is not written (E3b, §2.9.6 の 1): the top page's body made from the
@@ -331,17 +333,17 @@ export const REPORT_AREAS = [
  */
 export const UNUSED_AREAS = new Set(['top']);
 /** A report line's kind, as a short tag. */
-export const KIND_WORDS = { skip: '未変換', guess: '推定', round: '近い値', choose: '要確認' };
+export const KIND_WORDS = { skip: words('classic.kind.skip'), guess: words('classic.kind.guess'), round: words('classic.kind.round'), choose: words('classic.kind.choose') };
 /** The pages measured, in the screen's words. */
-export const PAGE_WORDS = { front: 'トップページ', single: '記事', page: '固定ページ', list: '記事一覧' };
+export const PAGE_WORDS = { front: words('classic.pages.front'), single: words('classic.pages.single'), page: words('classic.pages.page'), list: words('classic.pages.list') };
 /** Why a page was not measured (manifest.json's measured[].reason). */
 const UNMEASURED = {
-  'no-page': 'WordPress に該当するページがありませんでした',
-  skipped: '測らない設定でエクスポートしました',
-  'frame-refused': 'サイトがページを枠の中で開くことを断りました',
-  timeout: '時間内に読み込めませんでした',
-  'too-large': '測った結果が大きすぎました',
-  error: '測る途中でエラーが起きました',
+  'no-page': words('classic.unmeasured-why.no-page'),
+  skipped: words('classic.unmeasured-why.skipped'),
+  'frame-refused': words('classic.unmeasured-why.frame-refused'),
+  timeout: words('classic.unmeasured-why.timeout'),
+  'too-large': words('classic.unmeasured-why.too-large'),
+  error: words('classic.unmeasured-why.error'),
 };
 const PAGE_KINDS = ['front', 'single', 'page', 'list'];
 
@@ -352,8 +354,8 @@ const PAGE_KINDS = ['front', 'single', 'page', 'list'];
  */
 export function partLabel(title) {
   const line = plainLabel(title).replace(/\s+/gu, ' ').trim();
-  const words = [...line];
-  return words.length === 0 ? 'サイドバー' : words.length > 40 ? `${words.slice(0, 39).join('')}…` : line;
+  const letters = [...line];
+  return letters.length === 0 ? SIDEBAR_LABEL : letters.length > 40 ? `${letters.slice(0, 39).join('')}…` : line;
 }
 
 /**
@@ -389,10 +391,10 @@ export function notMadeWords(result) {
   for (const kind of LAYOUT_KINDS) {
     if (result.layouts?.[kind]) continue;
     const line = (result.report ?? []).find((l) => l.area === `layout-${kind}` && ['layout-plain', 'layout-same', 'no-content', 'no-list'].includes(l.code));
-    // 「レイアウト（記事・記事一覧）」: the kinds not measured, named in its title.
-    const unmeasured = (result.report ?? []).find((l) => l.code === 'no-layout' && (/（(.*)）/.exec(l.title)?.[1] ?? '').split('・').includes(LAYOUT_KIND_WORDS[kind]));
+    // The kinds not measured, said in one line (its `kinds`).
+    const unmeasured = (result.report ?? []).find((l) => l.code === 'no-layout' && (l.kinds ?? []).includes(kind));
     const said = line ?? unmeasured;
-    out[kind] = said ? `${said.why}。${said.next ?? ''}` : '作成していません（理由は「変換できなかった箇所」にあります）。';
+    out[kind] = said ? sentences(endSentence(said.why), said.next ?? '') : words('classic.not-made.see-report');
   }
   return out;
 }
@@ -410,8 +412,8 @@ export function reportGroups(report) {
     if (!by.has(l.area)) by.set(l.area, []);
     by.get(l.area).push({
       code: l.code, kind: l.kind, tag: KIND_WORDS[l.kind] ?? l.kind, title: l.title, why: l.why,
-      next: l.kind === 'choose' && l.code === 'choose-align' ? 'インポートしたあと、必要ならエディタで揃え（左・中央・右）を変更してください。' : l.next,
-      count: l.count ?? 1, many: (l.count ?? 1) > 1 ? `（${l.count} か所）` : '', page: l.page ?? null, rect: l.rect ?? null,
+      next: l.kind === 'choose' && l.code === 'choose-align' ? words('classic.align.after-import') : l.next,
+      count: l.count ?? 1, many: (l.count ?? 1) > 1 ? words('classic.report.many', { count: l.count }) : '', page: l.page ?? null, rect: l.rect ?? null,
     });
   }
   const areas = [...REPORT_AREAS.map(([a]) => a), ...[...by.keys()].filter((a) => !known.has(a))];
@@ -419,8 +421,8 @@ export function reportGroups(report) {
 }
 
 const PICTURE_WORDS = {
-  header: 'ヘッダー', footer: 'フッター', sidebar: 'サイドバー',
-  'layout-post': 'レイアウト（記事）', 'layout-posts': 'レイアウト（記事一覧）', 'layout-page': 'レイアウト（ページ）', 'layout-front': 'レイアウト（トップ）',
+  header: words('classic.area.header'), footer: words('classic.area.footer'), sidebar: words('classic.area.sidebar'),
+  'layout-post': words('classic.draft.post'), 'layout-posts': words('classic.draft.posts'), 'layout-page': words('classic.draft.page'), 'layout-front': words('classic.draft.front'),
 };
 
 /**
@@ -434,18 +436,18 @@ export function pictureRows(images) {
   const at = new Map();
   for (const img of images ?? []) {
     if (!(img.area in PICTURE_WORDS)) continue;
-    const words = { [img.area]: PICTURE_WORDS[img.area] };
+    const where = PICTURE_WORDS[img.area];
     const k = `${img.page ?? ''} ${img.key}`;
     if (at.has(k)) {
       const row = at.get(k);
-      if (!row.where.includes(words[img.area])) row.where.push(words[img.area]);
+      if (!row.where.includes(where)) row.where.push(where);
       continue;
     }
-    const row = { url: img.url ?? '', alt: img.alt ?? '', logo: img.logo === true, where: [words[img.area]] };
+    const row = { url: img.url ?? '', alt: img.alt ?? '', logo: img.logo === true, where: [where] };
     at.set(k, row);
     out.push(row);
   }
-  return out.map((r) => ({ ...r, where: r.where.join('・') }));
+  return out.map((r) => ({ ...r, where: listed(r.where) }));
 }
 
 /**
@@ -463,9 +465,9 @@ export function pageViews(checked) {
       let note = '';
       if (box === null) {
         const m = measured.find((x) => x.page === kind && x.width === width);
-        if (refused.has(`pages/${name}.json`)) note = '測った結果の内容が正しくないため、使いませんでした。';
-        else if (m && m.ok === false) note = `測っていません（${UNMEASURED[m.reason] ?? m.reason}）。`;
-        else note = '測っていません。';
+        if (refused.has(`pages/${name}.json`)) note = words('classic.outline.refused');
+        else if (m && m.ok === false) note = words('classic.outline.unmeasured-why', { why: UNMEASURED[m.reason] ?? m.reason });
+        else note = words('classic.outline.unmeasured');
       }
       widths[width] = { name, box, note };
     }
@@ -505,24 +507,26 @@ export function skeleton(page, max = 2000) {
 }
 
 /** The converted preview's document when it could not be drawn (the frame and document: preview-core.mjs). */
-export const PREVIEW_FAILED = previewFailed('プレビューを表示できませんでした。インポートしたあと、エディタで確認してください。');
+export const PREVIEW_FAILED = previewFailed(words('classic.preview.failed'));
 
 /** The kinds of layouts (classic-theme-import.md §3.7), in the order the screen lists them. */
 export const LAYOUT_KINDS = ['post', 'posts', 'page', 'front'];
-// Each kind as the conversion's report names it (classic-theme-core.mjs LAYOUT_WORDS).
-const LAYOUT_KIND_WORDS = { post: '記事', posts: '記事一覧', page: 'ページ', front: 'トップページ' };
+// Each kind's layout, and each kind inside a sentence.
+const LAYOUT_NAMES = { post: words('classic.area.layout-post'), posts: words('classic.area.layout-posts'), page: words('classic.area.layout-page'), front: words('classic.area.layout-front') };
+const LAYOUT_KIND_WORDS = { post: words('classic.layout.post'), posts: words('classic.layout.posts'), page: words('classic.layout.page'), front: words('classic.layout.front') };
+const NOT_MADE = words('classic.not-made.plain');
 // The layout a measured page is drawn in, by the kind of the page.
 const LAYOUT_OF_PAGE = { front: 'front', single: 'post', page: 'page', list: 'posts' };
 // A layout's words in its frames, in the preview (layout-core.mjs frameWords, without the editor's).
 const FRAME_WORDS = {
-  Content: '（ここに本文が入ります）', PostTitle: '記事のタイトル（見本）', PostDate: '2026年12月11日（見本の日付）', PostPager: '‹ 前の記事（見本）　次の記事 ›（見本）',
-  ListTitle: '一覧の見出し（見本）', PostList: '（ここに記事の一覧が入ります）', RecentPosts: '最近の記事（見本）',
+  Content: words('classic.frame.content'), PostTitle: words('classic.frame.post-title'), PostDate: words('classic.frame.post-date'), PostPager: words('classic.frame.post-pager'),
+  ListTitle: words('classic.frame.list-title'), PostList: words('classic.frame.post-list'), RecentPosts: words('classic.frame.recent-posts'),
 };
 
 /** The words in a layout's frame in the preview (render.mjs layoutLabel): sample values, said as such. */
 export function frameWords(type, props = {}) {
-  if (type === 'PostTerms') return props.kind === 'tags' ? 'タグ：見本のタグ' : 'カテゴリー：見本のカテゴリー';
-  if (type === 'TermList') return props.kind === 'tags' ? 'タグの一覧（見本）' : 'カテゴリーの一覧（見本）';
+  if (type === 'PostTerms') return props.kind === 'tags' ? words('classic.frame.terms-tags') : words('classic.frame.terms-categories');
+  if (type === 'TermList') return props.kind === 'tags' ? words('classic.frame.list-tags') : words('classic.frame.list-categories');
   return FRAME_WORDS[type] ?? type;
 }
 
@@ -538,20 +542,20 @@ export function previewParts(plan, kind) {
   let explain = '';
   if (main === null && layoutKind === 'front' && (plan.drafts.page ?? null) !== null) {
     main = plan.drafts.page;
-    explain = 'トップページのレイアウトは作成していないため、ページのレイアウトで表示しています（トップページには、ページのレイアウトが使われます）。';
+    explain = words('classic.preview.by-page-layout');
   } else if (main === null) {
-    explain = `${LAYOUT_KIND_WORDS[layoutKind]}のレイアウト：${plan.notMade?.[layoutKind] ?? '作成していません。'}`;
+    explain = words('classic.preview.no-layout', { layout: LAYOUT_NAMES[layoutKind], why: plan.notMade?.[layoutKind] ?? NOT_MADE });
   }
-  const note = main === null ? `${LAYOUT_KIND_WORDS[layoutKind]}の本文（今の決まった見た目で表示されます）` : '';
+  const note = main === null ? words('classic.preview.fixed-look', { kind: LAYOUT_KIND_WORDS[layoutKind] }) : '';
   // What the layout's Content shows: the page's body, which this preview does not have.
-  const content = layoutKind === 'post' ? '記事の本文' : layoutKind === 'front' ? 'トップページの本文' : 'ページの本文';
+  const content = layoutKind === 'post' ? words('classic.preview.content-post') : layoutKind === 'front' ? words('classic.no-top.what') : words('classic.preview.content-page');
   return { header: plan.drafts.header, main, note, footer: plan.drafts.footer, kind: layoutKind, sidebars: plan.drafts.sidebars ?? [], explain, content };
 }
 
 // ------------------------------------------------------------ what is written
 
 /** Each area written as a draft, in the screen's words (wording.md §3.8 for the layouts). */
-export const DRAFT_AREAS = [['header', 'ヘッダー'], ['footer', 'フッター'], ['post', 'レイアウト（記事）'], ['posts', 'レイアウト（記事一覧）'], ['page', 'レイアウト（ページ）'], ['front', 'レイアウト（トップ）']];
+export const DRAFT_AREAS = [['header', words('classic.area.header')], ['footer', words('classic.area.footer')], ['post', words('classic.draft.post')], ['posts', words('classic.draft.posts')], ['page', words('classic.draft.page')], ['front', words('classic.draft.front')]];
 const AREA_NAME = Object.fromEntries(DRAFT_AREAS);
 // What each is as the server's check names it (its id).
 const AREA_IDS = { header: 'part-header', footer: 'part-footer', top: 'top', post: 'part-post', posts: 'part-posts', page: 'part-page', front: 'part-front' };
@@ -627,19 +631,19 @@ export function renameSidebars(drafts, parts, tried = new Set()) {
 
 /** What one of the site's parts, layouts (or its top page) is now, as one line; `area` or a part's name to show. */
 export function nowWords(area, now) {
-  const name = area === 'top' ? 'トップページ' : AREA_NAME[area] ?? area;
+  const name = area === 'top' ? words('classic.area.top') : AREA_NAME[area] ?? quotable(String(area));
   switch (now?.state) {
-    case 'none': return `今の${name}：まだありません。`;
-    case 'untouched': return `今の${name}：作成したときのまま（何も入力されていません）。`;
-    case 'draft': return `今の${name}：下書きがあります（公開していません）。`;
-    case 'published': return `今の${name}：公開中です。`;
-    case 'changed': return `今の${name}：公開中です（公開していない変更があります）。`;
+    case 'none': return words('classic.now.none', { area: name });
+    case 'untouched': return words('classic.now.untouched', { area: name });
+    case 'draft': return words('classic.now.draft', { area: name });
+    case 'published': return words('classic.now.published', { area: name });
+    case 'changed': return words('classic.now.changed', { area: name });
     default: return '';
   }
 }
 
 /** A sidebar in the screen's words: 共通パーツ「サイドバー」. */
-const partWords = (s) => `共通パーツ「${s.label}」`;
+const partWords = (s) => words('classic.names.shared-part', { label: quotable(s.label) });
 
 /**
  * What the check says of the sidebars a layout uses: { ok, words } (ok: the layout can be written with
@@ -648,27 +652,27 @@ const partWords = (s) => `共通パーツ「${s.label}」`;
  * published (part-missing).
  */
 export function sidebarWords(parts, used, unchecked = '') {
-  const words = [];
+  const said = [];
   let ok = true;
   for (const s of used) {
     const p = (parts ?? []).find((x) => x.area === 'part' && x.name === s.name) ?? null;
-    const named = `サイドバー（${partWords(s)}。ソースでの名前：${s.name}${s.from ? `。同じ名前「${s.from}」の共通パーツがすでにあるため` : ''}）`;
+    const named = s.from ? words('classic.side.named-from', { part: partWords(s), id: s.name, from: s.from }) : words('classic.side.named', { part: partWords(s), id: s.name });
     if (p === null) {
       ok = false;
-      words.push(unchecked || `${named}を確認できませんでした。`);
+      said.push(unchecked || words('classic.side.unchecked', { sidebar: named }));
     } else if (nameTaken(parts, s.name)) {
       ok = false;
-      words.push(`サイドバーの共通パーツの名前を決められませんでした（「${s.from ?? s.name}」から ${RENAME_ROUNDS} 個の名前が、すでにある共通パーツと同じでした）。`);
+      said.push(words('classic.side.no-free-name', { from: s.from ?? s.name, count: RENAME_ROUNDS }));
     } else if (p.action === 'refused') {
       ok = false;
-      words.push(`${named}を作成できないため、このレイアウトも作成できません。${p.message ?? ''}`);
+      said.push(sentences(words('classic.side.refused', { sidebar: named }), p.message ?? ''));
     } else if (p.action === 'same') {
-      words.push(`${named}は、今の下書きと同じ内容です。`);
+      said.push(words('classic.side.same', { sidebar: named }));
     } else {
-      words.push(`${named}の下書きも作成します。`);
+      said.push(words('classic.side.made-too', { sidebar: named }));
     }
   }
-  return { ok, words: words.join('') };
+  return { ok, words: sentences(...said) };
 }
 
 /**
@@ -680,24 +684,31 @@ export function sidebarWords(parts, used, unchecked = '') {
  * chosen writes the sidebars it uses with it. `unchecked`: why the server could not check one made.
  */
 export function draftChoices(parts, drafts, unchecked = '', notMade = {}) {
-  return DRAFT_AREAS.map(([area, words]) => {
+  return DRAFT_AREAS.map(([area, name]) => {
     const p = (parts ?? []).find((x) => x.area === area) ?? null;
-    const base = { area, words, can: false, checked: false, confirm: false, action: p?.action ?? 'none', line: p ? nowWords(area, p.now) : '', reason: '' };
+    const base = { area, words: name, can: false, checked: false, confirm: false, action: p?.action ?? 'none', line: p ? nowWords(area, p.now) : '', reason: '' };
     const layout = LAYOUT_KINDS.includes(area);
-    if ((drafts[area] ?? null) === null) return { ...base, reason: layout ? (notMade[area] ?? `${words}は作成していません。`) : `${words}は作成していません（理由は「変換できなかった箇所」にあります）。` };
-    if (p === null) return { ...base, reason: unchecked || `${words}を確認できませんでした。` };
+    if ((drafts[area] ?? null) === null) return { ...base, reason: layout ? (notMade[area] ?? words('classic.choice.not-made', { area: name })) : words('classic.choice.not-made-why', { area: name }) };
+    if (p === null) return { ...base, reason: unchecked || words('classic.choice.unchecked', { area: name }) };
     const side = layout ? sidebarWords(parts, sidebarsUsed(drafts, new Set([area])), unchecked) : { ok: true, words: '' };
-    const blocked = (why) => ({ ...base, reason: `${why}${side.words}` });
+    const blocked = (why) => ({ ...base, reason: sentences(why, side.words) });
     switch (p.action) {
       case 'create':
-        return side.ok ? { ...base, can: true, checked: true, reason: `${words}の下書きを作成します（公開はしません）。${side.words}` } : blocked('');
+        return side.ok ? { ...base, can: true, checked: true, reason: sentences(words('classic.choice.create', { area: name }), side.words) } : blocked('');
       case 'replace':
         if (!side.ok) return blocked('');
-        if (!p.confirm) return { ...base, can: true, checked: true, reason: `今の${words}（作成したときのまま）を、この内容の下書きに置き換えます。${side.words}` };
-        return { ...base, can: true, checked: false, confirm: true, reason: `選択すると、今の下書きを置き換えます。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残ります。${p.now?.state === 'published' || p.now?.state === 'changed' ? `公開中の${layout ? 'レイアウト' : 'ページ'}は、公開するまで変わりません。` : ''}${side.words}` };
-      case 'same': return { ...base, reason: '今の下書きと同じ内容のため、変更しません。' };
-      case 'refused': return { ...base, reason: p.message || `${words}はインポートできません。` };
-      default: return { ...base, reason: `${words}は変更しません。` };
+        if (!p.confirm) return { ...base, can: true, checked: true, reason: sentences(words('classic.choice.replace-untouched', { area: name }), side.words) };
+        return {
+          ...base, can: true, checked: false, confirm: true,
+          reason: sentences(
+            words('classic.choice.replace'),
+            !(p.now?.state === 'published' || p.now?.state === 'changed') ? '' : layout ? words('classic.choice.live-layout') : words('classic.choice.live-page'),
+            side.words,
+          ),
+        };
+      case 'same': return { ...base, reason: words('classic.choice.same') };
+      case 'refused': return { ...base, reason: p.message || words('classic.choice.refused', { area: name }) };
+      default: return { ...base, reason: words('classic.choice.kept', { area: name }) };
     }
   });
 }
@@ -714,24 +725,24 @@ export function writePlan(seen, fresh, drafts, chosen) {
   const expected = {};
   const confirm = [];
   let count = 0;
-  const one = (id, words, part = false) => {
+  const one = (id, name, part = false) => {
     const before = (seen ?? []).find((p) => p.id === id);
     const now = (fresh ?? []).find((p) => p.id === id);
-    if (!before || !now) return `${words}を確認できませんでした。もう一度ファイルを選択して、事前チェックからやり直してください。何も作成していません。`;
+    if (!before || !now) return words('classic.write.unchecked', { area: name });
     const moved = before.now?.revision !== now.now?.revision || before.now?.state !== now.now?.state;
     // A part people made is never replaced from here (nameTaken gives the sidebar another name; the
     // review of E3b, L-2): one the server would replace stops it, whatever the check said.
-    if (moved || (part && now.action === 'replace')) return `事前チェックのあとで、ほかの画面で${words}が変更されました。もう一度ファイルを選択して、事前チェックからやり直してください。テーマの見た目は何も作成していません。`;
-    if (now.action === 'refused') return now.message || `${words}はインポートできません。`;
+    if (moved || (part && now.action === 'replace')) return words('classic.write.moved', { area: name });
+    if (now.action === 'refused') return now.message || words('classic.choice.refused', { area: name });
     if (now.action !== 'create' && now.action !== 'replace') return null;
     expected[id] = now.now?.revision ?? null;
     if (now.confirm) confirm.push(id);
     count += 1;
     return true;
   };
-  for (const [area, words] of DRAFT_AREAS) {
+  for (const [area, name] of DRAFT_AREAS) {
     if (sources[area] === null) continue;
-    const r = one(AREA_IDS[area], words);
+    const r = one(AREA_IDS[area], name);
     if (typeof r === 'string') return { ok: false, why: r };
     if (r === null) sources[area] = null;
   }
@@ -770,11 +781,15 @@ export function frontPageWords(front, done = false) {
   if (front === null) return '';
   if (front.kind === 'top' && front.asMade) {
     return done
-      ? 'トップページは作成したときのまま（何も入力されていません）だったため、本文を WordPress のトップページのものに置き換えました（記事とページのインポート）。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残っています。'
-      : 'トップページは作成したときのまま（何も入力されていません）のため、記事とページのインポートで、本文を WordPress のトップページのものに置き換えます。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残ります。';
+      ? words('classic.front.replaced')
+      : words('classic.front.will-replace');
   }
-  if (front.kind === 'top') return done ? 'トップページの本文は、WordPress のトップページから作成しました（記事とページのインポート）。' : 'トップページの本文は、記事とページのインポートで WordPress のトップページから作成します。';
-  return `${done ? `このサイトのトップページにはすでに内容があったため、WordPress のトップページの本文は、ページ「${front.title}」に作成しました。` : `このサイトのトップページにはすでに内容があるため、WordPress のトップページの本文は、ページ「${front.title}」に作成します。`}トップページに使うには、エディタでページ「${front.title}」の「ソース」を開いて内容をコピーし、トップページの「ソース」に貼り付けてください。`;
+  if (front.kind === 'top') return done ? words('classic.front.made') : words('classic.front.will-make');
+  const title = quotable(front.title);
+  return sentences(
+    done ? words('classic.front.apart', { page: title }) : words('classic.front.will-be-apart', { page: title }),
+    words('classic.front.copy', { page: title }),
+  );
 }
 
 /** The major plugins' data in the export, as one line each (Contact Form 7 and ACF: sections of their own). */
@@ -783,22 +798,22 @@ export function pluginLines(checked) {
   const lines = [];
   // What the import does with them (WpImport, wp-import.md §12.9 since B11): the description, the title
   // for search results and the noindex put in; a Yoast title with variables left is not (its note says so).
-  if (p.yoast) lines.push(`Yoast SEO のデータ（記事・ページ ${p.yoast.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に、検索結果用のタイトルを「検索結果のタイトル」に入れ、「検索結果に表示しない」の設定も使います。置き換えられない変数が残るタイトルは入れません）。`);
+  if (p.yoast) lines.push(words('classic.plugins.yoast', { count: p.yoast.posts.length }));
   // All in One SEO's (wp-plugin-data.md §10.3): the posts and pages whose values were not read, said.
   if (p.aioseo) {
-    lines.push(`All in One SEO のデータ（記事・ページ ${p.aioseo.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に、検索結果用のタイトルを「検索結果のタイトル」に入れ、「検索結果に表示しない」の設定も使います）。`);
-    if (p.aioseo.unread > 0) lines.push(`All in One SEO の値を読めなかった記事・ページが ${p.aioseo.unread} 件あります。それらは抜粋か、ほかの SEO プラグインの説明文を使います。WordPress の画面で確認してください（All in One SEO の版が古いと読めないことがあります）。`);
+    lines.push(words('classic.plugins.aioseo', { count: p.aioseo.posts.length }));
+    if (p.aioseo.unread > 0) lines.push(words('classic.plugins.aioseo-unread', { count: p.aioseo.unread }));
   }
   // A site that discouraged search engines (site.json's blogPublic 0, the review of #253 I1): the SEO
   // plugins' noindex written out for each post may say only that, so it is not used; said once.
   if ((p.yoast || p.aioseo) && checked.site?.blogPublic === 0) {
-    lines.push('WordPress の設定で「検索エンジンがサイトをインデックスしないようにする」が選ばれていたため、SEO プラグインのデータの「検索結果に表示しない」は使いません（記事・ページごとに決めた値は使います）。');
+    lines.push(words('classic.plugins.discouraged'));
   }
   // (Contact Form 7's forms and ACF's fields have sections of their own below: cf7-import-core.mjs,
   // D2c; acf-import-core.mjs, D3c.)
   const refused = (checked.refused ?? []).filter((r) => r.name.startsWith('plugins/'));
   for (const r of refused) lines.push(r.why);
-  if (lines.length === 0 && !p.cf7 && !p.acf) lines.push('主要プラグイン（Yoast SEO・All in One SEO・Contact Form 7・ACF）のデータはありません。');
+  if (lines.length === 0 && !p.cf7 && !p.acf) lines.push(words('classic.plugins.none'));
   return lines;
 }
 

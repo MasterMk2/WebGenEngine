@@ -1,0 +1,372 @@
+{
+  "import.page.title": "Import from WordPress – WebGenEngine",
+  "import.page.heading": "Import from WordPress",
+  "import.lead.file": "Creates drafts of the posts and pages in the file (.xml) you export from WordPress with “Tools → Export” and “All content”. Nothing is published. Images are added as placeholder photos, so replace them after the import.",
+  "import.lead.plugin-zip": "If you choose a zip made with the migration plugin (WebGenEngine Exporter) in WordPress, you can import the content, the theme’s look and the data of major plugins together.",
+  "import.loading": "Loading…",
+  "import.choose.heading": "1. Choose a file",
+  "import.file.label": "WordPress export file (.xml), or a zip from the migration plugin",
+  "import.file.hint": "When you choose a file, a preview check shows what will be created (nothing is imported yet).",
+  "import.check.heading": "2. Preview check",
+  "import.zip.content": "Posts and pages",
+  "import.zip.theme": "Theme’s look {trial}",
+  "import.zip.trial": "Beta",
+  "import.zip.theme-hint": "Infers the look of a classic theme from how its pages are displayed, and converts it. This is a beta feature, so an identical look is not guaranteed. What could not be converted is listed. The site does not change until you import.",
+  "import.zip.plugins": "Data of major plugins",
+  "import.zip.apply": "What to import",
+  "import.zip.privacy": "Comments, email addresses and IP addresses are not imported, and WebGenEngine does not keep them. Of each author, only the display name (or the login name if there is none) is kept in the record of the import. The measured page contents and the site’s information are used only for the conversion in this browser, and are not sent to the server.",
+  "import.start": "Import as drafts",
+  "import.check.more": "Items to create",
+  "import.result.heading": "Import results",
+  "import.result.next": "Next steps",
+  "import.result.pages": "Created pages and places to fix",
+  "import.history.heading": "Past imports",
+  "import.status.unavailable-here": "Import from WordPress is not available on this server.",
+  "import.status.no-reader": "Cannot import, because PHP on this server cannot read export files. Contact your server administrator (details: the PHP extensions XMLReader and DOM).",
+  "import.status.open-settings": "Open Site settings",
+  "import.check.running": "Running the preview check on “{file}”…",
+  "import.check.running-steps": "Running the preview check on “{file}”… ({steps})",
+  "import.file.unread": "Could not read the file. Choose it again.",
+  "import.check.no-work": "Cannot import, because there is nothing to create.",
+  "import.status.part-unread": "Could not load part of the screen. Reload, then choose the file again.",
+  "import.running": "Importing…",
+  "import.running-steps": "Importing… ({steps})",
+  "import.result.heading-past": "Import results: {run}",
+  "import.result.others": "Not created ({count})",
+  "import.result.images": "Images ({count})",
+  "import.result.images-hint": "These are the URLs of the old site’s images. WebGenEngine does not fetch images from the old site. Get the images from the old site or from your own files, and replace the placeholder photos on each page.",
+  "import.column.page": "Page",
+  "import.column.image": "Image on the old site",
+  "import.column.alt": "Alt text",
+  "import.column.place": "Where",
+  "import.column.old": "WordPress URL",
+  "import.column.new": "New URL",
+  "import.column.change": "Change",
+  "import.result.image-no-url": "(no URL)",
+  "import.result.image-no-alt": "(none)",
+  "import.address.open-list": "Open Redirects",
+  "import.result.addresses": "Old and new URLs ({count} changed)",
+  "import.address.same": "Same",
+  "import.address.changes": "Changed",
+  "import.result.left": "Not imported",
+  "import.result.terms": "Categories and tags",
+  "import.result.terms-hint": "You can rename and delete them in “{link}”.",
+  "import.result.terms-link": "Manage categories & tags",
+  "import.fix.line": {
+    "one": "{label} ({count} place): {message}",
+    "other": "{label} ({count} places): {message}"
+  },
+  "import.fix.detail-separator": " / ",
+  "import.fix.placeholder": "Placeholder photos",
+  "import.fix.placeholder-line": {
+    "one": "{label} ({count} image): replace it with a real photo before you publish.",
+    "other": "{label} ({count} images): replace them with real photos before you publish."
+  },
+  "import.fix.none": "There is nothing to fix (check the content before you publish).",
+  "import.item.gone": "This page no longer exists (for example, the site was restored from a backup).",
+  "import.item.trash": "In Trash.",
+  "import.history.show": "Show results",
+  "import.history.unread": "Could not load the results of this import.",
+  "import.kind.shortcode": "Shortcode",
+  "import.kind.custom-html": "Custom HTML",
+  "import.kind.code": "Code",
+  "import.kind.list-complex": "Nested list",
+  "import.kind.table-complex": "Table with merged cells",
+  "import.kind.dl": "Description list",
+  "import.kind.dynamic": "Automatically generated block",
+  "import.kind.plugin-block": "Plugin block",
+  "import.kind.reusable": "Reusable block",
+  "import.kind.reusable-missing": "Reusable block (no content)",
+  "import.kind.nextpage": "Page break",
+  "import.kind.embed": "Embed",
+  "import.kind.iframe": "Embed (not imported)",
+  "import.kind.media": "Audio or video",
+  "import.kind.file": "File",
+  "import.kind.old-link": "Link to the old site",
+  "import.kind.old-file": "File on the old site",
+  "import.kind.unsafe-link": "Link that cannot be used",
+  "import.kind.script": "Scripts and similar",
+  "import.kind.form": "Form",
+  "import.kind.deep": "Deep nesting",
+  "import.kind.heading1": "Heading 1",
+  "import.kind.cover": "Cover",
+  "import.kind.invalid": "Block that could not be converted",
+  "import.kind.more": "More places to fix",
+  "import.kind.title-empty": "No title",
+  "import.kind.title-long": "Long title",
+  "import.kind.description-long": "Long description",
+  "import.kind.yoast-variables": "Yoast SEO variables",
+  "import.kind.yoast-title": "Yoast SEO title",
+  "import.kind.yoast-title-variables": "Yoast SEO title (variables)",
+  "import.kind.ssp-variables": "SEO SIMPLE PACK snippet tags",
+  "import.kind.ssp-title": "SEO SIMPLE PACK title",
+  "import.kind.ssp-title-variables": "SEO SIMPLE PACK title (snippet tags)",
+  "import.kind.aioseo-title": "All in One SEO title",
+  "import.kind.seo-other": "Description not used",
+  "import.kind.seo-title-other": "Search result title not used",
+  "import.kind.seo-title-long": "Long search result title",
+  "import.kind.seo-noindex": "Hide from search engines",
+  "import.kind.date-missing": "No date",
+  "import.kind.was-private": "Private",
+  "import.kind.was-protected": "Password protected",
+  "import.kind.was-future": "Scheduled",
+  "import.kind.page-builder": "Page builder",
+  "import.kind.path-changed": "URL changed",
+  "import.kind.path-taken": "URL already used",
+  "import.kind.front-page": "Top page",
+  "import.kind.became-top": "Top page",
+  "import.kind.terms-kept": "Categories and tags (not added)",
+  "import.kind.terms-cut": "Categories and tags (over the limit)",
+  "import.kind.unread-block": "Block marker (unreadable)",
+  "import.kind.theme-logo": "Logo",
+  "import.kind.theme-tagline": "Tagline",
+  "import.kind.theme-no-name": "Site name",
+  "import.kind.theme-nav": "Menu",
+  "import.kind.theme-nav-many": "Menu (over the limit)",
+  "import.kind.theme-nav-link": "Menu item",
+  "import.kind.theme-nav-empty": "Menu (no items)",
+  "import.kind.theme-nav-none": "Menu (no pages)",
+  "import.kind.theme-submenu": "Submenu",
+  "import.kind.theme-nav-post": "Menu (navigation)",
+  "import.kind.theme-nav-ref": "Menu (navigation missing)",
+  "import.kind.theme-nav-unmatched": "Menu (items do not match)",
+  "import.kind.theme-link": "Link",
+  "import.kind.theme-social": "Social icons",
+  "import.kind.theme-color": "Background color",
+  "import.kind.theme-part-missing": "Part (file missing)",
+  "import.kind.theme-pattern-missing": "Pattern (file missing)",
+  "import.kind.theme-php": "PHP code",
+  "import.kind.theme-template-twice": "Layout block (second and later)",
+  "import.kind.theme-template-kind": "Block that cannot go in a layout",
+  "import.kind.theme-page-title": "Page title",
+  "import.kind.theme-post-template": "How the posts list is shown",
+  "import.kind.theme-title-added": "Post title",
+  "import.kind.theme-sidebar": "Sidebar",
+  "import.kind.theme-header-footer": "Header or footer (inside the template)",
+  "import.kind.theme-media": "Audio or video (theme file)",
+  "import.kind.cf7-inline": "Contact Form 7 (in the middle of text)",
+  "import.kind.cf7-missing": "Contact Form 7 (form not found)",
+  "import.kind.cf7-limit": "Contact Form 7 (sixth and later)",
+  "import.kind.cf7-twice": "Contact Form 7 (same form, second time)",
+  "import.kind.cf7-old": "Contact Form 7 (old format)",
+  "import.kind.cf7-in-part": "Contact Form 7 (in a shared part)",
+  "import.kind.cf7-moved": "Contact Form 7 (where it was placed)",
+  "import.kind.cf7-total": "Contact Form 7 (over the limit)",
+  "import.kind.acf-table": "Custom fields table",
+  "import.kind.acf-value": "Custom field value",
+  "import.kind.acf-table-left": "Custom fields table (not added)",
+  "import.kind.acf-lines": "Custom fields table (many rows)",
+  "import.type.post": "Post",
+  "import.type.page": "Page",
+  "import.status.publish": "Published",
+  "import.status.draft": "Draft",
+  "import.status.pending": "Pending",
+  "import.status.private": "Private",
+  "import.status.future": "Scheduled",
+  "import.size.bytes": {
+    "one": "{count} byte",
+    "other": "{count} bytes"
+  },
+  "import.file.none": "Choose a file.",
+  "import.file.empty": "The file is empty. Export it again in WordPress.",
+  "import.file.too-large": "The file is too large ({size}; this screen takes up to {limit}). In WordPress, go to “Tools → Export” and export it in parts, by date range or by type (Posts, Pages). A server administrator can import a large file from the command line (details: --import-wxr).",
+  "import.summary.none.done": "Nothing was created.",
+  "import.summary.none.check": "There is nothing to create.",
+  "import.summary.posts": {
+    "one": "{count} post",
+    "other": "{count} posts"
+  },
+  "import.summary.pages": {
+    "one": "{count} page",
+    "other": "{count} pages"
+  },
+  "import.summary.both": "{posts} and {pages}",
+  "import.summary.made.done": "Created as drafts: {what} (not published).",
+  "import.summary.made.check": "Will be created as drafts: {what} (not published).",
+  "import.summary.exists.done": {
+    "one": "{count} item that was already imported was not created again.",
+    "other": "{count} items that were already imported were not created again."
+  },
+  "import.summary.exists.check": {
+    "one": "{count} item that was already imported will not be created again.",
+    "other": "{count} items that were already imported will not be created again."
+  },
+  "import.summary.skip": {
+    "one": "{count} item cannot be imported (the reason is in the list below).",
+    "other": "{count} items cannot be imported (the reasons are in the list below)."
+  },
+  "import.summary.images.done": {
+    "one": "{count} image was replaced with a placeholder photo. A page with a placeholder photo cannot be published, so replace it on the page.",
+    "other": "{count} images were replaced with placeholder photos. A page with placeholder photos cannot be published, so replace them on each page."
+  },
+  "import.summary.images.check": {
+    "one": "{count} image will be added as a placeholder photo. A page with a placeholder photo cannot be published, so replace it on the page.",
+    "other": "{count} images will be added as placeholder photos. A page with placeholder photos cannot be published, so replace them on each page."
+  },
+  "import.summary.notes": {
+    "one": "{count} place needs fixing.",
+    "other": "{count} places need fixing."
+  },
+  "import.summary.built.done": {
+    "one": "{count} page was made with a page builder. The builder’s layout, blocks and look cannot be converted, so only the text and images left in its content were imported (“Page builder” in the list).",
+    "other": "{count} pages were made with a page builder. The builder’s layout, blocks and look cannot be converted, so only the text and images left in their content were imported (“Page builder” in the list)."
+  },
+  "import.summary.built.check": {
+    "one": "{count} page was made with a page builder. The builder’s layout, blocks and look cannot be converted, so only the text and images left in its content will be imported (“Page builder” in the list).",
+    "other": "{count} pages were made with a page builder. The builder’s layout, blocks and look cannot be converted, so only the text and images left in their content will be imported (“Page builder” in the list)."
+  },
+  "import.summary.lists-dropped": "The report is large, so the list of pages and the list of what was not imported (forms, custom fields and so on) are left out.",
+  "import.summary.trimmed": "The report is large, so only some of the places to fix and images on each page, and of the category and tag names, are shown (the numbers count them all).",
+  "import.summary.items-trimmed": "The report is large, so the list below shows only some of the pages.",
+  "import.summary.items-dropped": "The report is large, so the list of pages is left out.",
+  "import.summary.no-pages": "No pages were created.",
+  "import.check.list": "Items to create ({count})",
+  "import.check.list-not": "Items to create ({count}) · Not created ({not})",
+  "import.note.where": "Under the heading “{heading}”",
+  "import.note.detail-where": "{detail} (under the heading “{heading}”)",
+  "import.item.separator": " · ",
+  "import.item.status": "{status} in WordPress",
+  "import.item.author": "Author: {author}",
+  "import.image.featured": "Featured image",
+  "import.image.field": "Custom field “{field}”",
+  "import.image.content": "Content",
+  "import.image.more": {
+    "one": "{count} more image (the list shows up to 50 per page)",
+    "other": "{count} more images (the list shows up to 50 per page)"
+  },
+  "import.others.comments": {
+    "one": "{count} comment (WebGenEngine does not have comments yet)",
+    "other": "{count} comments (WebGenEngine does not have comments yet)"
+  },
+  "import.others.forms": {
+    "one": "{count} Contact Form 7 form ({names}). Create it with the “Contact form” block",
+    "other": "{count} Contact Form 7 forms ({names}). Create them with the “Contact form” block"
+  },
+  "import.others.menus": {
+    "one": "{count} menu item. Create it in the header’s menu",
+    "other": "{count} menu items. Create them in the header’s menu"
+  },
+  "import.others.fields": "Custom fields: {list}",
+  "import.others.types": "Other post types: {list}",
+  "import.others.counted": "{what} ({count})",
+  "import.others.theme": {
+    "one": "{count} item of theme and settings data",
+    "other": "{count} items of theme and settings data"
+  },
+  "import.others.statuses": {
+    "one": "{count} item in the Trash or similar in WordPress",
+    "other": "{count} items in the Trash or similar in WordPress"
+  },
+  "import.term-reason.too-many": "up to 2,000 categories and 2,000 tags",
+  "import.term-reason.too-many-at-once": "one import creates up to 500 of each",
+  "import.term-reason.invalid": "the name is empty",
+  "import.term.names-more": "{names} and {count} more",
+  "import.term.unusable": "This site cannot use categories and tags.",
+  "import.term.categories": {
+    "one": "{count} category",
+    "other": "{count} categories"
+  },
+  "import.term.tags": {
+    "one": "{count} tag",
+    "other": "{count} tags"
+  },
+  "import.term.split.done": "{what} ({made} created · {found} already there)",
+  "import.term.split.check": "{what} ({made} to create · {found} already there)",
+  "import.term.named": "{what}: {names}",
+  "import.term.names-dropped": "The report is large, so the list of category and tag names is left out.",
+  "import.term.given.done": {
+    "one": "Added to {count} post.",
+    "other": "Added to {count} posts."
+  },
+  "import.term.given.check": {
+    "one": "Will be added to {count} post.",
+    "other": "Will be added to {count} posts."
+  },
+  "import.term.no-posts.done": "There are no posts to add the categories and tags to, so they were not created (posts already imported get them only when they have no categories or tags at all).",
+  "import.term.no-posts.check": "There are no posts to add the categories and tags to, so they will not be created (posts already imported get them only when they have no categories or tags at all).",
+  "import.term.unused.done": {
+    "one": "{count} category or tag that no post uses was not created.",
+    "other": "{count} categories and tags that no post uses were not created."
+  },
+  "import.term.unused.check": {
+    "one": "{count} category or tag that no post uses will not be created.",
+    "other": "{count} categories and tags that no post uses will not be created."
+  },
+  "import.term.deep.done": {
+    "one": "{count} category more than 10 levels deep was created at the top level.",
+    "other": "{count} categories more than 10 levels deep were created at the top level."
+  },
+  "import.term.deep.check": {
+    "one": "{count} category more than 10 levels deep will be created at the top level.",
+    "other": "{count} categories more than 10 levels deep will be created at the top level."
+  },
+  "import.term.default.done": "WordPress’s default category “Uncategorized” was not created.",
+  "import.term.default.check": "WordPress’s default category “Uncategorized” will not be created.",
+  "import.term.shortened.done": {
+    "one": "{count} name longer than 80 characters was cut to 80.",
+    "other": "{count} names longer than 80 characters were cut to 80."
+  },
+  "import.term.shortened.check": {
+    "one": "{count} name longer than 80 characters will be cut to 80.",
+    "other": "{count} names longer than 80 characters will be cut to 80."
+  },
+  "import.term.cut.done": {
+    "one": "{count} post has more than 20 categories or 50 tags, so the extra ones were not added to it.",
+    "other": "{count} posts have more than 20 categories or 50 tags, so the extra ones were not added to them."
+  },
+  "import.term.cut.check": {
+    "one": "{count} post has more than 20 categories or 50 tags, so the extra ones will not be added to it.",
+    "other": "{count} posts have more than 20 categories or 50 tags, so the extra ones will not be added to them."
+  },
+  "import.term.skipped.item": "{term} ({reason})",
+  "import.term.skipped.done": "Could not be created ({count}): {names}",
+  "import.term.skipped.check": "Cannot be created ({count}): {names}",
+  "import.term.rebuilt": {
+    "one": "Updated the page of {count} published post and the list pages of the categories and tags.",
+    "other": "Updated the pages of {count} published posts and the list pages of the categories and tags."
+  },
+  "import.term.rebuild-failed": "Could not update the published pages. Open the published posts that the categories and tags were added to, and publish them again.",
+  "import.redirect.made.done": {
+    "one": "Created {count} redirect from an old URL. It starts when you publish its target.",
+    "other": "Created {count} redirects from old URLs. Each one starts when you publish its target."
+  },
+  "import.redirect.made.check": {
+    "one": "Will create {count} redirect from an old URL. It starts when you publish its target.",
+    "other": "Will create {count} redirects from old URLs. Each one starts when you publish its target."
+  },
+  "import.redirect.kept": {
+    "one": "{count} redirect from an old URL was already created by an earlier import.",
+    "other": "{count} redirects from old URLs were already created by an earlier import."
+  },
+  "import.redirect.page-only": {
+    "one": "{count} of the redirects cannot be written to the server configuration because its URL has Japanese or other non-ASCII characters, so only a redirect page sends visitors on.",
+    "other": "{count} of the redirects cannot be written to the server configuration because their URLs have Japanese or other non-ASCII characters, so only redirect pages send visitors on."
+  },
+  "import.redirect.none": {
+    "one": "{count} URL that contains “?” (such as ?p=12) or belongs to another site cannot be redirected.",
+    "other": "{count} URLs that contain “?” (such as ?p=12) or belong to another site cannot be redirected."
+  },
+  "import.redirect.full.done": "There can be up to 10,000 redirects, so {count} could not be created.",
+  "import.redirect.full.check": "There can be up to 10,000 redirects, so {count} cannot be created.",
+  "import.address.hint-server": "If you switch to WebGenEngine on the same domain, set up redirects from the old URLs on the server for the pages whose URL changes.",
+  "import.address.hint-made": "Redirects from the old URLs were created for the pages whose URL changes. Once a redirect’s target is published, visitors who open the old URL are sent to the new one.",
+  "import.next.unlisted": "Open the created posts and pages from their lists, check the places to fix, then publish them.",
+  "import.next.listed": "Open each page from the list below, check the places to fix, then publish it.",
+  "import.next.images": "To replace a placeholder photo, select it and use “Choose image…” or “Choose from media…” in the settings panel. If you first upload the old site’s images together in “Media”, you can pick them with “Choose from media…” (the URLs of the old site’s images are in “Images” below).",
+  "import.next.redirects": "Each redirect from an old URL starts when you publish its target. You can check and delete them in “Redirects”.",
+  "import.next.addresses": "For the pages whose URL changed, set up redirects from the old URLs on the server (see “Old and new URLs”).",
+  "import.next.menus": "Menus were not imported. Create the header’s menu.",
+  "import.next.builder": "Compare the pages made with a page builder with the originals, and add blocks in the editor.",
+  "import.run.day": "{month}/{day}",
+  "import.run.day-year": "{month}/{day}/{year}",
+  "import.run.command-line": "Command line",
+  "import.run.label": "{day} {time} · {file} ({who} · {created} created)",
+  "import.run.label-already": "{day} {time} · {file} ({who} · {created} created · {already} already imported)",
+  "import.refused.forbidden": "Only administrators can use this screen.",
+  "import.refused.network": "Could not connect to the server. Check your connection and try again. Your file is still selected.",
+  "import.refused.blocked": "The server refused the request. Its firewall (WAF) may have stopped it, or the file may be too large.",
+  "import.refused.failed": "Could not import. Try again.",
+  "import.stopped.check": "The preview check stopped partway, because of the server’s time limit or similar. Nothing was created. Try again.",
+  "import.stopped.import": "The import stopped partway, because of the server’s time limit or similar. If it stopped during the final write, the drafts may have been created. Check the lists of posts and pages, or reopen this screen and look in “Past imports”, before you try again.",
+  "import.steps": "{done} of {total}"
+}

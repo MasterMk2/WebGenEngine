@@ -11,7 +11,7 @@
 2. **ボタンは動詞で始める。** 「Save」「Publish」「Add passkey」「Turn off two-step verification」。見出し・ナビ・欄の名前は名詞（「Change password」のような動作の見出しは可）。
 3. **大文字は文の頭だけ（Sentence case）。** 「Two-step verification」「Signed-in devices」。固有名詞（WebGenEngine、WordPress、Google Authenticator）と、言語の名前（English）はそのまま。
 4. **結果は過去形、失敗は「Could not …」と次にすること。** 「Saved.」「Deleted “{name}”.」「Could not sign in. Try again.」。`wording.md` の規則 3 に当たる。
-5. **日本語の「」は “ ” にする。** 画面のボタンや欄の名前を指すときも “Add passkey” のように。日本語の（）は ( ) に、・で並べた状態は「 · 」（前後に空白）にする。
+5. **日本語の「」は “ ” にする。** 画面のボタンや欄の名前を指すときも “Add passkey” のように。だれかが付けた名前をくくるときは、名前の中の “ ” と " を ‘ ’ と ' にする（日本語の「」→『』と同じ。`quotedName`）。日本語の（）は ( ) に、・で並べた状態は「 · 」（前後に空白）にする。
 6. **文は「.」で終える。** サーバーが返す文（`message`）は、画面がそのうしろに自分の文を続けるので、必ず「.」で終える（試験で縛る）。
 7. **数で形が変わる言葉は、表の値を `{"one": …, "other": …}` にする**（admin-english.md §2.3）。
 8. **内部の仕組みを説明しない・技術用語を出さない**（`wording.md` の規則 4、要件 R2）は英語でも同じ。ただし、サーバー管理者に向けた文の設定名（`settings.php`・`siteHtaccess`・`first-admin.txt`）は、日本語の文と同じくそのまま書く。
@@ -196,6 +196,22 @@
 | 項目名と値の組 | Label-and-value pairs | カードの `meta` |
 | 詳細設定（項目の） | Advanced | |
 
+### 3.x 段 4b で使った言葉（案。2026-12-22）
+
+移行用プラグインの zip の表（`classic`・`acf`・`cf7`）で使った。WordPress・Contact Form 7・ACF の画面の名前は、それぞれの英語版の表記にする。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 変換できなかった箇所 | Could not be converted | 見出し。数は `(12)` |
+| 推定／近い値／未変換 | Estimated / Nearest value / Not converted | 報告の行の札 |
+| 旧サイトのアドレス／アドレスの対応表 | URL / the table of old and new URLs | 「アドレス」は、メールアドレスと区別して URL |
+| 仮の写真 | Placeholder photo | |
+| 今の下書きを置き換える | Replace the current draft | |
+| フィールドグループ／繰り返し／柔軟コンテンツ／クローン／ギャラリー | Field group / Repeater / Flexible content / Clone / Gallery | ACF の英語版 |
+| 表示の条件／条件つきの表示／オプションページ | Location rules / Conditional logic / Options page | ACF の英語版 |
+| 投稿タイプ／ショートコード | Post type / Shortcode | WordPress の英語版 |
+| フォームのルール（通知の） | Notification rule | Contact Form 7 のメールから作るもの |
+
 ### 3.x 段 3b で使った言葉（案。2026-12-22）
 
 バックアップと定期実行・更新の表（`operations`・`updates`）で使った。
@@ -250,6 +266,26 @@
 | WebGenEngine 以外で置かれたファイル | Files not placed by WebGenEngine | |
 | サーバー管理者 | Server administrator | |
 | 見た目 | The look | 色・スタイル、データの種類、プラグイン |
+
+### 3.x 段 4a で使った言葉（案。2026-12-22）
+
+「WordPress からインポート」の画面とブロックテーマの取り込みの表（`import`・`theme-parts`・`wp-theme`・`wp-export`）で使った。WordPress の画面の名前は、英語の WordPress の表記にする（Tools → Export、All content、Site Editor、Additional CSS）。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| WordPress からインポート | Import from WordPress | 画面の題名 |
+| 事前チェック | Preview check | まだ何も作らない確認 |
+| 下書きとしてインポート | Import as drafts | ボタン |
+| 仮の写真 | Placeholder photo | |
+| 移行用プラグイン | Migration plugin | 名前は WebGenEngine Exporter |
+| 試験提供 | Beta | |
+| 共通パーツ | Shared part | |
+| インポート前の下書き | Draft before import | 「履歴」（History）の行 |
+| 近い候補 | Closest match | フォント |
+| 端末のフォント | System font | |
+| 余白の段階（WordPress の） | Spacing size | |
+| この内容を反映 | Apply this content | 「保存」（Save）までサイトは変わらない |
+| インポートできなかった項目 | Items that could not be imported | |
 
 ## 4. 試験と見直し
 

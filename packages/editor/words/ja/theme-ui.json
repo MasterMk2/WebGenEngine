@@ -140,5 +140,8 @@
   "theme-ui.restore-refused.version-unknown": "この版は見つかりません。履歴を再読み込みしてください。",
   "theme-ui.restore-refused.theme-invalid": "この版は今の色・スタイルの決まりに合わないため、復元できません。",
   "theme-ui.restore-refused.theme-stylesheet": "この版はフォントの読み込み先が今と違うため、この画面では復元できません。フォントは「フォント」の画面で選んでください。",
-  "theme-ui.restore-refused.failed": "復元できませんでした。もう一度試してください。"
+  "theme-ui.restore-refused.failed": "復元できませんでした。もう一度試してください。",
+  "theme-ui.handed.value": "{value}（設定名: {key}）",
+  "theme-ui.handed.why": "WebGenEngine のテーマの値の形にできませんでした",
+  "theme-ui.handed.next": "詳細設定で入力してください。"
 }
