@@ -303,7 +303,7 @@ final class Accounts
             $this->run('INSERT OR IGNORE INTO account_prefs (name, lang) VALUES (?, \'auto\')', [$name]);
             $this->run('UPDATE account_prefs SET last_lang = ? WHERE name = ?', [$used, $name]);
         } catch (\PDOException $e) {
-            error_log('wge: the language last used could not be noted: ' . $e->getMessage());
+            error_log('wge: the language last used could not be noted: ' . Db::errorShown($e));
         }
     }
 

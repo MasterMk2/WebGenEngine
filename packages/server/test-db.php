@@ -342,7 +342,8 @@ $recorded = [
     'Cron.php' => "'publish: ' . Db::errorShown(\$e)",
     'Backups.php' => 'self::firstLine(Db::errorShown($e))',
     'Security.php' => "'error' => Db::errorShown(\$e)",
-    'Editions.php' => "何も変更していません: ' . Db::errorShown(\$e)",
+    'Editions.php' => "Words::say('editions.create.failed', ['detail' => Db::errorShown(\$e)])",
+    'EditionRename.php' => "Words::say('editions.rename.failed', ['detail' => Db::errorShown(\$e)])",
 ];
 $notSo = array_keys(array_filter($recorded, static fn (string $line, string $file): bool => !str_contains((string) file_get_contents(__DIR__ . '/' . $file), $line), ARRAY_FILTER_USE_BOTH));
 check($notSo === [] && !str_contains((string) file_get_contents(__DIR__ . '/Cron.php'), "'backups: ' . \$e->getMessage()") && !str_contains((string) file_get_contents(__DIR__ . '/Backups.php'), "' . self::firstLine(\$e) . '"), 'low 6: the records take an error through Db::errorShown: ' . json_encode($notSo));
