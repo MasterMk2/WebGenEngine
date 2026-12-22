@@ -66,6 +66,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-rename.php
       - name: Edition folder rename tests (a public folder renamed, its old one sending on or not, each step put back)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-rename-folder.php
+      - name: Edition words tests (the same story asked in Japanese and in English; the site's files the same, no sentence kept)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-words.php
       - name: Words tests (the admin screens' words in a language; a request's language, never a path)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-words.php
       - name: Words of the data, forms and settings tests (in English no Japanese; what is published the same bytes)

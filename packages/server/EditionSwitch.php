@@ -20,6 +20,9 @@ namespace WebGenEngine\Server;
 
 use PDO;
 
+// Its refusals and notes, in the language of the request (admin-english.md §33).
+require_once __DIR__ . '/Words.php';
+
 final class EditionSwitch
 {
     /** The tables holding a post's rows, in the order they are written (pages first, for the keys). */
@@ -112,7 +115,7 @@ final class EditionSwitch
     {
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::busy()]];
         }
         try {
             if (($row = $this->editions->find($id)) !== null && Editions::changed($key, $row)) {
@@ -157,29 +160,29 @@ final class EditionSwitch
             return $this->folderPlan($from, $to, $input);
         }
         if (($input['folder'] ?? null) !== null) {
-            return $fail(422, 'folder-switch', '公開中のエディションはサイトのトップにあります。フォルダを指定して切り替えるには、先に公開中のエディションをフォルダへ移してください');
+            return $fail(422, 'folder-switch', Words::say('editions.switch.live-at-top'));
         }
         $problems = [];
         if ($to['state'] !== 'preparing') {
-            $problems[] = ['reason' => 'not-preparing', 'message' => '公開に切り替えられるのは準備中のエディションだけです'];
+            $problems[] = ['reason' => 'not-preparing', 'message' => Words::say('editions.switch.not-preparing')];
         }
         $archive = $input['archivePath'] ?? null;
         $archiveOk = Editions::validArchivePath($archive);
         if (!$archiveOk) {
-            $problems[] = ['reason' => 'archive-path', 'message' => '現在のサイトを残すフォルダ（archivePath）は、英小文字・数字・ハイフンの名前 1 つか 2 つにしてください（例: 2026）。media・blog・_wge は使えません'];
+            $problems[] = ['reason' => 'archive-path', 'message' => Words::say('editions.switch.archive-form')];
         }
         $lists = [];
         foreach (['copy', 'retire', 'keepPosts', 'dropPosts'] as $key) {
             $value = $input[$key] ?? [];
             if (!is_array($value) || !array_is_list($value) || array_filter($value, static fn (mixed $v): bool => !is_string($v)) !== []) {
-                return $fail(400, 'bad-request', $key . ' は文字列の並びです');
+                return $fail(400, 'bad-request', Words::say('editions.input.strings', ['name' => $key]));
             }
             $lists[$key] = array_values(array_unique($value));
         }
         // The pages put where pages leave the root (§9.2): on unless asked not to.
         $stubs = $input['stubs'] ?? true;
         if (!is_bool($stubs)) {
-            return $fail(400, 'bad-request', 'stubs は真偽です');
+            return $fail(400, 'bad-request', Words::say('editions.input.truth', ['name' => 'stubs']));
         }
 
         $a = ($this->open)($from);
@@ -189,7 +192,7 @@ final class EditionSwitch
             return [200, ['report' => ['ok' => true, 'ready' => false, 'from' => $from['id'], 'to' => $to['id'], 'problems' => $problems]]];
         }
         if (!$a['api']->isSite() || !$b['api']->isSite()) {
-            $problems[] = ['reason' => 'not-a-site', 'message' => '公開を切り替えられるのは、サイト名を設定したサイトどうしだけです'];
+            $problems[] = ['reason' => 'not-a-site', 'message' => Words::say('editions.switch.not-a-site')];
         }
         $aLedger = $this->ledger($a['db']);
         $bLedger = $this->ledger($b['db']);
@@ -199,15 +202,15 @@ final class EditionSwitch
         if ($archiveOk) {
             $first = explode('/', $archive)[0];
             if (in_array($first, $firsts, true)) {
-                $problems[] = ['reason' => 'archive-taken', 'message' => $first . '/ はほかの過去のエディションが使っています'];
+                $problems[] = ['reason' => 'archive-taken', 'message' => Words::say('editions.switch.archive-used', ['folder' => $first])];
             } elseif (!$this->linkFree($archive)) {
-                $problems[] = ['reason' => 'archive-taken', 'message' => $archive . '/ までの途中にリンクがあります（サイトの外に書き込むことになるため）'];
+                $problems[] = ['reason' => 'archive-taken', 'message' => Words::say('editions.switch.archive-link', ['folder' => $archive])];
             } elseif ($this->blocked($archive)) {
-                $problems[] = ['reason' => 'archive-taken', 'message' => $archive . '/ はサイトの中にすでにあります（空でないフォルダかファイル）'];
+                $problems[] = ['reason' => 'archive-taken', 'message' => Words::say('editions.switch.archive-exists', ['folder' => $archive])];
             }
             foreach (array_keys($bLedger) as $path) {
                 if (explode('/', $path)[0] === $first) {
-                    $problems[] = ['reason' => 'path-reserved', 'path' => $path, 'message' => '新しく公開するページの場所が、現在のサイトを残すフォルダと重なります'];
+                    $problems[] = ['reason' => 'path-reserved', 'path' => $path, 'message' => Words::say('editions.switch.reserved-archive')];
                 }
             }
         }
@@ -231,9 +234,9 @@ final class EditionSwitch
                 continue;
             }
             if (in_array(explode('/', $path)[0], $firsts, true)) {
-                $problems[] = ['reason' => 'path-reserved', 'path' => $path, 'message' => '新しく公開するページの場所が、過去のエディションのフォルダと重なります'];
+                $problems[] = ['reason' => 'path-reserved', 'path' => $path, 'message' => Words::say('editions.switch.reserved-past')];
             } elseif ($this->occupied($path)) {
-                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WebGenEngine 以外で置かれたファイルがあります'];
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => Words::say('editions.switch.occupied')];
             }
         }
 
@@ -254,18 +257,18 @@ final class EditionSwitch
         $aPosts = $a['api']->postIds();
         $bPosts = $b['api']->postIds();
         if ($aPosts !== [] && !$b['api']->hasSiteBlog()) {
-            $problems[] = ['reason' => 'blog-needed', 'message' => '現在のサイトのブログ記事の移動先にブログがありません。公開するエディションの設定で、ブログ名を設定してください'];
+            $problems[] = ['reason' => 'blog-needed', 'message' => Words::say('editions.switch.blog-needed')];
         }
         $bDeleted = $this->deletedIds($b['db']);
         $keep = $lists['keepPosts'];
         $drop = $lists['dropPosts'];
         foreach (array_merge($keep, $drop) as $post) {
             if (!in_array($post, $bPosts, true)) {
-                $problems[] = ['reason' => 'post-unknown', 'id' => $post, 'message' => '準備中のエディションにその記事はありません'];
+                $problems[] = ['reason' => 'post-unknown', 'id' => $post, 'message' => Words::say('editions.switch.post-unknown')];
             }
         }
         foreach (array_intersect($keep, $drop) as $post) {
-            $problems[] = ['reason' => 'post-decision', 'id' => $post, 'message' => '残す記事と削除する記事の両方に指定されています'];
+            $problems[] = ['reason' => 'post-decision', 'id' => $post, 'message' => Words::say('editions.switch.post-both')];
         }
         $undecided = [];
         foreach ($bPosts as $post) {
@@ -274,13 +277,13 @@ final class EditionSwitch
             }
         }
         if ($undecided !== []) {
-            $problems[] = ['reason' => 'post-decision', 'ids' => $undecided, 'message' => '準備中のエディションの記事を、1 件ずつ残す（keepPosts）か削除する（dropPosts）か選んでください'];
+            $problems[] = ['reason' => 'post-decision', 'ids' => $undecided, 'message' => Words::say('editions.switch.posts-left')];
         }
         // Deleted posts of the prepared one go too: never put back on the live site by a switch.
         $dropped = array_values(array_unique(array_merge(array_intersect($drop, $bPosts), array_values(array_diff(array_intersect($bDeleted, $bPosts), $keep)))));
         $remaining = array_diff($this->pageIds($b['db']), $dropped);
         foreach (array_intersect($aPosts, $remaining) as $post) {
-            $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => '移動する記事と同じ ID のページが、新しく公開するエディションにあります'];
+            $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => Words::say('editions.switch.post-conflict')];
         }
 
         // Where a page leaves the root and the new live one writes nothing (§9.2).
@@ -335,15 +338,15 @@ final class EditionSwitch
         $fromAfter = Editions::visibilityOf(Editions::placed($from, 'past', $archive));
         $notes = [];
         if ($fromAfter === 'private') {
-            $notes[] = '現在のサイト「' . $from['label'] . '」は非公開（公開の停止）のまま過去のエディションになります。過去のフォルダ（' . ($archive ?? '…') . '/）には書き込まず、関係者に見せるリンクからだけ見られます。サイトのトップの「公開を停止しています」のページは、新しく公開するサイトに置き換わります。過去のフォルダで公開するには、切り替えのあとで公開範囲を変更してください';
+            $notes[] = Words::say('editions.switch.from-private', ['label' => $from['label'], 'folder' => $archive ?? '…']);
         } elseif ($fromAfter === 'noindex') {
-            $notes[] = '現在のサイト「' . $from['label'] . '」は、公開範囲が「検索エンジンに表示しない」のまま過去のエディションになります';
+            $notes[] = Words::say('editions.switch.from-noindex', ['label' => $from['label']]);
         }
         if ($toNow !== 'public') {
-            $notes[] = '「' . $to['label'] . '」は切り替えで公開になります（準備中のときの公開範囲は解除されます。切り替えを取り消すと元に戻ります）';
+            $notes[] = Words::say('editions.switch.to-public', ['label' => $to['label']]);
         }
         if ($fromAfter === 'private' || $toNow === 'private') {
-            $notes[] = '非公開のエディションが関わる切り替えは、そのままでは取り消せません（取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更する必要があります）';
+            $notes[] = Words::say('editions.switch.private-undo');
         }
         return ['from' => ['now' => $fromNow, 'after' => $fromAfter], 'to' => ['now' => $toNow, 'after' => 'public'], 'notes' => $notes];
     }
@@ -681,12 +684,12 @@ final class EditionSwitch
     {
         $lock = $dryRun ? null : $this->editions->lock(Editions::LOCK_WAIT_MS);
         if (!$dryRun && $lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::busy()]];
         }
         try {
             $last = $this->editions->lastSwitch();
             if ($last === null || $last['undone_at'] !== null) {
-                return [409, ['ok' => false, 'reason' => 'nothing-to-undo', 'message' => '取り消せる切り替えがありません']];
+                return [409, ['ok' => false, 'reason' => 'nothing-to-undo', 'message' => Words::say('editions.undo.none')]];
             }
             // What it was (editions.md §14.14): a move to folders is taken back its own way; a kind this
             // version does not know is never taken back as a switch.
@@ -698,12 +701,12 @@ final class EditionSwitch
                 return $this->undoFolderSwitch($last, $dryRun, $beforeFiles);
             }
             if ($kind !== null) {
-                return [409, ['ok' => false, 'reason' => 'switch-unknown', 'message' => 'この操作は、この版の WebGenEngine では取り消せません']];
+                return [409, ['ok' => false, 'reason' => 'switch-unknown', 'message' => Words::say('editions.undo.unknown')]];
             }
             $from = $this->editions->find($last['from']);
             $to = $this->editions->find($last['to']);
             if ($from === null || $to === null || $from['state'] !== 'past' || $from['archive_path'] !== $last['archive_path'] || $to['state'] !== 'live') {
-                return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => 'エディションの状態が、切り替えたときから変わっています']];
+                return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => Words::say('editions.undo.changed')]];
             }
             $b = ($this->open)($to);
             $a = ($this->open)($from);
@@ -716,11 +719,11 @@ final class EditionSwitch
             // switch from a stopped live one: taking it back would make it live, not stopped (§9.3).
             foreach ([$from, $to] as $row) {
                 if (Editions::isPrivate($row)) {
-                    $problems[] = ['reason' => 'edition-private', 'id' => $row['id'], 'message' => '「' . $row['label'] . '」は非公開です。取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください'];
+                    $problems[] = ['reason' => 'edition-private', 'id' => $row['id'], 'message' => Words::say('editions.undo.private', ['label' => $row['label']])];
                 }
             }
             if (($record['visibilityFrom'] ?? null) === 'private' && !Editions::isPrivate($from)) {
-                $problems[] = ['reason' => 'edition-private', 'id' => $from['id'], 'message' => '「' . $from['label'] . '」はこの切り替えの前、公開を停止していました（非公開）。取り消すと停止中ではなく公開中に戻るため、取り消せません'];
+                $problems[] = ['reason' => 'edition-private', 'id' => $from['id'], 'message' => Words::say('editions.undo.was-stopped', ['label' => $from['label']])];
             }
             // Its folder goes: never while old folders of a rename still send to it (edition-rename.md §9.2).
             if (($renamed = $this->renamedInto($from, $last['archive_path'])) !== null) {
@@ -735,13 +738,13 @@ final class EditionSwitch
             $dropped = array_values(array_diff(array_filter($record['dropped'] ?? [], 'is_string'), $record['removed'] ?? []));
             $back = array_values(array_diff($b['api']->postIds(), $kept, $dropped));
             foreach (array_intersect($back, $this->pageIds($a['db'])) as $post) {
-                $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => '戻す記事と同じ ID のページが、過去のエディションにあります'];
+                $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => Words::say('editions.undo.post-conflict')];
             }
             $aLedger = $this->ledger($a['db']);
             $bLedger = $this->ledger($b['db']);
             foreach (array_keys($aLedger) as $path) {
                 if (!isset($bLedger[$path]) && $this->occupied($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WebGenEngine 以外で置かれたファイルがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => Words::say('editions.switch.occupied')];
                 }
             }
             // The files retired go back to the root (§9): kept, and where nothing else is.
@@ -750,11 +753,11 @@ final class EditionSwitch
             foreach (array_keys($retired) as $path) {
                 $path = (string) $path;
                 if (!is_file($store . '/' . $path)) {
-                    $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの控え（switch-retired/' . $last['n'] . '/）がありません'];
+                    $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => Words::say('editions.undo.retired-missing', ['n' => $last['n']])];
                 } elseif (!$this->linkFree($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの元の場所までの途中にリンクがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => Words::say('editions.undo.retired-link')];
                 } elseif (!isset($bLedger[$path]) && !isset($aLedger[$path]) && $this->occupied($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの元の場所に、ほかのファイルがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => Words::say('editions.undo.retired-occupied')];
                 }
             }
             $stubs = $this->stubsOf($last);
@@ -1048,7 +1051,7 @@ final class EditionSwitch
         }
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::busy()]];
         }
         try {
             [$status, $plan] = $this->foldersPlan($input);
@@ -1059,7 +1062,7 @@ final class EditionSwitch
                 return [409, ['ok' => false, 'reason' => 'not-ready'] + $plan['report']];
             }
             if (!$byOperator && ($input['confirm'] ?? null) !== $plan['live']['label']) {
-                return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => 'サイトのトップが転送に変わります。確認のため、confirm に公開中のエディションの表示名（' . $plan['live']['label'] . '）を入力してください']];
+                return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => Words::say('editions.folders.confirm', ['label' => $plan['live']['label']])]];
             }
             if ($beforeFiles !== null) {
                 $beforeFiles();
@@ -1080,13 +1083,13 @@ final class EditionSwitch
         $fail = static fn (int $status, string $reason, string $message = ''): array => [$status, ['report' => ['ok' => false, 'ready' => false, 'reason' => $reason] + ($message === '' ? [] : ['message' => $message])]];
         $folder = $input['folder'] ?? null;
         if (!is_string($folder)) {
-            return $fail(400, 'bad-request', 'folder は文字列です');
+            return $fail(400, 'bad-request', Words::say('editions.input.string', ['name' => 'folder']));
         }
         $lists = [];
         foreach (['copy', 'retire'] as $key) {
             $value = $input[$key] ?? [];
             if (!is_array($value) || !array_is_list($value) || array_filter($value, static fn (mixed $v): bool => !is_string($v)) !== []) {
-                return $fail(400, 'bad-request', $key . ' は文字列の並びです');
+                return $fail(400, 'bad-request', Words::say('editions.input.strings', ['name' => $key]));
             }
             $lists[$key] = array_values(array_unique($value));
         }
@@ -1097,10 +1100,10 @@ final class EditionSwitch
         $report = ['ok' => true, 'ready' => false, 'edition' => Editions::said($live)];
         // Only one at the root's way, shown, that is a site, is moved: the rest is not looked at further.
         if ($live['folder'] !== null) {
-            return [200, ['report' => $report + ['problems' => [['reason' => 'already-folders', 'message' => '公開中のエディションは、すでにフォルダにあります']]]]];
+            return [200, ['report' => $report + ['problems' => [['reason' => 'already-folders', 'message' => Words::say('editions.folders.already')]]]]];
         }
         if (Editions::isPrivate($live)) {
-            return [200, ['report' => $report + ['problems' => [['reason' => 'folder-private', 'message' => '公開中のエディションは非公開（公開の停止中）です。フォルダへ移す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください']]]]];
+            return [200, ['report' => $report + ['problems' => [['reason' => 'folder-private', 'message' => Words::say('editions.folders.private')]]]]];
         }
         $a = ($this->open)($live);
         if (is_string($a)) {
@@ -1108,20 +1111,20 @@ final class EditionSwitch
         }
         $problems = [];
         if (!$a['api']->isSite()) {
-            $problems[] = ['reason' => 'not-a-site', 'message' => 'フォルダへ移せるのは、サイト名を設定したサイトだけです'];
+            $problems[] = ['reason' => 'not-a-site', 'message' => Words::say('editions.folders.not-a-site')];
         }
         $firsts = $this->editions->archiveFirsts();
         $folderOk = Editions::validFolder($folder);
         $aLedger = $this->ledger($a['db']);
         if (!$folderOk) {
-            $problems[] = ['reason' => 'folder-name', 'message' => 'フォルダ名は、英小文字・数字・ハイフンの名前 1 つにしてください（例: 2026。端にハイフンは使えません）。media・blog と xn-- で始まる名前は使えません'];
+            $problems[] = ['reason' => 'folder-name', 'message' => Words::say('editions.folder.form', ['example' => '2026'])];
         } else {
             $by = $this->editions->folderTaken($folder, $live['id']);
             if ($by !== null || !$this->linkFree($folder)) {
                 $problems[] = ['reason' => 'folder-taken', 'by' => $by ?? 'root', 'message' => match ($by) {
-                    'edition' => $folder . '/ はほかのエディションが使っています',
-                    'stub' => $folder . '/ は、サイトのトップに置いた案内ページの場所に使われています',
-                    default => $folder . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります',
+                    'edition' => Words::say('editions.folder.used', ['folder' => $folder]),
+                    'stub' => Words::say('editions.folder.stub', ['folder' => $folder]),
+                    default => Words::say('editions.folder.exists', ['folder' => $folder]),
                 }];
             } elseif (($hostProblem = $this->folderHostProblem($folder)) !== null) {
                 $problems[] = $hostProblem;
@@ -1132,7 +1135,7 @@ final class EditionSwitch
         // The root's index.html becomes the page at the top: never over the operator's (§14.4).
         $index = $this->siteDir . '/' . TopPage::PATH;
         if ((file_exists($index) || is_link($index)) && !isset($aLedger[TopPage::PATH]) && !$this->isStubAt(TopPage::PATH) && !($this->top?->isRecorded($this->siteDir) ?? false)) {
-            $problems[] = ['reason' => 'top-occupied', 'path' => TopPage::PATH, 'message' => 'サイトのトップの index.html は、WebGenEngine 以外で置かれたファイルです（上書きしないため、フォルダへ移せません）'];
+            $problems[] = ['reason' => 'top-occupied', 'path' => TopPage::PATH, 'message' => Words::say('editions.folders.top-occupied')];
         }
         // What goes into the folder with it and off the root (retire), as a switch has them.
         $retire = [];
@@ -1174,17 +1177,17 @@ final class EditionSwitch
         // At its address of its own where the server says one (§14.11.4): the pages put send there.
         $own = $folderOk ? $this->editions->hostUrlOf($folder) : null;
         if ($folderOk) {
-            $notes[] = 'sitemap.xml' . ($a['api']->hasSiteBlog() ? ' と blog/feed.xml' : '') . ' はサイトのトップから無くなります。' . ($own === null
-                ? 'Search Console に送ったサイトマップは ' . $folder . '/sitemap.xml に送り直してください'
-                : 'Search Console に送ったサイトマップは ' . $own . 'sitemap.xml に送り直してください（' . $own . ' は Search Console に新しいプロパティとして追加します）');
+            $notes[] = $own === null
+                ? Words::say($a['api']->hasSiteBlog() ? 'editions.folders.sitemap-blog' : 'editions.folders.sitemap', ['folder' => $folder])
+                : Words::say($a['api']->hasSiteBlog() ? 'editions.folders.sitemap-blog-host' : 'editions.folders.sitemap-host', ['url' => $own]);
             if ($stubPaths !== []) {
-                $notes[] = '案内ページを置くアドレスは ' . ($own ?? $folder . '/') . ' のページへ案内します（以後の切り替えでも変わりません）';
+                $notes[] = Words::say('editions.folders.stubs', ['place' => $own ?? $folder . '/']);
             }
             if ($leftAtRoot !== []) {
-                $notes[] = 'エディションになる前に書いた、ブログのカテゴリー・タグのページと一覧の 2 ページ目以降（' . count($leftAtRoot) . ' 件: ' . implode('、', array_slice($leftAtRoot, 0, 5)) . (count($leftAtRoot) > 5 ? ' ほか' : '') . '）は、エディションでは書き直さないため、フォルダへ移さずサイトのトップにそのまま残します';
+                $notes[] = Words::say('editions.folders.left', ['count' => count($leftAtRoot), 'items' => self::listed($leftAtRoot, 5)]);
             }
             if (!$this->linkFree('media')) {
-                $notes[] = 'サイトのトップの media/ はリンクのため、画像は ' . $folder . '/media/ にコピーし、リンク先からは削除しません';
+                $notes[] = Words::say('editions.folders.media-link', ['folder' => $folder]);
             }
         }
         $report = ['ok' => true, 'ready' => $problems === [], 'edition' => $report['edition'],
@@ -1503,7 +1506,7 @@ final class EditionSwitch
         $folder = is_string($record['folder'] ?? null) ? $record['folder'] : $last['archive_path'];
         $live = $this->editions->find($last['from']);
         if ($live === null || $last['from'] !== $last['to'] || $live['state'] !== 'live' || $live['folder'] !== $folder || $folder !== $last['archive_path'] || !Editions::validFolder($folder)) {
-            return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => 'エディションの状態が、フォルダへ移したときから変わっています']];
+            return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => Words::say('editions.folders.undo-changed')]];
         }
         $a = ($this->open)($live);
         if (is_string($a)) {
@@ -1512,7 +1515,7 @@ final class EditionSwitch
         $root = $this->siteDir;
         $problems = [];
         if (Editions::isPrivate($live)) {
-            $problems[] = ['reason' => 'edition-private', 'id' => $live['id'], 'message' => '「' . $live['label'] . '」は非公開です。取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください'];
+            $problems[] = ['reason' => 'edition-private', 'id' => $live['id'], 'message' => Words::say('editions.undo.private', ['label' => $live['label']])];
         }
         if (($renamed = $this->renamedInto($live, $folder)) !== null) {
             $problems[] = $renamed;
@@ -1521,7 +1524,7 @@ final class EditionSwitch
         array_push($problems, ...$this->replacedAway($record));
         $topRow = $this->top?->row();
         if ($this->top === null || $topRow === null || $topRow['id'] !== $live['id'] || !$this->top->isRecorded($root)) {
-            $problems[] = ['reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの転送のページが、フォルダへ移したときから変わっています（WebGenEngine 以外で書き換えられたファイルは上書きしません）'];
+            $problems[] = ['reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => Words::say('editions.folders.undo-top-changed')];
         }
         // Where it is written back at the root: free, or WGE's (the pages put, the page at the top).
         $ledger = $this->ledger($a['db']);
@@ -1532,7 +1535,7 @@ final class EditionSwitch
                 continue;
             }
             if ($this->occupied($path)) {
-                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WebGenEngine 以外で置かれたファイルがあります'];
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => Words::say('editions.switch.occupied')];
             }
         }
         $store = $this->editions->dataDir() . '/switch-retired/' . $last['n'];
@@ -1540,11 +1543,11 @@ final class EditionSwitch
         foreach (array_keys($retired) as $path) {
             $path = (string) $path;
             if (!is_file($store . '/' . $path)) {
-                $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => 'フォルダへ移動したファイルの控え（switch-retired/' . $last['n'] . '/）がありません'];
+                $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => Words::say('editions.folders.retired-missing', ['n' => $last['n']])];
             } elseif (!$this->linkFree($path)) {
-                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'フォルダへ移動したファイルの元の場所までの途中にリンクがあります'];
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => Words::say('editions.folders.retired-link')];
             } elseif (!isset($ledger[$path]) && $this->occupied($path)) {
-                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'フォルダへ移動したファイルの元の場所に、ほかのファイルがあります'];
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => Words::say('editions.folders.retired-occupied')];
             }
         }
         $stubs = $this->stubsOf($last);
@@ -1803,27 +1806,27 @@ final class EditionSwitch
         // Their defaults (none, an empty list, pages put) are no choice of the root's way (§14.14).
         $archive = $input['archivePath'] ?? null;
         if (($archive !== null && $archive !== '') || ($input['copy'] ?? []) !== [] || ($input['retire'] ?? []) !== [] || ($input['stubs'] ?? true) !== true) {
-            return $fail(422, 'folder-switch', '公開中のエディションはフォルダにあります。この切り替えでは archivePath・copy・retire・stubs は使いません（今の公開中のエディションのフォルダは、そのまま残ります）');
+            return $fail(422, 'folder-switch', Words::say('editions.switch.live-in-folder'));
         }
         $lists = [];
         foreach (['keepPosts', 'dropPosts'] as $key) {
             $value = $input[$key] ?? [];
             if (!is_array($value) || !array_is_list($value) || array_filter($value, static fn (mixed $v): bool => !is_string($v)) !== []) {
-                return $fail(400, 'bad-request', $key . ' は文字列の並びです');
+                return $fail(400, 'bad-request', Words::say('editions.input.strings', ['name' => $key]));
             }
             $lists[$key] = array_values(array_unique($value));
         }
         $folder = $input['folder'] ?? null;
         if ($folder !== null && !is_string($folder)) {
-            return $fail(400, 'bad-request', 'folder は文字列です');
+            return $fail(400, 'bad-request', Words::say('editions.input.string', ['name' => 'folder']));
         }
         $folder = $folder === '' ? null : $folder;
         $problems = [];
         if ($folder === null) {
-            $problems[] = ['reason' => 'folder-needed', 'message' => '公開中のエディションはフォルダにあります。切り替えには、公開するフォルダ名（folder）が要ります'];
+            $problems[] = ['reason' => 'folder-needed', 'message' => Words::say('editions.switch.folder-needed')];
         }
         if ($to['state'] !== 'preparing') {
-            $problems[] = ['reason' => 'not-preparing', 'message' => '公開に切り替えられるのは準備中のエディションだけです'];
+            $problems[] = ['reason' => 'not-preparing', 'message' => Words::say('editions.switch.not-preparing')];
         }
         $a = ($this->open)($from);
         $b = ($this->open)($to);
@@ -1832,19 +1835,19 @@ final class EditionSwitch
             return [200, ['report' => ['ok' => true, 'ready' => false, 'kind' => 'folder-switch', 'from' => $from['id'], 'to' => $to['id'], 'problems' => $problems]]];
         }
         if (!$a['api']->isSite() || !$b['api']->isSite()) {
-            $problems[] = ['reason' => 'not-a-site', 'message' => '公開を切り替えられるのは、サイト名を設定したサイトどうしだけです'];
+            $problems[] = ['reason' => 'not-a-site', 'message' => Words::say('editions.switch.not-a-site')];
         }
         // Its folder: of the right form, and free (§14.2).
         $folderOk = $folder !== null && Editions::validFolder($folder);
         if ($folder !== null && !$folderOk) {
-            $problems[] = ['reason' => 'folder-name', 'message' => 'フォルダ名は、英小文字・数字・ハイフンの名前 1 つにしてください（例: 2027。端にハイフンは使えません）。media・blog と xn-- で始まる名前は使えません'];
+            $problems[] = ['reason' => 'folder-name', 'message' => Words::say('editions.folder.form', ['example' => '2027'])];
         } elseif ($folderOk) {
             $by = $this->editions->folderTaken($folder, $to['id']);
             if ($by !== null || !$this->linkFree($folder)) {
                 $problems[] = ['reason' => 'folder-taken', 'by' => $by ?? 'root', 'message' => match ($by) {
-                    'edition' => $folder . '/ はほかのエディションが使っています',
-                    'stub' => $folder . '/ は、サイトのトップに置いた案内ページの場所に使われています',
-                    default => $folder . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります',
+                    'edition' => Words::say('editions.folder.used', ['folder' => $folder]),
+                    'stub' => Words::say('editions.folder.stub', ['folder' => $folder]),
+                    default => Words::say('editions.folder.exists', ['folder' => $folder]),
                 }];
             } elseif (($hostProblem = $this->folderHostProblem($folder)) !== null) {
                 $problems[] = $hostProblem;
@@ -1859,7 +1862,7 @@ final class EditionSwitch
         $firsts = $this->editions->archiveFirsts($to['id']);
         foreach (array_keys($bLedger) as $path) {
             if (in_array(explode('/', (string) $path)[0], $firsts, true)) {
-                $problems[] = ['reason' => 'path-reserved', 'path' => (string) $path, 'message' => '新しく公開するページの場所が、ほかのエディションのフォルダと重なります'];
+                $problems[] = ['reason' => 'path-reserved', 'path' => (string) $path, 'message' => Words::say('editions.switch.reserved-other')];
             }
         }
 
@@ -1870,11 +1873,11 @@ final class EditionSwitch
         $drop = $lists['dropPosts'];
         foreach (array_merge($keep, $drop) as $post) {
             if (!in_array($post, $bPosts, true)) {
-                $problems[] = ['reason' => 'post-unknown', 'id' => $post, 'message' => '準備中のエディションにその記事はありません'];
+                $problems[] = ['reason' => 'post-unknown', 'id' => $post, 'message' => Words::say('editions.switch.post-unknown')];
             }
         }
         foreach (array_intersect($keep, $drop) as $post) {
-            $problems[] = ['reason' => 'post-decision', 'id' => $post, 'message' => '残す記事と削除する記事の両方に指定されています'];
+            $problems[] = ['reason' => 'post-decision', 'id' => $post, 'message' => Words::say('editions.switch.post-both')];
         }
         $undecided = [];
         foreach ($bPosts as $post) {
@@ -1883,7 +1886,7 @@ final class EditionSwitch
             }
         }
         if ($undecided !== []) {
-            $problems[] = ['reason' => 'post-decision', 'ids' => $undecided, 'message' => '準備中のエディションの記事を、1 件ずつ残す（keepPosts）か削除する（dropPosts）か選んでください'];
+            $problems[] = ['reason' => 'post-decision', 'ids' => $undecided, 'message' => Words::say('editions.switch.posts-left')];
         }
         $dropped = array_values(array_unique(array_merge(array_intersect($drop, $bPosts), array_values(array_diff(array_intersect($bDeleted, $bPosts), $keep)))));
 
@@ -1898,13 +1901,13 @@ final class EditionSwitch
         $notes = [];
         if ($topRow !== null && $this->top?->state($this->siteDir) === 'missing') {
             // Taken away by hand: nothing to write over, and "転送先を変更" puts it again (§14.14).
-            $notes[] = 'サイトのトップの index.html がありません。切り替えてもトップの転送のページは置きません（「転送先を変更」で置き直せます）';
+            $notes[] = Words::say('editions.switch.top-missing');
         } elseif ($this->top !== null && !$this->top->mayRewrite($this->siteDir)) {
-            $notes[] = 'トップの転送は書き換えられています。切り替えてもトップの転送先は変わりません';
+            $notes[] = Words::say('editions.switch.top-changed');
         } elseif ($topRow !== null && $topRow['kind'] === 'stopped') {
-            $notes[] = 'サイトのトップは今、停止中の表示です。切り替えると「' . $to['label'] . '」へ転送します';
+            $notes[] = Words::say('editions.switch.top-stopped', ['label' => $to['label']]);
         } elseif ($topRow !== null && $topRow['id'] !== $from['id']) {
-            $notes[] = 'サイトのトップは今「' . ($target['label'] ?? $topRow['id']) . '」へ転送しています。切り替えると、転送先を「' . $to['label'] . '」に変更します';
+            $notes[] = Words::say('editions.switch.top-other', ['now' => $target['label'] ?? $topRow['id'], 'label' => $to['label']]);
         }
         $report = [
             'ok' => true,
@@ -1926,12 +1929,12 @@ final class EditionSwitch
         if ($fromNow !== Editions::DEFAULT_VISIBILITY['live'] || $toNow !== Editions::DEFAULT_VISIBILITY['preparing']) {
             $seen = [];
             if ($fromNow === 'private') {
-                $seen[] = '現在のサイト「' . $from['label'] . '」は非公開（公開の停止）のまま過去のエディションになります（' . $from['folder'] . '/ は表示されないままです）';
+                $seen[] = Words::say('editions.switch.from-private-folder', ['label' => $from['label'], 'folder' => $from['folder']]);
             } elseif ($fromNow === 'noindex') {
-                $seen[] = '現在のサイト「' . $from['label'] . '」は、公開範囲が「検索エンジンに表示しない」のまま過去のエディションになります';
+                $seen[] = Words::say('editions.switch.from-noindex', ['label' => $from['label']]);
             }
             if ($toNow !== 'public') {
-                $seen[] = '「' . $to['label'] . '」は切り替えで公開になります（準備中のときの公開範囲は解除されます。切り替えを取り消すと元に戻ります）';
+                $seen[] = Words::say('editions.switch.to-public', ['label' => $to['label']]);
             }
             $report['visibility'] = ['from' => ['now' => $fromNow, 'after' => $fromNow], 'to' => ['now' => $toNow, 'after' => 'public'], 'notes' => $seen];
         }
@@ -2119,7 +2122,7 @@ final class EditionSwitch
         if ($from === null || $to === null || !is_string($folder) || !Editions::validFolder($folder)
             || $from['state'] !== 'past' || $from['archive_path'] !== $last['archive_path'] || $from['folder'] !== $last['archive_path']
             || $to['state'] !== 'live' || $to['folder'] !== $folder) {
-            return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => 'エディションの状態が、切り替えたときから変わっています']];
+            return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => Words::say('editions.undo.changed')]];
         }
         $a = ($this->open)($from);
         $b = ($this->open)($to);
@@ -2130,7 +2133,7 @@ final class EditionSwitch
         $problems = [];
         // A private one made live is in its data, not in its folder (§5.1): shown again first.
         if (Editions::isPrivate($to)) {
-            $problems[] = ['reason' => 'edition-private', 'id' => $to['id'], 'message' => '「' . $to['label'] . '」は非公開です。取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください'];
+            $problems[] = ['reason' => 'edition-private', 'id' => $to['id'], 'message' => Words::say('editions.undo.private', ['label' => $to['label']])];
         }
         if (($renamed = $this->renamedInto($to, $folder)) !== null) {
             $problems[] = $renamed;
@@ -2138,7 +2141,7 @@ final class EditionSwitch
         // The page at the top sent back only as it was put: one changed by hand is never written over.
         $topRow = $this->top?->row();
         if ($topRow !== null && $topRow['id'] === $to['id'] && !$this->top->isRecorded($root)) {
-            $problems[] = ['reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの転送のページが、切り替えたときから変わっています（WebGenEngine 以外で書き換えられたファイルは上書きしません）'];
+            $problems[] = ['reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => Words::say('editions.undo.top-changed')];
         }
         // Where it is prepared again: free (what the switch took off there is not there).
         $prepared = ['folder' => null, 'visibility_set' => is_string($record['visibilityTo'] ?? null) ? $record['visibilityTo'] : null] + Editions::placed($to, 'preparing');
@@ -2147,7 +2150,7 @@ final class EditionSwitch
         $blogPaths = $this->blogPaths($b['api'], $b['db']);
         foreach (array_unique(array_merge(array_map('strval', array_keys($ledger)), $blogPaths)) as $path) {
             if (self::occupiedIn($previewDir, $path)) {
-                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '準備中に戻す場所に、WebGenEngine 以外で置かれたファイルがあります'];
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => Words::say('editions.undo.preparing-occupied')];
             }
         }
         $report = [
@@ -2360,18 +2363,18 @@ final class EditionSwitch
     public function changeTop(mixed $input, ?string $key = null): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input)) || !Editions::validId($input['id'] ?? null)) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'id はエディションの ID です']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('editions.input.id')]];
         }
         $id = (string) $input['id'];
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::busy()]];
         }
         try {
             $root = $this->siteDir;
             $live = $this->editions->live();
             if ($this->top === null || $this->env === null || $live === null || $live['folder'] === null) {
-                return [409, ['ok' => false, 'reason' => 'not-folders', 'message' => 'サイトのトップの転送先を選べるのは、公開中のエディションをフォルダに移したあとだけです']];
+                return [409, ['ok' => false, 'reason' => 'not-folders', 'message' => Words::say('editions.top.not-folders')]];
             }
             $target = $this->editions->find($id);
             if ($target === null) {
@@ -2382,13 +2385,13 @@ final class EditionSwitch
                 return Editions::changedRefusal();
             }
             if ($target['folder'] === null || Editions::isPrivate($target)) {
-                return [409, ['ok' => false, 'reason' => 'top-target', 'message' => '転送先にできるのは、フォルダにある、公開範囲が非公開でないエディションだけです']];
+                return [409, ['ok' => false, 'reason' => 'top-target', 'message' => Words::say('editions.top.target')]];
             }
             // Another file there (the operator's, or one changed by hand) is never written over.
             $index = $root . '/' . TopPage::PATH;
             $state = $this->top->isRecorded($root) ? 'ok' : (file_exists($index) || is_link($index) ? 'changed' : 'missing');
             if ($state === 'changed') {
-                return [409, ['ok' => false, 'reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの index.html が、WebGenEngine 以外で書き換えられています（上書きしないため、転送先を変更できません）']];
+                return [409, ['ok' => false, 'reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => Words::say('editions.top.changed')]];
             }
             $row = $this->top->row();
             // The same one, as it was put: written again only where it sends elsewhere than the
@@ -2442,8 +2445,8 @@ final class EditionSwitch
         $old = $own ? (string) $row['folder'] : (Editions::pastAtRoot($row) && is_string($row['archive_path'] ?? null) ? (string) $row['archive_path'] : null);
         if ($old === null) {
             return [422, ['report' => ['ok' => false, 'ready' => false, 'reason' => 'folder-none', 'message' => $row['state'] === 'live'
-                ? '「' . $row['label'] . '」はサイトのトップにあるため、公開フォルダがありません'
-                : '「' . $row['label'] . '」は準備中のため、公開フォルダがありません']]];
+                ? Words::say('editions.public-folder.none-live', ['label' => $row['label']])
+                : Words::say('editions.public-folder.none-preparing', ['label' => $row['label']])]]];
         }
         $private = Editions::isPrivate($row);
         $sendOn = $redirect && !$private;
@@ -2458,8 +2461,8 @@ final class EditionSwitch
         $mine = [];
         if (!$valid) {
             $problems[] = ['reason' => 'folder-name', 'message' => $own
-                ? '公開フォルダ名は、英小文字・数字・ハイフンの名前 1 つにしてください（例: 2026。端にハイフンは使えません）。media・blog と xn-- で始まる名前は使えません'
-                : '公開フォルダ名は、英小文字・数字・ハイフンの名前 1 つか 2 つにしてください（例: 2026、archive/2026）。media・blog・_wge は使えません'];
+                ? Words::say('editions.public-folder.form-one')
+                : Words::say('editions.public-folder.form-two')];
         } elseif ($to !== $old) {
             $report['url']['to'] = $urlOf($to);
             $problems = $this->renameFolderProblems($row, $own, $old, $to, $renames, $mine);
@@ -2508,8 +2511,7 @@ final class EditionSwitch
         // in the old folder for good. Swept first (§9.8).
         $swept = $private && $this->leftPublic !== null ? array_values(array_map('strval', ($this->leftPublic)($row)[0])) : [];
         if ($swept !== []) {
-            $problems[] = ['reason' => 'private-left', 'path' => $old . '/' . $swept[0], 'message' => '「' . $row['label'] . '」を非公開にする前に公開していたフォルダ（' . $old . '/）に、WebGenEngine が作成したファイルが ' . count($swept) . ' 個残っています（'
-                . implode('、', array_slice($swept, 0, 5)) . (count($swept) > 5 ? ' ほか' : '') . '）。公開フォルダ名を変更すると削除できなくなるため、先に「公開範囲」の「残ったファイルを削除」で削除してください'];
+            $problems[] = ['reason' => 'private-left', 'path' => $old . '/' . $swept[0], 'message' => Words::say('editions.public-folder.private-left', ['label' => $row['label'], 'folder' => $old, 'count' => count($swept), 'items' => self::listed($swept, 5)])];
             $report['problems'] = $problems;
         }
         // What is left in the old folder: what is there but WGE's (the operator's, by hand).
@@ -2519,22 +2521,22 @@ final class EditionSwitch
         $name = $this->stubName($row, $own);
         $notes = [];
         if ($private) {
-            $notes[] = '「' . $row['label'] . '」は非公開のため、ファイルは移動しません。公開範囲を戻すと、新しいフォルダ（' . $to . '/）に書き出します。古いアドレスの案内ページは置きません';
+            $notes[] = Words::say('editions.public-folder.private', ['label' => $row['label'], 'folder' => $to]);
         } elseif (!$redirect) {
-            $notes[] = '古いアドレス（' . $urlOf($old) . '…）はリンク切れになります。検索エンジンや外のサイト、ほかのエディションのページに書いた古いアドレスへのリンクも開けなくなります';
+            $notes[] = Words::say('editions.public-folder.broken', ['url' => $urlOf($old)]);
         }
         if (!$private) {
-            $notes[] = 'Search Console に送ったサイトマップは ' . $urlOf($to) . 'sitemap.xml に送り直してください';
+            $notes[] = Words::say('editions.public-folder.sitemap', ['url' => $urlOf($to)]);
         }
-        $notes[] = '外のサイトや印刷物に載せたアドレスは、新しいアドレスに直してください';
+        $notes[] = Words::say('editions.public-folder.elsewhere');
         if ($base !== null && !$private) {
-            $notes[] = '新しいアドレス（' . $base . '）で見られるようにするには、ウェブサーバーの設定で、サイトのフォルダの ' . $to . '/ をそのアドレスのドキュメントルートにしてください';
+            $notes[] = Words::say('editions.public-folder.host-new', ['url' => $base, 'folder' => $to]);
             if ($sendOn && ($was = $this->editions->hostUrlOf($old)) !== null) {
-                $notes[] = '古いアドレス（' . $was . '）のウェブサーバーの設定を残すと、古いフォルダの案内ページが新しいアドレスへ案内します';
+                $notes[] = Words::say('editions.public-folder.host-old', ['url' => $was]);
             }
         }
         if ($top) {
-            $notes[] = 'サイトのトップの転送先を ' . ($base ?? $to . '/') . ' に変更します';
+            $notes[] = Words::say('editions.public-folder.top', ['place' => $base ?? $to . '/']);
         }
         // The last switch taken back no more: it named it, or a page it wrote over (put back by its undo)
         // sends to its folder (§9.8).
@@ -2543,12 +2545,12 @@ final class EditionSwitch
         // (Named by it, back to its old name it is still refused while a redirect from the name now is
         // there, as one going back makes by default: only a page it wrote over is said to be undone again.)
         if ($last !== null && $last['undone_at'] === null && in_array($row['id'], [$last['from'], $last['to']], true)) {
-            $notes[] = '名前を変えると、直前の切り替えは取り消せなくなります';
+            $notes[] = Words::say('editions.public-folder.undo-lost');
         } elseif ($last !== null && $last['undone_at'] === null && in_array($old, $replaced, true)) {
-            $notes[] = '名前を変えると、直前の切り替えは取り消せなくなります（元の名前に戻せば、また取り消せます）';
+            $notes[] = Words::say('editions.public-folder.undo-lost-back');
         }
         if ($left !== []) {
-            $notes[] = '古いフォルダにある、WebGenEngine 以外で置かれたファイル（' . count($left) . ' 件: ' . implode('、', array_slice($left, 0, 5)) . (count($left) > 5 ? ' ほか' : '') . '）は、古いフォルダに残ります';
+            $notes[] = Words::say('editions.public-folder.left', ['count' => count($left), 'items' => self::listed($left, 5)]);
         }
         $report = ['ok' => true, 'ready' => $problems === []] + $report;
         $report['stubs'] = ['count' => count($stubPaths), 'sample' => array_map(static fn (string $p): array => ['path' => $old . '/' . $p, 'to' => ($base ?? $to . '/') . Site::addressOf($p)], array_slice($stubPaths, 0, 20))];
@@ -2577,7 +2579,7 @@ final class EditionSwitch
         $taken = static fn (string $by, string $message): array => ['reason' => 'folder-taken', 'by' => $by, 'message' => $message];
         $overlap = static fn (string $x, string $y): bool => str_starts_with($x . '/', $y . '/') || str_starts_with($y . '/', $x . '/');
         if ($overlap($to, $old)) {
-            return [['reason' => 'folder-name', 'message' => '今の公開フォルダ（' . $old . '/）の中や、それを含むフォルダには変更できません']];
+            return [['reason' => 'folder-name', 'message' => Words::say('editions.public-folder.within', ['folder' => $old])]];
         }
         $first = explode('/', $to)[0];
         $sameFirst = $first === explode('/', $old)[0];
@@ -2591,26 +2593,26 @@ final class EditionSwitch
             }
         }
         if (!$this->linkFree($to) || !$this->linkFree($old)) {
-            return [['reason' => 'folder-link', 'message' => $to . '/ か ' . $old . '/ までの途中にリンクがあります（サイトの外に書き込むことになるため、変更できません）']];
+            return [['reason' => 'folder-link', 'message' => Words::say('editions.public-folder.link', ['to' => $to, 'from' => $old])]];
         }
         // Its pictures are copied from the old folder: never through a link (what it leads to would be
         // copied), the folder nor a picture in it (the operator's: refused and named, never passed over,
         // which would leave a page naming a picture not there; edition-rename.md §9.7).
         if (!$this->linkFree($old . '/media')) {
-            return [['reason' => 'folder-link', 'message' => $old . '/media/ はリンクです（リンク先の画像を写すことになるため、変更できません）']];
+            return [['reason' => 'folder-link', 'message' => Words::say('editions.public-folder.media-link', ['folder' => $old])]];
         }
         $linked = array_values(array_filter(is_dir($this->siteDir . '/' . $old . '/media') ? (scandir($this->siteDir . '/' . $old . '/media') ?: []) : [], fn (string $name): bool => $name !== '.' && $name !== '..' && is_link($this->siteDir . '/' . $old . '/media/' . $name)));
         if ($linked !== []) {
             sort($linked, SORT_STRING);
-            return [['reason' => 'folder-link', 'path' => $old . '/media/' . $linked[0], 'message' => $old . '/media/ の ' . implode('、', array_slice($linked, 0, 5)) . (count($linked) > 5 ? ' ほか' : '') . ' はリンクです（リンク先を写すことになるため、変更できません。実際のファイルに置き換えてから、もう一度お試しください）']];
+            return [['reason' => 'folder-link', 'path' => $old . '/media/' . $linked[0], 'message' => Words::say('editions.public-folder.media-links', ['folder' => $old, 'items' => self::listed($linked, 5)])]];
         }
         if (!$sameFirst && in_array($first, $this->editions->editionFirsts($row['id']), true)) {
-            $problems[] = $taken('edition', $first . '/ はほかのエディションが使っています');
+            $problems[] = $taken('edition', Words::say('editions.folder.used', ['folder' => $first]));
         }
         foreach ($renames as $from => $sendsTo) {
             $from = (string) $from;
             if ($sendsTo === $old ? $from !== $to && $overlap($from, $to) : explode('/', $from)[0] === $first) {
-                $problems[] = $taken('stub', $first . '/ は、名前を変更したエディションの古いアドレスから転送するために使っています。使うには、そのエディションの「名前を変更」で、古いアドレスからの転送を削除してください');
+                $problems[] = $taken('stub', Words::say('editions.public-folder.redirecting', ['folder' => $first]));
                 break;
             }
         }
@@ -2622,7 +2624,7 @@ final class EditionSwitch
             foreach ($rows as $path => $r) {
                 $path = (string) $path;
                 if (($sameFirst ? str_starts_with($path, $to . '/') : explode('/', $path)[0] === $first) && !$ownAt($path, $r)) {
-                    $problems[] = $taken('stub', ($sameFirst ? $to : $first) . '/ は、サイトのトップに置いた案内ページの場所に使われています');
+                    $problems[] = $taken('stub', Words::say('editions.folder.stub', ['folder' => $sameFirst ? $to : $first]));
                     break 2;
                 }
             }
@@ -2631,7 +2633,7 @@ final class EditionSwitch
         // folder it is in: its own already.
         $place = $sameFirst ? $to : $first;
         if (!$this->onlyStubs($place, $mine)) {
-            $problems[] = $taken('root', $place . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります');
+            $problems[] = $taken('root', Words::say('editions.folder.exists', ['folder' => $place]));
         }
         if (!$sameFirst && ($page = $this->pageTaken($first, $row['id'], [])) !== null) {
             $problems[] = self::pageTakenProblem($first, $page);
@@ -2678,7 +2680,7 @@ final class EditionSwitch
     {
         $olds = $folder === null ? [] : $this->editions->folderRenamedFrom($folder);
         return $olds === [] ? null : ['reason' => 'folder-renamed', 'id' => $row['id'], 'path' => $folder,
-            'message' => '「' . $row['label'] . '」の公開フォルダ（' . $folder . '/）へ、古いアドレス（' . implode('/、', $olds) . '/）から転送しています。取り消すとこのフォルダが無くなるため、先に「名前を変更」で古いアドレスからの転送を削除してください'];
+            'message' => Words::say('editions.undo.folder-redirects', ['label' => $row['label'], 'folder' => $folder, 'from' => self::listed(array_map(static fn (string $o): string => $o . '/', $olds))])];
     }
 
     /**
@@ -2713,8 +2715,9 @@ final class EditionSwitch
             $now = $renames[$folder] ?? null;
             $by = $now === null ? [] : array_values(array_filter($all, static fn (array $row): bool => Editions::stubKeyOf($row) === $now));
             $out[] = ['reason' => 'folder-renamed', 'path' => $paths[0],
-                'message' => '取り消すと元に戻る案内ページ（' . implode('、', array_slice($paths, 0, 3)) . (count($paths) > 3 ? ' ほか' : '') . '）は、公開フォルダ ' . $folder . '/ へ案内するものです。' . $folder . '/ は名前の変更で、今はどのエディションの公開フォルダでもありません'
-                    . ($by === [] ? '' : '（「' . $by[0]['label'] . '」の今の公開フォルダは ' . $now . '/）') . '。取り消すには、先に「名前を変更」で、' . ($by === [] ? 'そのエディション' : '「' . $by[0]['label'] . '」') . 'の公開フォルダ名を ' . $folder . ' に戻してください'];
+                'message' => $by === []
+                    ? Words::say('editions.undo.stubs-renamed', ['items' => self::listed($paths, 3), 'folder' => $folder])
+                    : Words::say('editions.undo.stubs-renamed-now', ['items' => self::listed($paths, 3), 'folder' => $folder, 'label' => $by[0]['label'], 'now' => $now])];
         }
         return $out;
     }
@@ -3105,7 +3108,7 @@ final class EditionSwitch
     {
         $key = Editions::stubKeyOf($row);
         if ($key === null || ($this->editions->folderRenames()[$old] ?? null) !== $key) {
-            return [404, ['ok' => false, 'reason' => 'redirect-unknown', 'message' => '「' . $old . '/」から「' . $row['label'] . '」への転送はありません']];
+            return [404, ['ok' => false, 'reason' => 'redirect-unknown', 'message' => Words::say('editions.redirect.none', ['from' => $old . '/', 'label' => $row['label']])]];
         }
         $root = $this->siteDir;
         $paths = [];
@@ -3158,7 +3161,7 @@ final class EditionSwitch
                     $errors[] = $path . ' is not back: ' . $back->getMessage();
                 }
             }
-            return [500, ['ok' => false, 'reason' => 'rename-failed', 'message' => '転送を削除できませんでした: ' . $e->getMessage(), 'recovered' => $errors === [], 'errors' => $errors]];
+            return [500, ['ok' => false, 'reason' => 'rename-failed', 'message' => Words::say('editions.redirect.drop-failed', ['detail' => $e->getMessage()]), 'recovered' => $errors === [], 'errors' => $errors]];
         }
         $left = $this->linkFree($old) ? $this->leftIn($root . '/' . $old) : [];
         return [200, ['ok' => true, 'dropped' => $old, 'removed' => count($removed)] + ($left === [] ? [] : ['leftInFolder' => $left])];
@@ -3177,7 +3180,7 @@ final class EditionSwitch
             return null;
         }
         $host = $this->editions->hostFor($folder);
-        return ['reason' => 'folder-host', 'host' => $host, 'message' => 'このフォルダ名から作るアドレス（' . ($host ?? $folder) . '）は、サイトのトップ・確認用サイト・管理画面のどれかと同じになるか、長すぎるため使えません'];
+        return ['reason' => 'folder-host', 'host' => $host, 'message' => Words::say('editions.folder.host', ['host' => $host ?? $folder])];
     }
 
     /** The names of the pictures in $dir/media, as Api names them. @return list<string> */
@@ -3566,11 +3569,23 @@ final class EditionSwitch
         return null;
     }
 
+    /**
+     * Names in a row, as the language of the request puts them ("a, b"); past $max of them, the first
+     * $max and that there are more.
+     *
+     * @param list<string> $items
+     */
+    private static function listed(array $items, int $max = PHP_INT_MAX): string
+    {
+        $said = implode(Words::say('editions.listed.separator'), array_slice($items, 0, $max));
+        return count($items) > $max ? Words::say('editions.listed.more', ['items' => $said]) : $said;
+    }
+
     /** @param array{id: string, label: string, path: string} $page @return array<string, string> */
     private static function pageTakenProblem(string $folder, array $page): array
     {
         return ['reason' => 'folder-taken', 'by' => 'page', 'id' => $page['id'], 'path' => $page['path'],
-            'message' => $folder . '/ は、「' . $page['label'] . '」のページの場所（' . $page['path'] . '）と重なります'];
+            'message' => Words::say('editions.folder.page', ['folder' => $folder, 'label' => $page['label'], 'path' => $page['path']])];
     }
 
     /** The blog's posts' folders in $dir/blog that the edition does not publish (now elsewhere), taken away. */
@@ -3625,24 +3640,24 @@ final class EditionSwitch
     private function copyProblem(string $path, array $ledger, array $firsts): ?string
     {
         if (preg_match(self::COPY_PATH, $path) !== 1 || in_array('..', explode('/', $path), true)) {
-            return 'コピーするものは、サイト内の場所で指定してください（例: img/icon.png、map）';
+            return Words::say('editions.take.form');
         }
         $first = explode('/', $path)[0];
         if (in_array($first, Editions::ARCHIVE_RESERVED, true) || in_array($first, $firsts, true)) {
-            return $first . '/ はコピーできません（画像は自動でコピーします。ブログと過去のエディションはサイトのトップに残ります）';
+            return Words::say('editions.take.reserved', ['folder' => $first]);
         }
         if (!$this->linkFree($path)) {
-            return 'リンク（またはリンクを経由する場所）はコピーできません（サイトの外を指すことがあるため）';
+            return Words::say('editions.take.link');
         }
         if (!file_exists($this->siteDir . '/' . $path)) {
-            return 'サイトのトップにありません';
+            return Words::say('editions.take.missing');
         }
         if ($this->isStubAt($path)) {
-            return '前回の切り替えで WebGenEngine が置いた案内ページです（コピーせず、サイトのトップに残ります）';
+            return Words::say('editions.take.stub');
         }
         foreach (array_keys($ledger) as $written) {
             if ($written === $path || str_starts_with($written, $path . '/')) {
-                return 'WebGenEngine が作成したファイル（またはそれを含むフォルダ）です。過去のエディションには自動で書き込まれます';
+                return Words::say('editions.take.ours');
             }
         }
         return null;
@@ -3988,12 +4003,12 @@ final class EditionSwitch
         foreach ($all as $id => $backups) {
             $lock = $backups->lock();
             if ($lock === null) {
-                return ['reason' => 'busy', 'message' => 'エディション ' . $id . ' のバックアップを作成中です。少し待ってから、もう一度お試しください'];
+                return ['reason' => 'busy', 'message' => Words::say('editions.backup.busy', ['id' => $id])];
             }
             try {
                 $ids[$id] = $backups->take('manual')['id'];
             } catch (\Throwable $e) {
-                return ['reason' => 'backup-failed', 'message' => 'エディション ' . $id . ' のバックアップを作成できませんでした: ' . $e->getMessage()];
+                return ['reason' => 'backup-failed', 'message' => Words::say('editions.backup.failed', ['id' => $id, 'detail' => $e->getMessage()])];
             } finally {
                 $backups->unlock($lock);
             }

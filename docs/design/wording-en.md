@@ -324,6 +324,23 @@
 | 既読／未読 | Read / Unread | |
 | チェックあり／チェックなし | Checked / Not checked | |
 | サイトのソース一式 | The whole source of a site | zip の README |
+### 3.x 段 5d で使った言葉（案。2026-12-22）
+
+エディションのサーバーの文（`packages/server/words/<言語>/editions.json`）で使った。画面の言葉は段 3c の表のまま。API の項目名（`archivePath`・`confirm` など）は訳さない。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 準備中のエディション | An edition being prepared | 状態の札は「Preparing」のまま |
+| 過去のエディションになる | Becomes a past edition | |
+| 現在のサイトを残すフォルダ | The folder to keep the current site in | |
+| コピー元のエディション | The edition to copy from | |
+| サイトの種類 | Site kind | サイト名・ブログ・言語の有無 |
+| 検索エンジンに表示しない | Hidden from search engines | 公開範囲 |
+| リンク（ファイルの） | Symbolic link | ページのリンク（Link）と分ける |
+| 移動したファイルの控え | The copy kept of a file moved … | |
+| 元に戻す（記事・ファイル） | Move back / put back | 切り替えそのものは「Undo」 |
+| （アドレスが）リンク切れになる | Stops working | |
+| ドキュメントルート | Document root | ウェブサーバーの設定 |
 
 ## 4. 試験と見直し
 

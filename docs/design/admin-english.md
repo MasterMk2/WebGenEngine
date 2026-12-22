@@ -1080,3 +1080,50 @@
 - 次の 5 つの鍵は、英語の要求では動かしていない（表の照合だけ）：`site.database.unreachable`・`site.edition.sqlite-only`・`site.edition.switching`・`site.import.screen`・`api.part.displays-of-plugin`
 - 実ブラウザの英語の画面、MySQL・MariaDB、ほかの版の PHP
 - 英語を母語にする人の見直し（§12）
+## 33. 段 5d：エディション（年ごとのサイト）のサーバーの文（2026-12-22）
+
+### 33.1 移したもの
+
+- 移したファイル（6、すべて `words.test.mjs` の `MOVED.server` に入れた。日本語の文字列は残っていない）：`Editions.php`・`EditionSwitch.php`・`EditionRename.php`・`EditionAdmin.php`・`EditionVisibility.php`・`EditionCopy.php`
+- 表は `packages/server/words/<言語>/editions.json`。前からある `editions.first-label` に 160 鍵を足して 161 鍵
+- 日本語の文は移す前と 1 字も変えていない（値を差し込んだあとの文で確かめた。§33.4）
+- 受け持ちの外で直した行：
+  - `standalone-entry.php`：`Editions::BUSY` → `Editions::busy()`（1 行）。`test-edition-visibility.php` の同じ 1 行
+  - `editions-core.mjs` の `settingsRefusal`（§25.3 の申し送り）：日本語の字があるか、`settings.` で始まらない文なら、サーバーの文をそのまま出す。`Editions::checkSettings` が値の形を断る開発者向けの英語は必ず `settings.…` で始まり、これは今までどおり画面の文にする
+- エディションの表示名の既定（`editions.first-label`）と、切り替えで書き出すページ（`MovedPages.php`・`TopPage.php`・`StoppedPages.php`。公開サイトの文）は変えていない
+
+### 33.2 残す文は無い
+
+切り替え・フォルダへの移動・名前の変更・公開範囲の変更で残るものを調べた。どれにも文は入らないので、`keep`／`read` は使っていない。残す形も変えていないため、更新の直後や前の版に戻したときも、途中の記録は今までどおり読める。
+
+| 残すもの | 中身 |
+|---|---|
+| 台帳の表（`editions`・`edition_switches` の `record`・`edition_folders`・`folder_renames`・`moved_pages`・`top_page` など） | ID・表示名・道・状態の符号・時刻・ハッシュ |
+| `audit.jsonl`（画面・CLI） | だれが・道・状態。断りの `message` は入れない |
+| サーバーのエラーログ | もとから英語 |
+
+### 33.3 推奨で決定したこと（推奨は担当が書いた）
+
+1. **定数 `Editions::BUSY`・`CHANGED` をやめ、関数にする**。(a) 定数の値を鍵にする、(b) 関数 `Editions::busy()` にする。(a) は、定数を文として使っている別の受け持ちの行で鍵がそのまま画面に出る。(b) は呼ぶ所が変わったことに試験で必ず気づく。→ (b)
+2. **API の項目の形の断りは `editions.input.*` に 1 つずつ**（`{name} は true か false です` など）。項目名は API の名前なので、どの言語でも同じ値を差し込む
+3. **名前を並べる所は `EditionSwitch::listed()`**：区切り（`editions.listed.separator`）と「ほか」（`editions.listed.more`）を表に置く。件数で変わる英語だけ `one`／`other` にした（3 鍵）
+4. **文の途中が変わる所は、文をまるごと別の鍵にする**（ブログの有無、アドレスの有無、トップにあるか、名前を変えたエディションが分かるか）。§25.2 の 4 と同じ
+5. **英語の文の終わりに「.」を付けない**：日本語が「。」で終わらないため（`words.test.mjs` の決まり）。画面は `endSentence()` で足す
+
+### 33.4 確かめたこと
+
+- 移す前の式と移した式を同じ値で評価した突き合わせ：171 の式、9,744 通り（件数 1〜6・9、アドレスの有無、`{id}` や `$1` を含む表示名など）で、日本語がすべて一致
+- `test-edition-words.php`（新しい。CI の `test.yml` と `test-docker.sh` に足した。MySQL では飛ばす）：同じ手順を、日本語と英語（`X-WGE-Lang`、CLI は `WGE_LANG`）で最初から 1 回ずつ行う
+  - 英語の答えに日本語の字が残らない。2 つの答えの違いは文だけで、状態の番号・符号・並びは同じ
+  - 書き込む手順のたびに、公開サイトのファイルがすべて同じ（時刻を除く）。案内ページ、トップの転送、停止中のページを含む
+  - 出した文が、データベース・`audit.jsonl`・ほかのデータのファイルのどこにも残っていない
+  - 移す前のコードでは、英語の答えに日本語が残る検査が 131 件落ちる
+- `editions-core.test.mjs`：英語の断りがサーバーの文のまま欄に出ること、値の形の断りは画面の文になること
+- 今までのエディションの試験は、日本語の期待値を変えずに通る
+
+### 33.5 残ること・確かめていないこと
+
+- エディションの操作で出る文のうち、別の受け持ちのファイルにあるもの：`standalone-entry.php`（SQLite でだけ使えること、公開中のエディションの設定は別の画面で変えること）、`trusted-front.php`（切り替え中の断り）、`Standalone.php`（処理時間が足りないとき、コマンドで行う案内）
+- `settings-core.mjs` の 2 か所（タイムゾーン、保存の断り）は、「日本語の字を含む文なら出す」という判定のまま。サイト設定のサーバーの文が英語になるときに見直す
+- `test-edition-words.php` で一度も出ない文（途中でリンクがある、バックアップが作れない、など 45 前後）は、上の突き合わせと、鍵・差し込みの照合だけで見ている
+- 実ブラウザでの英語の画面の通しと、英語を母語にする人の見直し

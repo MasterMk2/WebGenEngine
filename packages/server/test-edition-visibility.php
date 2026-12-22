@@ -346,7 +346,7 @@ unlink($data . '/.test-wait-writing');
 stream_set_timeout($held, 30);
 $heldAnswer = (string) stream_get_contents($held);
 fclose($held);
-check($s === 409 && ($b['reason'] ?? null) === 'busy' && ($b['message'] ?? null) === Editions::BUSY && preg_match('#^HTTP/\S+ (200|409)#', $heldAnswer) === 1, 'while a save writes, the way an edition is shown is not changed (busy); the save ends');
+check($s === 409 && ($b['reason'] ?? null) === 'busy' && ($b['message'] ?? null) === Editions::busy() && preg_match('#^HTTP/\S+ (200|409)#', $heldAnswer) === 1, 'while a save writes, the way an edition is shown is not changed (busy); the save ends');
 check(($editionOf('2027')['visibility'] ?? null) === 'noindex' && $snapshot($p27) === $prev0, 'and nothing moved');
 // Held only for a moment (a list read, a short save): a person's change waits for it, and is done.
 $lockFile = fopen($data . '/.editions.lock', 'c');
