@@ -714,7 +714,7 @@ final class Standalone
     private function formsOffReply(): array
     {
         if ($this->formsOff === 'no-site-url') {
-            return ['ok' => false, 'reason' => 'no-site-url', 'message' => '公開サイトのアドレスが設定されていないため、お問い合わせフォームと、そのルール・通知は使えません。サーバー管理者に、公開サイトのアドレスの設定を依頼してください（設定名: settings.php の siteUrl）。'];
+            return ['ok' => false, 'reason' => 'no-site-url', 'message' => Words::say('site.no-url')];
         }
         return ['ok' => false, 'reason' => 'not-found'];
     }
@@ -948,7 +948,7 @@ final class Standalone
         if ($method === 'POST' && $reply[0] === 200 && preg_match('#^/api/' . self::LONG_WRITES . '$#D', $target) === 1 && ($short = $this->limits?->cutShort()) !== null) {
             $said = is_string($reply[2]) ? json_decode($reply[2], true) : null;
             if (is_array($said) && ($said['ok'] ?? null) === true) {
-                $reply[2] = json_encode($said + ['timeLimit' => ['seconds' => $short, 'note' => "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開中のページが多いと、保存のあとのページの書き直しが途中で止まることがあります。公開サイトに変更が反映されていないときは、サーバー会社に相談してください。"]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+                $reply[2] = json_encode($said + ['timeLimit' => ['seconds' => $short, 'note' => Words::say('site.time-limit.rewrite', ['seconds' => $short])]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             }
         }
         return $reply;
@@ -1272,9 +1272,9 @@ final class Standalone
             if (($weighty || $moving) && ($short = $this->limits?->cutShort()) !== null) {
                 return self::json(409, ['ok' => false, 'reason' => 'edition-time-limit', 'seconds' => $short,
                     'message' => match (true) {
-                        $moving => "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開フォルダ名の変更は画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-rename {$renameId} --folder <フォルダ名> を実行してください",
-                        $target === '/api/editions/folders' => "このサーバーでは処理時間を {$short} 秒より延ばせないため、フォルダへ移す操作は画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-folders --folder <フォルダ名> を実行してください（取り消しは --edition-switch-undo）",
-                        default => "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開の切り替えは画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-switch <id> --archive-path <フォルダ> を実行してください（取り消しは --edition-switch-undo）",
+                        $moving => Words::say('site.time-limit.edition-rename', ['seconds' => $short, 'id' => $renameId]),
+                        $target === '/api/editions/folders' => Words::say('site.time-limit.edition-folders', ['seconds' => $short]),
+                        default => Words::say('site.time-limit.edition-switch', ['seconds' => $short]),
                     }]);
             }
             $said = ($this->editions)($method, $target, $body, $headers);
@@ -2650,7 +2650,7 @@ final class Standalone
             // before its end: said before it starts (installer.md §16.1, 2026-12-13).
             $short = $this->limits?->cutShort();
             return self::json(200, ['ok' => true, 'ticket' => $ticket, 'seconds' => intdiv(Backups::DOWNLOAD_MS, 1000)]
-                + ($short === null ? [] : ['timeLimit' => ['seconds' => $short, 'note' => "このサーバーでは処理時間を {$short} 秒より延ばせないため、大きなバックアップのダウンロードは途中で止まることがあります。保存したファイルが開けないときは、サーバー会社に相談してください。"]]));
+                + ($short === null ? [] : ['timeLimit' => ['seconds' => $short, 'note' => Words::say('site.time-limit.download', ['seconds' => $short])]]));
         }
         if ($method !== 'GET' || preg_match('#^/api/backups/download/([0-9a-f]{64})$#D', $target, $t) !== 1) {
             return self::json(404, ['ok' => false, 'reason' => 'not-found']);

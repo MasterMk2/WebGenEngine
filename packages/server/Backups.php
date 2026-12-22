@@ -17,6 +17,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/Words.php';
+
 use PDO;
 
 final class Backups
@@ -396,22 +398,23 @@ final class Backups
         return $copy;
     }
 
+    /** What README.txt in a backup taken out says, in the language of whoever takes it out (words/<language>/backups.json); nothing reads it back. */
     private static function downloadReadme(string $id, int $left): string
     {
         return implode("\r\n", [
-            "WebGenEngine のバックアップ（{$id}）",
+            Words::say('backups.readme.title', ['id' => $id]),
             '',
-            '中身：ページ・下書き・履歴・予約などのデータベースの写し（SQLite のファイル、または表ごとの行）、色・スタイル・データの種類・フォームのルール・サイトの設定・プラグインのファイル（data/）、画像（media/）。',
-            '入れていないもの：ユーザー（パスワードのハッシュ）、2 段階認証の秘密と予備コード、パスキー、ユーザーのメールアドレス、フォームの通知先（' . implode('・', self::WITHHELD) . ' の表。manifest.json の withheld）。サーバーの設定ファイル（settings.php）も入っていません。',
-            'ページの作成者の名前など、サイトの中身は入っています。他人に渡さず、使い終わったら削除してください。',
+            Words::say('backups.readme.holds'),
+            Words::say('backups.readme.left-out', ['tables' => implode(Words::say('backups.readme.left-out.separator'), self::WITHHELD)]),
+            Words::say('backups.readme.keep-safe'),
             '',
-            'この zip は、ユーザーとログインの情報を今のまま残す戻し方（下の手順）のためのものです。データベースのファイル（wge.sqlite）を手で置き換える、全体の戻しには使えません（ユーザーがいなくなり、だれもログインできなくなります）。',
+            Words::say('backups.readme.for'),
             '',
-            '戻すとき（サーバーにファイルを置ける人）：',
-            "1. {$id}/ のフォルダを、WebGenEngine のデータフォルダの backups/ に置きます（data/backups/{$id}/）。",
-            '2. media/ の中の画像を、data/backups/media/ に置きます（同じ名前のファイルがあれば、置かなくてかまいません）。',
-            "3. 管理者の画面「バックアップ」で「この時点に復元」を押すか、SSH で php index.php --restore-backup {$id} を実行します。ユーザー・2 段階認証・パスキー・メールアドレスは、今のまま残ります。",
-            ...($left > 0 ? ['', "名前に使えない文字を含む、または大文字と小文字だけが違う名前がほかにあるため入れなかったファイル：{$left} 個（サーバーの data/backups/{$id}/ にあります）"] : []),
+            Words::say('backups.readme.how'),
+            Words::say('backups.readme.step-folder', ['id' => $id]),
+            Words::say('backups.readme.step-media'),
+            Words::say('backups.readme.step-restore', ['id' => $id]),
+            ...($left > 0 ? ['', Words::say('backups.readme.not-in', ['count' => $left, 'id' => $id])] : []),
             '',
         ]);
     }

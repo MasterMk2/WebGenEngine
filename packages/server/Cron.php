@@ -10,6 +10,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/Words.php';
+
 use PDO;
 
 final class Cron
@@ -87,6 +89,45 @@ final class Cron
     }
 
     /**
+     * Why the edition $id could not be opened ($why, in the language of now), as the record keeps it: said
+     * in each language the server has words in, by language, as the screen shows it to whoever looks
+     * later (shown()); the string alone where they all say the same. $open opens it again, in the other
+     * languages: what stops it is said by many places, the renderer's too, and comes as one string, so
+     * that no key could be kept for it (Words::keep; admin-english.md §32).
+     *
+     * @param \Closure(): (array<string, mixed>|string) $open
+     * @return array<string, string>|string
+     */
+    public static function unopened(string $id, string $why, \Closure $open): array|string
+    {
+        $said = [];
+        foreach (Words::LANGS as $lang) {
+            $again = $why;
+            if ($lang !== Words::now()->lang()) {
+                $before = Words::speak(Words::in($lang));
+                try {
+                    $again = $open();
+                } catch (\Throwable) {
+                    // (Not as the first time: that is what is kept.)
+                } finally {
+                    Words::speak($before);
+                }
+            }
+            $said[$lang] = 'edition ' . $id . ': ' . (is_string($again) ? $again : $why);
+        }
+        return count(array_unique($said)) === 1 ? reset($said) : $said;
+    }
+
+    /** What went wrong, as the record kept it, in the language of now; one kept as a string (each before there were two languages), as it is. */
+    public static function shown(mixed $kept): string
+    {
+        if (is_array($kept)) {
+            $kept = $kept[Words::now()->lang()] ?? $kept['ja'] ?? '';
+        }
+        return is_scalar($kept) ? (string) $kept : '';
+    }
+
+    /**
      * Whether cron runs: "never" (no run recorded), "stale" (the last one started more than
      * fifteen minutes ago) or "ok". Read without making the table.
      */
@@ -122,7 +163,7 @@ final class Cron
                     'phpVersion' => (string) $row['php_version'],
                     'published' => count($report['published'] ?? []),
                     'backup' => $report['backup']['id'] ?? null,
-                    'errors' => array_values(array_map('strval', $report['errors'] ?? [])),
+                    'errors' => array_values(array_map(self::shown(...), $report['errors'] ?? [])),
                 ];
             }
             $first = $this->db->query('SELECT MIN(started_at) FROM cron_runs')->fetchColumn();

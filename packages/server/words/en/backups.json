@@ -1,0 +1,16 @@
+{
+  "backups.readme.title": "WebGenEngine backup ({id})",
+  "backups.readme.holds": "Contents: a copy of the database with the pages, drafts, history, schedules, and so on (an SQLite file, or the rows of each table); the files for colors & style, data types, form rules, site settings, and plugins (data/); and images (media/).",
+  "backups.readme.left-out": "Not included: users (password hashes), two-step verification secrets and backup codes, passkeys, users’ email addresses, and the recipients of form notifications (the tables {tables}; “withheld” in manifest.json). The server configuration file (settings.php) is not included either.",
+  "backups.readme.left-out.separator": ", ",
+  "backups.readme.keep-safe": "It does include the site’s content, such as the names of the people who created pages. Do not give it to others, and delete it when you have finished with it.",
+  "backups.readme.for": "This zip is for restoring while keeping the users and sign-in information as they are now (the steps below). It cannot be used for a full restore by replacing the database file (wge.sqlite) by hand (there would be no users, and no one could sign in).",
+  "backups.readme.how": "To restore (for someone who can put files on the server):",
+  "backups.readme.step-folder": "1. Put the folder {id}/ in backups/ in the WebGenEngine data folder (data/backups/{id}/).",
+  "backups.readme.step-media": "2. Put the images in media/ in data/backups/media/ (you can skip any file that is already there with the same name).",
+  "backups.readme.step-restore": "3. On the administrators’ “Backups” screen, select “Restore to this point”, or run php index.php --restore-backup {id} over SSH. Users, two-step verification, passkeys, and email addresses stay as they are now.",
+  "backups.readme.not-in": {
+    "one": "{count} file was not included because its name has characters that cannot be used, or differs from another name only in letter case (it is in data/backups/{id}/ on the server)",
+    "other": "{count} files were not included because their names have characters that cannot be used, or differ from another name only in letter case (they are in data/backups/{id}/ on the server)"
+  }
+}

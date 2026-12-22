@@ -11,6 +11,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/Words.php';
+
 use PDO;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
@@ -178,7 +180,7 @@ final class SiteFiles
     public function checkTheme(array $input, \stdClass $raw): ?array
     {
         if (!array_key_exists('theme', $input) || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'theme と expectedHash（読んだときの hash。無ければ null）が要ります']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('site.theme.bad-request')]];
         }
         $theme = $input['theme'];
         if ($theme !== null) {
@@ -208,12 +210,12 @@ final class SiteFiles
             [$now] = self::readJson($file, true);
             $before = is_array($now) && is_array($now['font'] ?? null) ? ($now['font']['stylesheet'] ?? null) : null;
             if (($theme['font']['stylesheet'] ?? null) !== $before) {
-                return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => 'フォントの読み込み先（font.stylesheet）はここでは変更できません。フォントは「フォント」の画面で選んでください']];
+                return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => Words::say('site.theme.stylesheet')]];
             }
         }
         $hash = is_file($file) ? hash_file('sha256', $file) : null;
         if ($hash !== $input['expectedHash']) {
-            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => '色・スタイルがほかの人によって変更されました。再読み込みしてから編集してください']];
+            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => Words::say('site.theme.changed-edit')]];
         }
         $this->hook('write');
         $bytes = $theme === null ? null : self::encode($this->withUnused($raw->theme, $file));
@@ -257,7 +259,7 @@ final class SiteFiles
     public function checkRestore(array $input): ?array
     {
         if (!is_string($input['name'] ?? null) || preg_match(self::THEME_VERSION, $input['name']) !== 1 || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'name（履歴の版の名前）と expectedHash（読んだときの hash。無ければ null）が要ります']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('site.version.bad-request')]];
         }
         return null;
     }
@@ -274,15 +276,15 @@ final class SiteFiles
         $file = $this->dataDir . '/theme.json';
         $hash = is_file($file) ? hash_file('sha256', $file) : null;
         if ($hash !== $input['expectedHash']) {
-            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => '色・スタイルがほかの人によって変更されました。再読み込みしてから操作してください']];
+            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => Words::say('site.theme.changed')]];
         }
         $name = (string) $input['name'];
         if (!array_key_exists($name, $this->versions(self::THEME_VERSION))) {
-            return [404, ['ok' => false, 'reason' => 'version-unknown', 'message' => 'その版は見つかりません。履歴に残るのは新しい ' . self::HISTORY . ' 件までです。再読み込みしてください']];
+            return [404, ['ok' => false, 'reason' => 'version-unknown', 'message' => Words::say('site.version.unknown', ['max' => self::HISTORY])]];
         }
         // Not read past the size a theme has (the review of #196): one larger is not one.
         if ((int) @filesize($this->dataDir . '/history/' . $name) > self::VERSION_BYTES) {
-            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'message' => 'この版は大きすぎるため、復元できません']];
+            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'message' => Words::say('site.version.too-large')]];
         }
         // Read once, as arrays (to check) and as objects (to write as it was: {} stays {}).
         $read = @file_get_contents($this->dataDir . '/history/' . $name, false, null, 0, self::VERSION_BYTES + 1);
@@ -293,20 +295,20 @@ final class SiteFiles
             $theme = $raw = null;
         }
         if (!is_array($theme) || ($theme !== [] && array_is_list($theme)) || !$raw instanceof \stdClass) {
-            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'message' => 'この版は読み込めないため、復元できません']];
+            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'message' => Words::say('site.version.unreadable')]];
         }
         // Checked as the entries read a theme.json (updates.md §11): what this version does not use (a
         // later version's, kept by a save here) left out; the version written as it was.
         try {
             Renderer::validateTheme($this->schema(), Renderer::knownTheme($this->schema(), $theme)[0]);
         } catch (RenderError $e) {
-            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'key' => $e->key, 'message' => 'この版は今の決まりに合わないため、復元できません: ' . $e->getMessage()]];
+            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'key' => $e->key, 'message' => Words::say('site.version.no-match', ['problem' => $e->getMessage()])]];
         }
         // Where fonts are loaded from is never changed here (putTheme): a version that loads them from elsewhere is not put back.
         [$now] = self::readJson($file, true);
         $before = is_array($now) && is_array($now['font'] ?? null) ? ($now['font']['stylesheet'] ?? null) : null;
         if ((is_array($theme['font'] ?? null) ? ($theme['font']['stylesheet'] ?? null) : null) !== $before) {
-            return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => 'この版はフォントの読み込み先が今と違うため、ここでは復元できません。フォントは「フォント」の画面で選んでください']];
+            return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => Words::say('site.version.stylesheet')]];
         }
         $this->hook('write');
         $bytes = self::encode($raw);
@@ -375,17 +377,17 @@ final class SiteFiles
         // dryRun, when sent, is true or false: null is not taken as without it (the review of #304).
         if (!array_key_exists('types', $input) || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])
             || (array_key_exists('dryRun', $input) && !is_bool($input['dryRun']))) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'types と expectedHash（読んだときの hash。無ければ null）が要ります。dryRun は真偽です']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('site.types.bad-request')]];
         }
         $types = $input['types'];
         if ($types !== null) {
             if (!$raw->types instanceof \stdClass) {
-                return self::typesInvalid('types はオブジェクトです');
+                return self::typesInvalid(Words::say('site.types.object'));
             }
             // No larger than a version may be (TYPES_VERSION_BYTES), so that none is kept that could
             // not be put back (site-settings.md §6.2.1).
             if (strlen(self::encode($raw->types)) > self::TYPES_VERSION_BYTES) {
-                return self::typesInvalid('データの種類が大きすぎます（' . intdiv(self::TYPES_VERSION_BYTES, 1048576) . ' MB まで）', 'types');
+                return self::typesInvalid(Words::say('site.types.too-large', ['max' => intdiv(self::TYPES_VERSION_BYTES, 1048576)]), 'types');
             }
             try {
                 Data::fromDeclaration($types);
@@ -417,7 +419,7 @@ final class SiteFiles
         $states = array_column($after['list'] ?? [], null, 'id');
         foreach (is_array($before) ? ($before['list'] ?? []) : [] as $plugin) {
             if ($plugin['state'] === 'on' && ($states[$plugin['id']]['state'] ?? null) === 'clash') {
-                return [self::typesInvalid('プラグイン「' . $plugin['name'] . '」のデータの種類と合いません: ' . $states[$plugin['id']]['problem']['message'], 'types'), [], []];
+                return [self::typesInvalid(Words::say('site.types.clash', ['plugin' => $plugin['name'], 'problem' => $states[$plugin['id']]['problem']['message']]), 'types'), [], []];
             }
         }
         [$affected, $counted] = $this->affected($before, $after);
@@ -438,7 +440,7 @@ final class SiteFiles
         $file = $this->dataDir . '/types.json';
         $hash = is_file($file) ? hash_file('sha256', $file) : null;
         if ($hash !== $input['expectedHash']) {
-            return [409, ['ok' => false, 'reason' => 'types-changed', 'hash' => $hash, 'message' => 'データの種類がほかの人によって変更されました。再読み込みしてから編集してください']];
+            return [409, ['ok' => false, 'reason' => 'types-changed', 'hash' => $hash, 'message' => Words::say('site.types.changed-edit')]];
         }
         $this->hook('write');
         $bytes = $types === null ? null : self::encode($raw->types);
@@ -527,7 +529,7 @@ final class SiteFiles
         // dryRun, when sent, is true or false: null is not taken as without it (it put the version back; the review of #304).
         if (!is_string($input['name'] ?? null) || preg_match(self::TYPES_VERSION, $input['name']) !== 1 || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])
             || (array_key_exists('dryRun', $input) && !is_bool($input['dryRun']))) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'name（履歴の版の名前）と expectedHash（読んだときの hash。無ければ null）が要ります。dryRun は真偽です']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('site.version.bad-request-dry')]];
         }
         return null;
     }
@@ -546,15 +548,15 @@ final class SiteFiles
         $file = $this->dataDir . '/types.json';
         $hash = is_file($file) ? hash_file('sha256', $file) : null;
         if ($hash !== $input['expectedHash']) {
-            return [409, ['ok' => false, 'reason' => 'types-changed', 'hash' => $hash, 'message' => 'データの種類がほかの人によって変更されました。再読み込みしてから操作してください']];
+            return [409, ['ok' => false, 'reason' => 'types-changed', 'hash' => $hash, 'message' => Words::say('site.types.changed')]];
         }
         $name = (string) $input['name'];
         if (!array_key_exists($name, $this->versions(self::TYPES_VERSION))) {
-            return [404, ['ok' => false, 'reason' => 'version-unknown', 'message' => 'その版は見つかりません。履歴に残るのは新しい ' . self::HISTORY . ' 件までです。再読み込みしてください']];
+            return [404, ['ok' => false, 'reason' => 'version-unknown', 'message' => Words::say('site.version.unknown', ['max' => self::HISTORY])]];
         }
         $version = $this->dataDir . '/history/' . $name;
         if ((int) @filesize($version) > self::TYPES_VERSION_BYTES) {
-            return self::typesInvalid('この版は大きすぎるため、復元できません');
+            return self::typesInvalid(Words::say('site.version.too-large'));
         }
         // Read once, as arrays (to check) and as objects (to write as it was: {} stays {}).
         $read = @file_get_contents($version, false, null, 0, self::TYPES_VERSION_BYTES + 1);
@@ -566,14 +568,14 @@ final class SiteFiles
         }
         unset($read);
         if (!is_array($types) || ($types !== [] && array_is_list($types)) || !$raw instanceof \stdClass) {
-            return self::typesInvalid('この版は読み込めないため、復元できません');
+            return self::typesInvalid(Words::say('site.version.unreadable'));
         }
         // Checked as the entries read types.json and as a save checks the types sent (checkTypes): one
         // put there by hand, or kept before the rules changed, is not put back.
         try {
             Data::fromDeclaration($types);
         } catch (DataError $e) {
-            return self::typesInvalid('この版は今の決まりに合わないため、復元できません: ' . $e->getMessage(), $e->key);
+            return self::typesInvalid(Words::say('site.version.no-match', ['problem' => $e->getMessage()]), $e->key);
         }
         // Measured as it would be written (encode(), as a save measures the types sent: checkTypes), the look
         // too: one kept with no spaces (by hand) may be twice as large once written (the review of #304).
@@ -581,7 +583,7 @@ final class SiteFiles
         // more memory written so than read.
         $bytes = self::encode($raw);
         if (strlen($bytes) > self::TYPES_VERSION_BYTES) {
-            return self::typesInvalid('この版は大きすぎるため、復元できません');
+            return self::typesInvalid(Words::say('site.version.too-large'));
         }
         // With the plugins that are on, as a save: one turned on after this version was kept may have a type of its id.
         [$refused, $affected, $unchecked] = $this->lookTypes($types);
@@ -892,7 +894,7 @@ final class SiteFiles
         // dryRun, when sent, is true or false: null is not taken as without it (as the types', the review of #304).
         if (!is_string($input['name'] ?? null) || preg_match(self::SITE_VERSION, $input['name']) !== 1 || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])
             || (array_key_exists('dryRun', $input) && !is_bool($input['dryRun']))) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'name（履歴の版の名前）と expectedHash（読んだときの hash。無ければ null）が要ります。dryRun は真偽です']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => Words::say('site.version.bad-request-dry')]];
         }
         return null;
     }
@@ -913,23 +915,23 @@ final class SiteFiles
         $file = $this->dataDir . '/' . Editions::SETTINGS_FILE;
         $hash = is_file($file) ? hash_file('sha256', $file) : null;
         if ($hash !== $input['expectedHash']) {
-            return [[409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイト設定がほかの人によって変更されました。再読み込みしてから操作してください']], null];
+            return [[409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => Words::say('site.settings.changed')]], null];
         }
         $name = (string) $input['name'];
         if (!array_key_exists($name, $this->versions(self::SITE_VERSION))) {
-            return [[404, ['ok' => false, 'reason' => 'version-unknown', 'message' => 'その版は見つかりません。履歴に残るのは新しい ' . self::HISTORY . ' 件までです。再読み込みしてください']], null];
+            return [[404, ['ok' => false, 'reason' => 'version-unknown', 'message' => Words::say('site.version.unknown', ['max' => self::HISTORY])]], null];
         }
         if ((int) @filesize($this->dataDir . '/history/' . $name) > self::VERSION_BYTES) {
-            return [[422, ['ok' => false, 'reason' => 'site-settings', 'key' => null, 'message' => 'この版は大きすぎるため、復元できません']], null];
+            return [[422, ['ok' => false, 'reason' => 'site-settings', 'key' => null, 'message' => Words::say('site.version.too-large')]], null];
         }
         [$values, $versionHash, $problem, $key] = $this->settingsVersion($name, $keys, $strict);
         // The same as site.json now: nothing to put back (the screen's button cannot be pressed either;
         // the review of #311, 低-2).
         if ($versionHash !== null && $versionHash === $hash) {
-            return [[409, ['ok' => false, 'reason' => 'version-current', 'message' => 'この版は今のサイト設定と同じです']], null];
+            return [[409, ['ok' => false, 'reason' => 'version-current', 'message' => Words::say('site.version.current')]], null];
         }
         if ($values === null) {
-            return [[422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => 'この版は読み込めないため、復元できません: ' . $problem]], null];
+            return [[422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => Words::say('site.version.unreadable-why', ['problem' => $problem])]], null];
         }
         return [null, $values];
     }
@@ -1017,7 +1019,7 @@ final class SiteFiles
             $kept = $kind !== null && $old !== null && $old !== $bytes ? self::keep(dirname($file), $kind, $old, prune: false) : null;
         } catch (\RuntimeException $e) {
             error_log('wge: ' . $this->name . ': ' . $e->getMessage() . '; ' . basename($file) . ' is left as it was');
-            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '変更前の内容を履歴に残せなかったため、変更していません。サーバーの空き容量を確認してください']], 0, null, []];
+            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => Words::say('site.replace.no-history')]], 0, null, []];
         }
         // Once it went through: the versions of the kind past the newest HISTORY.
         $prune = static function () use ($kept, $file, $kind): void {
@@ -1059,7 +1061,7 @@ final class SiteFiles
                 @unlink($kept);
             }
             error_log('wge: ' . $this->name . ' could not be opened with the new ' . basename($file) . ': ' . $site);
-            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '保存したあとにファイルを開けなかったため、元のファイルに戻しました: ' . $site]], 0, null, []];
+            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => Words::say('site.replace.put-back', ['problem' => $site])]], 0, null, []];
         }
         if ($this->published !== null && !($this->published)()) {
             $prune();
@@ -1095,7 +1097,7 @@ final class SiteFiles
             } catch (\Throwable $back) {
                 error_log('wge: and putting ' . $this->name . ' back failed: ' . $back->getMessage());
             }
-            return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => 'ページの更新の途中で止まりました' . ($restored ? '。元のファイルに戻して更新し直しました' : '。元のファイルに戻せませんでした（サーバー管理者に --rebuild の実行を依頼してください）') . ': ' . $e->getMessage()]], 0, null, []];
+            return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => Words::say($restored ? 'site.replace.stopped-restored' : 'site.replace.stopped', ['problem' => $e->getMessage()])]], 0, null, []];
         }
         $prune();
         return [null, $written, null, $more];

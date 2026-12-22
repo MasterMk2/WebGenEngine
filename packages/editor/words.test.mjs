@@ -71,7 +71,18 @@ const MOVED = {
     'PluginAdopt.php',
     'PluginFiles.php',
     'PluginUi.php',
+    'Backups.php',
+    'Cron.php',
+    'Design.php',
+    'FormRules.php',
+    'Schedules.php',
+    'Security.php',
+    'SiteAdmin.php',
+    'SiteFiles.php',
+    'Updates.php',
     'Words.php',
+    'standalone-entry.php',
+    'trusted-front.php',
   ],
 };
 const NOT_YET = {};

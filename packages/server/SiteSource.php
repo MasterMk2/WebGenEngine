@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/Words.php';
+
 use PDO;
 use WebGenEngine\Source\Parts;
 use WebGenEngine\Source\SourceError;
@@ -667,29 +669,14 @@ final class SiteSource
         return $copy['site'] ? ($copy['blog'] ? 'site-blog' : 'site') : ($copy['blog'] ? 'blog' : 'none');
     }
 
+    /** What README.txt in the zip says, in the language of whoever takes it out (words/<language>/site.json); nothing reads it back. */
     private static function readme(string $of): string
     {
-        $what = $of === 'draft' ? '下書き（編集画面でいま編集している内容）' : '公開中の内容';
-        return <<<TEXT
-            WebGenEngine のサイトのソース一式です。内容は{$what}です。
-
-            ・pages/   ページ（ファイル名は公開するアドレス。pages/access.wge は /access.html）
-            ・parts/   共通パーツ（header.wge はヘッダー、footer.wge はフッター、404.wge は見つからないときのページ。ほかの名前は、作った共通パーツ）
-            ・posts/   ブログの記事
-            ・data/    データ（データの種類ごとのフォルダに 1 件ずつ）
-            ・media/   画像・PDF（含めると選んだときだけ）
-            ・site.json・theme.json・types.json・design.json  サイト設定・色とスタイル・データの種類・フォント（参考。インポートしても変わりません）
-            ・manifest.json  どのファイルがどのページかの一覧。インポートに必要なので、削除したり書き換えたりしないでください
-
-            編集のしかた
-            ・.wge と .json は UTF-8 のテキストです。テキストエディタで編集してください
-            ・ファイルの名前は変えないでください（名前が、書き込み先のページのアドレスと合わないファイルはインポートしません）
-            ・編集したら、フォルダごと（または中身を）zip にして、編集画面の「エクスポート・インポート」からインポートします
-            ・インポートすると、編集したページは下書きになります。公開中のページは変わりません。公開は各ページの編集画面で行います
-            ・新しいページは pages/ に .wge のファイルを追加すると作成できます（タイトルは最初の見出し）
-            ・ファイルを削除しても、ページは削除されません
-
-            TEXT;
+        return implode("\n\n", [
+            $of === 'draft' ? Words::say('site.export.about-draft') : Words::say('site.export.about-live'),
+            Words::say('site.export.files'),
+            Words::say('site.export.edit'),
+        ]) . "\n";
     }
 
     // ------------------------------------------------------------ the check (site-export.md §4)

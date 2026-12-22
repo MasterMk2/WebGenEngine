@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/Words.php';
+
 use PDO;
 use WebGenEngine\Source\Node;
 use WebGenEngine\Source\RenderError;
@@ -78,20 +80,22 @@ final class Forms
         ],
     ];
 
-    /** Why a page with a form is not published (forms.md §2), in the editor's words. */
+    /** Why a page with a form is not published (forms.md §2), in the editor's words (words/<language>/forms.json). */
     private const PROBLEMS = [
-        'form-in-part' => 'ヘッダーとフッターには、フォームを置けません（送り先はページごとに決まるため）。フォームはページの中に置いてください',
-        'too-many-forms' => '1 つのページに置けるフォームは ' . self::MAX_FORMS . ' つまでです',
-        'form-name-twice' => 'このページに、識別名が「%s」のフォームが 2 つあります。どちらかの識別名を変更してください',
-        'no-fields' => 'フォーム「%s」に欄がありません。欄を追加してください',
-        'too-many-fields' => 'フォーム「%s」の欄が多すぎます（' . self::MAX_FIELDS . ' 個まで）',
-        'no-submit' => 'フォーム「%s」に送信ボタンがありません',
-        'field-name-twice' => 'フォーム「%s」に、識別名が「%s」の欄が 2 つあります。どちらかの識別名を変えてください',
-        'no-label' => 'フォーム「%s」の欄「%s」に見出しがありません',
-        'no-choices' => 'フォーム「%s」の欄「%s」に選択肢がありません',
-        'bad-range' => 'フォーム「%s」の欄「%s」の最小値・最大値・刻みが正しくありません（日付は 2026-12-31 の形、数値は半角の数字で、最小値は最大値以下に。刻みは 0 より大きい数値で、数値の欄だけに書けます）',
-        'too-long' => 'フォーム「%s」の欄に入力できる文字の合計が多すぎます（' . self::MAX_TOTAL . ' 文字まで。複数行の欄は 2 つまでが目安です）',
+        'form-in-part' => 'forms.problem.in-part',
+        'too-many-forms' => 'forms.problem.too-many-forms',
+        'form-name-twice' => 'forms.problem.form-name-twice',
+        'no-fields' => 'forms.problem.no-fields',
+        'too-many-fields' => 'forms.problem.too-many-fields',
+        'no-submit' => 'forms.problem.no-submit',
+        'field-name-twice' => 'forms.problem.field-name-twice',
+        'no-label' => 'forms.problem.no-label',
+        'no-choices' => 'forms.problem.no-choices',
+        'bad-range' => 'forms.problem.bad-range',
+        'too-long' => 'forms.problem.too-long',
     ];
+    /** The most each of them says. */
+    private const MOST = ['too-many-forms' => self::MAX_FORMS, 'too-many-fields' => self::MAX_FIELDS, 'too-long' => self::MAX_TOTAL];
 
     /** @var array{form: int, all: int, windowMs: int, kept: int} */
     private readonly array $limits;
@@ -292,7 +296,7 @@ final class Forms
 
     private static function problem(string $problem, ?string $form = null, ?string $field = null): array
     {
-        return ['reason' => 'form-invalid', 'problem' => $problem, 'message' => sprintf(self::PROBLEMS[$problem], $form ?? '', $field ?? '')]
+        return ['reason' => 'form-invalid', 'problem' => $problem, 'message' => Words::say(self::PROBLEMS[$problem], ['form' => $form ?? '', 'field' => $field ?? '', 'max' => self::MOST[$problem] ?? ''])]
             + ($form !== null ? ['form' => $form] : []) + ($field !== null ? ['field' => $field] : []);
     }
 
@@ -912,7 +916,7 @@ final class Forms
                 // Not made (the database, the temporary file): said, and in the record of changes as a 500.
                 // What happened is the log's (it may name files), never the answer's.
                 error_log('wge: the CSV of the messages was not made: ' . get_class($e) . ': ' . $e->getMessage());
-                return [500, ['ok' => false, 'reason' => 'export-failed', 'message' => 'CSV ファイルを作成できませんでした。もう一度試しても同じなら、サーバー管理者に相談してください。']];
+                return [500, ['ok' => false, 'reason' => 'export-failed', 'message' => Words::say('forms.csv.failed')]];
             }
         }
         // Only how many: the list of pages asks this each time it opens, without reading them all.
@@ -1039,8 +1043,8 @@ final class Forms
 
     // ------------------------------------------------------------ the CSV of the messages (forms.md §7.2)
 
-    /** The CSV's own columns, before one for each field. */
-    public const CSV_HEAD = ['番号', '受信日時', 'ページ', 'フォーム', '状態'];
+    /** The CSV's own columns, before one for each field: their words (words/<language>/forms.json), in the language of whoever takes it out. */
+    private const CSV_HEAD = ['forms.csv.number', 'forms.csv.at', 'forms.csv.page', 'forms.csv.form', 'forms.csv.state'];
 
     /**
      * Every message kept, oldest first, as a CSV file a spreadsheet opens: UTF-8 with its BOM (Excel
@@ -1090,9 +1094,9 @@ final class Forms
             $seen = array_count_values(array_values($labels));
             $heads = [];
             foreach ($labels as $name => $label) {
-                $heads[] = $seen[$label] > 1 ? "{$label}（{$name}）" : $label;
+                $heads[] = $seen[$label] > 1 ? Words::say('forms.csv.column', ['label' => $label, 'name' => $name]) : $label;
             }
-            $write("\xEF\xBB\xBF" . self::csvLine([...self::CSV_HEAD, ...$heads]));
+            $write("\xEF\xBB\xBF" . self::csvLine([...array_map(static fn (string $key): string => Words::say($key), self::CSV_HEAD), ...$heads]));
             if ($last > 0) {
                 // Those the columns were made from: one that came between the two reads (a field of no
                 // column) waits for the next CSV; the count is of the rows written.
@@ -1105,7 +1109,7 @@ final class Forms
                     }
                     $cells = [(string) $r['id'], $time((int) $r['at'], 'Y-m-d H:i:s'),
                         $r['title'] !== null ? (string) $r['title'] : ((string) $r['page'] === 'top' ? 'トップページ' : (string) $r['page']),
-                        (string) $r['form'], $r['read_at'] !== null ? '既読' : '未読'];
+                        (string) $r['form'], $r['read_at'] !== null ? Words::say('forms.csv.read') : Words::say('forms.csv.unread')];
                     foreach (array_keys($labels) as $name) {
                         $cells[] = isset($by[$name]) ? self::csvValue($by[$name]) : '';
                     }
@@ -1221,7 +1225,7 @@ final class Forms
     private static function csvValue(array $f): string
     {
         if ($f['type'] === 'checkbox') {
-            return $f['value'] === 'on' ? 'チェックあり' : 'チェックなし';
+            return $f['value'] === 'on' ? Words::say('forms.csv.checked') : Words::say('forms.csv.unchecked');
         }
         return $f['value'];
     }
