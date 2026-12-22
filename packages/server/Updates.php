@@ -401,11 +401,21 @@ final class Updates
 
     /**
      * Whether the version running is on trial (its own trial.json): the published pages are written
-     * again by it only once it is not (Rewrites, site.md §3.2: after the update is a success).
+     * again by it only once it is not (Rewrites, site.md §3.2: after the update is a success). Still so
+     * once the version before was put back (index.php names what its before.json does): the run whose
+     * check did so, and a request that runs this version a moment longer, write no page either.
      */
     public function onTrial(): bool
     {
-        return $this->trialFile() !== null;
+        if ($this->trialFile() !== null) {
+            return true;
+        }
+        $to = $this->programIsKit() ? null : $this->movedTo();
+        if ($to === null) {
+            return false;
+        }
+        $before = json_decode((string) Integrity::readText($this->program . '/before.json'), true);
+        return is_array($before) && is_string($before['dir'] ?? null) && !str_contains($before['dir'], "\0") && realpath($before['dir']) === $to;
     }
 
     /**
@@ -621,6 +631,11 @@ final class Updates
         if ($trial !== null) {
             return $trial['stuck'] ? 'stuck' : 'trial';
         }
+        // Switched to a moment ago, this request running the version before still: the screen asks again soon.
+        $to = is_array($state['trial']) ? $this->movedTo() : null;
+        if ($to !== null && ($state['trial']['folder'] ?? null) === Integrity::VERSIONS . '/' . basename($to)) {
+            return 'applying';
+        }
         $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
         // The last event of the versions (the pages written again after one, Rewrites, is none of them).
         $events = array_filter($state['history'], static fn (array $h): bool => $h['event'] !== 'rewritten');
@@ -815,6 +830,10 @@ final class Updates
             return ['ok' => false, 'reason' => 'bad-request'];
         }
         return $this->locked(function () use ($version, $actor): array {
+            // Asked of the version of a moment ago (movedTo()): the one asked for may be running already.
+            if ($this->movedTo() !== null) {
+                return ['ok' => false, 'reason' => 'changed'];
+            }
             $state = $this->state();
             $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
             if ($latest === null || version_compare($latest, $this->version, '<=')) {
@@ -886,7 +905,7 @@ final class Updates
             return ['ok' => false, 'reason' => 'bad-request'];
         }
         return $this->locked(function () use ($version, $actor): array {
-            if ($version !== $this->version) {
+            if ($version !== $this->version || $this->movedTo() !== null) {
                 return ['ok' => false, 'reason' => 'changed'];
             }
             if ($this->trialFile() === null) {
@@ -1255,6 +1274,11 @@ final class Updates
         if ($onTrial !== null && !$onTrial['stuck']) {
             return ['ok' => false, 'reason' => 'trial'];
         }
+        // Switched by another since this run began (the operator's --update while cron ran): nothing of
+        // that version's failed here, and nothing is said of it.
+        if ($this->movedTo() !== null) {
+            return ['ok' => false, 'reason' => 'changed'];
+        }
         // The signed manifest checked again, as kept by the last look.
         $signed = Integrity::readText($this->dir() . '/' . self::MANIFEST);
         [$manifest, $why] = $signed === null ? [null, 'manifest-broken'] : self::open($signed, $this->keys, $this->native);
@@ -1471,6 +1495,20 @@ final class Updates
         }
         $path = $m[1][0] !== '' ? dirname($this->index) . $m[2][0] : $m[2][0];
         return realpath($path);
+    }
+
+    /**
+     * The other program of this kit (WebGenEngine's folder as made, or a version's) index.php names now,
+     * when it is not the one running: switched, or put back, since this run or request began (named()).
+     * Null when it names the one running, or anything else (changed by hand, not found).
+     */
+    private function movedTo(): ?string
+    {
+        $named = $this->named();
+        if ($named === false || $named === realpath($this->program)) {
+            return null;
+        }
+        return $named === realpath($this->kit) ? $named : $this->versionDir($named);
     }
 
     // The line that names $folder, in the form index.php names the program now: from beside index.php
@@ -1797,8 +1835,8 @@ final class Updates
      * A trial that ended while the version before runs again (the guard in index.php put it back
      * after a fatal error, an admin, or the operator by hand): told in the history once, the version
      * marked so that it is not switched to by itself again, and its folder taken away. Null when
-     * there is none, and while index.php names the version on trial: it has not ended, this request
-     * only runs the version before still (named()).
+     * there is none, and unless index.php is seen to name the program running: the trial has not
+     * ended when this request only runs the version before still (named()).
      */
     public function settle(): ?array
     {
@@ -1813,8 +1851,7 @@ final class Updates
             if (!is_array($trial) || (!$this->programIsKit() && ($trial['folder'] ?? null) === Integrity::VERSIONS . '/' . basename((string) realpath($this->program)))) {
                 return ['ok' => true];
             }
-            $named = $this->named();
-            if ($named !== false && dirname($named) === realpath($this->kit . '/' . Integrity::VERSIONS) && ($trial['folder'] ?? null) === Integrity::VERSIONS . '/' . basename($named)) {
+            if (!$this->namesProgram()) {
                 return ['ok' => true];
             }
             $text = is_string($trial['folder'] ?? null) ? Integrity::readText($this->kit . '/' . $trial['folder'] . '/failed.json') : null;
@@ -1839,14 +1876,18 @@ final class Updates
      * The version folders that are neither the program running nor the one its before.json names (as
      * it names it: one found changed is kept all the same, for an admin to look at), taken away. The one
      * kept still names in its own before.json the one before it, taken away here: no way back from it
-     * any further, which the checks do not take for a change (Integrity::namesGone). Never the one
-     * index.php names, whatever version runs (named()): without it, nothing would run at all.
+     * any further, which the checks do not take for a change (Integrity::namesGone). None unless
+     * index.php is seen to name the program running: without the folder it names, nothing would run at
+     * all, and a request may still run the version before (named()). The next cron run tidies them.
      */
     private function prune(): array
     {
+        if (!$this->namesProgram()) {
+            return [];
+        }
         $text = $this->programIsKit() ? null : Integrity::readText($this->program . '/before.json');
         $named = $text === null ? null : (json_decode($text, true)['dir'] ?? null);
-        $keep = array_filter([realpath($this->program), $this->named(), is_string($named) && !str_contains($named, "\0") ? realpath($named) : false]);
+        $keep = array_filter([realpath($this->program), is_string($named) && !str_contains($named, "\0") ? realpath($named) : false]);
         $versions = $this->kit . '/' . Integrity::VERSIONS;
         $gone = [];
         foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
