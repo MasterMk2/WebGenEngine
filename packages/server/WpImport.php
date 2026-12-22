@@ -368,7 +368,11 @@ final class ImportSteps
             if (!is_array($part)) {
                 throw new \RuntimeException('a part of an import in steps could not be read');
             }
-            foreach ($part as $n => $r) {
+            unset($bytes);
+            // Each let go of as it is taken: a part may hold nearly all the pages, and is not in memory twice.
+            foreach (array_keys($part) as $n) {
+                $r = $part[$n];
+                unset($part[$n]);
                 if (!is_int($n) || $n < 0 || isset($records[$n]) || !self::record($r)) {
                     throw new \RuntimeException('a part of an import in steps is not as written');
                 }

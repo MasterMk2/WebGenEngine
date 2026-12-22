@@ -3322,18 +3322,22 @@ if ($hasSteps35) {
     // form a report is kept in refuses the rest: the form is in what they are compared by.
     $session35 = \WebGenEngine\Server\ImportSteps::start($stepsDir35, '{}', 'chief', $now, 20.0, null, '128M');
     $meta35 = new \ReflectionProperty($session35, 'meta');
-    $meta35->setValue($session35, ['parts' => 1, 'done' => 1, 'total' => 1] + $meta35->getValue($session35));
-    $many35 = json_encode([['id' => 'a', 'key' => 'a', 'outcome' => ['tableLeft' => false, 'made' => ['source' => '', 'images' => [], 'notes' => array_fill(0, 20_000, ['kind' => 'shortcode', 'message' => Words::keep('import-content.note.shortcode'), 'detail' => '', 'near' => ''])]]]]);
-    file_put_contents($stepsDir35 . '/' . $session35->id() . '/part-0.bin', $many35);
-    $usedAt35 = memory_get_usage();
-    $plain35 = json_decode($many35, true);
-    $plainBytes35 = memory_get_usage() - $usedAt35;
-    $usedAt35 = memory_get_usage();
-    $back35 = (new \ReflectionMethod($session35, 'parts'))->invoke($session35);
-    $backBytes35 = memory_get_usage() - $usedAt35;
+    $meta35->setValue($session35, ['parts' => 1, 'done' => 100, 'total' => 100] + $meta35->getValue($session35));
+    $partFile35 = $stepsDir35 . '/' . $session35->id() . '/part-0.bin';
+    file_put_contents($partFile35, json_encode(array_map(static fn (int $n): array => ['id' => "a{$n}", 'key' => "a{$n}", 'outcome' => ['tableLeft' => false, 'made' => ['source' => '', 'images' => [], 'notes' => array_fill(0, 200, ['kind' => 'shortcode', 'message' => Words::keep('import-content.note.shortcode'), 'detail' => '', 'near' => ''])]]], range(0, 99))));
+    $inMemory35 = static function (\Closure $read): array {
+        gc_collect_cycles();
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $got = $read();
+        return [$got, memory_get_usage() - $before, memory_get_peak_usage() - $before];
+    };
+    [$plain35, $plainBytes35, $plainPeak35] = $inMemory35(static fn (): array => json_decode((string) file_get_contents($partFile35), true));
+    [$back35, $backBytes35, $backPeak35] = $inMemory35(static fn (): array => (new \ReflectionMethod($session35, 'parts'))->invoke($session35));
     check($back35 === $plain35 && $backBytes35 < 0.7 * $plainBytes35, "20,000 notes of one sentence read back: the same, the sentence in memory once ({$backBytes35} bytes, {$plainBytes35} as JSON makes them)");
+    check($backPeak35 < 1.05 * $plainPeak35, "and no more memory on the way than JSON's own reading takes: a page is not there twice ({$backPeak35} bytes at most, {$plainPeak35})");
     $session35->end();
-    unset($session35, $many35, $plain35, $back35);
+    unset($session35, $plain35, $back35);
     check(str_contains((string) file_get_contents(__DIR__ . '/WpImport.php'), 'serialize([self::KEPT_FORM, $site,') && (new \ReflectionClassConstant(WpImport::class, 'KEPT_FORM'))->getValue() === 2, 'the form a report is kept in is part of what an import in steps goes on with');
 
     // The browser closed halfway: nothing written; what was kept is gone after a while (when the

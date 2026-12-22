@@ -491,7 +491,9 @@ try {
     $asked = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
     // The site's visitors (a form sent, a page's link to look at): in Japanese, as before; what they are
     // told is not in the language of a request (admin-english.md §30.2).
-    $said = str_contains($asked, '/api/forms/') || str_contains($asked, '/preview/') ? Words::in('ja') : Words::now();
+    // (The way after the editor's own folder, which may have such a name itself.)
+    $way = $base !== null && str_starts_with($asked, $base . '/') ? substr($asked, strlen($base)) : $asked;
+    $said = preg_match('#^(?:/index\.php)?(?:/e/[^/]+)?/(?:api/forms|preview)/#', $way) === 1 ? Words::in('ja') : Words::now();
     $words = $said->t('site.database.unreachable', ['code' => $code]);
     if (str_contains($asked, '/api/')) {
         header('Content-Type: application/json; charset=utf-8');

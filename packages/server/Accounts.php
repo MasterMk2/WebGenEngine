@@ -286,14 +286,25 @@ final class Accounts
         return true;
     }
 
-    /** Notes the language a person last used (one WGE has; anything else is passed over). */
+    /**
+     * Notes the language a person last used (one WGE has; anything else is passed over). Never why a
+     * sign-in fails: it comes after the session is made, whose cookie is still to be given (a database
+     * locked at that moment is logged, and the language before stays).
+     */
     public function noteLang(string $name, string $used): void
     {
-        if (Words::langOf($used) === null || $this->user($name) === null) {
+        if (Words::langOf($used) === null) {
             return;
         }
-        $this->run('INSERT OR IGNORE INTO account_prefs (name, lang) VALUES (?, \'auto\')', [$name]);
-        $this->run('UPDATE account_prefs SET last_lang = ? WHERE name = ?', [$used, $name]);
+        try {
+            if ($this->user($name) === null) {
+                return;
+            }
+            $this->run('INSERT OR IGNORE INTO account_prefs (name, lang) VALUES (?, \'auto\')', [$name]);
+            $this->run('UPDATE account_prefs SET last_lang = ? WHERE name = ?', [$used, $name]);
+        } catch (\PDOException $e) {
+            error_log('wge: the language last used could not be noted: ' . $e->getMessage());
+        }
     }
 
     /**

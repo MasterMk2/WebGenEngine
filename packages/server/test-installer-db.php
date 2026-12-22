@@ -286,6 +286,14 @@ if ($entryTakes && in_array('mysql', PDO::getAvailableDrivers(), true)) {
         $said[strtok($way, '/') . '/' . strtok('/')] = preg_match('/[ぁ-ん]/u', (string) (json_decode($answered, true)['message'] ?? $answered)) === 1 ? 'ja' : 'en';
     }
     check(array_values($said) === ['en', 'en', 'ja', 'ja'], "R: MySQL not reached, asked by a browser in English: in English in the editor, in Japanese to the site's visitors: " . json_encode($said));
+    // An editor in a folder named as a visitor's way is: the way after that folder is what is looked at.
+    file_put_contents("{$homeR}/settings.php", str_replace(var_export("{$browserR['Origin']}/", true), var_export("{$browserR['Origin']}/preview/cms/", true), str_replace("'database' => null,", $mysqlLine, $settingsR), $placed));
+    $said = [];
+    foreach (['api/session', 'e/past/api/session', 'preview/' . str_repeat('a', 32), 'e/past/preview/' . str_repeat('a', 32)] as $way) {
+        [, , $answered] = http('GET', "{$browserR['Origin']}/preview/cms/{$way}", null, ['Accept-Language' => 'en-US,en;q=0.9']);
+        $said[$way] = preg_match('/[ぁ-ん]/u', (string) (json_decode($answered, true)['message'] ?? $answered)) === 1 ? 'ja' : 'en';
+    }
+    check($placed === 1 && array_values($said) === ['en', 'en', 'ja', 'ja'], "R: the same with the editor in /preview/cms/ ({$placed}): " . json_encode($said));
 } else {
     check($pageStatus === 503 && $apiStatus === 503 && str_contains($pageBody, 'not configured') && !$secretR($pageBody . $apiBody), "R: MySQL's settings where this PHP has no pdo_mysql (or the entry refuses MySQL): 503, not configured ({$pageStatus}, {$apiStatus}), never the password");
 }

@@ -489,10 +489,10 @@ $noticed('laptop');
 check(count($outbox) === 1, 'another browser: told of');
 // The language of their screens (the cookie; the way back has no header of WGE's) is kept for their
 // mail, after this sign-in is told of in the one used before (admin-english.md §35.2).
-$noticedIn = static function (string $as, string $lang) use ($req, $sn, $pn, $backFrom): void {
+$noticedIn = static function (string $as, string $lang) use ($req, $sn, $pn, $backFrom): array {
     [, , $b] = $req($sn, 'POST', '/api/login/external/begin', [], $as);
     $back = $backFrom($as);
-    $req($sn, 'GET', '/api/login/external/callback?' . $pn->authorize((string) $b['url'], ['sub' => 'person-n']), null, $as, ['cookie' => $back['cookie'] . '; wge_lang=' . $lang, 'accept-language' => 'fr']);
+    return $req($sn, 'GET', '/api/login/external/callback?' . $pn->authorize((string) $b['url'], ['sub' => 'person-n']), null, $as, ['cookie' => $back['cookie'] . '; wge_lang=' . $lang, 'accept-language' => 'fr']);
 };
 $outbox = [];
 $noticedIn('tablet', 'en');
@@ -500,6 +500,21 @@ $first = $outbox;
 $outbox = [];
 $noticedIn('desktop', 'ja');
 check(count($first) === 1 && str_contains($first[0], '新しい端末') && count($outbox) === 1 && str_contains($outbox[0], 'Sign-in from a new device'), 'signed in at the provider with the screens in English: told of in Japanese, used before; the next, in English: ' . json_encode([$first, $outbox], JSON_UNESCAPED_UNICODE));
+// The language could not be written (the database locked at that moment): signed in all the same, with
+// the cookie, and the language before stays.
+if (TestDb::sqliteOnly('a write made to fail by a trigger (the language last used)')) {
+    $dbN->exec("CREATE TRIGGER no_lang BEFORE UPDATE OF last_lang ON account_prefs BEGIN SELECT RAISE(ABORT, 'made to fail'); END");
+    $errorLog = ini_set('error_log', $logN = (string) tempnam(sys_get_temp_dir(), 'wge'));
+    try {
+        [$status, $headers] = $noticedIn('kiosk', 'en');
+    } catch (Throwable $e) {
+        [$status, $headers] = [get_class($e), []];
+    }
+    ini_set('error_log', (string) $errorLog);
+    $dbN->exec('DROP TRIGGER no_lang');
+    check($status === 303 && $location($headers) === '/editor/home.html' && isset($jar['kiosk']['__Host-wge-session']) && $dbN->query("SELECT last_lang FROM account_prefs WHERE name = '{$nn}'")->fetchColumn() === 'ja' && str_contains((string) file_get_contents($logN), 'the language last used could not be noted'), 'the language not noted (its write fails): signed in all the same, logged: ' . json_encode([$status, array_keys($jar['kiosk'] ?? [])]));
+    unlink($logN);
+}
 $sn = $dbN = $notN = null;
 
 // ------------------------------------------------- part 5: each check of the ID token, spoilt
