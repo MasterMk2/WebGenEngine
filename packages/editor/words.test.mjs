@@ -69,6 +69,7 @@ const MOVED = {
   server: [
     'Accounts.php',
     'Words.php',
+    'Wxr.php',
   ],
 };
 const NOT_YET = {};

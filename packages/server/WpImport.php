@@ -18,6 +18,8 @@ use WebGenEngine\Source\Node;
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
 
+require_once __DIR__ . '/Words.php';
+
 final class ImportRefused extends \RuntimeException
 {
     public function __construct(public readonly int $status, public readonly string $reason, string $message, public readonly array $extra = [])
@@ -65,12 +67,13 @@ final class ImportSteps
      * seconds whatever the server's limit is; two thirds of 300 would be past it.
      */
     public const MAX_SECONDS = 25.0;
-    public const UNKNOWN = 'このインポートの続きが見つかりません。取り消されたか、長い間（15 分）続きが無かったため、取り消されました。何も作成していません。もう一度ファイルを選択して、インポートしてください。';
-    private const RUNNING = 'ほかの管理者のインポートが進んでいるため、今はインポートできません。終わってから、もう一度インポートしてください（途中で止まったものは、15 分たつと取り消されます）。';
+    /** What the refusals of an import in steps say, by their keys. */
+    public const UNKNOWN = 'import.steps.unknown';
+    private const RUNNING = 'import.steps.running';
     /** Under the lock another request holds, whose it is not known here: the same admin's sent again, or another's at this moment (between requests, clear() tells another's import apart). */
-    private const AT_WORK = 'インポートの処理を進めている最中のため、今は受け付けられません。少し待ってから、もう一度お試しください。';
-    private const BUSY = 'インポートの途中で、ほかの画面でページが作成されたか、サイトの設定が変わりました。何も作成していません。もう一度インポートしてください。';
-    public const MEMORY = 'インポートの途中で、このサーバーの PHP が使えるメモリーの上限（memory_limit）が、最初より小さくなりました。何も作成していません。もう一度インポートしてください。';
+    private const AT_WORK = 'import.steps.at-work';
+    private const BUSY = 'import.steps.changed';
+    public const MEMORY = 'import.steps.memory';
     private const LOCK = '.lock';
     private const REQUEST = 'request.json';
     private const META = 'step.json';
@@ -241,7 +244,7 @@ final class ImportSteps
             $this->meta['fingerprint'] = $fingerprint;
             $this->meta['total'] = $total;
         } elseif (!hash_equals($this->meta['fingerprint'], $fingerprint)) {
-            throw new ImportRefused(409, 'import-busy', self::BUSY);
+            throw new ImportRefused(409, 'import-busy', Words::say(self::BUSY));
         }
         $this->records = $this->parts();
     }
@@ -254,7 +257,7 @@ final class ImportSteps
             return null;
         }
         if ($r['id'] !== $id || $r['key'] !== $key) {
-            throw new ImportRefused(409, 'import-busy', self::BUSY);
+            throw new ImportRefused(409, 'import-busy', Words::say(self::BUSY));
         }
         return $r['outcome'];
     }
@@ -421,7 +424,7 @@ final class ImportSteps
         }
         if (!flock($lock, LOCK_EX | LOCK_NB)) {
             fclose($lock);
-            throw new ImportRefused(409, 'import-running', self::AT_WORK);
+            throw new ImportRefused(409, 'import-running', Words::say(self::AT_WORK));
         }
         return $lock;
     }
@@ -446,7 +449,7 @@ final class ImportSteps
             }
         }
         if ($actor !== null && $other) {
-            throw new ImportRefused(409, 'import-running', self::RUNNING);
+            throw new ImportRefused(409, 'import-running', Words::say(self::RUNNING));
         }
     }
 
@@ -619,13 +622,13 @@ final class ImportForms
             return null;
         }
         $wrong = static function (string $where): never {
-            throw new ImportRefused(422, 'import-invalid', 'Contact Form 7 のフォームのデータの内容が正しくありません。エクスポートファイルを選択し直してから、もう一度インポートしてください（詳細: ' . $where . '）。', ['code' => 'forms']);
+            throw new ImportRefused(422, 'import-invalid', Words::say('import.refused.forms', ['detail' => $where]), ['code' => 'forms']);
         };
         if (!is_array($forms) || !array_is_list($forms)) {
             $wrong('forms');
         }
         if (count($forms) > self::MAX_FORMS) {
-            $wrong('forms（' . self::MAX_FORMS . ' 個まで）');
+            $wrong(Words::say('import.detail.too-many-forms', ['where' => 'forms', 'max' => self::MAX_FORMS]));
         }
         $ids = [];
         $names = [];
@@ -1020,61 +1023,67 @@ final class WpImport
     /** A report as JSON at most, in bytes: past it, the pages' notes and pictures are listed in part. */
     private const MAX_REPORT = 2_000_000;
 
-    /** What a page's line in the report says, by kind (WpContent's kinds are its own). */
+    /**
+     * What a page's line in the report says, by kind, by its key (WpContent's kinds are its own). The
+     * report is kept, and shown long after to whoever opens it: it holds its sentences as Words::keep
+     * makes them, and said() reads them for an answer.
+     */
     public const MESSAGES = [
-        'title-empty' => 'WordPress ではタイトルが空でした。「（タイトルなし）」にしました。',
-        'title-long' => 'タイトルが 120 文字を超えていたため、切りました。',
-        'description-long' => '説明文（抜粋・SEO プラグインの説明文）が 300 文字を超えていたため、切りました。',
-        'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください。',
+        'title-empty' => 'import.note.title-empty',
+        'title-long' => 'import.note.title-long',
+        'description-long' => 'import.note.description-long',
+        'yoast-variables' => 'import.note.yoast-variables',
         // Yoast SEO's title for search results (§12.2): put in the page's own since B11 (§12.9).
-        'yoast-title' => 'Yoast SEO で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの右の欄の「検索エンジンでの表示」）に入れました。',
-        'yoast-title-variables' => 'Yoast SEO の検索結果用のタイトルに、置き換えられない変数（%%title%% など）があるため、入れていません。WordPress の画面で実際のタイトルを確認し、必要ならエディタの右の欄の「検索結果のタイトル」に入力してください。',
+        'yoast-title' => 'import.note.yoast-title',
+        'yoast-title-variables' => 'import.note.yoast-title-variables',
         // SEO SIMPLE PACK's (§12.6): the same as Yoast SEO's; its snippet tags are %_page_title_% and the like.
-        'ssp-variables' => '説明文に SEO SIMPLE PACK のスニペットタグ（%_sep_% など）があります。そのままでは文字として表示されるので、修正してください。',
-        'ssp-title' => 'SEO SIMPLE PACK で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの右の欄の「検索エンジンでの表示」）に入れました。',
-        'ssp-title-variables' => 'SEO SIMPLE PACK の検索結果用のタイトルに、置き換えられないスニペットタグ（%_sep_% など）があるため、入れていません。WordPress の画面で実際のタイトルを確認し、必要ならエディタの右の欄の「検索結果のタイトル」に入力してください。',
+        'ssp-variables' => 'import.note.ssp-variables',
+        'ssp-title' => 'import.note.ssp-title',
+        'ssp-title-variables' => 'import.note.ssp-title-variables',
         // All in One SEO's title for search results (§12.7), as it wrote it out: the same as Yoast SEO's.
-        'aioseo-title' => 'All in One SEO で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの右の欄の「検索エンジンでの表示」）に入れました。',
+        'aioseo-title' => 'import.note.aioseo-title',
         // Two SEO plugins with a title of the page (§12.9): the one not used, said.
-        'seo-title-other' => 'ほかの SEO プラグインにも検索結果用のタイトルがありましたが、使っていません（使う順は説明文と同じ）。必要ならエディタの右の欄の「検索結果のタイトル」で変更してください。',
-        'seo-title-long' => '検索結果用のタイトルが 120 文字を超えていたため、切りました。',
+        'seo-title-other' => 'import.note.seo-title-other',
+        'seo-title-long' => 'import.note.seo-title-long',
         // A page the SEO plugin kept out of the search results (§12.9).
-        'seo-noindex' => 'SEO プラグインで「検索結果に表示しない」になっていたため、このページも「検索エンジンに表示しない」にしました。公開しても検索結果には出ず、サイトマップにも入りません。',
+        'seo-noindex' => 'import.note.seo-noindex',
         // Two SEO plugins with a description of the page (§12.6): the one not used, said.
-        'seo-other' => 'ほかの SEO プラグインにも説明文がありましたが、使っていません（使う順は、移行用プラグインが書き出した Yoast SEO・All in One SEO の値、次に記事に保存されていた Yoast SEO・SEO SIMPLE PACK の値）。必要なら説明文を変更してください。',
-        'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました。',
-        'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます。',
-        'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます。',
-        'was-future' => 'WordPress では予約投稿でした。「日時を指定して公開」で予約できます。',
+        'seo-other' => 'import.note.seo-other',
+        'date-missing' => 'import.note.date-missing',
+        'was-private' => 'import.note.was-private',
+        'was-protected' => 'import.note.was-protected',
+        'was-future' => 'import.note.was-future',
         // A page builder's page (wp-import.md §4.4): found by its marks, never guessed from how it looks.
-        'page-builder' => 'ページビルダーで作られたページです。ビルダーの配置・部品・見た目は変換できないため、本文に残っていた文と画像だけをインポートしました。元のページと比べて、エディタで部品を追加してください。',
-        'path-changed' => 'WordPress のアドレスの形が WebGenEngine で使えないため、アドレスが変わります。',
-        'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました。',
-        'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました。',
-        'became-top' => 'WordPress のトップページを、このサイトのトップページ（/）にしました。',
-        'terms-kept' => '公開中か予約中の記事なので、前にインポートしたときと別のファイルからは、カテゴリーとタグを付けていません。',
-        'terms-cut' => '1 つの記事に付けられるのはカテゴリー 20 個・タグ 50 個までのため、多い分は付けていません。',
+        'page-builder' => 'import.note.page-builder',
+        'path-changed' => 'import.note.path-changed',
+        'path-taken' => 'import.note.path-taken',
+        'front-page' => 'import.note.front-page',
+        'became-top' => 'import.note.became-top',
+        'terms-kept' => 'import.note.terms-kept',
+        'terms-cut' => 'import.note.terms-cut',
     ];
+    /** The title a page without one is given: the page's own (what the site shows), so not in the words of who imports. */
+    private const UNTITLED = '（タイトルなし）';
     /** WordPress's default category, never made (a blog here has none, taxonomy.md §2.3) while it keeps its own slug and name. */
     private const DEFAULT_CATEGORY = ['uncategorized', ['Uncategorized', '未分類']];
     /** Categories and tags left out, said by name in the report at most (all are counted). */
     private const TERMS_LISTED = 50;
     /** The file's categories and tags listed in a report too large (fitReport) at most, of each kind. */
     private const TERMS_KEPT = 200;
-    /** Why one is not made. */
+    /** Why one is not made, by its key (skipped()). */
     private const SKIPS = [
-        'no-blog' => 'このサイトにはブログが無いため、記事はインポートできません。「サイト設定」でブログを追加できます。',
-        'no-pages' => 'このサイトはブログだけのため、ページはインポートできません。',
-        'too-long' => '本文が長すぎるため、インポートできません（' . Wxr::MAX_CONTENT . ' バイトまで）。',
-        'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、インポートできません（展開して約 4 MB・再利用ブロック 200 個まで）。',
+        'no-blog' => 'import.skip.no-blog',
+        'no-pages' => 'import.skip.no-pages',
+        'too-long' => 'import.skip.too-long',
+        'too-big' => 'import.skip.too-big',
         // The elements one page may have at this memory_limit (WpContent::elementsFor), then the parts
         // and comments the format reads (schema.json's limits): whichever stopped the page, both said.
-        'too-many' => '部品が多すぎるため、インポートできません（このサーバーでは 1 ページに、本文の要素は %s 個まで、作成する部品と、画像の元のアドレスを書いた <!-- --> のコメントは合わせて %s 個まで）。',
-        'too-big-file' => 'ファイル全体で作成するページが大きすぎるため、ここから後はインポートしていません。同じファイルをもう一度インポートすると、続きを作成します（WordPress で期間を分けてエクスポートすることもできます）。',
-        'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけをインポートします。',
-        'unconvertible' => '本文を変換できませんでした。',
-        'exists' => '前にインポート済みです。',
-        'exists-trash' => '前にインポート済みです（ゴミ箱にあります）。',
+        'too-many' => 'import.skip.too-many',
+        'too-big-file' => 'import.skip.too-big-file',
+        'duplicate' => 'import.skip.duplicate',
+        'unconvertible' => 'import.skip.unconvertible',
+        'exists' => 'import.skip.exists',
+        'exists-trash' => 'import.skip.exists-trash',
     ];
     /** The sources one import keeps at most, of memory_limit (sourceBudget); without a limit, SOURCES_CEILING. */
     private const SOURCES_SHARE = 8;
@@ -1098,13 +1107,13 @@ final class WpImport
     private const SEPARATORS = ['sc-dash' => '-', 'sc-ndash' => '–', 'sc-mdash' => '—', 'sc-colon' => ':', 'sc-middot' => '·', 'sc-bull' => '•', 'sc-star' => '*', 'sc-smstar' => '⋆', 'sc-pipe' => '|', 'sc-tilde' => '~', 'sc-laquo' => '«', 'sc-raquo' => '»', 'sc-lt' => '<', 'sc-gt' => '>'];
     /** Pieces of block markup converted at once at most (/api/import/blocks, §12.3: a site's block widgets, its front page). */
     public const MAX_BLOCKS = 100;
-    /** Why a piece of block markup is not converted (/api/import/blocks), as the import says why a page is not made. */
+    /** Why a piece of block markup is not converted (/api/import/blocks), by its key, as the import says why a page is not made. */
     private const BLOCK_REFUSALS = [
-        'too-long' => '長すぎるため、変換できません（' . Wxr::MAX_CONTENT . ' バイトまで）。',
-        'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、変換できません（展開して約 4 MB・再利用ブロック 200 個まで）。',
-        'too-many' => '部品が多すぎるため、変換できません（このサーバーでは、本文の要素は %s 個まで、作成する部品と、画像の元のアドレスを書いた <!-- --> のコメントは合わせて %s 個まで）。',
-        'too-big-file' => '一度に変換するブロックが合わせて大きすぎるため、ここから後は変換していません。何回かに分けて変換してください。',
-        'unconvertible' => '変換できませんでした。',
+        'too-long' => 'import.blocks.too-long',
+        'too-big' => 'import.blocks.too-big',
+        'too-many' => 'import.blocks.too-many',
+        'too-big-file' => 'import.blocks.too-big-file',
+        'unconvertible' => 'import.blocks.unconvertible',
     ];
 
     /** @var \Closure(): int */
@@ -1224,7 +1233,7 @@ final class WpImport
             return [$e->status, self::refusal($e->reason, $e->getMessage())];
         }
         if ($steps === null) {
-            return [404, self::refusal('import-step-unknown', ImportSteps::UNKNOWN)];
+            return [404, self::refusal('import-step-unknown', Words::say(ImportSteps::UNKNOWN))];
         }
         if ($cancel) {
             $steps->end();
@@ -1297,13 +1306,13 @@ final class WpImport
     private function posted(string $body, string $actor, ?ImportSteps &$steps): array
     {
         if (!Wxr::available()) {
-            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）。')];
+            return [503, self::refusal('import-unavailable', Words::say('import.refused.unavailable'))];
         }
         // The next request of one in steps: the first's memory_limit, asked for where this PHP's is less
         // (another PHP of the server), and taken in all it decides (§13.1); refused where it cannot be had.
         if ($steps !== null) {
             if (!self::memoryAtLeast($steps->memory())) {
-                return [409, self::refusal('import-memory', ImportSteps::MEMORY)];
+                return [409, self::refusal('import-memory', Words::say(ImportSteps::MEMORY))];
             }
             [$this->stepMemory, $this->stepAt] = [$steps->memory(), $steps->at()];
         }
@@ -1395,13 +1404,13 @@ final class WpImport
             return [503, self::refusal('import-unavailable', 'this PHP has no XMLReader or DOM')];
         }
         if (!is_file($path) || !is_readable($path)) {
-            return [404, self::refusal('import-invalid', 'ファイルがありません: ' . $path)];
+            return [404, self::refusal('import-invalid', Words::say('import.refused.no-file', ['path' => $path]))];
         }
         $size = (int) filesize($path);
         $this->limits?->raiseMemory();
         $limit = self::commandLineLimit((string) ini_get('memory_limit'));
         if ($size > $limit) {
-            return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください（詳細: memory_limit の 1/' . self::MEMORY_FACTOR . '、最大 ' . self::megabytes(self::MAX_BYTES_CLI) . '。php -d memory_limit=… で増やせます）。')];
+            return [413, self::refusal('import-too-large', Words::say('import.refused.too-large-command', ['limit' => self::megabytes($limit), 'share' => self::MEMORY_FACTOR, 'most' => self::megabytes(self::MAX_BYTES_CLI)]))];
         }
         $file = ['name' => self::fileName(basename($path)), 'bytes' => $size, 'sha256' => (string) hash_file('sha256', $path)];
         try {
@@ -1438,11 +1447,11 @@ final class WpImport
     private function blocks(string $body): array
     {
         if (!Wxr::available()) {
-            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）。')];
+            return [503, self::refusal('import-unavailable', Words::say('import.refused.unavailable'))];
         }
         $memory = (string) ini_get('memory_limit');
         $limit = self::screenLimit((string) ini_get('post_max_size'), $memory);
-        $tooLarge = '変換するブロック（一緒に送るアドレスの対応表を含む）が大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。何回かに分けて変換してください。';
+        $tooLarge = Words::say('import.blocks.too-large', ['limit' => self::megabytes($limit)]);
         // A body over the server's post_max_size arrives empty.
         if ($body === '' || !Api::jsonFits($body)) {
             return [413, self::refusal('import-too-large', $tooLarge)];
@@ -1463,7 +1472,7 @@ final class WpImport
         $total += self::extraBytes(['links' => $input['links'] ?? null]);
         try {
             if ($input['items'] === [] || count($input['items']) > self::MAX_BLOCKS) {
-                throw new ImportRefused(422, 'import-invalid', '一度に変換できるブロックは 1 個から ' . self::MAX_BLOCKS . ' 個までです。');
+                throw new ImportRefused(422, 'import-invalid', Words::say('import.blocks.amount', ['max' => self::MAX_BLOCKS]));
             }
             if ($total > $limit) {
                 throw new ImportRefused(413, 'import-too-large', $tooLarge);
@@ -1476,7 +1485,7 @@ final class WpImport
             $links = self::readLinks($input['links'] ?? null);
             $hosts = [self::host($base)];
             if ($links !== null && self::host($links['base']) !== $hosts[0]) {
-                throw new ImportRefused(422, 'import-invalid', 'アドレスの対応表（content/links.json）が、このエクスポートファイルと別のサイトのものです。移行用プラグインでもう一度エクスポートしてください。', ['code' => 'links-site']);
+                throw new ImportRefused(422, 'import-invalid', Words::say('import.refused.links-site'), ['code' => 'links-site']);
             }
             // Where the export's posts and pages are, or will be when their files are taken in (§12.1).
             [$known, $knownKind] = $this->knownItems();
@@ -1514,12 +1523,12 @@ final class WpImport
                 }
                 $full = $full || $reason === 'too-big-file';
                 if ($reason !== null) {
-                    $items[] = ['key' => $it['key'], 'ok' => false, 'reason' => $reason, 'message' => $reason === 'too-many' ? sprintf(self::BLOCK_REFUSALS['too-many'], number_format($this->elements), number_format((int) $this->format->schema()['limits']['nodes'])) : self::BLOCK_REFUSALS[$reason]];
+                    $items[] = ['key' => $it['key'], 'ok' => false, 'reason' => $reason, 'message' => Words::say(self::BLOCK_REFUSALS[$reason], $this->limitsSaid($reason))];
                     $counts['refused']++;
                     continue;
                 }
                 $kept += strlen($made['source']);
-                $items[] = ['key' => $it['key'], 'ok' => true, 'source' => $made['source'], 'notes' => $made['notes'], 'images' => array_slice($made['images'], 0, self::IMAGES_LISTED), 'imageCount' => count($made['images'])];
+                $items[] = ['key' => $it['key'], 'ok' => true, 'source' => $made['source'], 'notes' => WpContent::said($made['notes']), 'images' => array_slice($made['images'], 0, self::IMAGES_LISTED), 'imageCount' => count($made['images'])];
                 $counts['made']++;
                 $counts['notes'] += count($made['notes']);
                 $counts['images'] += count($made['images']);
@@ -1529,7 +1538,7 @@ final class WpImport
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
         } catch (\Throwable $e) {
             error_log('wge: converting block markup failed: ' . get_class($e) . ': ' . $e->getMessage());
-            return [500, self::refusal('import-failed', 'ブロックの変換の途中でサーバーのエラーが起きたため、変換できませんでした。もう一度試しても同じなら、サーバー管理者に相談してください。')];
+            return [500, self::refusal('import-failed', Words::say('import.blocks.failed'))];
         }
     }
 
@@ -1546,14 +1555,14 @@ final class WpImport
         if ($this->hasTable(self::RUNS)) {
             $q = $this->db->query('SELECT id, at, actor, file, created, already FROM ' . self::RUNS . ' ORDER BY id DESC LIMIT ' . self::RUNS_LISTED);
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                $runs[] = ['run' => (int) $r['id'], 'at' => (int) $r['at'], 'by' => (string) $r['actor'], 'file' => (string) $r['file'], 'created' => (int) $r['created'], 'already' => (int) $r['already']];
+                $runs[] = ['run' => (int) $r['id'], 'at' => (int) $r['at'], 'by' => (string) $r['actor'], 'file' => self::named((string) $r['file']), 'created' => (int) $r['created'], 'already' => (int) $r['already']];
             }
         }
         return ['ok' => true, 'available' => Wxr::available(), 'site' => ['pages' => $site['site'], 'blog' => $site['blog']]]
             + ($usable === null ? [] : ['refused' => $usable])
             + ['limits' => ['bytes' => self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), 'items' => Wxr::MAX_ITEMS, 'links' => self::MAX_LINKS], 'runs' => $runs]
-            + (($seconds = $this->limits?->cutShort()) === null ? [] : ['timeLimit' => ['seconds' => $seconds, 'note' => "このサーバーでは処理時間を {$seconds} 秒より延ばせないため、大きなファイルのインポートは途中で止まることがあります。止まったときは、WordPress のエクスポートで期間や種類を分けて何回かに分けてインポートするか、サーバー会社に相談してください。"]])
-            + (($memory = $this->limits?->memoryLow()) === null ? [] : ['memoryLimit' => ['bytes' => $memory, 'note' => 'このサーバーでは PHP のメモリの上限を ' . self::megabytes($memory) . ' より上げられないため、大きなファイルのインポートは途中で止まることがあります。止まったときは、WordPress のエクスポートで期間や種類を分けて何回かに分けてインポートするか、サーバー会社に相談してください。']]);
+            + (($seconds = $this->limits?->cutShort()) === null ? [] : ['timeLimit' => ['seconds' => $seconds, 'note' => Words::say('import.limit.time', ['count' => $seconds])]])
+            + (($memory = $this->limits?->memoryLow()) === null ? [] : ['memoryLimit' => ['bytes' => $memory, 'note' => Words::say('import.limit.memory', ['limit' => self::megabytes($memory)])]]);
     }
 
     /** One import's report, each page said to be here or not (a restore may have taken it away). */
@@ -1577,7 +1586,7 @@ final class WpImport
             }
         }
         unset($item);
-        return [200, ['ok' => true, 'run' => $run, 'report' => $report]];
+        return [200, ['ok' => true, 'run' => $run, 'report' => self::said($report)]];
     }
 
     // ------------------------------------------------------------ the check and the import
@@ -1599,7 +1608,7 @@ final class WpImport
             $terms = $tax === null || $posts === [] || ($lists['category'] === [] && $lists['tag'] === []) ? [] : $this->termRedirects($lists, $this->usedLists($lists, $posts, $tax), null, $plan['termBases']);
             $report['redirects'] = $this->redirectCounts(array_column($plan['redirects'], null, 'from') + $terms, $plan['noRedirect'], null);
         }
-        return $report;
+        return self::said($report);
     }
 
     /**
@@ -1675,7 +1684,7 @@ final class WpImport
                 $busy = $busy || isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false;
             }
             if ($busy) {
-                throw new ImportRefused(409, 'import-busy', 'インポートの間に、ほかの画面で同じアドレスのページが作成されたか、同じファイルがインポートされました。もう一度インポートしてください。');
+                throw new ImportRefused(409, 'import-busy', Words::say('import.refused.busy'));
             }
             // The posts to give their terms, read here, under the lock (termPosts).
             [$posts, $kept] = $this->termPosts($plan, $file['sha256']);
@@ -1798,7 +1807,7 @@ final class WpImport
                 error_log('wge: writing the pages of old addresses after a WordPress import failed: ' . $e->getMessage());
             }
         }
-        return ['run' => $run, 'report' => $report];
+        return ['run' => $run, 'report' => self::said($report)];
     }
 
     // ------------------------------------------------------------ categories and tags (taxonomy.md §7)
@@ -2268,7 +2277,7 @@ final class WpImport
         $hosts = array_keys($hosts);
         $links = $extras['links'] ?? null;
         if ($links !== null && !in_array(self::host($links['base']), $hosts, true)) {
-            throw new ImportRefused(422, 'import-invalid', 'アドレスの対応表（content/links.json）が、このエクスポートファイルと別のサイトのものです。移行用プラグインでもう一度エクスポートしてください。', ['code' => 'links-site']);
+            throw new ImportRefused(422, 'import-invalid', Words::say('import.refused.links-site'), ['code' => 'links-site']);
         }
 
         // The export's pictures, reusable blocks and pages, by WordPress's id.
@@ -2343,20 +2352,20 @@ final class WpImport
             ];
             // A guid of a list's page's form (ImportData::LIST_SOURCE) is that page's record alone (wp-plugin-data.md §9.11).
             if (isset($seen[$key]) || str_starts_with($key, ImportData::LIST_SOURCE)) {
-                $entries[] = $entry + ['reason' => 'duplicate', 'message' => self::SKIPS['duplicate']];
+                $entries[] = $entry + ['reason' => 'duplicate', 'message' => $this->skipped('duplicate')];
                 continue;
             }
             $seen[$key] = true;
             // One record a guid: an item of a guid taken in as a thing of a data type (wp-plugin-data.md §9.11) is not made again as a post or a page.
             if (isset($known[$key]) && isset($ids[$known[$key]]) && ($knownKind[$key] ?? null) === 'entry') {
-                $entries[] = $entry + ['reason' => 'duplicate', 'message' => self::SKIPS['duplicate']];
+                $entries[] = $entry + ['reason' => 'duplicate', 'message' => $this->skipped('duplicate')];
                 continue;
             }
             if (isset($known[$key]) && isset($ids[$known[$key]])) {
                 $id = $known[$key];
                 $reason = isset($trash[$id]) ? 'exists-trash' : 'exists';
                 $kind = $knownKind[$key] ?? $type;
-                $entries[] = ['action' => 'exists', 'reason' => $reason, 'message' => self::SKIPS[$reason], 'id' => $id, 'kind' => $kind, 'key' => $key, 'address' => $kind === 'post' ? $this->postHref($id, $site) : self::pageHref($pathOf[$id] ?? Site::defaultPath($id))] + $entry;
+                $entries[] = ['action' => 'exists', 'reason' => $reason, 'message' => $this->skipped($reason), 'id' => $id, 'kind' => $kind, 'key' => $key, 'address' => $kind === 'post' ? $this->postHref($id, $site) : self::pageHref($pathOf[$id] ?? Site::defaultPath($id))] + $entry;
                 continue;
             }
             $skip = match (true) {
@@ -2366,7 +2375,7 @@ final class WpImport
                 default => null,
             };
             if ($skip !== null) {
-                $entries[] = $entry + ['reason' => $skip, 'message' => self::SKIPS[$skip]];
+                $entries[] = $entry + ['reason' => $skip, 'message' => $this->skipped($skip)];
                 continue;
             }
             $notes = [];
@@ -2454,7 +2463,7 @@ final class WpImport
             [$give, $cut] = $e['kind'] === 'post' ? self::giveOf($e['terms'], $lists) : [[], false];
             $cut = $cut || ($e['kind'] === 'post' && self::moreTerms($it));
             if ($cut) {
-                $notes[] = self::note('terms-cut', 'カテゴリー ' . count($give['category']) . ' 個・タグ ' . count($give['tag']) . ' 個');
+                $notes[] = self::note('terms-cut', Words::keep('import.detail.terms', ['categories' => count($give['category']), 'tags' => count($give['tag'])]));
             }
             $title = self::title($it['title'], $notes);
             // The SEO plugins' description, and their titles for search results said (§12.2, §12.6,
@@ -2498,7 +2507,7 @@ final class WpImport
             $featured = isset($attachments[$thumb]) ? ['url' => $attachments[$thumb]['url'], 'alt' => $attachments[$thumb]['alt']] : null;
             unset($entries[$n]['index']);
             if ($full) {
-                $entries[$n] = ['action' => 'skip', 'reason' => 'too-big-file', 'message' => $this->skipMessage('too-big-file')] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                $entries[$n] = ['action' => 'skip', 'reason' => 'too-big-file', 'message' => $this->skipped('too-big-file')] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
             }
             // Its ACF values' table, at the end (§3.6): one that makes the page too large is left out, said.
@@ -2533,7 +2542,7 @@ final class WpImport
             if (isset($outcome['skip'])) {
                 $reason = $outcome['skip'];
                 $full = $reason === 'too-big-file';
-                $entries[$n] = ['action' => 'skip', 'reason' => $reason, 'message' => $reason === 'unconvertible' ? self::SKIPS['unconvertible'] : $this->skipMessage($reason)] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                $entries[$n] = ['action' => 'skip', 'reason' => $reason, 'message' => $this->skipped($reason)] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
             }
             $made = $outcome['made'];
@@ -2541,12 +2550,12 @@ final class WpImport
                 $table = ['nodes' => [], 'notes' => [ImportData::tableLeft()], 'images' => $table['images'] ?? []];
             }
             if (strlen($made['source']) > self::MAX_SOURCE) {
-                $entries[$n] = ['action' => 'skip', 'reason' => 'too-long', 'message' => self::SKIPS['too-long']] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                $entries[$n] = ['action' => 'skip', 'reason' => 'too-long', 'message' => $this->skipped('too-long')] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
             }
             if ($kept + strlen($made['source']) > $budget) {
                 $full = true;
-                $entries[$n] = ['action' => 'skip', 'reason' => 'too-big-file', 'message' => $this->skipMessage('too-big-file')] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                $entries[$n] = ['action' => 'skip', 'reason' => 'too-big-file', 'message' => $this->skipped('too-big-file')] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
             }
             $kept += strlen($made['source']);
@@ -2995,7 +3004,7 @@ final class WpImport
             return null;
         }
         $wrong = static function (string $where): never {
-            throw new ImportRefused(422, 'import-invalid', 'アドレスの対応表（content/links.json）の内容が正しくありません。移行用プラグインでもう一度エクスポートしてください（詳細: ' . $where . '）。', ['code' => 'links']);
+            throw new ImportRefused(422, 'import-invalid', Words::say('import.refused.links', ['detail' => $where]), ['code' => 'links']);
         };
         if (!is_array($links) || ($links['version'] ?? null) !== 1) {
             $wrong('version');
@@ -3026,7 +3035,7 @@ final class WpImport
             $wrong('items');
         }
         if (count($links['items']) > self::MAX_LINKS) {
-            $wrong('items（' . self::MAX_LINKS . ' 件まで）');
+            $wrong(Words::say('import.detail.too-many-items', ['where' => 'items', 'max' => self::MAX_LINKS]));
         }
         $ids = [];
         $out = [];
@@ -3100,11 +3109,11 @@ final class WpImport
             return null;
         }
         if (!is_file($path) || !is_readable($path)) {
-            throw new ImportRefused(404, 'import-invalid', 'ファイルがありません: ' . $path);
+            throw new ImportRefused(404, 'import-invalid', Words::say('import.refused.no-file', ['path' => $path]));
         }
         $room -= (int) filesize($path);
         if ($room < 0) {
-            throw new ImportRefused(413, 'import-too-large', 'エクスポートファイルと「' . self::fileName(basename($path)) . '」が、合わせて大きすぎます（' . self::megabytes(self::commandLineLimit((string) ini_get('memory_limit'))) . ' まで。php -d memory_limit=… で増やせます）。');
+            throw new ImportRefused(413, 'import-too-large', Words::say('import.refused.too-large-beside', ['file' => self::named(self::fileName(basename($path))), 'limit' => self::megabytes(self::commandLineLimit((string) ini_get('memory_limit')))]));
         }
         return json_decode((string) file_get_contents($path), true, 32) ?? false;
     }
@@ -3427,7 +3436,7 @@ final class WpImport
         $title = self::line($raw);
         if ($title === '') {
             $notes[] = self::note('title-empty');
-            return '（タイトルなし）';
+            return self::UNTITLED;
         }
         if (mb_strlen($title) > self::MAX_TITLE) {
             $notes[] = self::note('title-long', $title);
@@ -3565,7 +3574,7 @@ final class WpImport
                 $notes[] = self::note($plugin . '-title', $text);
                 $title = $text;
             } elseif ($text !== $title) {
-                $notes[] = self::note('seo-title-other', self::SEO_NAMES[$plugin] . '：' . $text);
+                $notes[] = self::note('seo-title-other', Words::keep('import.detail.plugin', ['plugin' => self::SEO_NAMES[$plugin], 'text' => $text]));
             }
         }
         if (mb_strlen($title) > self::MAX_TITLE) {
@@ -3616,7 +3625,7 @@ final class WpImport
             if ($from === '') {
                 [$text, $from] = [$candidate, $plugin];
             } elseif ($plugin !== $from && $line !== self::unturned(self::line($text))) {
-                $notes[] = self::note('seo-other', $names[$plugin] . '：' . $line);
+                $notes[] = self::note('seo-other', Words::keep('import.detail.plugin', ['plugin' => $names[$plugin], 'text' => $line]));
             }
         }
         return [$text, $from];
@@ -3673,7 +3682,7 @@ final class WpImport
             return null;
         }
         if ($value !== 0 && $value !== 1) {
-            throw new ImportRefused(422, 'import-invalid', 'サイトの検索エンジンでの表示の指定が正しくありません。移行用プラグインでもう一度エクスポートしてください（詳細: blogPublic）。', ['code' => 'blogPublic']);
+            throw new ImportRefused(422, 'import-invalid', Words::say('import.refused.blog-public'), ['code' => 'blogPublic']);
         }
         return $value;
     }
@@ -3684,7 +3693,7 @@ final class WpImport
             return null;
         }
         if ($width !== 'narrow' && $width !== 'normal') {
-            throw new ImportRefused(422, 'import-invalid', 'ページの幅の指定が正しくありません。もう一度インポートしてください（詳細: pageWidth）。', ['code' => 'pageWidth']);
+            throw new ImportRefused(422, 'import-invalid', Words::say('import.refused.page-width'), ['code' => 'pageWidth']);
         }
         return $width;
     }
@@ -3695,7 +3704,7 @@ final class WpImport
             return null;
         }
         $wrong = static function (string $where): never {
-            throw new ImportRefused(422, 'import-invalid', 'Yoast SEO のデータ（plugins/yoast.json）の内容が正しくありません。移行用プラグインでもう一度エクスポートしてください（詳細: ' . $where . '）。', ['code' => 'yoast']);
+            throw new ImportRefused(422, 'import-invalid', Words::say('import.refused.yoast', ['detail' => $where]), ['code' => 'yoast']);
         };
         if (!is_array($yoast) || ($yoast['version'] ?? null) !== 1) {
             $wrong('version');
@@ -3708,7 +3717,7 @@ final class WpImport
             $wrong('posts');
         }
         if (count($yoast['posts']) > self::MAX_LINKS) {
-            $wrong('posts（' . self::MAX_LINKS . ' 件まで）');
+            $wrong(Words::say('import.detail.too-many-items', ['where' => 'posts', 'max' => self::MAX_LINKS]));
         }
         $posts = [];
         foreach ($yoast['posts'] as $i => $p) {
@@ -3755,7 +3764,7 @@ final class WpImport
             return null;
         }
         $wrong = static function (string $where): never {
-            throw new ImportRefused(422, 'import-invalid', 'All in One SEO のデータ（plugins/aioseo.json）の内容が正しくありません。移行用プラグインでもう一度エクスポートしてください（詳細: ' . $where . '）。', ['code' => 'aioseo']);
+            throw new ImportRefused(422, 'import-invalid', Words::say('import.refused.aioseo', ['detail' => $where]), ['code' => 'aioseo']);
         };
         if (!is_array($aioseo) || ($aioseo['version'] ?? null) !== 1) {
             $wrong('version');
@@ -3771,7 +3780,7 @@ final class WpImport
             $wrong('posts');
         }
         if (count($aioseo['posts']) > self::MAX_LINKS) {
-            $wrong('posts（' . self::MAX_LINKS . ' 件まで）');
+            $wrong(Words::say('import.detail.too-many-items', ['where' => 'posts', 'max' => self::MAX_LINKS]));
         }
         $posts = [];
         foreach ($aioseo['posts'] as $i => $p) {
@@ -3878,7 +3887,7 @@ final class WpImport
      */
     private static function fitReport(array $report): array
     {
-        $fits = static fn (array $r): bool => strlen((string) json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)) <= self::MAX_REPORT - 100_000;
+        $fits = static fn (array $r): bool => self::jsonBytes($r) + max(0, self::moreWhenSaid($r)) <= self::MAX_REPORT - 100_000;
         foreach ([20, 0] as $keep) {
             if ($fits($report)) {
                 return $report;
@@ -3934,9 +3943,81 @@ final class WpImport
         return $report;
     }
 
+    private static function jsonBytes(mixed $value): int
+    {
+        return strlen((string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
+    /**
+     * How many bytes more a report's sentences take said than kept (a key is shorter than its sentence,
+     * and a short word of the old site's with its key longer than the two said): the report is within
+     * MAX_REPORT as it is kept and as it is answered. In Japanese whatever the request's language, so that
+     * what an import keeps does not go with who imports (the English is about as long: admin-english.md §34).
+     */
+    private static function moreWhenSaid(array $report): int
+    {
+        $words = Words::in('ja');
+        $known = [];
+        $more = static function (mixed $kept, int $most) use ($words, &$known): int {
+            if (!is_array($kept)) {
+                return 0;
+            }
+            if (isset($kept['word']) && $kept['with'] === []) {
+                return $known[$kept['word']] ??= self::jsonBytes($words->read($kept)) - self::jsonBytes($kept);
+            }
+            return self::jsonBytes(mb_substr(WpContent::read($kept, $words), 0, $most)) - self::jsonBytes($kept);
+        };
+        $bytes = $more($report['acf']['refused']['message'] ?? '', PHP_INT_MAX);
+        foreach ([$report['items'], $report['acf']['types'] ?? [], $report['acf']['entries'] ?? []] as $lines) {
+            foreach ($lines as $line) {
+                $bytes += $more($line['message'] ?? '', PHP_INT_MAX);
+                foreach ($line['notes'] ?? [] as $note) {
+                    $bytes += $more($note['message'], PHP_INT_MAX) + $more($note['detail'] ?? '', 200);
+                }
+            }
+        }
+        return $bytes;
+    }
+
+    /**
+     * A report in the language of now, for an answer: its sentences, kept as Words::keep makes them, said
+     * (each post's and page's, each thing's and type's of ACF's, and their notes'). One kept before
+     * 2026-12-22 has them as text, in Japanese, and is answered as it is.
+     */
+    private static function said(array $report): array
+    {
+        $words = Words::now();
+        $line = static function (array $line) use ($words): array {
+            if (is_array($line['message'] ?? null)) {
+                $line['message'] = $words->read($line['message']);
+            }
+            if (($line['notes'] ?? []) !== []) {
+                $line['notes'] = WpContent::said($line['notes']);
+            }
+            return $line;
+        };
+        if (isset($report['file']['name'])) {
+            $report['file']['name'] = self::named((string) $report['file']['name']);
+        }
+        $report['items'] = array_map($line, $report['items']);
+        foreach (['types', 'entries'] as $list) {
+            if (isset($report['acf'][$list])) {
+                $report['acf'][$list] = array_map($line, $report['acf'][$list]);
+            }
+        }
+        if (isset($report['acf']['refused'])) {
+            $report['acf']['refused'] = $line($report['acf']['refused']);
+        }
+        return $report;
+    }
+
     /** Every string in it as UTF-8 (a stray byte replaced). */
     private static function utf8Deep(mixed $value): mixed
     {
+        // (A sentence kept with nothing of the old site's in it: one array for all the notes that say it.)
+        if (is_array($value) && isset($value['word']) && ($value['with'] ?? null) === []) {
+            return $value;
+        }
         if (is_string($value)) {
             return mb_check_encoding($value, 'UTF-8') ? $value : mb_convert_encoding($value, 'UTF-8', 'UTF-8');
         }
@@ -3951,7 +4032,7 @@ final class WpImport
     }
 
     /**
-     * The page builders an item was made with (wp-import.md §4.4), in the report's words, or null: by the
+     * The page builders an item was made with (wp-import.md §4.4), as a note's detail, or null: by the
      * post meta they keep a page's design in (Wxr's "builderMeta"), the shortcodes they write its content
      * as ("[[vc_row]]" is the words of one, not one) or the blocks that hold a builder's layout (Divi 5's,
      * SiteOrigin's layout block: a page of blocks may have no meta; a library of blocks, Kadence's and the
@@ -3959,7 +4040,7 @@ final class WpImport
      * looks. The names of the meta, the shortcodes and the blocks are from memory, not checked against the
      * builders.
      */
-    private static function builderOf(array $it): ?string
+    private static function builderOf(array $it): string|array|null
     {
         $meta = is_array($it['builderMeta'] ?? null) ? $it['builderMeta'] : [];
         $content = (string) ($it['content'] ?? '');
@@ -3978,7 +4059,7 @@ final class WpImport
             $found[] = 'Beaver Builder';
         }
         if ($has('/(?<!\[)\[fusion_builder_container\b/')) {
-            $found[] = 'Avada（Fusion Builder）';
+            $found[] = Words::keep('import.detail.avada');
         }
         if (isset($meta['_bricks_page_content_2'])) {
             $found[] = 'Bricks';
@@ -3995,13 +4076,13 @@ final class WpImport
         if (isset($meta['_cornerstone_data']) || $has('/(?<!\[)\[cs_(?:section|content)\b/')) {
             $found[] = 'Cornerstone';
         }
-        return $found === [] ? null : implode('・', $found);
+        return $found === [] ? null : WpContent::listed($found, 'import.detail.separator');
     }
 
     /** A note of a page's line in the report: its detail one line of metadata (unturned), 200 characters at most. */
-    private static function note(string $kind, string $detail = ''): array
+    private static function note(string $kind, string|array $detail = ''): array
     {
-        return ['kind' => $kind, 'message' => self::MESSAGES[$kind], 'detail' => mb_substr(self::unturned($detail), 0, 200), 'near' => ''];
+        return ['kind' => $kind, 'message' => Words::keep(self::MESSAGES[$kind], $kind === 'title-empty' ? ['title' => self::UNTITLED] : []), 'detail' => WpContent::cut($detail, self::unturned(...)), 'near' => ''];
     }
 
     /**
@@ -4027,20 +4108,30 @@ final class WpImport
         return $out;
     }
 
-    /** Why one is not made, as the report says it. */
-    private function skipMessage(string $reason): string
+    /** Why one is not made, as the report keeps it. */
+    private function skipped(string $reason): array
     {
-        return $reason === 'too-many' ? sprintf(self::SKIPS['too-many'], number_format($this->elements), number_format((int) $this->format->schema()['limits']['nodes'])) : self::SKIPS[$reason];
+        return Words::keep(self::SKIPS[$reason], $this->limitsSaid($reason));
+    }
+
+    /** What fills the sentence of why something is not made: the limit it is past, where the sentence says it. */
+    private function limitsSaid(string $reason): array
+    {
+        return match ($reason) {
+            'too-long' => ['bytes' => Wxr::MAX_CONTENT],
+            'too-many' => ['elements' => number_format($this->elements), 'parts' => number_format((int) $this->format->schema()['limits']['nodes'])],
+            default => [],
+        };
     }
 
     /** Why this site cannot take one in, or null. */
     private function usable(array $site): ?string
     {
         if ($site['edition']) {
-            return 'エディションのあるサイトには、まだインポートできません。';
+            return Words::say('import.refused.edition');
         }
         if (!$site['site'] && !$site['blog']) {
-            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ホームページ・ブログ）を決めてからインポートしてください。';
+            return Words::say('import.refused.no-site-kind');
         }
         return null;
     }
@@ -4122,14 +4213,12 @@ final class WpImport
      */
     private static function tooLargeWith(int $limit, bool $forms = false): string
     {
-        return $forms
-            ? 'エクスポートファイルと、一緒に送るアドレスの対応表・SEO プラグインのデータ・Contact Form 7 のフォームが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast --aioseo --forms）。'
-            : 'エクスポートファイルと、一緒に送るアドレスの対応表・SEO プラグインのデータが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast --aioseo）。';
+        return Words::say($forms ? 'import.refused.too-large-with-forms' : 'import.refused.too-large-with', ['limit' => self::megabytes($limit)]);
     }
 
     private static function tooLarge(int $limit): string
     {
-        return 'ファイルが大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください。大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。';
+        return Words::say('import.refused.too-large', ['limit' => self::megabytes($limit)]);
     }
 
     /**
@@ -4141,7 +4230,7 @@ final class WpImport
     private static function failed(\Throwable $e): array
     {
         error_log('wge: WordPress import failed: ' . get_class($e) . ': ' . $e->getMessage());
-        return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください。')];
+        return [500, self::refusal('import-failed', Words::say('import.refused.failed'))];
     }
 
     private static function refusal(string $reason, string $message): array
@@ -4149,11 +4238,16 @@ final class WpImport
         return ['ok' => false, 'reason' => $reason, 'message' => $message];
     }
 
-    /** The file's name as said in the report: one line, 200 characters at most. */
+    /** The file's name as kept in the report: one line, 200 characters at most; '' for none (named()). */
     private static function fileName(mixed $name): string
     {
-        $name = is_string($name) ? self::line($name) : '';
-        return $name === '' ? '（名前なし）' : mb_substr($name, 0, 200);
+        return is_string($name) ? mb_substr(self::line($name), 0, 200) : '';
+    }
+
+    /** A file's name as an answer says it: one without a name, in the words of whoever reads it. */
+    private static function named(string $name): string
+    {
+        return $name === '' ? Words::say('import.file.no-name') : $name;
     }
 
     private function hasTable(string $table): bool

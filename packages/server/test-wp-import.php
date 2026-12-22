@@ -48,6 +48,7 @@ use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Taxonomy;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Server\WpContent;
 use WebGenEngine\Server\WpImport;
 use WebGenEngine\Server\Wxr;
@@ -57,6 +58,12 @@ use WebGenEngine\Source\SourceFormat;
 
 $failures = [];
 $passed = 0;
+/** The sentences of a table of keys (WpContent::MESSAGES and such), in Japanese. */
+$inJa = static fn (array $keys): array => array_map(static fn (string $key): string => Words::in('ja')->t($key), $keys);
+/** A kept report as the import answered it: without what is told of each page now (is it here, in the trash). */
+$asMade = static fn (array $report): array => array_replace($report, ['items' => array_map(static fn (array $i): array => array_diff_key($i, ['here' => 1, 'trash' => 1]), $report['items'])]);
+/** The server's own words of the import in a language, by key (words/<language>/import*.json). */
+$tableOf = static fn (string $lang): array => array_merge(...array_map(static fn (string $group): array => json_decode((string) file_get_contents(__DIR__ . "/words/{$lang}/{$group}.json"), true, 8, JSON_THROW_ON_ERROR), ['import', 'import-content', 'import-data', 'import-theme']));
 
 function check(bool $ok, string $what): void
 {
@@ -363,7 +370,7 @@ sort($notes);
 $expected = ['code', 'cover', 'dynamic', 'embed', 'file', 'heading1', 'html', 'list-complex', 'media', 'nextpage', 'old-file', 'old-link', 'plugin-block', 'reusable', 'reusable-missing', 'script', 'shortcode', 'table-complex', 'unsafe-link'];
 check($notes === $expected, 'every place to fix by hand is said: ' . json_encode($notes));
 $dynamic = array_values(array_filter(itemOf($report, 100)['notes'], static fn (array $n): bool => $n['kind'] === 'dynamic'));
-check(array_column($dynamic, 'detail') === ['core/latest-posts', 'snow-monkey-blocks/recent-posts'] && $dynamic[0]['near'] === '駐車場' && $dynamic[0]['message'] === WpContent::MESSAGES['dynamic'], 'a note says what (the block\'s name), why, and the heading it is under');
+check(array_column($dynamic, 'detail') === ['core/latest-posts', 'snow-monkey-blocks/recent-posts'] && $dynamic[0]['near'] === '駐車場' && $dynamic[0]['message'] === Words::in('ja')->t(WpContent::MESSAGES['dynamic']), 'a note says what (the block\'s name), why, and the heading it is under');
 check(count(itemOf($report, 100)['images']) === 8 && itemOf($report, 100)['images'][0] === ['url' => 'https://old.example.com/wp-content/uploads/2024/05/cafe.jpg', 'alt' => '店の外観', 'where' => 'featured', 'near' => ''], 'the pictures, each with its old address, in the report');
 
 $draftId = $byWp[101];
@@ -384,7 +391,7 @@ $terms = json_decode((string) $db->query("SELECT terms FROM wp_import_items WHER
 check($terms === [['taxonomy' => 'category', 'slug' => 'news'], ['taxonomy' => 'post_tag', 'slug' => 'event'], ['taxonomy' => 'post_tag', 'slug' => '%e5%ad%a3%e7%af%80']], 'each post\'s terms are kept for later (§8)');
 check((int) $db->query('SELECT COUNT(*) FROM wp_import_items')->fetchColumn() === 12 && $db->query("SELECT source FROM wp_import_items WHERE page = 'company-index'")->fetchColumn() === 'https://old.example.com/?page_id=200', 'what was taken in is remembered by its guid');
 $runRow = $db->query('SELECT at, actor, file, sha256, created, already, report FROM wp_imports')->fetch(PDO::FETCH_ASSOC);
-check((int) $runRow['at'] === $clock && $runRow['actor'] === 'chief' && $runRow['file'] === 'export.xml' && $runRow['sha256'] === hash('sha256', $blocksXml) && (int) $runRow['created'] === 12 && (int) $runRow['already'] === 0 && json_decode($runRow['report'], true) === $report, 'the import is recorded with its report');
+check((int) $runRow['at'] === $clock && $runRow['actor'] === 'chief' && $runRow['file'] === 'export.xml' && $runRow['sha256'] === hash('sha256', $blocksXml) && (int) $runRow['created'] === 12 && (int) $runRow['already'] === 0 && $asMade($importer->handle('GET', '/api/import/runs/1', '', 'chief')[1]['report']) === $report, 'the import is recorded with its report');
 check(!str_contains($runRow['report'], 'not-kept-anywhere') && !str_contains($runRow['report'], 'tenchou@example.com'), 'no password nor e-mail address in the record');
 
 // The pages as the site and the editor have them.
@@ -1258,7 +1265,7 @@ foreach (['no file' => $tmp . '/no-such.xml', 'a blank file' => $tmp . '/blank.x
     }
 }
 check(count($ends) === 8 && str_contains($ends['too many'], '項目が多すぎます') && str_contains($ends['deep'], '入れ子') && str_contains($ends['a feed'], 'RSS') && array_filter($ends, static fn (string $m): bool => !str_ends_with($m, '。')) === [],'each refusal of the file ends with 「。」: ' . json_encode($ends, JSON_UNESCAPED_UNICODE));
-preg_match_all("/'[^'\\n]*(?:取り込|固定ページ|箱（Html）|確かめ)[^'\\n]*'/u", implode("\n", [...array_values(WpContent::MESSAGES), ...array_values(WpImport::MESSAGES)]) . "\n" . (string) file_get_contents(__DIR__ . '/WpImport.php') . (string) file_get_contents(__DIR__ . '/Wxr.php'), $old);
+preg_match_all("/'[^'\\n]*(?:取り込|固定ページ|箱（Html）|確かめ)[^'\\n]*'/u", implode("\n", array_map(static fn (string $m): string => "'{$m}'", $tableOf('ja'))) . "\n" . (string) file_get_contents(__DIR__ . '/WpImport.php') . (string) file_get_contents(__DIR__ . '/Wxr.php'), $old);
 check($old[0] === [], 'the server says インポート, ページ, 「HTML」の部品 and 確認 (wording.md): ' . json_encode(array_slice($old[0], 0, 3), JSON_UNESCAPED_UNICODE));
 
 // ------------------------------------------------- part 18: the third review (2026-12-11)
@@ -1288,21 +1295,21 @@ check(($state18['runs'][0]['created'] ?? null) === 1 && ($kept18['report']['coun
 $db18 = $api18 = null;
 
 // L4: the source's <!-- --> is said as 「<!-- --> のコメント」 where the report also counts the blog's comments (wording.md §3.6).
-$skips18 = (new ReflectionClassConstant(WpImport::class, 'SKIPS'))->getValue();
+$skips18 = $inJa((new ReflectionClassConstant(WpImport::class, 'SKIPS'))->getValue());
 check(str_contains($skips18['too-many'], '画像の元のアドレスを書いた <!-- --> のコメント') && !str_contains($skips18['too-many'], 'アドレスのコメント'), 'too many: the comments the pictures\' addresses are written in are 「<!-- --> のコメント」: ' . $skips18['too-many']);
 
 // L7: every sentence of the import the screen shows ends with 「。」, as the export's refusals do
 // (wording.md §3.6): the notes, why one is not made, the refusals.
 $said18 = [];
-foreach ([...WpContent::MESSAGES, ...WpImport::MESSAGES] as $k => $m) {
+foreach ($inJa([...WpContent::MESSAGES, ...WpImport::MESSAGES]) as $k => $m) {
     $said18["note {$k}"] = $m;
 }
 foreach ($skips18 as $k => $m) {
     $said18["skip {$k}"] = $m;
 }
-preg_match_all("/(?:refusal\\(|ImportRefused\\(\\d+, )'[a-z-]+', '([^']*[^\\x00-\\x7F][^']*)'\\)/u", (string) file_get_contents(__DIR__ . '/WpImport.php'), $refusals18);
-foreach ($refusals18[1] as $n => $m) {
-    $said18["refusal {$n}"] = $m;
+$refusals18 = array_filter($tableOf('ja'), static fn (string $k): bool => preg_match('/^import\.(?:refused|steps|limit|blocks|wxr)\./', $k) === 1 && $k !== 'import.refused.no-file', ARRAY_FILTER_USE_KEY);
+foreach ($refusals18 as $k => $m) {
+    $said18["refusal {$k}"] = $m;
 }
 $usable18 = new ReflectionMethod(WpImport::class, 'usable');
 $said18['an edition'] = (string) $usable18->invoke($imp18, ['edition' => true, 'site' => true, 'blog' => true]);
@@ -1310,7 +1317,7 @@ $said18['no kind of site'] = (string) $usable18->invoke($imp18, ['edition' => fa
 [, $empty18] = $imp18->handle('POST', '/api/import', '', 'chief');
 $said18['too large'] = (string) ($empty18['message'] ?? '');
 $open18 = array_filter($said18, static fn (string $m): bool => !str_ends_with($m, '。'));
-check(count($refusals18[1]) === 5 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
+check(count($refusals18) > 30 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
 $imp18 = null;
 
 // ------------------------------------------------- part 19: an export split into files (content/links.json, §12.1)
@@ -1578,7 +1585,7 @@ $elements21 = WpContent::elementsFor((string) ini_get('memory_limit'));
 $m21 = $byKey21($mixed21);
 check($s === 200 && ($m21['long']['reason'] ?? null) === 'too-long' && ($m21['many']['reason'] ?? null) === 'too-many' && ($m21['after']['source'] ?? null) === "<Text>あと</Text>\n" && $mixed21['counts']['refused'] === 2, 'a piece too long or of too many elements is not made, saying why; the next one is: ' . json_encode(array_map(static fn (array $i): ?string => $i['reason'] ?? null, $m21)));
 check(str_contains($m21['many']['message'] ?? '', number_format($elements21)), 'too many: the elements this server takes are said: ' . ($m21['many']['message'] ?? ''));
-$refusals21 = (new ReflectionClassConstant(WpImport::class, 'BLOCK_REFUSALS'))->getValue();
+$refusals21 = $inJa((new ReflectionClassConstant(WpImport::class, 'BLOCK_REFUSALS'))->getValue());
 check(count($refusals21) === 5 && array_filter($refusals21, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'why a piece is not converted, each a sentence that ends (wording.md §3.6)');
 // A site that cannot take an export in cannot have its blocks converted either.
 $edDb21 = TestDb::open('sqlite::memory:');
@@ -1882,7 +1889,7 @@ check($s === 200 && ($k22['block']['source'] ?? null) === "<Text>[contact-form-7
 [$db22t, $api22t] = [null, null];
 
 // What the screen is told of each (D2c labels them): sentences of the screen's words.
-$said22 = $hasForms22 ? WpContent::FORM_MESSAGES : [];
+$said22 = $hasForms22 ? $inJa(WpContent::FORM_MESSAGES) : [];
 check(array_keys($said22) === ['cf7-inline', 'cf7-missing', 'cf7-limit', 'cf7-twice', 'cf7-old', 'cf7-in-part', 'cf7-moved', 'cf7-total'], 'the kinds of note of the forms (cf7-moved: §2.11, cf7-total: §2.12): ' . json_encode(array_keys($said22)));
 $open22 = array_filter($said22, static fn (string $m): bool => !str_ends_with($m, '。') || preg_match('/足す|外す|外し|消す|確かめ|打つ|書き出|取り込|写す|写し|下見|中身/u', $m) === 1);
 check($said22 !== [] && $open22 === [], 'each ends with 「。」, in the screen\'s words (wording.md): ' . json_encode($open22, JSON_UNESCAPED_UNICODE));
@@ -2098,7 +2105,7 @@ check($s24 === 200 && ($r24['report']['forms']['items'][0]['name'] ?? null) === 
 // keeps the server's time limit). One import puts MAX_PLACED components at most; past it, the words
 // stay, said (cf7-total). 125 places of forms of 999 components: 100 put, 25 left.
 $maxPlaced24 = defined($importForms24 . '::MAX_PLACED') ? constant($importForms24 . '::MAX_PLACED') : null;
-check($maxPlaced24 === 100_000 && str_contains(WpContent::FORM_MESSAGES['cf7-total'] ?? '', number_format($maxPlaced24)), 'one import puts ' . json_encode($maxPlaced24) . ' components of forms at most, as its note says');
+check($maxPlaced24 === 100_000 && str_contains(Words::in('ja')->t(WpContent::FORM_MESSAGES['cf7-total'] ?? ''), number_format($maxPlaced24)) && str_contains(Words::in('en')->t(WpContent::FORM_MESSAGES['cf7-total'] ?? ''), number_format($maxPlaced24)), 'one import puts ' . json_encode($maxPlaced24) . ' components of forms at most, as its note says');
 $text24 = str_repeat("  <Text>a</Text>\n", 997);
 $heavy24 = array_map(static fn (int $i): array => ['id' => $i, 'hash' => null, 'title' => 't' . $i, 'name' => 'h-' . $i, 'source' => "<Form name=\"h-{$i}\">\n{$text24}  <Submit>送信</Submit>\n</Form>\n"], range(1, 125));
 $pages24 = [];
@@ -2521,9 +2528,8 @@ check($s === 200 && substr_count($linesSrc25, '<Br />') === 49 && str_contains($
 [$dbL25, $apiL25, $impL25] = [null, null, null];
 
 // The sentences said (wording.md): each ends with 「。」, none with the words replaced.
-$said25 = $hasAcf25 ? [...array_values(AcfValue::NOTES), ...array_values(ImportData::MESSAGES)] : [];
-preg_match_all("/ImportRefused\\(\\d+, '[a-z-]+', '([^']*)'(?:\\)|, \\[)/u", (string) @file_get_contents(__DIR__ . '/WpData.php'), $thrown25);
-$said25 = [...$said25, ...$thrown25[1]];
+$said25 = $hasAcf25 ? $inJa([...array_values(AcfValue::NOTES), ...array_values(ImportData::MESSAGES)]) : [];
+$said25 = [...$said25, ...array_values(array_filter($tableOf('ja'), static fn (string $k): bool => str_starts_with($k, 'import-data.refused.'), ARRAY_FILTER_USE_KEY))];
 preg_match_all("/(?:取り込|固定ページ|箱（Html）|確かめ|書き出)/u", implode("\n", $said25), $old24w);
 check(count($said25) > 10 && array_filter($said25, static fn (string $m): bool => !str_ends_with($m, '。')) === [] && $old24w[0] === [], 'every sentence of ACF\'s import ends with 「。」 and uses the screens\' words: ' . json_encode(array_values(array_filter($said25, static fn (string $m): bool => !str_ends_with($m, '。'))), JSON_UNESCAPED_UNICODE));
 
@@ -2662,7 +2668,7 @@ $sendL25b = static fn (bool $dryRun): string => json_encode(['name' => 'acf.xml'
 $r25b = $done25b['report'] ?? null;
 check($s === 200 && ($r25b['acf'] ?? null) !== null, 'with the table of addresses: 200: ' . json_encode([$s, $done25b['reason'] ?? null, $done25b['message'] ?? null], JSON_UNESCAPED_UNICODE));
 check($codes25($entryOf25($r25b, 31)) === ['guide_page:elsewhere', 'related:elsewhere', 'related:missing'], 'a post and a product of another of the export\'s files: said as such, not as missing (one of no file: missing): ' . json_encode($entryOf25($r25b, 31), JSON_UNESCAPED_UNICODE));
-check(str_contains(AcfValue::NOTES['elsewhere'] ?? '', '別の WordPress のエクスポートファイル'), 'and in words that say so: ' . (AcfValue::NOTES['elsewhere'] ?? '(none)'));
+check(str_contains(Words::in('ja')->t(AcfValue::NOTES['elsewhere'] ?? ''), '別の WordPress のエクスポートファイル'), 'and in words that say so: ' . Words::in('ja')->t(AcfValue::NOTES['elsewhere'] ?? '(none)'));
 check(($fields25($db25b, 'data-product-to-list')['guide_page'] ?? null) === '/product/' && $codes25($entryOf25($r25b, 36)) === [], 'a page link to the old list of the post type: the list the import made (/product/): ' . json_encode([$fields25($db25b, 'data-product-to-list'), $entryOf25($r25b, 36)], JSON_UNESCAPED_UNICODE));
 check(($fields25($db25b, 'data-product-to-company')['guide_page'] ?? null) === '/company/' && $codes25($entryOf25($r25b, 37)) === [], 'a page link to a page taken in: its new address: ' . json_encode($fields25($db25b, 'data-product-to-company'), JSON_UNESCAPED_UNICODE));
 check(($fields25($db25b, 'data-product-to-gone')['guide_page'] ?? null) === 'https://old.example.com/gone/' && $codes25($entryOf25($r25b, 38)) === ['guide_page:old-address'], 'an address of the old site where nothing was taken in: kept, and said: ' . json_encode([$fields25($db25b, 'data-product-to-gone'), $entryOf25($r25b, 38)], JSON_UNESCAPED_UNICODE));
@@ -3494,6 +3500,221 @@ if ($hasSteps35) {
     check($afterCommit35 === [500, 12, 200, 1, 12, 12, 1, true], 'stopped after COMMIT, sent again: what was written is the answer, nothing written twice: ' . json_encode($afterCommit35));
 }
 $dbOne35 = $apiOne35 = $one35 = $db35 = $api35 = $imp35 = $dbC35 = $impC35 = $dbM35 = $apiM35 = $impM35 = $dbB35 = $impB35 = $impP35 = $dbW35 = $apiW35 = $dbL35 = $apiL35 = $impT35 = $dbD35 = $impD35 = null;
+
+// ------------------------------------------------- part 36: the screens in English (admin-english.md §34)
+
+// An import's answers are in the language of the request; its report is kept as keys and what fills
+// them, and read in the language of whoever opens it. What an import makes (the pages' sources, their
+// titles, ids and addresses, the pictures) is the same whatever the language.
+$in36 = static function (string $lang, \Closure $do): mixed {
+    $before = Words::speak(Words::in($lang));
+    try {
+        return $do();
+    } finally {
+        Words::speak($before);
+    }
+};
+$isJa36 = static fn (string $text): bool => preg_match('/[\x{3001}-\x{303F}\x{3040}-\x{30FF}\x{3400}-\x{9FFF}\x{FF01}-\x{FF60}]/u', $text) === 1;
+/** What an answer says to people, in order (each message, detail and note), taken out of it. */
+$said36 = static function (mixed &$value, string $at = '') use (&$said36): array {
+    $out = [];
+    if (is_array($value)) {
+        foreach ($value as $k => &$v) {
+            if (in_array($k, ['message', 'detail', 'note'], true)) {
+                $out[] = [$at . '.' . $k, $v];
+                $v = '*';
+            } else {
+                $out = [...$out, ...$said36($v, is_int($k) ? $at : $at . '.' . $k)];
+            }
+        }
+    }
+    return $out;
+};
+/** What a report keeps to say (the same places), as it is in the database. */
+$keptOf36 = static function (PDO $db) use ($said36): array {
+    $report = json_decode((string) $db->query('SELECT report FROM wp_imports ORDER BY id DESC LIMIT 1')->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
+    return $said36($report);
+};
+/** A report as the screen gets it (an empty list of the numbers is {} in PHP's answer, an object: never ===). */
+$asSent36 = static fn (array $report): array => json_decode(json_encode($report, JSON_THROW_ON_ERROR), true);
+/** Every string that fills a kept sentence (the site's own words), at any depth. */
+$fills36 = static function (mixed $kept) use (&$fills36): array {
+    return is_string($kept) ? [$kept] : (is_array($kept) ? array_merge([], ...array_map($fills36, array_values($kept['with'] ?? $kept['list'] ?? []))) : []);
+};
+$made36 = static fn (PDO $db): array => [
+    $db->query('SELECT p.id, p.draft_source, p.draft_revision, p.published, m.title, m.date, m.description, m.path, m.seo_title, m.noindex FROM pages p LEFT JOIN page_meta m ON m.id = p.id ORDER BY p.id')->fetchAll(PDO::FETCH_ASSOC),
+    $db->query('SELECT source, page, kind, terms FROM wp_import_items ORDER BY source')->fetchAll(PDO::FETCH_ASSOC),
+];
+$site36 = static function (string $name) use ($siteWithBlog, $format, $now): array {
+    [$db, $api] = $siteWithBlog($name);
+    return [$db, new WpImport($db, $api, $format, now: $now)];
+};
+$acfSiteOf36 = static function (string $name, ?array $declaration) use ($acfSite25): array {
+    [$db, , $imp] = $acfSite25($name, $declaration);
+    return [$db, $imp];
+};
+// The files of parts 4, 6 and 25, and one of what those do not have: builders, a broken gradient, a
+// title too long, SEO plugins' words, a reusable part that is not there, one that uses itself.
+$more36 = $export([
+    $wp(1, 'page', '<!-- wp:block {"ref":77} /-->' . "\n" . '<!-- wp:block {"ref":3} /-->', ['title' => '部品']),
+    $wp(2, 'post', '[et_pb_section]<p>本文</p>[/et_pb_section][fusion_builder_container]文[/fusion_builder_container]', ['title' => '']),
+    $wp(3, 'wp_block', '<!-- wp:block {"ref":3} /-->', ['title' => '自分自身']),
+    $wp(4, 'post', str_repeat('あ', 400_000), ['title' => '長い本文']),
+    $wp(4, 'post', '<p>二つ目</p>', ['title' => '同じもの']),
+    $wp(5, 'post', '<p>英語の題</p>', ['title' => 'x', 'extra' => $f25('ssp_meta_title', 'x', '検索結果の題 | %_site_title_%') . $f25('_yoast_wpseo_title', 'x', '別の検索結果の題')]),
+]);
+// Two values of 120 lines in a post's table: both named in one detail.
+$lines36 = $export25([$wp(71, 'post', '<p>本文。</p>', ['extra' => $f25('memo', 'field_post_memo', $memo25) . $f25('log', 'field_post_log', $memo25)])]);
+$linesAcf36 = ['v' => 1, 'types' => [], 'posts' => array_map(static fn (array $f): array => ['label' => $f[0], 'kind' => 'longtext', 'how' => 'longtext', 'from' => 'acf', 'key' => 'field_post_' . $f[1], 'meta' => $f[1], 'max' => 5000], [['メモ', 'memo'], ['記録', 'log']]), 'pages' => []];
+$kinds36 = [
+    'blocks' => [static fn (string $l): array => $site36('en-blocks-' . $l), $send($blocksXml, false), $send($blocksXml, true)],
+    'classic' => [static fn (string $l): array => $site36('en-classic-' . $l), $send($classicXml, false), $send($classicXml, true)],
+    'more' => [static fn (string $l): array => $site36('en-more-' . $l), $send($more36, false), $send($more36, true)],
+    'acf, lines' => [static fn (string $l): array => $acfSiteOf36('en-acf-lines-' . $l, null), $send25($lines36, false, $linesAcf36), $send25($lines36, true, $linesAcf36)],
+    'acf' => [static fn (string $l): array => $acfSiteOf36('en-acf-' . $l, $shared25['declaration']), $send25($xml25, false, $acf25), $send25($xml25, true, $acf25)],
+    'acf, no types' => [static fn (string $l): array => $acfSiteOf36('en-acf-none-' . $l, null), $send25($xml25, false, $acf25), $send25($xml25, true, $acf25)],
+    'acf, a type changed' => [static fn (string $l): array => $acfSiteOf36('en-acf-changed-' . $l, $changed25), $send25($xml25, false, $acf25), $send25($xml25, true, $acf25)],
+];
+$used36 = [];
+foreach ($kinds36 as $what36 => [$siteOf36, $body36, $dry36]) {
+    $of36 = [];
+    foreach (['ja', 'en'] as $lang36) {
+        [$db36, $imp36] = $siteOf36($lang36);
+        [$s, $check36] = $in36($lang36, static fn (): array => $imp36->handle('POST', '/api/import', $dry36, 'chief'));
+        [$s2, $done36] = $in36($lang36, static fn (): array => $imp36->handle('POST', '/api/import', $body36, 'chief'));
+        $read36 = static fn (string $lang): array => $asMade($in36($lang, static fn (): array => $imp36->handle('GET', '/api/import/runs/' . ($done36['run'] ?? 0), '', 'chief'))[1]['report'] ?? ['items' => []]);
+        $of36[$lang36] = ['status' => [$s, $s2], 'check' => $asSent36($check36['report'] ?? []), 'done' => $asSent36($done36['report'] ?? []), 'ja' => $read36('ja'), 'en' => $read36('en'), 'kept' => $s2 === 200 ? $keptOf36($db36) : [], 'made' => $s2 === 200 ? $made36($db36) : [], 'db' => (string) $db36->query('SELECT report FROM wp_imports')->fetchColumn()];
+        if ($lang36 === 'en' && $what36 === 'blocks') {
+            // A report kept before there were keys: its text as it is, to whoever reads it.
+            $old36 = $of36['ja']['done'];
+            $db36->prepare('UPDATE wp_imports SET report = ?, file = ?')->execute([json_encode($old36, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), '（名前なし）']);
+            check($read36('ja') === $old36 && $read36('en') === $old36, 'a report of before 2026-12-22 (its sentences text, in Japanese) is shown as it is, in either language');
+            check($in36('en', static fn (): array => $imp36->handle('GET', '/api/import', '', 'chief'))[1]['runs'][0]['file'] === '（名前なし）', 'and the name of its file as it was kept');
+        }
+        [$db36, $imp36] = [null, null];
+    }
+    [$ja36, $en36] = [$of36['ja'], $of36['en']];
+    check($ja36['status'] === [200, 200] && $en36['status'] === [200, 200] && $ja36['made'] === $en36['made'] && $ja36['made'][0] !== [], "{$what36}: what an import makes is the same, asked in Japanese or in English: " . json_encode([$ja36['status'], $en36['status'], count($ja36['made'][0] ?? [])]));
+    check($ja36['db'] !== '' && $ja36['db'] === $en36['db'], "{$what36}: and the report kept is the same, byte for byte");
+    check($ja36['ja'] === $ja36['done'] && $en36['ja'] === $ja36['done'] && $ja36['en'] === $en36['done'] && $en36['en'] === $en36['done'], "{$what36}: imported in either language, its report is read in that of whoever opens it");
+    [$plainJa36, $plainEn36] = [$ja36['done'], $en36['done']];
+    [$wordsJa36, $wordsEn36] = [$said36($plainJa36), $said36($plainEn36)];
+    check($plainJa36 === $plainEn36 && array_column($wordsJa36, 0) === array_column($wordsEn36, 0) && count($wordsEn36) === count($en36['kept']) && $wordsEn36 !== [], "{$what36}: only what it says differs between the languages (" . count($wordsEn36) . ' texts)');
+    [$checkJa36, $checkEn36] = [$ja36['check'], $en36['check']];
+    $checkedEn36 = $said36($checkEn36);
+    check(count($said36($checkJa36)) === count($checkedEn36) && $checkJa36 === $checkEn36, "{$what36}: the check too");
+    $left36 = [];
+    foreach ($wordsEn36 as $n => [$at36, $text36]) {
+        $kept36 = $en36['kept'][$n][1] ?? null;
+        if (is_string($kept36)) {
+            // Words of the old site's, with none of WGE's: as they are, in both.
+            $text36 === $kept36 && $wordsJa36[$n][1] === $kept36 && !str_ends_with($at36, 'message') || $left36[] = [$at36, $text36];
+            continue;
+        }
+        $used36[$kept36['word'] ?? $kept36['between'] ?? '?'] = true;
+        $bare36 = str_replace(array_filter($fills36($kept36), static fn (string $f): bool => $f !== ''), '', $text36);
+        if ($isJa36($bare36) || $text36 === '' || $text36 === $wordsJa36[$n][1] && !str_starts_with((string) ($kept36['word'] ?? ''), 'import-content.detail.component')) {
+            $left36[] = [$at36, $text36];
+        }
+    }
+    check($left36 === [], "{$what36}: in English, no Japanese but the site's own words: " . json_encode(array_slice($left36, 0, 5), JSON_UNESCAPED_UNICODE));
+}
+check(count($used36) > 45 && isset($used36['import.detail.separator'], $used36['import.detail.plugin'], $used36['import-data.detail.separator'], $used36['import-data.detail.field'], $used36['import-data.refused.changed'], $used36['import-data.refused.not-saved'], $used36['import.skip.duplicate'], $used36['import.skip.too-long']), 'the sentences kept that these imports say: ' . count($used36) . ': ' . json_encode(array_keys($used36)));
+$kinds36 = $of36 = $ja36 = $en36 = null;
+
+// Every sentence a table of codes names is said in both languages (each code has its key).
+$tables36 = [WpContent::MESSAGES, WpContent::FORM_MESSAGES, WpImport::MESSAGES, (new ReflectionClassConstant(WpImport::class, 'SKIPS'))->getValue(), (new ReflectionClassConstant(WpImport::class, 'BLOCK_REFUSALS'))->getValue(), AcfValue::NOTES, ImportData::MESSAGES];
+[$jaTable36, $enTable36] = [$tableOf('ja'), $tableOf('en')];
+$missing36 = array_filter(array_merge([], ...array_map('array_values', $tables36)), static fn (string $key): bool => !isset($jaTable36[$key], $enTable36[$key]));
+check(count(array_merge([], ...array_map('array_values', $tables36))) === 125 && $missing36 === [], 'every code of the import\'s tables has its sentence in both languages: ' . json_encode(array_values($missing36)));
+
+// The refusals and what is said at once, in the language of the request.
+[$dbR36, $impR36] = $site36('en-refused');
+$wrong36 = static fn (array $more): string => json_encode(['name' => 'export.xml', 'data' => base64_encode($blocksXml), 'dryRun' => true] + $more);
+$asks36 = [
+    'nothing sent' => $impR36->handle(...), 'not an export' => $send('<html></html>', true), 'empty' => $send('', true), 'a feed' => $send('<?xml version="1.0"?><rss version="2.0"><channel><title>x</title></channel></rss>', true),
+    'broken' => $send(substr($blocksXml, 0, 3_000), true), 'a doctype' => $send('<?xml version="1.0"?><!DOCTYPE rss><rss></rss>', true), 'deep' => $send(str_repeat('<a>', 2_000), true),
+    'the table of addresses' => $wrong36(['links' => 1]), 'Yoast' => $wrong36(['yoast' => 1]), 'All in One SEO' => $wrong36(['aioseo' => 1]), 'forms' => $wrong36(['forms' => 1]), 'too many forms' => $wrong36(['forms' => array_fill(0, 201, [])]), 'ACF' => $wrong36(['acf' => 1]),
+    'the search engines' => $wrong36(['blogPublic' => 7]), 'the width' => $wrong36(['pageWidth' => 'x']),
+];
+$asks36['nothing sent'] = '';
+$answers36 = [];
+foreach (['ja', 'en'] as $lang36) {
+    foreach ($asks36 as $what36 => $body36) {
+        $answers36[$what36][$lang36] = $in36($lang36, static fn (): array => $impR36->handle('POST', '/api/import', $body36, 'chief'));
+    }
+    $answers36['too many blocks'][$lang36] = $in36($lang36, static fn (): array => $impR36->handle('POST', '/api/import/blocks', json_encode(['base' => 'https://old.example.com', 'items' => array_fill(0, 101, ['key' => 'a', 'markup' => 'x'])]), 'chief'));
+    $answers36['a mark not given'][$lang36] = $in36($lang36, static fn (): array => $impR36->handle('POST', '/api/import/steps/' . str_repeat('0', 32), '', 'chief'));
+    $answers36['no such file'][$lang36] = $in36($lang36, static fn (): array => $impR36->fromFile($tmp . '/no-such.xml', true, '#command-line'));
+    $answers36['neither a site nor a blog'][$lang36] = $in36($lang36, static fn (): array => [409, ['reason' => 'import-site', 'message' => (new ReflectionMethod(WpImport::class, 'usable'))->invoke($impR36, ['edition' => false, 'site' => false, 'blog' => false])]]);
+}
+$bad36 = [];
+foreach ($answers36 as $what36 => ['ja' => $a, 'en' => $b]) {
+    $file36 = $what36 === 'no such file';
+    if ($a[0] < 400 || $a[0] !== $b[0] || ($a[1]['reason'] ?? null) !== ($b[1]['reason'] ?? 0) || !$isJa36($a[1]['message'] ?? '') || $isJa36($b[1]['message'] ?? 'あ') || !$file36 && (!str_ends_with($a[1]['message'], '。') || !str_ends_with($b[1]['message'], '.'))) {
+        $bad36[$what36] = [$a, $b];
+    }
+}
+check(count($answers36) === 19 && $bad36 === [], 'each refusal in the language of the request, the same but for its words: ' . json_encode($bad36, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR));
+// Pieces of block markup (a theme's parts): what is made is the same, its notes and refusals said.
+$pieces36 = json_encode(['base' => 'https://old.example.com', 'items' => [['key' => 'a', 'markup' => '<!-- wp:latest-posts /--><!-- wp:shortcode -->[gallery_x id="1"]<!-- /wp:shortcode -->'], ['key' => 'b', 'markup' => str_repeat('a', Wxr::MAX_CONTENT + 1)]]]);
+[$piecesJa36, $piecesEn36] = [$in36('ja', static fn (): array => $impR36->handle('POST', '/api/import/blocks', $pieces36, 'chief')), $in36('en', static fn (): array => $impR36->handle('POST', '/api/import/blocks', $pieces36, 'chief'))];
+$sentences36 = array_map(static fn (array $w): string => (string) $w[1], array_values(array_filter($said36($piecesEn36), static fn (array $w): bool => !str_ends_with($w[0], 'detail'))));
+$said36($piecesJa36);
+check($piecesEn36[0] === 200 && $piecesJa36 === $piecesEn36 && count($sentences36) >= 3 && array_filter($sentences36, static fn (string $m): bool => $isJa36($m) || !str_ends_with($m, '.')) === [], 'block markup\'s notes and refusals in English, the sources the same: ' . json_encode($sentences36, JSON_UNESCAPED_UNICODE));
+// The state: what is said of the server's limits, and a file without a name.
+file_put_contents($tmp . '/php-limits-36.json', json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'time' => ['limit' => 30, 'extend' => false], 'memory' => ['limit' => 64 * 1024 * 1024, 'raise' => false]]));
+$impL36 = new WpImport($dbR36, $siteWithBlog('en-limits')[1], $format, now: $now, limits: new \WebGenEngine\Server\Limits($tmp . '/php-limits-36.json', PHP_SAPI, static fn (): string => '64M'));
+$notes36 = array_map(static fn (string $lang): array => array_map(static fn (?array $l): string => $l['note'] ?? '', array_intersect_key($in36($lang, static fn (): array => $impL36->state()), ['timeLimit' => 1, 'memoryLimit' => 1])), ['ja' => 'ja', 'en' => 'en']);
+check(count($notes36['en']) === 2 && str_contains($notes36['en']['timeLimit'] ?? '', '30 seconds') && str_contains($notes36['en']['memoryLimit'] ?? '', '64 MB') && !$isJa36(implode('', $notes36['en'])) && $isJa36($notes36['ja']['timeLimit'] ?? ''), 'the server\'s limits said in English: ' . json_encode($notes36, JSON_UNESCAPED_UNICODE));
+[$s, $nameless36] = $in36('en', static fn (): array => $impR36->handle('POST', '/api/import', $send($export([$wp(1, 'post', '<p>a</p>')]), false, " \n"), 'chief'));
+$names36 = array_map(static fn (string $lang): array => [$in36($lang, static fn (): array => $impR36->state())['runs'][0]['file'] ?? null, $in36($lang, static fn (): array => $impR36->handle('GET', '/api/import/runs/1', '', 'chief'))[1]['report']['file']['name'] ?? null], ['ja' => 'ja', 'en' => 'en']);
+check($s === 200 && $names36['ja'] === ['（名前なし）', '（名前なし）'] && $names36['en'][0] === $names36['en'][1] && $names36['en'][0] === ($nameless36['report']['file']['name'] ?? null) && $names36['en'][0] !== '' && !$isJa36((string) $names36['en'][0]), 'a file without a name: said so in the language of whoever reads: ' . json_encode($names36, JSON_UNESCAPED_UNICODE));
+$dbR36 = $impR36 = $impL36 = null;
+
+// In steps, the language changed between two of them (another tab): it goes on, and what it makes and
+// keeps is what one at once does. (What it read is told by its fingerprint: never by its words.)
+if ($hasSteps35) {
+    [$dbS36, , $impS36] = $stepper35('en-steps');
+    [$s, $r] = $in36('ja', static fn (): array => $impS36->handle('POST', '/api/import', $send($blocksXml, false), 'chief'));
+    $turns36 = 0;
+    while ($s === 200 && ($r['more'] ?? false) === true && $turns36 < 100) {
+        $mark36 = $r['step'];
+        [$s, $r] = $in36(++$turns36 % 2 === 1 ? 'en' : 'ja', static fn (): array => $impS36->handle('POST', '/api/import/steps/' . $mark36, '', 'chief'));
+    }
+    [$dbO36, $impO36] = $site36('en-steps-at-once');
+    $impO36->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    $kept36 = static fn (PDO $db): string => (string) $db->query('SELECT report FROM wp_imports')->fetchColumn();
+    check($s === 200 && $turns36 >= 5 && $made36($dbS36) === $made36($dbO36) && $kept36($dbS36) === $kept36($dbO36), 'the language changed between the steps: taken in as at once, the report kept the same: ' . json_encode([$s, $turns36, $r['reason'] ?? null, $r['message'] ?? null], JSON_UNESCAPED_UNICODE));
+    [$dbS36, $impS36, $dbO36, $impO36] = [null, null, null, null];
+}
+
+// The report's limit (MAX_REPORT) is of what is kept and of what is answered: 1,500 pages of eight notes
+// each, some 1.3 MB as keys but past 2 MB as sentences, is cut as it was before there were keys, and
+// alike in both languages.
+$sizes36 = [];
+$noted36 = $export(array_map(static fn (int $i): string => $wp($i, 'post', implode("\n", array_fill(0, 8, '<!-- wp:html --><div><p>a</p></div><!-- /wp:html -->'))), range(1, 1_500)));
+foreach (['ja', 'en'] as $lang36) {
+    [$dbW36, $impW36] = $site36('en-large-' . $lang36);
+    [$s, $large36] = $in36($lang36, static fn (): array => $impW36->handle('POST', '/api/import', $send($noted36, false), 'chief'));
+    $sizes36[$lang36] = [$s, $large36['report']['trimmed'] ?? false, count($large36['report']['items'] ?? []), array_sum(array_map(static fn (array $i): int => count($i['notes']), $large36['report']['items'] ?? [])), strlen((string) $dbW36->query('SELECT report FROM wp_imports')->fetchColumn()) <= 2_000_000, strlen((string) json_encode($large36, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) <= 2_000_000];
+    $dbW36 = $impW36 = $large36 = null;
+}
+check($sizes36['ja'] === $sizes36['en'] && $sizes36['ja'][0] === 200 && $sizes36['ja'][1] === true && $sizes36['ja'][4] === true && $sizes36['ja'][5] === true && $sizes36['en'][5] === true, 'a report large as sentences: cut within 2 MB, kept and answered, alike in both languages: ' . json_encode($sizes36));
+
+// The command line speaks WGE_LANG's language (admin-english.md §4.3); its report is kept as any.
+file_put_contents($tmp . '/en.xml', $export([$wp(3601, 'page', '<!-- wp:latest-posts /-->', ['title' => 'コマンドラインの英語'])]));
+putenv('WGE_LANG=en');
+[$codeE36, , $errE36] = $runEntry(['--import-wxr', $tmp . '/no-such.xml']);
+[$codeF36, , $errF36] = $runEntry(['--import-wxr', $entryData . '/wge-origin-none.xml', '--dry-run']);
+[$codeI36, $outI36, $errI36] = $runEntry(['--import-wxr', $tmp . '/en.xml']);
+putenv('WGE_LANG');
+[$codeJ36, , $errJ36] = $runEntry(['--import-wxr', $tmp . '/no-such.xml']);
+check($codeE36 === 1 && str_contains($errE36, 'File not found: ' . $tmp . '/no-such.xml') && $codeF36 === 1 && !$isJa36($errF36) && $codeJ36 === 1 && str_contains($errJ36, 'ファイルがありません: ' . $tmp . '/no-such.xml'), 'the command line refuses in WGE_LANG\'s language, Japanese without it: ' . json_encode([$codeE36, $errE36, $codeJ36, $errJ36], JSON_UNESCAPED_UNICODE));
+$edb36 = TestDb::open('sqlite:' . $entryData . '/wge.sqlite');
+$row36 = json_decode((string) $edb36->query('SELECT report FROM wp_imports ORDER BY id DESC LIMIT 1')->fetchColumn(), true);
+check($codeI36 === 0 && ($row36['items'][0]['notes'][0]['message'] ?? null) === Words::keep(WpContent::MESSAGES['dynamic']), 'and its report is kept as keys: ' . json_encode([$codeI36, $outI36, $errI36, $row36['items'][0]['notes'][0] ?? null], JSON_UNESCAPED_UNICODE));
+$edb36 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

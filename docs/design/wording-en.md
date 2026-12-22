@@ -287,6 +287,26 @@
 | この内容を反映 | Apply this content | 「保存」（Save）までサイトは変わらない |
 | インポートできなかった項目 | Items that could not be imported | |
 
+### 3.x 段 5e で使った言葉（案。2026-12-22）
+
+インポートの報告（サーバーが返す文）で使った。画面の側（段 4a・4b）と同じ言葉は載せない。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| アドレスの対応表 | Table of old and new URLs | `content/links.json` |
+| 部品（ページに置くもの） | Block | 「HTML」の部品は “HTML” block |
+| 再利用ブロック | Reusable block | WordPress の名前 |
+| 仮の名前 | Placeholder name | サイト名が無いとき |
+| 検索結果のタイトル | Search result title | エディタの欄の名前 |
+| エディタの右の欄 | Settings panel on the right of the editor | |
+| お問い合わせフォームの部品 | “Contact form” block | |
+| 識別名（フォームの） | Identifier | |
+| 番号 5（WordPress の） | ID 5 | |
+| （名前なし） | (no name) | ファイルの名前が無いとき |
+| 〜から後はインポートしていません | Nothing from here on was imported | |
+| 移せない値 | Values that could not be imported | |
+| ヘッダーは作成しません（区画が主語の文） | Header: not created, because … | 「{area}: …」の形。冠詞と数を文の中で決めない |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること
