@@ -1139,11 +1139,10 @@ check($status === 403 && $body['reason'] === 'reauth' && count($accounts->users(
 check($status === 409 && $body['reason'] === 'wrong-password', 'confirming who one is needs one\'s password');
 // The window shows the server's sentence as it is: it ends as the screen's own do (third review, L4).
 check(($body['message'] ?? null) === '現在のパスワードが違います。', 'a wrong password in the window is said in a sentence that ends: ' . json_encode($body['message'] ?? null, JSON_UNESCAPED_UNICODE));
-// Its words are in the tables (admin-english.md): each ends its sentence in Japanese and in English.
 // Where an exception's trace is logged with its arguments (zend.exception_ignore_args off, PHP's own
 // default), it shows the first 15 characters of each: every parameter that takes a session's token, a
-// password, a code or a key's secret is #[\SensitiveParameter], and so is a request's body where these
-// come in it.
+// password, a code or a key's secret is #[\SensitiveParameter], and so is every request's body: it goes
+// from one function to the next, each a line of the trace.
 require_once __DIR__ . '/AccessKeys.php';
 require_once __DIR__ . '/Passkeys.php';
 require_once __DIR__ . '/Notices.php';
@@ -1152,10 +1151,10 @@ $markedCount = 0;
 foreach ([
     [Accounts::class, ['token', 'password', 'current', 'code', 'secret']],
     [\WebGenEngine\Server\AccessKeys::class, ['token', 'secret']],
-    [\WebGenEngine\Server\Passkeys::class, ['token']],
+    [\WebGenEngine\Server\Passkeys::class, ['token', 'body']],
     [\WebGenEngine\Server\PreviewLinks::class, ['token']],
-    [\WebGenEngine\Server\Notices::class, ['token', 'code', 'cookie']],
-    [Standalone::class, ['token', 'secret']],
+    [\WebGenEngine\Server\Notices::class, ['token', 'code', 'cookie', 'device', 'mine']],
+    [Standalone::class, ['token', 'secret', 'body']],
 ] as [$class, $secret]) {
     foreach ((new \ReflectionClass($class))->getMethods() as $method) {
         foreach ($method->getParameters() as $parameter) {
@@ -1169,14 +1168,8 @@ foreach ([
         }
     }
 }
-foreach (['handle', 'gated', 'answer', 'login', 'changePassword', 'passkey', 'own', 'resetFor', 'manage', 'accessKeysWay', 'externalBegin'] as $name) {
-    $body = array_values(array_filter((new \ReflectionMethod(Standalone::class, $name))->getParameters(), static fn (\ReflectionParameter $p): bool => $p->getName() === 'body'))[0] ?? null;
-    $markedCount++;
-    if ($body === null || $body->getAttributes(\SensitiveParameter::class) === []) {
-        $unmarked[] = "Standalone::{$name}(\$body)";
-    }
-}
 check($unmarked === [] && $markedCount >= 60, 'every parameter that takes a token, a password or a code is #[\SensitiveParameter] (' . $markedCount . '): ' . json_encode($unmarked));
+// Its words are in the tables (admin-english.md): each ends its sentence in Japanese and in English.
 $unended = array_filter((new ReflectionClassConstant(Standalone::class, 'MESSAGES'))->getValue(), static fn (string $key): bool => !str_ends_with((new \WebGenEngine\Server\Words('ja'))->t($key), '。') || !str_ends_with((new \WebGenEngine\Server\Words('en'))->t($key), '.'));
 check($unended === [], 'every refusal the server words ends with 「。」 (and "." in English): ' . json_encode(array_keys($unended)));
 [$status, , $body] = $req('POST', '/api/account/reauth', ['password' => $pw['admin']], 'admin');

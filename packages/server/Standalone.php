@@ -845,7 +845,7 @@ final class Standalone
      * @param array<string, string> $headers lower-case names
      * @return array{0: int, 1: array<string, string>, 2: string}
      */
-    private function respond(string $method, string $target, string $body, array $headers): array
+    private function respond(string $method, string $target, #[\SensitiveParameter] string $body, array $headers): array
     {
         $this->actor = null;
         $this->enroll = false;
@@ -1007,7 +1007,7 @@ final class Standalone
      * @param array<string, string> $headers lower-case names
      * @return array{0: int, 1: array<string, string>, 2: string}
      */
-    private function mcp(string $method, string $body, array $headers): array
+    private function mcp(string $method, #[\SensitiveParameter] string $body, array $headers): array
     {
         if ($method !== 'POST') {
             return [405, ['Allow' => 'POST', 'Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, ''];
@@ -1682,7 +1682,7 @@ final class Standalone
      * editor's page with 303; refused, to the sign-in page (or the page, for confirming) with why in
      * its fragment. The binding's cookie goes either way.
      */
-    private function externalCallback(string $query, array $headers): array
+    private function externalCallback(#[\SensitiveParameter] string $query, array $headers): array
     {
         if ($this->externalLogin === null) {
             return self::NOT_FOUND;
@@ -1742,7 +1742,7 @@ final class Standalone
     // Always __Host- (Path=/) over https, the editor in a folder too: a sibling subdomain could plant a
     // __Secure- one of its own value, and sign someone in as the planter (the review's low 2). The way
     // back is under the folder, which Path=/ covers.
-    private function bindingCookie(string $value): string
+    private function bindingCookie(#[\SensitiveParameter] string $value): string
     {
         return self::bindingName($this->secure) . '=' . $value . '; Path=/; HttpOnly; SameSite=Lax' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . ($value === '' ? 0 : intdiv(ExternalLogin::FLOW_MS, 1000));
     }
@@ -1888,7 +1888,7 @@ final class Standalone
     // addresses to try from the browser. POST: the passphrase with the admin's name and password.
     // The passphrase is a file the operator put on the server, so whoever finds the page first does
     // not get the site. Once anyone is there, nothing here makes anyone again.
-    private function setup(string $method, string $target, string $body): array
+    private function setup(string $method, string $target, #[\SensitiveParameter] string $body): array
     {
         $state = $this->setupState();
         if ($method === 'GET') {
@@ -2080,7 +2080,7 @@ final class Standalone
      * only: a beat counts for PRESENCE_MS, and one more than that ahead of the clock is a wrong
      * clock's (let go). A page that is not there: 404; its read failing (another's lock): thrown (500).
      */
-    private function presenceBeat(string $page, string $body, #[\SensitiveParameter] string $token, string $name): array
+    private function presenceBeat(string $page, #[\SensitiveParameter] string $body, #[\SensitiveParameter] string $token, string $name): array
     {
         $input = self::input($body);
         $tab = $input['tab'] ?? null;
@@ -2250,7 +2250,7 @@ final class Standalone
      * @param array<string, string> $headers lower-case names
      * @return array{0: int, 1: array<string, string>, 2: string}
      */
-    private function inEdition(string $id, string $inner, string $method, string $body, array $headers): array
+    private function inEdition(string $id, string $inner, string $method, #[\SensitiveParameter] string $body, array $headers): array
     {
         if ($method === 'POST' && $inner === '/api/logout') {
             return $this->respond($method, $this->base . $inner, $body, $headers);
@@ -2439,7 +2439,7 @@ final class Standalone
         return $file === null ? self::NOT_FOUND : [200, ['Content-Type' => $file[0]] + self::HEADERS, $file[1]];
     }
 
-    private static function cookieOf(string $header, string $name): ?string
+    private static function cookieOf(#[\SensitiveParameter] string $header, string $name): ?string
     {
         foreach (explode(';', $header) as $part) {
             $pair = explode('=', trim($part), 2);
@@ -2462,7 +2462,7 @@ final class Standalone
 
     // The mark of a browser someone signed in from before (mail.md §13): named and scoped as the
     // session's cookie, but kept 400 days. Only for those who take sign-in notices.
-    private function deviceCookieFor(string $mark): string
+    private function deviceCookieFor(#[\SensitiveParameter] string $mark): string
     {
         return str_replace('wge-session', 'wge-device', $this->cookie) . '=' . $mark . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . Notices::DEVICE_SECONDS;
     }
@@ -2498,7 +2498,7 @@ final class Standalone
      * The body as JSON, or null. One that would decode to far more than its bytes (some 60 times them,
      * within post_max_size; Api::jsonFits) is not decoded: BodyTooLarge, handle() answers 413.
      */
-    private static function input(string $body): ?array
+    private static function input(#[\SensitiveParameter] string $body): ?array
     {
         if (!Api::jsonFits($body)) {
             throw new BodyTooLarge();

@@ -135,7 +135,7 @@ final class Notices
      * @param array{name: string} $account
      * @return array{0: int, 1: array<string, mixed>, 2: string|null}
      */
-    public function manage(string $method, string $target, ?array $input, array $account, bool $confirmed, ?string $device, string $agent): array
+    public function manage(string $method, string $target, ?array $input, array $account, bool $confirmed, #[\SensitiveParameter] ?string $device, string $agent): array
     {
         $name = $account['name'];
         return match (true) {
@@ -241,7 +241,7 @@ final class Notices
     }
 
     // The code from the mail: the address waiting becomes the one notices go to, and this browser one known.
-    private function confirm(string $name, array $input, ?string $device, string $agent): array
+    private function confirm(string $name, array $input, #[\SensitiveParameter] ?string $device, string $agent): array
     {
         $code = $input['code'] ?? null;
         if (!is_string($code) || strlen($code) > 64 || array_diff(array_keys($input), ['code']) !== []) {
@@ -287,7 +287,7 @@ final class Notices
     }
 
     // Which notices: turning the sign-in notices off is hiding them, so it asks who one is (§12.1).
-    private function choices(string $name, array $input, bool $confirmed, ?string $device, string $agent): array
+    private function choices(string $name, array $input, bool $confirmed, #[\SensitiveParameter] ?string $device, string $agent): array
     {
         $login = $input['login'] ?? null;
         $review = $input['review'] ?? null;
@@ -597,7 +597,7 @@ final class Notices
      * @param (\Closure(): bool)|null $still whether the sign-in's session is still there
      * @param string|null $session the SHA-256 of the sign-in's session token
      */
-    public function signedIn(string $name, ?string $device, string $agent, ?\Closure $still = null, ?string $session = null): ?string
+    public function signedIn(string $name, #[\SensitiveParameter] ?string $device, string $agent, ?\Closure $still = null, ?string $session = null): ?string
     {
         try {
             if (!$this->hasTable('user_mail')) {
@@ -642,7 +642,7 @@ final class Notices
      * order) comes wholly before it (the session gone: not known) or wholly after (forgotten again),
      * never in between (the review of #104).
      */
-    private function knowIfStill(string $name, string $address, string $mine, string $agent, ?\Closure $still, ?string $session): void
+    private function knowIfStill(string $name, string $address, #[\SensitiveParameter] string $mine, string $agent, ?\Closure $still, ?string $session): void
     {
         $this->db->exec('BEGIN IMMEDIATE');
         try {
@@ -682,7 +682,7 @@ final class Notices
      * is new again at its next sign-in, and is told of. An admin setting the password, taking the
      * second step off, or disabling forgets them all ($device null).
      */
-    public function forgetDevices(string $name, ?string $device = null): void
+    public function forgetDevices(string $name, #[\SensitiveParameter] ?string $device = null): void
     {
         try {
             self::forget($this->db, $name, $device === null ? null : $this->knownMark($name, self::marksIn($device)));
@@ -702,7 +702,7 @@ final class Notices
 
     // This browser, one of $name's known from now (confirming an address, turning the notices on):
     // its mark of theirs if it has one, else a new one made here. The cookie's value.
-    private function register(string $name, ?string $device, string $agent): string
+    private function register(string $name, #[\SensitiveParameter] ?string $device, string $agent): string
     {
         $marks = self::marksIn($device);
         $mine = $this->knownMark($name, $marks) ?? self::newMark();
@@ -757,7 +757,7 @@ final class Notices
 
     // The cookie's value: $mine first, then the marks it brought that are someone's known (a shared
     // browser's other people), at most MARKS. Marks known to no one (planted, or forgotten) go.
-    private function cookieValue(string $mine, array $marks): string
+    private function cookieValue(#[\SensitiveParameter] string $mine, array $marks): string
     {
         $kept = [$mine];
         $known = $this->knownOf($marks);
