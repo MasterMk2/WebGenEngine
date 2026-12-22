@@ -2,19 +2,27 @@
 // theme-import.md §11), without the DOM: whether the files chosen may be sent, what each site's part
 // is now and what the import would do to it, whether 「下書きとしてインポート」 may be pressed and why
 // not, what is sent to write, and what was done. The server converts and decides; these only put its
-// report in words (the notes' sentences are the server's own).
+// report in words (words/ja|en/theme-parts.json; the notes' sentences are the server's own).
+
+import { words } from './words.mjs';
+
+/** Sentences one after another, as the screen's language puts them (nothing between, or a space); the empty ones left out. */
+export const sentences = (list) => list.filter(Boolean).join(words('common.sentence.separator'));
 
 /** The server's limits as the screen knows them before asking (GET says them too; theme-import.md §12.2). */
 export const THEME_LIMITS = { files: 300, bytes: 1_000_000, total: 4_000_000 };
 
 /** Each area in the screen's words (the layouts as wording.md §3.8 names them). */
-export const AREA_WORDS = { header: 'ヘッダー', footer: 'フッター', post: 'レイアウト（記事）', posts: 'レイアウト（記事一覧）', page: 'レイアウト（ページ）', front: 'レイアウト（トップ）' };
+export const AREA_WORDS = {
+  header: words('theme-parts.area.header'), footer: words('theme-parts.area.footer'),
+  post: words('theme-parts.area.post'), posts: words('theme-parts.area.posts'), page: words('theme-parts.area.page'), front: words('theme-parts.area.front'),
+};
 
 /** The layouts, in the order the check lists them. */
 export const LAYOUT_AREAS = ['post', 'posts', 'page', 'front'];
 
 /** A part of the check in the screen's words: an area, or a part people make (a sidebar) with its name. */
-export const partWords = (part) => (part.area === 'part' ? `共通パーツ「${part.label ?? ''}」` : AREA_WORDS[part.area] ?? '');
+export const partWords = (part) => (part.area === 'part' ? words('theme-parts.area.shared', { label: part.label ?? '' }) : AREA_WORDS[part.area] ?? '');
 
 /** Whether the check speaks of layouts (a theme's templates were chosen). */
 export const hasLayouts = (report) => (report?.parts ?? []).some((p) => LAYOUT_AREAS.includes(p.area));
@@ -78,9 +86,12 @@ export function siteEditorFiles(items, limits = THEME_LIMITS) {
 
 /** What was taken of an export, one line. */
 export function siteEditorWords(taken) {
-  if (taken.files.length === 0) return 'エクスポートファイルに、サイトエディターで変更したテンプレート・パーツはありませんでした。';
-  const theme = taken.theme ? `（テーマ「${taken.theme}」）` : '';
-  return `サイトエディターで変更したテンプレート・パーツ ${taken.files.length} 個${theme}を、テーマのファイルより先に使います。${taken.otherThemes > 0 ? `ほかのテーマの ${taken.otherThemes} 個は使いません。` : ''}`;
+  if (taken.files.length === 0) return words('theme-parts.edited.none');
+  const count = taken.files.length;
+  return sentences([
+    taken.theme ? words('theme-parts.edited.used-theme', { count, theme: taken.theme }) : words('theme-parts.edited.used', { count }),
+    taken.otherThemes > 0 && words('theme-parts.edited.others', { count: taken.otherThemes }),
+  ]);
 }
 
 /** The navigations sent at most (WpThemeParts::MAX_NAVIGATIONS; theme-import.md §14.3). */
@@ -137,11 +148,11 @@ export const navigationBytes = (sent) => (sent?.posts ?? []).reduce((sum, p) => 
 export function navigationWords(nav) {
   const n = nav?.posts.length ?? 0;
   if (n === 0) return '';
-  return `ナビゲーション（メニュー）${n} 個を、WordPress と同じ順で、ヘッダー・フッターなどのメニューに使います。`;
+  return words('theme-parts.navigation.used', { count: n });
 }
 
 /** The site's other languages, in the screen's words. */
-const LANG_WORDS = { en: '英語' };
+const LANG_WORDS = { en: words('theme-parts.lang.en') };
 
 /** A limit in bytes as the server says it (「1 MB」「4 MB」: a million bytes each, as WpThemeParts counts). */
 const sizeLabel = (bytes) => `${Math.round(bytes / 100_000) / 10} MB`;
@@ -153,27 +164,27 @@ const sizeLabel = (bytes) => `${Math.round(bytes / 100_000) / 10} MB`;
 export function themeFilesProblem(files, limits = THEME_LIMITS, extra = 0) {
   const list = [...(files ?? [])];
   const max = { ...THEME_LIMITS, ...(limits ?? {}) };
-  if (list.length === 0) return 'ファイルを選択してください。';
-  if (list.length > max.files) return `一度に選択できるファイルは ${max.files} 個までです。ヘッダー・フッターと、その中で使われているパーツとパターンだけを選択してください。`;
+  if (list.length === 0) return words('import.file.none');
+  if (list.length > max.files) return words('theme-parts.problem.too-many', { max: max.files });
   const big = list.find((f) => !(f.size <= max.bytes));
-  if (big) return `「${big.name}」は大きすぎます（1 つのファイルは ${sizeLabel(max.bytes)} まで）。`;
+  if (big) return words('theme-parts.problem.too-large', { file: big.name, limit: sizeLabel(max.bytes) });
   // (`extra`: the bytes of what is sent with them, the export's navigations.)
   const total = list.reduce((sum, f) => sum + f.size, extra);
-  if (total > max.total) return `ファイルが大きすぎます（合わせて ${sizeLabel(max.total)} まで）。ヘッダー・フッターと、その中で使われているパーツとパターンだけを選択してください。`;
+  if (total > max.total) return words('theme-parts.problem.total', { limit: sizeLabel(max.total) });
   // (A theme's folder: its parts and templates, named with their folders.)
   if (list.some((f) => /^(parts|templates|block-template-parts|block-templates)\/[^/]+\.html$/i.test(f.name))) return null;
-  if (!list.some((f) => /\.html$/i.test(f.name))) return 'parts フォルダのヘッダー・フッター（header.html・footer.html などの .html）を選択してください。パターン（.php）だけでは作成できません。';
+  if (!list.some((f) => /\.html$/i.test(f.name))) return words('theme-parts.problem.no-part');
   return null;
 }
 
 /** What a site's part is now (GET's and the check's "now"), as one line (`name`: a part's own words, partWords). */
 export function nowWords(area, now, name = AREA_WORDS[area]) {
   switch (now?.state) {
-    case 'none': return `今の${name}：まだありません。`;
-    case 'untouched': return `今の${name}：作成したときのまま（何も入力されていません）。`;
-    case 'draft': return `今の${name}：下書きがあります（公開していません）。`;
-    case 'published': return `今の${name}：公開中です。`;
-    case 'changed': return `今の${name}：公開中です（公開していない変更があります）。`;
+    case 'none': return words('theme-parts.now.none', { part: name });
+    case 'untouched': return words('theme-parts.now.untouched', { part: name });
+    case 'draft': return words('theme-parts.now.draft', { part: name });
+    case 'published': return words('theme-parts.now.published', { part: name });
+    case 'changed': return words('theme-parts.now.changed', { part: name });
     default: return '';
   }
 }
@@ -182,13 +193,13 @@ export function nowWords(area, now, name = AREA_WORDS[area]) {
 export function actionWords(part) {
   const name = partWords(part);
   switch (part.action) {
-    case 'none': return `${name}にする${LAYOUT_AREAS.includes(part.area) ? 'テンプレート' : 'ファイル'}を選択していないため、${name}は変更しません。`;
-    case 'create': return `${name}の下書きを作成します（公開はしません）。`;
-    case 'same': return `今の${name}の下書きと同じ内容のため、変更しません。`;
+    case 'none': return words(LAYOUT_AREAS.includes(part.area) ? 'theme-parts.action.none-template' : 'theme-parts.action.none-file', { part: name });
+    case 'create': return words('theme-parts.action.create', { part: name });
+    case 'same': return words('theme-parts.action.same', { part: name });
     case 'replace':
-      if (!part.confirm) return `今の${name}（作成したときのまま）を、この内容の下書きに置き換えます。`;
-      return `今の${name}の下書きを置き換えます。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残ります。${part.now?.state === 'published' || part.now?.state === 'changed' ? `公開中の${name}は、公開するまで変わりません。` : ''}`;
-    case 'refused': return part.message || `${name}はインポートできません。`;
+      if (!part.confirm) return words('theme-parts.action.replace-untouched', { part: name });
+      return words(part.now?.state === 'published' || part.now?.state === 'changed' ? 'theme-parts.action.replace-live' : 'theme-parts.action.replace', { part: name });
+    case 'refused': return part.message || words('theme-parts.action.refused', { part: name });
     default: return '';
   }
 }
@@ -201,14 +212,14 @@ export const confirmNeeded = (report) => (report?.parts ?? []).filter((p) => p.a
  * someone wrote in confirmed (`confirmed`: a Set of part ids).
  */
 export function canImport(report, confirmed = new Set()) {
-  if (!report || !(report.counts?.write > 0)) return { ok: false, reason: `作成・変更するヘッダー・フッター${hasLayouts(report) ? '・レイアウト' : ''}がありません。` };
+  if (!report || !(report.counts?.write > 0)) return { ok: false, reason: words(hasLayouts(report) ? 'theme-parts.nothing.to-write-layouts' : 'theme-parts.nothing.to-write') };
   const waiting = confirmNeeded(report).filter((p) => !confirmed.has(p.id));
-  if (waiting.length > 0) return { ok: false, reason: `${joined(waiting.map(partWords))}を置き換えるときは、「今の下書きを置き換える」を選択してください。` };
+  if (waiting.length > 0) return { ok: false, reason: words('theme-parts.confirm', { parts: joined(waiting.map(partWords)) }) };
   return { ok: true, reason: '' };
 }
 
 // Names joined as the screen says them: two with 「と」, more with 「・」.
-const joined = (names) => names.join(names.length > 2 ? '・' : 'と');
+const joined = (names) => names.join(words(names.length > 2 ? 'theme-parts.names.separator' : 'theme-parts.names.pair-separator'));
 
 /**
  * What is sent to write: the same files and choice of files as the check, each part to write with the
@@ -231,22 +242,31 @@ export function themeSummary(report) {
   const patterns = files.filter((f) => f.kind === 'pattern').length;
   const ignored = files.filter((f) => f.kind === 'ignored').length;
   const edited = files.filter((f) => f.edited === true).length;
-  const lines = [`パーツ ${partsRead} 個${templates > 0 ? `・テンプレート ${templates} 個` : ''}${patterns > 0 ? `・パターン ${patterns} 個` : ''}を読み込みました。${edited > 0 ? `そのうち ${edited} 個はサイトエディターで変更したものです。` : ''}${ignored > 0 ? `読み込まなかったファイルが ${ignored} 個あります（下の一覧）。` : ''}`];
+  const what = [
+    words('theme-parts.read.parts', { count: partsRead }),
+    templates > 0 && words('theme-parts.read.templates', { count: templates }),
+    patterns > 0 && words('theme-parts.read.patterns', { count: patterns }),
+  ].filter(Boolean).join(words('theme-parts.read.separator'));
+  const lines = [sentences([
+    words('theme-parts.read.done', { what }),
+    edited > 0 && words('theme-parts.read.edited', { count: edited }),
+    ignored > 0 && words('theme-parts.read.ignored', { count: ignored }),
+  ])];
   const parts = report.parts ?? [];
   const named = (action) => joined(parts.filter((p) => p.action === action).map(partWords));
   const made = [];
-  if (named('create') !== '') made.push(`${named('create')}の下書きを作成します。`);
-  if (named('replace') !== '') made.push(`${named('replace')}の下書きを置き換えます。`);
-  lines.push(made.length > 0 ? `${made.join('')}公開はしません。` : `作成・変更するヘッダー・フッター${hasLayouts(report) ? '・レイアウト' : ''}はありません。`);
+  if (named('create') !== '') made.push(words('theme-parts.summary.create', { parts: named('create') }));
+  if (named('replace') !== '') made.push(words('theme-parts.summary.replace', { parts: named('replace') }));
+  lines.push(made.length > 0 ? sentences([...made, words('theme-parts.summary.not-published')]) : words(hasLayouts(report) ? 'theme-parts.summary.nothing-layouts' : 'theme-parts.summary.nothing'));
   // The pictures of what is written (a part the same as its draft has had its pictures already).
   const images = parts.filter((p) => p.action === 'create' || p.action === 'replace').reduce((n, p) => n + (p.imageCount ?? 0), 0);
-  if (images > 0) lines.push(`画像 ${images} 枚は仮の写真になります。仮の写真のままでは公開できないので、エディタで差し替えてください。`);
-  if ((report.langs ?? []).length > 0) lines.push(`${report.langs.map((l) => LANG_WORDS[l] ?? l).join('・')}のヘッダー・フッターは変換しません（主な言語のものだけを作成します）。`);
+  if (images > 0) lines.push(words('theme-parts.summary.images', { count: images }));
+  if ((report.langs ?? []).length > 0) lines.push(words('theme-parts.summary.langs', { langs: report.langs.map((l) => LANG_WORDS[l] ?? l).join(words('theme-parts.names.separator')) }));
   return lines;
 }
 
 /** The files not read, each with why (one line each). */
-export const ignoredLines = (report) => (report.files ?? []).filter((f) => f.kind === 'ignored').map((f) => `${f.name}：${f.reason}`);
+export const ignoredLines = (report) => (report.files ?? []).filter((f) => f.kind === 'ignored').map((f) => words('theme-parts.ignored.line', { file: f.name, reason: f.reason }));
 
 /** The parts' files the admin may choose as the header or the footer. */
 export const partFiles = (report) => (report.files ?? []).filter((f) => f.kind === 'part').map((f) => f.name);
@@ -274,7 +294,7 @@ export function previewPlan(report) {
     const made = typeof p.source === 'string' && ['create', 'replace', 'same'].includes(p.action);
     if (LAYOUT_AREAS.includes(p.area)) {
       if (made) drafts[p.area] = p.source;
-      else notMade[p.area] = p.action === 'none' ? 'テンプレートを選択していません。' : p.message ?? '作成していません。';
+      else notMade[p.area] = p.action === 'none' ? words('theme-parts.not-made.no-template') : p.message ?? words('theme-parts.not-made.other');
     } else if (p.area === 'part' && made) drafts.sidebars.push({ name: p.name, source: p.source });
   }
   return { drafts, notMade };
@@ -283,9 +303,9 @@ export function previewPlan(report) {
 /** What the import did, one line for each part, and where to go next. */
 export function resultLines(answer) {
   const written = answer?.written ?? [];
-  if (written.length === 0) return [`ヘッダー・フッター${hasLayouts(answer) ? '・レイアウト' : ''}は変更していません。`];
+  if (written.length === 0) return [words(hasLayouts(answer) ? 'theme-parts.done.nothing-layouts' : 'theme-parts.done.nothing')];
   const byId = new Map((answer.parts ?? []).map((p) => [p.id, p]));
-  return written.map((w) => `${partWords(byId.get(w.id) ?? w)}の下書きを${w.replaced ? '置き換えました' : '作成しました'}。`);
+  return written.map((w) => words(w.replaced ? 'theme-parts.done.replaced' : 'theme-parts.done.created', { part: partWords(byId.get(w.id) ?? w) }));
 }
 
 /** A part's link in the editor. */

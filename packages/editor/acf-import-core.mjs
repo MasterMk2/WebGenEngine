@@ -5,12 +5,13 @@
 // pages of data- ids), the declaration saved before the WXR files (POST /api/types: a dry run, then
 // with the hash read), each file's "acf" (importData), and the reports taken together for the result.
 // Every word read from the export (a post type's, a group's, a field's name, a title) is the old site's:
-// the screen shows it as text only, and through plainLabel (names) or plainWords (sentences).
+// the screen shows it as text only, and through shownLabel (names) or plainWords (sentences).
 
 import { choiceKey, declarationOf, importData, markWords, mergeSummaries, NOTE_WORDS, planOf } from './acf-core.mjs';
-import { plainLabel, plainWords } from './classic-theme-core.mjs';
+import { plainWords, shownLabel } from './classic-theme-core.mjs';
 import { refusalWords } from './import-core.mjs';
 import { KIND_WORDS } from './types-core.mjs';
+import { endSentence, words, wordsLang } from './words.mjs';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
@@ -43,7 +44,7 @@ export function acfSource(checked) {
 }
 
 /** The section's name: ACF's, or the post types' when the site has no ACF ($noAcf: acfSource's). */
-export const sectionName = (noAcf) => (noAcf === true ? '投稿タイプ' : 'カスタムフィールド（ACF）');
+export const sectionName = (noAcf) => (noAcf === true ? words('acf.section.post-types') : words('acf.section.custom-fields'));
 
 /**
  * What a data type made of a post type takes of its posts without ACF's fields, in words ($summary: its
@@ -52,11 +53,11 @@ export const sectionName = (noAcf) => (noAcf === true ? '投稿タイプ' : 'カ
  */
 export function movesWords(summary) {
   const s = isObject(summary) ? summary : {};
-  const parts = ['タイトル'];
-  if (s.bodies !== 0) parts.push('本文');
-  if (s.images !== 0) parts.push('アイキャッチ画像');
-  if (Array.isArray(s.taxonomies) && s.taxonomies.length > 0) parts.push('分類');
-  return parts.join('・');
+  const parts = [words('acf.moves.post-title')];
+  if (s.bodies !== 0) parts.push(words('acf.moves.body'));
+  if (s.images !== 0) parts.push(words('acf.moves.image'));
+  if (Array.isArray(s.taxonomies) && s.taxonomies.length > 0) parts.push(words('acf.moves.terms'));
+  return parts.join(words('acf.names.separator'));
 }
 
 /**
@@ -66,12 +67,12 @@ export function movesWords(summary) {
  */
 export function typesThere(res) {
   if (res?.ok) {
-    if (res.problem) return { ok: false, why: 'データの種類のファイル（types.json）を読み込めないため、データの種類は作成しません。「データの種類」の画面で確認してから、もう一度インポートしてください。' };
+    if (res.problem) return { ok: false, why: words('acf.types.broken') };
     const plugins = Array.isArray(res.pluginTypes) ? res.pluginTypes.map((p) => p?.id).filter((id) => typeof id === 'string') : [];
     return { ok: true, existing: isObject(res.types) && Array.isArray(res.types.types) ? res.types : null, hash: typeof res.hash === 'string' ? res.hash : null, plugins };
   }
-  if (res?.reason === 'not-a-site') return { ok: false, notASite: true, why: 'このサイトでは、データの種類を作成できません（ブログだけのサイトか、サイト名が設定されていません）。' };
-  return { ok: false, why: 'データの種類を読み込めなかったため、データの種類は作成しません。' };
+  if (res?.reason === 'not-a-site') return { ok: false, notASite: true, why: words('acf.types.not-a-site') };
+  return { ok: false, why: words('acf.types.unread') };
 }
 
 /**
@@ -196,9 +197,13 @@ export function acfReports(reports) {
 // ------------------------------------------------------------ in words
 
 const n = (x) => x.toLocaleString('en-US');
+/** A number as words() takes it for {count}: written as n() does, 1 itself (English's form for one). */
+export const counted = (x) => (x === 1 ? 1 : n(x));
+/** Sentences put one after another (the empty ones left out). */
+export const sentences = (list) => list.filter((s) => s !== '').join(words('common.sentence.separator'));
 
-/** A name read, as the screen shows it in its own 「」 (plainLabel); $or when nothing is left. */
-export const nameWords = (v, or = '（名前なし）') => plainLabel(v) || or;
+/** A name read, as the screen shows it in its own 「」 (shownLabel); $or when nothing is left. */
+export const nameWords = (v, or = words('acf.names.none')) => shownLabel(v) || or;
 
 /** A sentence the core or the server made of names read (they quote them in 「」 of their own): plainWords. */
 export const sentence = (v) => plainWords(v);
@@ -209,17 +214,20 @@ export function acfSummary(plan, site, acf, noAcf = false) {
   const made = used.filter((t) => !t.kept);
   const kept = used.filter((t) => t.kept);
   const parts = [];
-  if (made.length > 0) parts.push(`データの種類を ${made.length} 個作成（${made.map((t) => `${nameWords(t.label)} ${n(t.count)} 件`).join('・')}）`);
-  if (kept.length > 0) parts.push(`作成済みのデータの種類 ${kept.length} 個に追加（${kept.map((t) => `${nameWords(t.label)} ${n(t.count)} 件`).join('・')}）`);
+  const each = (list) => list.map((t) => words('acf.summary.each', { label: nameWords(t.label), count: counted(t.count) })).join(words('acf.names.separator'));
+  if (made.length > 0) parts.push(words('acf.summary.create', { count: made.length, types: each(made) }));
+  if (kept.length > 0) parts.push(words('acf.summary.add', { count: kept.length, types: each(kept) }));
   const post = plan.posts.post.fields.filter((f) => f.use).length;
   const page = plan.posts.page.fields.filter((f) => f.use).length;
-  if (post > 0) parts.push(`記事の表に ${post} 項目`);
-  if (page > 0) parts.push(`固定ページの表に ${page} 項目`);
+  if (post > 0) parts.push(words('acf.summary.post-table', { count: post }));
+  if (page > 0) parts.push(words('acf.summary.page-table', { count: page }));
   const groups = Array.isArray(acf?.groups) ? acf.groups.length : 0;
-  const head = noAcf === true ? `${sectionName(true)}：` : `${sectionName(false)}：フィールドグループ ${n(groups)} 個。`;
-  if (parts.length === 0 && noAcf === true) return `${head}${site?.ok === false ? 'データの種類は作成しません。' : '作成するデータの種類はありません。'}`;
-  if (parts.length === 0) return `${head}${site?.ok === false ? '' : '作成するデータの種類と、記事・固定ページに追加する表はありません。'}`;
-  return `${head}${parts.join('。')}。`;
+  if (noAcf === true) {
+    const rest = parts.length > 0 ? sentences(parts) : site?.ok === false ? words('acf.summary.types-off') : words('acf.summary.no-types');
+    return words('acf.summary.of-post-types', { summary: rest });
+  }
+  if (parts.length === 0 && site?.ok !== false) parts.push(words('acf.summary.nothing'));
+  return sentences([words('acf.summary.groups', { count: counted(groups) }), ...parts]);
 }
 
 /** A candidate's marks in words (markWords: why it is not chosen at first). */
@@ -294,18 +302,18 @@ export function withoutDataTypes(report, cpts) {
 }
 
 const ARCHIVE_WORDS = {
-  create: (p) => `元の一覧のアドレス（${p}）に、データの一覧のページを下書きで作成します。`,
-  exists: (p) => `元の一覧のアドレス（${p}）のページは、前のインポートで作成しています。`,
-  taken: (p) => `元の一覧のアドレス（${p}）にはページがあるため、一覧のページは作成しません。`,
-  invalid: (p) => `元の一覧のアドレス（${p}）は WebGenEngine のページのアドレスにできないため、一覧のページは作成しません。`,
-  'too-big-file': (p) => `元の一覧のアドレス（${p}）の一覧のページは、ファイルが大きすぎるため作成しません。`,
+  create: (p) => words('acf.archive.create', { address: p }),
+  exists: (p) => words('acf.archive.exists', { address: p }),
+  taken: (p) => words('acf.archive.taken', { address: p }),
+  invalid: (p) => words('acf.archive.invalid', { address: p }),
+  'too-big-file': (p) => words('acf.archive.too-big', { address: p }),
 };
 const ARCHIVE_DONE = {
-  create: (p) => `元の一覧のアドレス（${p}）に、データの一覧のページを下書きで作成しました。`,
+  create: (p) => words('acf.archive.created', { address: p }),
   exists: ARCHIVE_WORDS.exists,
-  taken: (p) => `元の一覧のアドレス（${p}）にはページがあったため、一覧のページは作成していません。`,
-  invalid: (p) => `元の一覧のアドレス（${p}）は WebGenEngine のページのアドレスにできないため、一覧のページは作成していません。`,
-  'too-big-file': (p) => `元の一覧のアドレス（${p}）の一覧のページは、ファイルが大きすぎるため作成していません。`,
+  taken: (p) => words('acf.archive.was-taken', { address: p }),
+  invalid: (p) => words('acf.archive.was-invalid', { address: p }),
+  'too-big-file': (p) => words('acf.archive.was-too-big', { address: p }),
 };
 
 /** What the server said of a data type's list page (§9.11 の 10), at the check or after the import; '' for nothing. */
@@ -322,10 +330,11 @@ export function factWords(fact) {
   if (!fact) return '';
   if (fact.state === 'refused') return sentence(fact.message);
   const parts = [];
-  if (fact.create > 0) parts.push(`${n(fact.create)} 件を下書きで作成`);
-  if (fact.exists > 0) parts.push(`${n(fact.exists)} 件はインポート済み`);
-  if (fact.skip > 0) parts.push(`${n(fact.skip)} 件は作成できません`);
-  return parts.length > 0 ? `${parts.join('・')}。` : '作成するデータはありません。';
+  if (fact.create > 0) parts.push(words('acf.fact.create', { count: counted(fact.create) }));
+  if (fact.exists > 0) parts.push(words('acf.fact.exists', { count: counted(fact.exists) }));
+  if (fact.skip > 0) parts.push(words('acf.fact.skip', { count: counted(fact.skip) }));
+  const facts = parts.join(words('acf.names.separator'));
+  return parts.length > 0 ? words('acf.fact.line', { facts }) : words('acf.fact.none');
 }
 
 // ------------------------------------------------------------ the declaration saved first
@@ -372,7 +381,7 @@ export async function saveTypes(state, call) {
   if (!dry?.ok) return { plan, data: withoutNew(data), added: [], why: said(dry) };
   const closes = closedOf(dry);
   if (closes !== null && !(state.closeOk === true && state.facts?.dataPages?.count === closes.count)) {
-    return { plan, data: withoutNew(data), added: [], why: `データの種類を初めて保存すると、識別名が「data-」で始まるページ ${closes.count} 件がエディタで開けなくなるため、データの種類は保存していません。`, dataPages: closes };
+    return { plan, data: withoutNew(data), added: [], why: words('acf.pages.not-saved', { count: closes.count }), dataPages: closes };
   }
   const res = await call('/types', save.body);
   if (!res?.ok) return { plan, data: withoutNew(data), added: [], why: said(res) };
@@ -384,7 +393,11 @@ export async function saveTypes(state, call) {
  * The result's line when the new types could not be saved: why (the server's words), and what to do
  * next: the data types' screen, then the zip again (the posts and pages made are not made again).
  */
-export const savedWhy = (why) => `データの種類を保存できなかったため、新しいデータの種類のデータは作成していません：${sentence(why).replace(/[。.]?$/u, '。')}「データの種類」の画面で確認してから、もう一度 zip を選択してインポートしてください（インポート済みの記事とページは作成しません）。`;
+export function savedWhy(why) {
+  const said = sentence(why);
+  const ended = wordsLang() === 'en' ? endSentence(said.replace(/\u3002$/u, '')) : said.replace(/[\u3002.]?$/u, '\u3002');
+  return words('acf.types.not-saved', { why: ended });
+}
 
 /**
  * The "acf" sent when the declaration could not be saved: without the new types (the server would not
@@ -398,10 +411,15 @@ export function withoutNew(data) {
 
 /** An item's line in the result: its title, and why it was not made (the server's words). */
 export function entryWords(e) {
-  const title = nameWords(e.title, '（タイトルなし）');
-  if (e.action === 'create') return `「${title}」`;
-  return `「${title}」：${sentence(e.message) || (e.action === 'exists' ? '前にインポート済みです。' : '作成できませんでした。')}`;
+  const title = nameWords(e.title, words('acf.names.no-title'));
+  if (e.action === 'create') return words('acf.names.quoted', { text: title });
+  const why = sentence(e.message) || (e.action === 'exists' ? words('acf.entry.exists') : words('acf.entry.failed'));
+  return words('acf.entry.why', { entry: title, why });
 }
 
 /** An item's notes, one line each (「項目「価格」：整数ではないため、空にしました。」). */
-export const entryNotes = (e) => (Array.isArray(e.notes) ? e.notes : []).filter(isObject).map((x) => `項目「${nameWords(x.label, str(x.field) || '項目')}」：${sentence(x.message) || (Object.hasOwn(NOTE_WORDS, str(x.code)) ? NOTE_WORDS[x.code] : '値を移せませんでした。')}`);
+export const entryNotes = (e) => (Array.isArray(e.notes) ? e.notes : []).filter(isObject).map((x) => {
+  const field = nameWords(x.label, str(x.field) || words('acf.entry.field'));
+  const why = sentence(x.message) || (Object.hasOwn(NOTE_WORDS, str(x.code)) ? NOTE_WORDS[x.code] : words('acf.entry.value-lost'));
+  return words('acf.entry.note', { field, why });
+});

@@ -7,6 +7,7 @@
 // each value is checked again there. Taken within an hour, and let go once put into the draft.
 
 import { validateTheme } from '../source/js/render.mjs';
+import { words } from './words.mjs';
 
 export const HAND_KEY = 'wge-classic-theme';
 export const HAND_MINUTES = 60;
@@ -86,7 +87,7 @@ export function applyHanded(draft, handed, { schema, defaults }) {
       validateTheme(schema, setIn(plain(defaults), v.key, v.to));
     } catch (e) {
       if (typeof e?.key !== 'string') throw e;
-      report.push({ group: 'other', title: `${v.to}（設定名: ${v.key}）`, why: 'WebGenEngine のテーマの値の形にできませんでした', next: '詳細設定で入力してください。' });
+      report.push({ group: 'other', title: words('theme-ui.handed.value', { value: v.to, key: v.key }), why: words('theme-ui.handed.why'), next: words('theme-ui.handed.next') });
       continue;
     }
     const from = valueOf(theme, v.key);

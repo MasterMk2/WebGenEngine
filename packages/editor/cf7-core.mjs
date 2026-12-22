@@ -25,7 +25,9 @@ import { createSourceFormat } from '../source/js/source-format.mjs';
 import { plainLabel } from './classic-theme-core.mjs';
 import { fieldAttrShown, fieldNameBase, nameAmong, NAME_MAX } from './forms-core.mjs';
 import { validAddress } from './inquiries-core.mjs';
+import { formSubject, noticeRuleLabel, SUBMIT_LABEL } from './import-site-words.mjs';
 import { checkRules, MAX_LABEL, MAX_SUBJECT } from './rules-core.mjs';
+import { words } from './words.mjs';
 
 /** How much is read (wp-plugin-data.md §5). Lengths in code points unless said. */
 export const LIMITS = {
@@ -56,72 +58,71 @@ export const CODES = [
 ];
 
 /** Words the import screen shows beside the candidates (§2.6), as they are. */
-export const RECIPIENT_NOTE = 'このアドレスは、サイトのすべてのお問い合わせフォームの通知の宛先になります。「内容を含める」がオンのときは、問い合わせの内容も届きます。';
-export const ADMIN_NOTE = 'WordPress の管理者のメールアドレス宛てでした。アドレスはエクスポートファイルに含まれていないため、入力して追加してください。';
-const SUBMIT_WORDS = '送信';
+export const RECIPIENT_NOTE = words('cf7.to.note');
+export const ADMIN_NOTE = words('cf7.to.admin-note');
 
 // ------------------------------------------------------------ words of the report
 
 const W = {
-  url: 'URL の欄を 1 行の欄にしました。アドレスの形は確認されなくなります。',
-  range: 'スライダー（range）の欄を数値の欄にしました。',
-  numberLost: (what) => `${what}は、数値の欄で使える形（整数 10 桁・小数 6 桁まで。刻みは 0 より大きい数）ではないため移せません。`,
-  dateLost: (what) => `${what}は、日付（2026-12-31 の形）で書かれていないため移せません。「today」のような、日によって変わる指定は使えません。`,
-  dateStep: '日付の刻み（step）は移せません。',
-  reversed: (what) => `${what}の順が逆のため、範囲は移しません。`,
-  multiple: '複数選択の欄を、1 つだけ選べる選択の欄にしました。',
-  exclusive: '1 つだけ選べるチェックボックスを、選択の欄にしました。',
-  split: '選択肢が 30 個を超えるか、100 文字を超える選択肢があるため、選択肢ごとのチェックボックスに分けました。',
-  splitRequired: '「少なくとも 1 つ選ぶ」決まりは移せません。どれも選ばなくても送信できます。',
-  crowded: '欄が 30 個を超えるため、1 行の欄にしました。',
-  manyChoices: '選択肢が 30 個を超えるため、1 行の欄にしました。',
-  longChoice: '100 文字を超える選択肢があるため、1 行の欄にしました。',
-  noChoices: '選択肢が無いため、1 行の欄にしました。',
-  dataChoices: '選択肢を外部の一覧（data:）から作成していたため、1 行の欄にしました。',
-  maxlength: (kind, max) => `${kind}の欄は ${max.toLocaleString('en-US')} 文字までになります。`,
-  invert: '意味が逆の同意の欄（チェックすると同意しない）でした。WebGenEngine では、チェックすると同意する欄になります。',
-  freeText: '「その他」の自由入力は移せません。',
-  emptyCheckbox: '選択肢の無いチェックボックスは移せません。',
-  hidden: (value) => (value === '' ? '隠し欄は移せません。' : `隠し欄（値：${value}）は移せません。`),
-  stripe: '支払いの欄は移せません。',
-  unknown: (type) => `Contact Form 7 のタグ「${type}」は移せません。`,
-  submitTwice: '2 つ目からの送信ボタンは移しません。',
-  literal: (raw) => `「${raw}」は Contact Form 7 でも欄になっていなかったため、文字のまま移します。`,
-  file: 'ファイルの添付は受け付けられないため、この欄は移せません。',
-  fileRequired: '必須のファイルの欄でした。ファイルの添付は受け付けられないため、この欄は移せません。',
-  spam: '迷惑投稿の対策は WebGenEngine のもの（隠し欄・件数の上限）に替わります。',
-  condition: '条件つきの表示は移せません。すべての欄がいつも表示されます。',
-  noLabel: (name) => `見出しが見つからないため、名前（${name}）を見出しにしました。`,
-  cutLabel: `見出しが長いため、${LIMITS.label} 文字で切りました。`,
-  cutText: `文が長いため、${LIMITS.text.toLocaleString('en-US')} 文字で切りました。`,
-  tooManyFields: (names) => `欄が 30 個を超えるため、31 個目からの欄（${names}）は移しません。`,
-  tooLong: '入力できる文字の合計が 10,000 文字を超えます。複数行の欄を減らすまで公開できません。',
-  noSubmit: '送信ボタンが無いため、「送信」ボタンを最後に追加しました。',
-  noFields: '欄が無いため、このままでは公開できません。',
-  input: (tag) => `送信者の入力で宛先が決まる設定でした（${tag}）。WebGenEngine には移しません。`,
-  pipe: (tag) => `選択した内容で宛先を振り分ける設定でした（${tag}）。WebGenEngine には移しません。`,
-  special: (tag) => `宛先の ${tag} は移せません。`,
-  invalid: (addr) => `宛先「${addr}」は、WebGenEngine で送信できるメールアドレスの形ではないため、候補にしません。`,
-  manyAddresses: `宛先が多すぎるため、${LIMITS.addresses} 件目より後は読みませんでした。`,
-  sender: '送信者のアドレスは、WebGenEngine の設定のアドレスになります。',
-  subjectFields: '件名に送信内容を入れる設定でした。WebGenEngine の通知の件名には送信内容が入りません。',
-  replyTo: (v) => `返信先（Reply-To）に「${v}」を指定していました。WebGenEngine では、最初のメールアドレスの欄から返信先を作ります（内容を含める設定のときだけ）。`,
-  header: (h) => `メールの追加のヘッダー（${h}）は移せません。`,
-  attachments: 'メールにファイルを添付する設定は移せません。',
-  html: 'HTML 形式のメールは移せません。文字だけのメールになります。',
-  mailLong: 'メールの設定が長すぎるため、読みませんでした。',
-  noMail: 'WordPress ではメールを送信しない設定でした（demo_mode・skip_mail）。通知のルールと宛先の候補は作成しません。',
-  rulesRefused: '通知のルールの案を作成できませんでした。',
-  mail2: '送信者への自動返信メールは移せません。',
-  messages: '送信完了などのメッセージは、WebGenEngine の決まった文になります。',
-  members: 'WordPress ではログインした人だけが送信できました。WebGenEngine では誰でも送信できます。',
-  big: `フォームが大きすぎるため、変換しませんでした（${LIMITS.formChars.toLocaleString('en-US')} 文字・タグ ${LIMITS.tags} 個まで）。`,
-  bigSource: '変換したフォームが大きすぎるため、作成しませんでした。',
-  unreadable: 'フォームの情報を読めないため、変換しませんでした。',
-  sameId: '同じ番号のフォームがほかにもあるため、変換しませんでした。',
-  roundTrip: (code) => `変換したフォームを読み直せないため、作成しませんでした（詳細: ${code}）。`,
+  url: words('cf7.note.url'),
+  range: words('cf7.note.range'),
+  numberLost: (what) => words('cf7.note.number-lost', { what }),
+  dateLost: (what) => words('cf7.note.date-lost', { what }),
+  dateStep: words('cf7.note.date-step'),
+  reversed: (what) => words('cf7.note.reversed', { what }),
+  multiple: words('cf7.note.multiple'),
+  exclusive: words('cf7.note.exclusive'),
+  split: words('cf7.note.split'),
+  splitRequired: words('cf7.note.split-required'),
+  crowded: words('cf7.note.crowded'),
+  manyChoices: words('cf7.note.many-choices'),
+  longChoice: words('cf7.note.long-choice'),
+  noChoices: words('cf7.note.no-choices'),
+  dataChoices: words('cf7.note.data-choices'),
+  maxlength: (kind, max) => words('cf7.note.maxlength', { kind, max: max.toLocaleString('en-US') }),
+  invert: words('cf7.note.invert'),
+  freeText: words('cf7.note.free-text'),
+  emptyCheckbox: words('cf7.note.empty-checkbox'),
+  hidden: (value) => (value === '' ? words('cf7.note.hidden') : words('cf7.note.hidden-value', { value })),
+  stripe: words('cf7.note.stripe'),
+  unknown: (type) => words('cf7.note.unknown', { type }),
+  submitTwice: words('cf7.note.submit-twice'),
+  literal: (raw) => words('cf7.note.literal', { raw }),
+  file: words('cf7.note.file'),
+  fileRequired: words('cf7.note.file-required'),
+  spam: words('cf7.note.spam'),
+  condition: words('cf7.note.condition'),
+  noLabel: (name) => words('cf7.note.no-label', { field: name }),
+  cutLabel: words('cf7.note.cut-label', { max: LIMITS.label }),
+  cutText: words('cf7.note.cut-text', { max: LIMITS.text.toLocaleString('en-US') }),
+  tooManyFields: (names) => words('cf7.note.too-many-fields', { names }),
+  tooLong: words('cf7.note.too-long'),
+  noSubmit: words('cf7.note.no-submit', { label: SUBMIT_LABEL }),
+  noFields: words('cf7.note.no-fields'),
+  input: (tag) => words('cf7.note.mail-input', { tag }),
+  pipe: (tag) => words('cf7.note.mail-pipe', { tag }),
+  special: (tag) => words('cf7.note.mail-special', { tag }),
+  invalid: (addr) => words('cf7.note.mail-invalid', { address: addr }),
+  manyAddresses: words('cf7.note.many-addresses', { max: LIMITS.addresses }),
+  sender: words('cf7.note.sender'),
+  subjectFields: words('cf7.note.subject-fields'),
+  replyTo: (v) => words('cf7.note.reply-to', { address: v }),
+  header: (h) => words('cf7.note.header', { header: h }),
+  attachments: words('cf7.note.attachments'),
+  html: words('cf7.note.html-mail'),
+  mailLong: words('cf7.note.mail-long'),
+  noMail: words('cf7.note.no-mail'),
+  rulesRefused: words('cf7.note.rules-refused'),
+  mail2: words('cf7.note.mail2'),
+  messages: words('cf7.note.messages'),
+  members: words('cf7.note.members'),
+  big: words('cf7.note.big', { max: LIMITS.formChars.toLocaleString('en-US'), tags: LIMITS.tags }),
+  bigSource: words('cf7.note.big-source'),
+  unreadable: words('cf7.note.unreadable'),
+  sameId: words('cf7.note.same-id'),
+  roundTrip: (code) => words('cf7.note.round-trip', { code }),
 };
-const KIND_WORDS = { text: '1 行', email: 'メールアドレス', tel: '電話番号', textarea: '複数行' };
+const KIND_WORDS = { text: words('cf7.kind.text'), email: words('cf7.kind.email'), tel: words('cf7.kind.tel'), textarea: words('cf7.kind.textarea') };
 
 // ------------------------------------------------------------ small readers
 
@@ -168,7 +169,7 @@ function decode(s) {
   });
 }
 // Text of the form (entities read first, then what the page may not hold left out: "&#13;" is a CR).
-const words = (s) => clean(decode(s)).replaceAll(NBSP, ' ');
+const formText = (s) => clean(decode(s)).replaceAll(NBSP, ' ');
 
 // One line: runs of white space made one space, none at either end (nor a wide space).
 const SPACE_RUN = new RegExp(`[\\t\\n\\v\\f\\r ${NBSP}${chars(0x2028, 0x2029)}]+`, 'g');
@@ -442,7 +443,7 @@ function paragraphsOf(tokens) {
     if (t.k === 'text') {
       t.s.split(BLANK).forEach((piece, i) => {
         if (i > 0) endPara();
-        const s = words(piece);
+        const s = formText(piece);
         if (s !== '') into().push({ k: 'run', s, href });
       });
     } else if (t.k === 'br') {
@@ -450,7 +451,7 @@ function paragraphsOf(tokens) {
     } else if (t.k === 'break') {
       endPara();
     } else if (t.k === 'a') {
-      href = t.href === null ? null : words(t.href);
+      href = t.href === null ? null : formText(t.href);
     } else if (t.k === 'a-end') {
       href = null;
     } else if (t.k === 'label') {
@@ -587,8 +588,7 @@ function textOf(runs, w) {
 }
 
 // The marks of a required field at the end of its heading (WebGenEngine shows "必須" itself).
-const SP = `[ ${WIDE_SPACE}]`;
-const REQUIRED_MARK = new RegExp(`${SP}*(?:[(（]${SP}*(?:必須|required)${SP}*[)）]|[*＊※]|【必須】|\\[必須\\]|［必須］|※必須|(?<=${SP})必須)$`, 'i');
+const REQUIRED_MARK = /[ \u3000]*(?:[(（][ \u3000]*(?:必須|required)[ \u3000]*[)）]|[*＊※]|【必須】|\[必須\]|［必須］|※必須|(?<=[ \u3000])必須)$/i;
 function headingOf(s, required) {
   let t = oneLine(s);
   if (required) {
@@ -610,7 +610,7 @@ const CONSUMES = new Set(['file', 'quiz', 'captchar', 'stripe']);
 function choicesOf(values) {
   const seen = new Set();
   for (const v of values) {
-    const c = oneLine(words(v));
+    const c = oneLine(formText(v));
     if (c !== '') seen.add(c);
   }
   return [...seen];
@@ -641,7 +641,7 @@ function scaled(n) {
   const v = BigInt(whole + part.padEnd(6, '0'));
   return n.startsWith('-') ? -v : v;
 }
-const LEAST_MOST = ['最小値と最大値', '最小値（min）', '最大値（max）', '刻み（step）'];
+const LEAST_MOST = [words('cf7.range.min-and-max'), words('cf7.range.min'), words('cf7.range.max'), words('cf7.range.step')];
 
 // A number's least, most and step (number.php: min and max "signed_num", step "num"), as the field
 // writes them (".5" is "0.5"); what cannot be written so is said, and a least above the most leaves
@@ -659,7 +659,7 @@ function numberRange(tag, notes) {
       range[name] = null;
     }
   }
-  if (lost.length > 0) notes.push(['cf7-option', W.numberLost(lost.join('・'))]);
+  if (lost.length > 0) notes.push(['cf7-option', W.numberLost(lost.join(words('cf7.range.separator')))]);
   if (range.min !== null && range.max !== null && scaled(range.min) > scaled(range.max)) {
     notes.push(['cf7-option', W.reversed(LEAST_MOST[0])]);
     range.min = null;
@@ -683,17 +683,17 @@ function isDay(s) {
 function dateRange(tag, notes) {
   const range = { min: optionOf(tag, 'min', '.+'), max: optionOf(tag, 'max', '.+') };
   const lost = [];
-  for (const [name, words] of [['min', '選べる最初の日（min）'], ['max', '選べる最後の日（max）']]) {
+  for (const [name, said] of [['min', words('cf7.range.first-day')], ['max', words('cf7.range.last-day')]]) {
     if (range[name] !== null && !isDay(range[name])) {
-      lost.push(words);
+      lost.push(said);
       range[name] = null;
     }
   }
-  if (lost.length > 0) notes.push(['cf7-option', W.dateLost(lost.join('・'))]);
+  if (lost.length > 0) notes.push(['cf7-option', W.dateLost(lost.join(words('cf7.range.separator')))]);
   const step = optionOf(tag, 'step', '[0-9]+');
   if (step !== null && Number(step) !== 1) notes.push(['cf7-option', W.dateStep]);
   if (range.min !== null && range.max !== null && range.min > range.max) {
-    notes.push(['cf7-option', W.reversed('選べる最初の日と最後の日')]);
+    notes.push(['cf7-option', W.reversed(words('cf7.range.first-and-last-day'))]);
     range.min = null;
     range.max = null;
   }
@@ -708,7 +708,7 @@ function planOf(tag, w) {
   if (SILENT.has(b)) return { kind: 'silent' };
   if (SPAM.has(b)) return { kind: 'drop', code: 'cf7-spam', text: W.spam, consume: CONSUMES.has(b) };
   if (b === 'file') return { kind: 'drop', code: 'cf7-file', text: tag.star ? W.fileRequired : W.file, strong: tag.star, consume: true };
-  if (b === 'hidden') return { kind: 'drop', code: 'cf7-dropped', text: W.hidden(cut(oneLine(words(tag.values[0] ?? '')), 100)), consume: false };
+  if (b === 'hidden') return { kind: 'drop', code: 'cf7-dropped', text: W.hidden(cut(oneLine(formText(tag.values[0] ?? '')), 100)), consume: false };
   if (b === 'stripe') return { kind: 'drop', code: 'cf7-dropped', text: W.stripe, consume: true };
   const plan = { kind: 'field', notes: [], required: tag.star };
   if (Object.prototype.hasOwnProperty.call(TEXT_KINDS, b)) {
@@ -719,7 +719,7 @@ function planOf(tag, w) {
     if (b === 'number' || b === 'range') plan.range = numberRange(tag, plan.notes);
     if (b === 'date') plan.range = dateRange(tag, plan.notes);
     // text.php: with "placeholder" (or the old "watermark") the first value is the placeholder.
-    if (option(tag, 'placeholder') || option(tag, 'watermark')) plan.placeholder = oneLine(words(tag.values[0] ?? ''));
+    if (option(tag, 'placeholder') || option(tag, 'watermark')) plan.placeholder = oneLine(formText(tag.values[0] ?? ''));
     // A date's and a number's length is their own (number.php and date.php read no maxlength).
     const max = Object.hasOwn(KIND_WORDS, plan.type) ? maxlengthOf(tag) : null;
     if (max !== null && max > w.maxLength[plan.type]) plan.notes.push(['cf7-option', W.maxlength(KIND_WORDS[plan.type], w.maxLength[plan.type])]);
@@ -732,7 +732,7 @@ function planOf(tag, w) {
     if (b === 'select' && option(tag, 'multiple')) plan.notes.push(['cf7-kind', W.multiple]);
     let values = tag.values;
     if (b === 'select' && option(tag, 'first_as_label')) {
-      plan.first = oneLine(words(values[0] ?? ''));
+      plan.first = oneLine(formText(values[0] ?? ''));
       values = values.slice(1);
     }
     if (option(tag, 'free_text')) plan.notes.push(['cf7-option', W.freeText]);
@@ -854,7 +854,7 @@ function convertOne(f, ctx) {
     report('cf7-unread', W.big);
     return out;
   }
-  for (const raw of scanned.literal) report('cf7-literal', W.literal(cut(oneLine(words(raw)), 100)));
+  for (const raw of scanned.literal) report('cf7-literal', W.literal(cut(oneLine(formText(raw)), 100)));
 
   const paras = paragraphsOf(scanned.tokens);
   const tags = [];
@@ -960,8 +960,8 @@ function convertOne(f, ctx) {
           report('cf7-dropped', W.submitTwice, about(tag));
           return;
         }
-        const s = cut(inPart(oneLine(words(tag.values[0] ?? ''))), LIMITS.submit).replace(/^ +| +$/g, '');
-        children.push(w.E('Submit', {}, [T(s === '' ? SUBMIT_WORDS : s)]));
+        const s = cut(inPart(oneLine(formText(tag.values[0] ?? ''))), LIMITS.submit).replace(/^ +| +$/g, '');
+        children.push(w.E('Submit', {}, [T(s === '' ? SUBMIT_LABEL : s)]));
         return;
       }
       // A field.
@@ -1034,9 +1034,9 @@ function convertOne(f, ctx) {
   }
 
   // What publishing would refuse (§2.8, Forms::publishProblem): said now, the form made all the same.
-  if (over.length > 0) report('cf7-publish', W.tooManyFields(cut(over.join('、'), 200)));
+  if (over.length > 0) report('cf7-publish', W.tooManyFields(cut(over.join(words('common.list.separator')), 200)));
   if (submits === 0) {
-    children.push(w.E('Submit', {}, [T(SUBMIT_WORDS)]));
+    children.push(w.E('Submit', {}, [T(SUBMIT_LABEL)]));
     report('cf7-publish', W.noSubmit);
   }
   if (fields.length === 0) report('cf7-publish', W.noFields);
@@ -1120,9 +1120,8 @@ export function classifyRecipient(item, byCf7) {
 }
 
 // Quotes and brackets with nothing but white space between them (what a tag taken out leaves).
-const PAIRS = new RegExp(['""', "''", '「」', '『』', '()', '（）', '[]', '［］', '【】', '<>', '〈〉', '《》', '“”', '‘’']
-  .map((p) => [...p].map((c) => c.replace(/[()[\]]/, '\\$&')).join(`${SP}*`)).join('|'), 'g');
-const EDGE_MARKS = new RegExp(`^[ ${WIDE_SPACE}\\-–—:：|｜/／・,，、.。]+|[ ${WIDE_SPACE}\\-–—:：|｜/／・,，、]+$`, 'g');
+const PAIRS = /"[ \u3000]*"|'[ \u3000]*'|「[ \u3000]*」|『[ \u3000]*』|\([ \u3000]*\)|（[ \u3000]*）|\[[ \u3000]*\]|［[ \u3000]*］|【[ \u3000]*】|<[ \u3000]*>|〈[ \u3000]*〉|《[ \u3000]*》|“[ \u3000]*”|‘[ \u3000]*’/g;
+const EDGE_MARKS = /^[ \u3000\-–—:：|｜/／・,，、.。]+|[ \u3000\-–—:：|｜/／・,，、]+$/g;
 
 /**
  * A rule's subject from Contact Form 7's (§2.6): its tags taken out ([_site_title] too: WebGenEngine
@@ -1141,7 +1140,7 @@ export function ruleSubject(subject, title) {
   s = oneLine(s).replace(EDGE_MARKS, '');
   if (/[\p{L}\p{N}]/u.test(s)) return { subject: cut(s, MAX_SUBJECT).replace(SPACE_END, ''), fixed: true };
   // (「フォーム「」の送信」 is 9 characters.)
-  return { subject: `フォーム「${cut(plainLabel(title), MAX_SUBJECT - 9).replace(SPACE_END, '')}」の送信`, fixed: false };
+  return { subject: formSubject(cut(plainLabel(title), MAX_SUBJECT - 9).replace(SPACE_END, '')), fixed: false };
 }
 
 function readMail(props, out, { byCf7, fields, report, title, ruleIds, isTrue }) {
@@ -1240,7 +1239,7 @@ function ruleOf(subject, body, out, { byCf7, fields, report, title, ruleIds }) {
   if (inBody.length !== fields.length) notify.fields = inBody;
   const base = `wp-${out.name}`.slice(0, NAME_MAX).replace(/-+$/, '');
   const id = nameAmong(base, ruleIds);
-  const label = `${cut(shown, MAX_LABEL - 3).replace(SPACE_END, '')}の通知`;
+  const label = noticeRuleLabel(cut(shown, MAX_LABEL - 3).replace(SPACE_END, ''));
   const rule = { id, label, enabled: true, on: { form: out.name }, do: [notify] };
   if (checkRules({ version: 1, rules: [rule] }) !== null) {
     report('cf7-mail', W.rulesRefused);
@@ -1268,7 +1267,7 @@ function ruleOf(subject, body, out, { byCf7, fields, report, title, ruleIds }) {
 export function convertCf7(cf7, { schema } = {}) {
   if (!schema) throw new Error('convertCf7 needs the schema');
   const list = own(cf7, 'forms');
-  if (!Array.isArray(list)) return { ok: false, code: 'shape', why: 'Contact Form 7 のフォームを読めません。' };
+  if (!Array.isArray(list)) return { ok: false, code: 'shape', why: words('cf7.export.unreadable') };
   const w = makeWriter(schema);
   const ctx = { w, formNames: new Set(), ruleIds: new Set(), ids: new Set(), maxFields: LIMITS.fields, maxTotal: LIMITS.total };
   const forms = [];

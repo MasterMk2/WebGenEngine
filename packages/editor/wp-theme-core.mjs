@@ -8,9 +8,13 @@
 // that screen's own button and checked as any theme is (the renderer's validateTheme, JS and PHP). The
 // files are the user's and not trusted: their sizes, depth and number of values are bounded before
 // and after they are read, and keys that could reach an object's prototype refuse the file.
+//
+// The words are the tables' (words/ja|en/wp-theme.json). A colour's or a length's problem is a phrase
+// without a full stop: it is put after a name ("found.problem") or before a stop ("report.why").
 
 import { validateTheme } from '../source/js/render.mjs';
 import { contrast, luminance, mix, onColor, over, parseColor, toHex } from './palette-core.mjs';
+import { words } from './words.mjs';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -37,18 +41,18 @@ export function shortName(s) {
  * not. { take: [index], refused: [{ name, why }] }.
  */
 export function checkFiles(files) {
-  if (files.length > LIMITS.files) return { take: [], refused: [{ name: '', why: `一度に選べるファイルは ${LIMITS.files} 個までです。` }] };
+  if (files.length > LIMITS.files) return { take: [], refused: [{ name: '', why: words('wp-theme.file.too-many-files', { max: LIMITS.files }) }] };
   let total = 0;
   const take = [];
   const refused = [];
   files.forEach((f, i) => {
     const name = shortName(f.name);
     if (!(Number.isFinite(f.size) && f.size <= LIMITS.fileBytes)) {
-      refused.push({ name, why: `${name} は大きすぎます（1 MB まで）。` });
+      refused.push({ name, why: words('wp-theme.file.too-large', { name }) });
       return;
     }
     if (total + f.size > LIMITS.totalBytes) {
-      refused.push({ name, why: `選んだファイルの合計が大きすぎます（4 MB まで）。${name} は読み込みません。` });
+      refused.push({ name, why: words('wp-theme.file.total', { name }) });
       return;
     }
     total += f.size;
@@ -57,21 +61,25 @@ export function checkFiles(files) {
   return { take, refused };
 }
 
-/** What is wrong with the shape of a parsed file, walked without recursion; null when nothing (also the site editor's styles', wp-global-styles-core.mjs). */
+/**
+ * What is wrong with the shape of a parsed file, walked without recursion: "too-many", "too-deep", "too-long"
+ * or "forbidden-key"; null when nothing. Whoever asks puts it in words (also the site editor's styles',
+ * wp-global-styles-core.mjs).
+ */
 export function shapeProblem(root) {
   const stack = [[root, 1]];
   let count = 0;
   while (stack.length > 0) {
     const [v, depth] = stack.pop();
-    if (++count > LIMITS.values) return 'は項目が多すぎます。';
-    if (depth > LIMITS.depth) return 'は入れ子が深すぎます。';
-    if (typeof v === 'string' && v.length > LIMITS.string) return 'に長すぎる値があります。';
+    if (++count > LIMITS.values) return 'too-many';
+    if (depth > LIMITS.depth) return 'too-deep';
+    if (typeof v === 'string' && v.length > LIMITS.string) return 'too-long';
     if (Array.isArray(v)) {
-      if (v.length > LIMITS.array) return 'は項目が多すぎます。';
+      if (v.length > LIMITS.array) return 'too-many';
       for (const x of v) stack.push([x, depth + 1]);
     } else if (isObject(v)) {
       for (const k of Object.keys(v)) {
-        if (FORBIDDEN.has(k)) return 'に使えない項目名があります。';
+        if (FORBIDDEN.has(k)) return 'forbidden-key';
         stack.push([v[k], depth + 1]);
       }
     }
@@ -79,8 +87,13 @@ export function shapeProblem(root) {
   return null;
 }
 
-// What to do instead, after a file that is not one to read.
-const PICK_AGAIN = 'テーマのフォルダにある theme.json か、styles フォルダの .json を選んでください。';
+// A file of a wrong shape (shapeProblem), in words.
+const SHAPE_WORDS = {
+  'too-many': (name) => words('wp-theme.file.too-many', { name }),
+  'too-deep': (name) => words('wp-theme.file.too-deep', { name }),
+  'too-long': (name) => words('wp-theme.file.too-long', { name }),
+  'forbidden-key': (name) => words('wp-theme.file.forbidden-key', { name }),
+};
 
 /**
  * One file's text read: { name, kind, title, data } where kind is "theme" (theme.json), "style" (a
@@ -93,12 +106,12 @@ export function readFile(name, text) {
   try {
     data = JSON.parse(text);
   } catch {
-    return { name: shown, why: `${shown} は JSON の形式ではありません。${PICK_AGAIN}` };
+    return { name: shown, why: words('wp-theme.file.not-json', { name: shown }) };
   }
-  if (!isObject(data)) return { name: shown, why: `${shown} は WordPress のテーマのファイルではありません。${PICK_AGAIN}` };
+  if (!isObject(data)) return { name: shown, why: words('wp-theme.file.not-theme', { name: shown }) };
   const problem = shapeProblem(data);
-  if (problem !== null) return { name: shown, why: `${shown} ${problem}` };
-  if (!isObject(data.settings) && !isObject(data.styles)) return { name: shown, why: `${shown} は WordPress のテーマのファイルではありません。${PICK_AGAIN}` };
+  if (problem !== null) return { name: shown, why: SHAPE_WORDS[problem](shown) };
+  if (!isObject(data.settings) && !isObject(data.styles)) return { name: shown, why: words('wp-theme.file.not-theme', { name: shown }) };
   const title = typeof data.title === 'string' && data.title.trim() !== '' ? shortName(data.title.trim()) : null;
   const kind = data.blockTypes !== undefined ? 'block-style' : title !== null ? 'style' : 'theme';
   return { name: shown, kind, title, data };
@@ -110,8 +123,8 @@ export function sortFiles(read) {
   const styles = read.filter((f) => f.kind === 'style');
   const blockStyles = read.filter((f) => f.kind === 'block-style');
   let problem = null;
-  if (themes.length > 1) problem = 'テーマ本体（theme.json）が 2 つ以上選ばれています。1 つにしてください。';
-  else if (themes.length === 0 && styles.length === 0 && blockStyles.length > 0) problem = '選んだファイルは、一部のブロックだけのスタイルです。テーマ本体（theme.json）を選んでください。';
+  if (themes.length > 1) problem = words('wp-theme.file.two-themes');
+  else if (themes.length === 0 && styles.length === 0 && blockStyles.length > 0) problem = words('wp-theme.file.only-block-styles');
   return { base: themes.length === 1 ? themes[0] : null, styles, blockStyles, problem };
 }
 
@@ -197,8 +210,8 @@ function partsOf(inner) {
  * not opaque): { hex } or { problem } in words. (theme-import.md §3.2.)
  */
 export function readColor(v) {
-  if (typeof v !== 'string' || v.trim() === '') return { problem: '色の値がありません' };
-  if (v.length > LIMITS.value) return { problem: '色の値が長すぎます' };
+  if (typeof v !== 'string' || v.trim() === '') return { problem: words('wp-theme.color.none') };
+  if (v.length > LIMITS.value) return { problem: words('wp-theme.color.too-long') };
   const s = v.trim().toLowerCase();
   let m = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(s);
   if (m !== null) {
@@ -226,13 +239,13 @@ export function readColor(v) {
         }
       }
     }
-    return { problem: `色の値（${shortName(v)}）を読み取れません` };
+    return { problem: words('wp-theme.color.unread', { value: shortName(v) }) };
   }
-  if (s.startsWith('color-mix(')) return { problem: '色の混ぜ合わせ（color-mix）はインポートできません' };
-  if (/gradient\(/.test(s)) return { problem: 'グラデーションはインポートできません' };
-  if (s.startsWith('var(')) return { problem: 'ほかの値を参照しているためインポートできません' };
-  if (['currentcolor', 'transparent', 'inherit', 'initial', 'unset'].includes(s)) return { problem: `「${v.trim()}」は決まった色ではありません`, keyword: true };
-  return { problem: `色の名前（${shortName(v)}）はインポートできません。詳細設定に #rrggbb の形で入力してください` };
+  if (s.startsWith('color-mix(')) return { problem: words('wp-theme.color.mix') };
+  if (/gradient\(/.test(s)) return { problem: words('wp-theme.color.gradient') };
+  if (s.startsWith('var(')) return { problem: words('wp-theme.value.reference') };
+  if (['currentcolor', 'transparent', 'inherit', 'initial', 'unset'].includes(s)) return { problem: words('wp-theme.color.keyword', { value: v.trim() }), keyword: true };
+  return { problem: words('wp-theme.color.unknown', { value: shortName(v) }) };
 }
 
 // ---- lengths
@@ -326,22 +339,22 @@ function evalCss(source) {
  * approx when it follows the screen's width.
  */
 export function readLength(v) {
-  if (typeof v === 'number') return v === 0 ? { value: '0', px: 0, approx: false } : { problem: '単位の無い数はインポートできません' };
-  if (typeof v !== 'string' || v.trim() === '') return { problem: '値がありません' };
-  if (v.length > LIMITS.value) return { problem: '値が長すぎます' };
+  if (typeof v === 'number') return v === 0 ? { value: '0', px: 0, approx: false } : { problem: words('wp-theme.length.no-unit') };
+  if (typeof v !== 'string' || v.trim() === '') return { problem: words('wp-theme.length.none') };
+  if (v.length > LIMITS.value) return { problem: words('wp-theme.length.too-long') };
   const s = v.trim();
   const m = LENGTH_PLAIN.exec(s);
   if (m !== null) {
     const n = Number(m[1]);
     const unit = (m[2] ?? '').toLowerCase();
-    if (unit === '') return n === 0 ? { value: '0', px: 0, approx: false } : { problem: '単位の無い数はインポートできません' };
+    if (unit === '') return n === 0 ? { value: '0', px: 0, approx: false } : { problem: words('wp-theme.length.no-unit') };
     const px = unit === 'px' ? n : unit === '%' ? null : n * ROOT;
     return { value: `${fmt(n)}${unit}`, px, approx: false };
   }
-  if (/var\(/i.test(s)) return { problem: 'ほかの値を参照しているためインポートできません' };
+  if (/var\(/i.test(s)) return { problem: words('wp-theme.value.reference') };
   const px = evalCss(s);
-  if (px === null) return { problem: `「${shortName(s)}」は、画面の幅などで変わる値のためインポートできません` };
-  if (px < 0) return { problem: '負の値は使えません' };
+  if (px === null) return { problem: words('wp-theme.length.changes', { value: shortName(s) }) };
+  if (px < 0) return { problem: words('wp-theme.length.negative') };
   return { value: px === 0 ? '0' : `${fmt(px / ROOT)}rem`, px, approx: /vw/i.test(s) };
 }
 
@@ -423,10 +436,11 @@ export function spacingFromScale(scale) {
 
 // ---- fonts
 
-// Japanese fonts of the devices, by name, to the candidate of their kind.
+// Japanese fonts of the devices, by name (those written in Japanese by their characters' codes: Yu Gothic,
+// Meiryo, Yu Mincho), to the candidate of their kind.
 const DEVICE_FONTS = {
-  'system-gothic': ['hiragino sans', 'hiragino kaku gothic pron', 'hiragino kaku gothic pro', 'yu gothic', 'yugothic', 'yu gothic ui', 'meiryo', 'noto sans cjk jp', 'source han sans', 'ms pgothic', 'ms gothic', '游ゴシック', 'メイリオ'],
-  'system-mincho': ['hiragino mincho pron', 'hiragino mincho pro', 'yu mincho', 'yumincho', 'noto serif cjk jp', 'source han serif', 'ms pmincho', 'ms mincho', '游明朝'],
+  'system-gothic': ['hiragino sans', 'hiragino kaku gothic pron', 'hiragino kaku gothic pro', 'yu gothic', 'yugothic', 'yu gothic ui', 'meiryo', 'noto sans cjk jp', 'source han sans', 'ms pgothic', 'ms gothic', '\u6e38\u30b4\u30b7\u30c3\u30af', '\u30e1\u30a4\u30ea\u30aa'],
+  'system-mincho': ['hiragino mincho pron', 'hiragino mincho pro', 'yu mincho', 'yumincho', 'noto serif cjk jp', 'source han serif', 'ms pmincho', 'ms mincho', '\u6e38\u660e\u671d'],
   'system-rounded': ['hiragino maru gothic pron', 'hiragino maru gothic pro', 'hgmarugothicmpro'],
 };
 const GENERIC = {
@@ -435,7 +449,10 @@ const GENERIC = {
   'ui-rounded': 'system-rounded',
   monospace: null, 'ui-monospace': null, cursive: null, fantasy: null, emoji: null, math: null, fangsong: null,
 };
-const GENERIC_WORDS = { monospace: '等幅のフォント', 'ui-monospace': '等幅のフォント', cursive: '筆記体のフォント', fantasy: '装飾的なフォント', emoji: '絵文字のフォント', math: '数式のフォント', fangsong: '中国語の仿宋体' };
+const GENERIC_WORDS = {
+  monospace: words('wp-theme.font.generic.monospace'), 'ui-monospace': words('wp-theme.font.generic.monospace'), cursive: words('wp-theme.font.generic.cursive'),
+  fantasy: words('wp-theme.font.generic.fantasy'), emoji: words('wp-theme.font.generic.emoji'), math: words('wp-theme.font.generic.math'), fangsong: words('wp-theme.font.generic.fangsong'),
+};
 // Western fonts many stacks name before their kind.
 const WESTERN = { georgia: 'system-mincho', 'times new roman': 'system-mincho', times: 'system-mincho', arial: 'system-gothic', helvetica: 'system-gothic', 'helvetica neue': 'system-gothic', 'segoe ui': 'system-gothic', roboto: 'system-gothic', inter: 'system-gothic' };
 
@@ -451,46 +468,57 @@ export function stackNames(stack) {
  */
 export function nearestFont(stack, fonts) {
   const names = stackNames(stack);
-  if (names.length === 0) return { candidate: null, problem: 'フォントの指定を読み取れません' };
+  if (names.length === 0) return { candidate: null, problem: words('wp-theme.font.unread') };
   const list = Array.isArray(fonts) ? fonts : [];
   const byId = (id) => list.find((f) => f.id === id) ?? null;
   const low = names.map((n) => n.toLowerCase());
   for (const [k, n] of low.entries()) {
     const same = list.find((f) => [f.family, f.label].some((x) => typeof x === 'string' && x.toLowerCase() === n));
-    if (same !== undefined) return { candidate: same, basis: `同じ名前の候補（${names[k]}）` };
+    if (same !== undefined) return { candidate: same, basis: words('wp-theme.font.same-name', { name: names[k] }) };
   }
   for (const [k, n] of low.entries()) {
     const id = Object.keys(DEVICE_FONTS).find((x) => DEVICE_FONTS[x].includes(n));
-    if (id !== undefined && byId(id) !== null) return { candidate: byId(id), basis: `端末の日本語のフォントの名前（${names[k]}）があるため` };
+    if (id !== undefined && byId(id) !== null) return { candidate: byId(id), basis: words('wp-theme.font.device', { name: names[k] }) };
   }
   const generic = low.findLast((n) => Object.hasOwn(GENERIC, n));
   if (generic !== undefined) {
     const id = GENERIC[generic];
-    if (id === null) return { candidate: null, problem: `${GENERIC_WORDS[generic]}（${generic}）で、近い候補がありません` };
-    if (byId(id) !== null) return { candidate: byId(id), basis: `フォントの種類が「${generic}」のため（候補は日本語のフォントなので、同じ種類の端末のフォントが近い）` };
+    if (id === null) return { candidate: null, problem: words('wp-theme.font.no-near', { kind: GENERIC_WORDS[generic], generic }) };
+    if (byId(id) !== null) return { candidate: byId(id), basis: words('wp-theme.font.kind', { generic }) };
   }
   for (const [k, n] of low.entries()) {
-    if (Object.hasOwn(WESTERN, n) && byId(WESTERN[n]) !== null) return { candidate: byId(WESTERN[n]), basis: `「${names[k]}」と同じ種類のフォントのため` };
+    if (Object.hasOwn(WESTERN, n) && byId(WESTERN[n]) !== null) return { candidate: byId(WESTERN[n]), basis: words('wp-theme.font.western', { name: names[k] }) };
   }
-  return { candidate: null, problem: `「${shortName(names[0])}」の種類が分からず、近い候補を決められません（迷ったら「ゴシック」）` };
+  return { candidate: null, problem: words('wp-theme.font.unknown', { name: shortName(names[0]) }) };
 }
 
 // ------------------------------------------------------------ the report's words
 
 const GROUP_WORDS = {
-  color: '色', font: 'フォント', size: '文字サイズ', space: '余白・幅・角', element: '本文と要素（見出し・リンク・ボタンなど）', block: 'ブロックごとのスタイル', template: 'テンプレート・パターン', other: 'そのほか', editor: 'WordPress の編集画面の設定',
+  color: words('wp-theme.group.color'), font: words('wp-theme.group.font'), size: words('wp-theme.group.size'), space: words('wp-theme.group.space'), element: words('wp-theme.group.element'),
+  block: words('wp-theme.group.block'), template: words('wp-theme.group.template'), other: words('wp-theme.group.other'), editor: words('wp-theme.group.editor'),
 };
 /** The groups of the report, in the order the screen shows them, with their words. */
-export const REPORT_GROUPS = Object.entries(GROUP_WORDS).map(([id, words]) => ({ id, words }));
+export const REPORT_GROUPS = Object.entries(GROUP_WORDS).map(([id, said]) => ({ id, words: said }));
 
-const ELEMENT_WORDS = { heading: '見出し（全体）', h1: '見出し 1', h2: '見出し 2', h3: '見出し 3', h4: '見出し 4', h5: '見出し 5', h6: '見出し 6', link: 'リンク', button: 'ボタン', caption: 'キャプション', cite: '引用元' };
-const PROP_WORDS = {
-  'typography.fontSize': '文字サイズ', 'typography.lineHeight': '行間', 'typography.fontWeight': '文字の太さ', 'typography.letterSpacing': '文字間隔', 'typography.textTransform': '大文字・小文字',
-  'typography.textDecoration': '下線など', 'typography.fontFamily': 'フォント', 'typography.fontStyle': '斜体', 'typography.writingMode': '縦書き', 'typography.textAlign': '文字の揃え',
-  'color.text': '文字色', 'color.background': '背景色', 'color.gradient': 'グラデーション', 'border.radius': '角の丸み', 'spacing.padding': '内側の余白', 'spacing.margin': '外側の余白', 'spacing.blockGap': '間隔',
-  shadow: '影', dimensions: '大きさ', filter: 'フィルター', outline: '枠線', background: '背景画像', border: '線', css: '追加 CSS',
+const ELEMENT_WORDS = {
+  heading: words('wp-theme.element.heading'), h1: words('wp-theme.element.h1'), h2: words('wp-theme.element.h2'), h3: words('wp-theme.element.h3'), h4: words('wp-theme.element.h4'), h5: words('wp-theme.element.h5'), h6: words('wp-theme.element.h6'),
+  link: words('wp-theme.element.link'), button: words('wp-theme.element.button'), caption: words('wp-theme.element.caption'), cite: words('wp-theme.element.cite'),
 };
-const STATE_WORDS = { ':hover': 'マウスを乗せたとき', ':focus': 'フォーカスしたとき', ':focus-visible': 'フォーカスしたとき', ':active': '押したとき', ':visited': '訪問済みのとき', ':link': '' };
+const PROP_WORDS = {
+  'typography.fontSize': words('wp-theme.prop.font-size'), 'typography.lineHeight': words('wp-theme.prop.line-height'), 'typography.fontWeight': words('wp-theme.prop.font-weight'), 'typography.letterSpacing': words('wp-theme.prop.letter-spacing'),
+  'typography.textTransform': words('wp-theme.prop.text-transform'), 'typography.textDecoration': words('wp-theme.prop.text-decoration'), 'typography.fontFamily': words('wp-theme.prop.font-family'), 'typography.fontStyle': words('wp-theme.prop.font-style'),
+  'typography.writingMode': words('wp-theme.prop.writing-mode'), 'typography.textAlign': words('wp-theme.prop.text-align'),
+  'color.text': words('wp-theme.prop.text'), 'color.background': words('wp-theme.prop.background-color'), 'color.gradient': words('wp-theme.prop.gradient'), 'border.radius': words('wp-theme.prop.radius'),
+  'spacing.padding': words('wp-theme.prop.padding'), 'spacing.margin': words('wp-theme.prop.margin'), 'spacing.blockGap': words('wp-theme.prop.block-gap'),
+  shadow: words('wp-theme.prop.shadow'), dimensions: words('wp-theme.prop.dimensions'), filter: words('wp-theme.prop.filter'), outline: words('wp-theme.prop.outline'), background: words('wp-theme.prop.background'), border: words('wp-theme.prop.border'),
+  css: words('wp-theme.prop.custom-css'),
+};
+// A property's words in a state of its element (":link": its own words only).
+const STATE_WORDS = {
+  ':hover': (prop) => words('wp-theme.state.hover', { prop }), ':focus': (prop) => words('wp-theme.state.focus', { prop }), ':focus-visible': (prop) => words('wp-theme.state.focus', { prop }),
+  ':active': (prop) => words('wp-theme.state.active', { prop }), ':visited': (prop) => words('wp-theme.state.visited', { prop }), ':link': (prop) => prop,
+};
 
 // A property's words from its path within an element or a style ([":hover", "color", "text"]).
 function propWords(rest) {
@@ -499,8 +527,8 @@ function propWords(rest) {
   const two = p.slice(0, 2).join('.');
   // The file's keys: words of the table's own only (a key "toString" is no function's words).
   const own = (k) => (Object.hasOwn(PROP_WORDS, k) ? PROP_WORDS[k] : undefined);
-  const words = own(two) ?? own(p[0]) ?? p.slice(0, 2).join('.');
-  return state ? `${state}の${words}` : words;
+  const said = own(two) ?? own(p[0]) ?? p.slice(0, 2).join('.');
+  return state === null ? said : state(said);
 }
 
 // A value as the report shows it: a preset by its slug, any other value as it is (cut short).
@@ -508,10 +536,15 @@ function valueWords(v) {
   if (v === undefined || v === null || typeof v === 'object') return '';
   const ref = presetRef(v);
   // WordPress's own name of the preset, labelled as the screens label such names (wording.md, after §3.5).
-  if (ref !== null) return `設定名: ${ref.slug}`;
+  if (ref !== null) return words('wp-theme.report.preset', { slug: ref.slug });
   const s = String(v);
   return s.length > 20 ? '' : s;
 }
+
+// Names or values one after another, as the screen lists them.
+const listed = (all) => all.join(words('wp-theme.list.separator'));
+const quote = (name) => words('wp-theme.found.entry', { name });
+const withValue = (what, value) => words('wp-theme.report.with-value', { what, value });
 
 // ------------------------------------------------------------ the conversion
 
@@ -561,7 +594,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   const rawPalette = Array.isArray(get(data, PALETTE)) ? get(data, PALETTE) : [];
   const palette = rawPalette.map((p, i) => {
     const slug = str(p?.slug);
-    const name = shortName(str(p?.name) || slug || `${i + 1} 番目の色`);
+    const name = shortName(str(p?.name) || slug || words('wp-theme.color.nth', { number: i + 1 }));
     return { i, path: [...PALETTE, i], slug, name, raw: p?.color, ...readColor(p?.color) };
   });
   // A palette colour that is another one ("var(--wp--preset--color--x)"): that one's value, once.
@@ -575,7 +608,6 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     }
   }
   const bySlug = (slug) => palette.find((p) => p.slug === slug) ?? null;
-  const quoted = (p) => `「${p.name}」`;
 
   // A colour the styles name at $path: { hex, entry, path } / { problem, path } / null when none.
   const colorAt = (path) => {
@@ -584,10 +616,10 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const ref = presetRef(raw);
     if (ref?.kind === 'color') {
       const p = bySlug(ref.slug);
-      if (p === null) return { problem: `パレットに無い色（${ref.slug}）を指しています`, path };
-      return p.hex ? { hex: p.hex, entry: p, path } : { problem: `${quoted(p)}は、${p.problem}`, path, entry: p };
+      if (p === null) return { problem: words('wp-theme.color.not-in-palette', { slug: ref.slug }), path };
+      return p.hex ? { hex: p.hex, entry: p, path } : { problem: words('wp-theme.found.problem', { name: p.name, problem: p.problem }), path, entry: p };
     }
-    if (ref !== null) return { problem: '色でない値を指しています', path };
+    if (ref !== null) return { problem: words('wp-theme.color.not-color'), path };
     const c = readColor(raw);
     return c.hex ? { hex: c.hex, entry: null, path } : { problem: c.problem, path, keyword: c.keyword === true };
   };
@@ -601,7 +633,8 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     put(`color.${k}`, found.hex, basis, paths);
     return found.hex;
   };
-  const named = (found) => (found.entry ? quoted(found.entry) : `（${found.hex}）`);
+  const named = (found) => (found.entry ? quote(found.entry.name) : words('wp-theme.found.hex', { hex: found.hex }));
+  const bySlugName = (p) => words('wp-theme.from.palette-slug', { name: p.name, slug: p.slug });
   const entryFound = (p) => ({ hex: p.hex, entry: p, path: null });
 
   const opaque = (hex, ground) => over(parseColor(hex), ground);
@@ -612,15 +645,17 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   // The page's ground and words.
   let bg = null;
   const bgStyle = colorAt(['styles', 'color', 'background']);
-  if (bgStyle?.hex) bg = assign('background', bgStyle, `WordPress のページの背景色${named(bgStyle)}`);
+  if (bgStyle?.hex) bg = assign('background', bgStyle, words('wp-theme.from.background', { found: named(bgStyle) }));
   else {
     const p = ['base', 'background', 'white'].map(bySlug).find((x) => x?.hex);
     const light = p ?? [...readable].sort((a, b) => luminance(opaque(b.hex, WHITE)) - luminance(opaque(a.hex, WHITE)))[0];
-    if (light !== undefined) bg = assign('background', entryFound(light), p ? `パレットの名前（${quoted(light)}・${light.slug}）` : `パレットでいちばん明るい色（${quoted(light)}）`);
+    if (light !== undefined) bg = assign('background', entryFound(light), p ? bySlugName(light) : words('wp-theme.from.lightest', { name: light.name }));
   }
-  if (bgStyle?.problem) tell('color', 'ページの背景色', bgStyle.problem, '詳細設定の「ページの背景色」で選んでください。', [bgStyle.path]);
+  if (bgStyle?.problem) tell('color', words('wp-theme.what.background'), bgStyle.problem, words('wp-theme.next.background'), [bgStyle.path]);
   const ground = bg === null ? null : opaque(bg, WHITE);
   const ratio = (hex) => (ground === null ? 0 : contrast(opaque(hex, ground), ground));
+  // A ratio as it is said: cut, not rounded, to one place (never said to reach what it does not).
+  const cut = (hex) => (Math.floor(ratio(hex) * 10) / 10).toFixed(1);
   const chroma = (hex) => {
     const c = parseColor(hex);
     return Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
@@ -629,13 +664,13 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
 
   let text = null;
   const textStyle = colorAt(['styles', 'color', 'text']);
-  if (textStyle?.hex) text = assign('text', textStyle, `WordPress の文字色${named(textStyle)}`);
+  if (textStyle?.hex) text = assign('text', textStyle, words('wp-theme.from.text', { found: named(textStyle) }));
   else if (ground !== null) {
     const p = ['contrast', 'foreground', 'black'].map(bySlug).find((x) => x?.hex);
     const dark = p ?? [...readable].filter((x) => x.hex !== bg).sort((a, b) => ratio(b.hex) - ratio(a.hex))[0];
-    if (dark !== undefined) text = assign('text', entryFound(dark), p ? `パレットの名前（${quoted(dark)}・${dark.slug}）` : `背景色との差がいちばん大きい色（${quoted(dark)}・${(Math.floor(ratio(dark.hex) * 10) / 10).toFixed(1)} : 1）`);
+    if (dark !== undefined) text = assign('text', entryFound(dark), p ? bySlugName(dark) : words('wp-theme.from.darkest', { name: dark.name, ratio: cut(dark.hex) }));
   }
-  if (textStyle?.problem) tell('color', '文字色', textStyle.problem, '詳細設定の「文字色」で選んでください。', [textStyle.path]);
+  if (textStyle?.problem) tell('color', words('wp-theme.what.text'), textStyle.problem, words('wp-theme.next.text'), [textStyle.path]);
   if (text !== null) taken.add(text);
 
   // The main colour: the button's ground, else the links' colour, else a name, else the most vivid.
@@ -644,22 +679,22 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   const BLOCK_BUTTON = ['styles', 'blocks', 'core/button'];
   const button = colorAt([...BUTTON, 'color', 'background']) ?? colorAt([...BLOCK_BUTTON, 'color', 'background']);
   const link = colorAt(['styles', 'elements', 'link', 'color', 'text']);
-  if (button?.hex) primary = assign('primary', button, `WordPress のボタンの背景色${named(button)}`);
-  else if (link?.hex) primary = assign('primary', link, `WordPress のリンクの色${named(link)}`);
+  if (button?.hex) primary = assign('primary', button, words('wp-theme.from.button', { found: named(button) }));
+  else if (link?.hex) primary = assign('primary', link, words('wp-theme.from.link', { found: named(link) }));
   else if (ground !== null) {
     const p = PRIMARY_SLUGS.map(bySlug).find((x) => x?.hex && !taken.has(x.hex));
     const vivid = p ?? readable.filter((x) => !taken.has(x.hex) && ratio(x.hex) >= 3).sort((a, b) => chroma(b.hex) - chroma(a.hex) || ratio(b.hex) - ratio(a.hex))[0];
     if (vivid !== undefined) {
-      primary = assign('primary', entryFound(vivid), p ? `パレットの名前（${quoted(vivid)}・${vivid.slug}）` : `鮮やかで、背景色の上で見える色（${quoted(vivid)}・${(Math.floor(ratio(vivid.hex) * 10) / 10).toFixed(1)} : 1）`);
+      primary = assign('primary', entryFound(vivid), p ? bySlugName(vivid) : words('wp-theme.from.vivid', { name: vivid.name, ratio: cut(vivid.hex) }));
     }
   }
-  if (button?.problem) tell('color', 'ボタンの背景色', button.problem, '詳細設定の「メインカラー」で選んでください。', [button.path]);
+  if (button?.problem) tell('color', words('wp-theme.what.button'), button.problem, words('wp-theme.next.primary'), [button.path]);
   if (primary !== null) {
     const onButton = colorAt([...BUTTON, 'color', 'text']) ?? colorAt([...BLOCK_BUTTON, 'color', 'text']);
-    if (button?.hex && onButton?.hex) assign('on-primary', onButton, `WordPress のボタンの文字色${named(onButton)}`);
+    if (button?.hex && onButton?.hex) assign('on-primary', onButton, words('wp-theme.from.button-text', { found: named(onButton) }));
     else {
-      put('color.on-primary', onColor(primary), '白か黒に近い色のうち、メインカラーの上で読みやすいほう');
-      if (onButton?.problem) tell('color', 'ボタンの文字色', onButton.problem, '', [onButton.path]);
+      put('color.on-primary', onColor(primary), words('wp-theme.from.on-primary'));
+      if (onButton?.problem) tell('color', words('wp-theme.what.button-text'), onButton.problem, '', [onButton.path]);
     }
     taken.add(primary);
   }
@@ -669,46 +704,46 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const free = readable.filter((x) => !taken.has(x.hex) && parseColor(x.hex).a >= 1);
     const bySlugs = (slugs) => slugs.map(bySlug).find((x) => x?.hex && !taken.has(x.hex)) ?? null;
     let p = bySlugs(SUBTLE_SLUGS);
-    let basis = p && `パレットの名前（${quoted(p)}・${p.slug}）`;
+    let basis = p && bySlugName(p);
     if (p === null) {
       p = free.filter((x) => ratio(x.hex) >= 1.02 && ratio(x.hex) <= 1.25).sort((a, b) => ratio(a.hex) - ratio(b.hex))[0] ?? null;
-      basis = p && `ページの背景色にいちばん近い色（${quoted(p)}・${ratio(p.hex).toFixed(2)} : 1）`;
+      basis = p && words('wp-theme.from.near-background', { name: p.name, ratio: ratio(p.hex).toFixed(2) });
     }
     if (p !== null) {
       assign('subtle', entryFound(p), basis);
       taken.add(p.hex);
-    } else put('color.subtle', toHex(mix(opaque(text, ground), ground, 0.05)), '文字色を背景色に 5% 混ぜた色（パレットに近い色が無いため）');
-    put('color.inverse', text, '文字色と同じ（濃い色のセクションは、文字色と背景色を入れ替えた組にします）');
-    put('color.on-inverse', bg, '背景色と同じ（同上）');
-    const words = ratio(text);
+    } else put('color.subtle', toHex(mix(opaque(text, ground), ground, 0.05)), words('wp-theme.from.mixed'));
+    put('color.inverse', text, words('wp-theme.from.inverse'));
+    put('color.on-inverse', bg, words('wp-theme.from.on-inverse'));
+    const textRatio = ratio(text);
     p = bySlugs(MUTED_SLUGS);
-    basis = p && `パレットの名前（${quoted(p)}・${p.slug}）`;
+    basis = p && bySlugName(p);
     if (p === null) {
-      p = free.filter((x) => !taken.has(x.hex) && chroma(x.hex) <= GREY && ratio(x.hex) >= 4.5 && ratio(x.hex) < words).sort((a, b) => ratio(a.hex) - ratio(b.hex))[0] ?? null;
-      basis = p && `灰色で、背景色の上で読める色（${quoted(p)}・${(Math.floor(ratio(p.hex) * 10) / 10).toFixed(1)} : 1）`;
+      p = free.filter((x) => !taken.has(x.hex) && chroma(x.hex) <= GREY && ratio(x.hex) >= 4.5 && ratio(x.hex) < textRatio).sort((a, b) => ratio(a.hex) - ratio(b.hex))[0] ?? null;
+      basis = p && words('wp-theme.from.muted', { name: p.name, ratio: cut(p.hex) });
     }
     if (p !== null) {
       assign('muted', entryFound(p), basis);
       taken.add(p.hex);
-    } else put('color.muted', '', 'パレットに対応する色が無いため、文字色から自動で作る色にします');
+    } else put('color.muted', '', words('wp-theme.from.muted-auto'));
     p = bySlugs(BORDER_SLUGS);
-    basis = p && `パレットの名前（${quoted(p)}・${p.slug}）`;
+    basis = p && bySlugName(p);
     if (p === null) {
       p = free.filter((x) => !taken.has(x.hex) && chroma(x.hex) <= GREY && ratio(x.hex) >= 1.1 && ratio(x.hex) < 3).sort((a, b) => ratio(a.hex) - ratio(b.hex))[0] ?? null;
-      basis = p && `灰色で、背景色との差が小さい色（${quoted(p)}・${ratio(p.hex).toFixed(2)} : 1）`;
+      basis = p && words('wp-theme.from.border', { name: p.name, ratio: ratio(p.hex).toFixed(2) });
     }
     if (p !== null) {
       assign('border', entryFound(p), basis);
       taken.add(p.hex);
-    } else put('color.border', '', 'パレットに対応する色が無いため、使う場所ごとの既定の色にします');
-    for (const k of MADE_BY_BASE) put(`color.${k}`, '', 'WordPress に対応する色が無いため、新しい色から自動で作る色にします');
+    } else put('color.border', '', words('wp-theme.from.border-auto'));
+    for (const k of MADE_BY_BASE) put(`color.${k}`, '', words('wp-theme.from.auto'));
   } else if (palette.length > 0 || bgStyle !== null || textStyle !== null) {
-    tell('color', '色の役割', 'ページの背景色と文字色を決められなかったため、色は変えていません', '詳細設定で選んでください。', []);
+    tell('color', words('wp-theme.what.roles'), words('wp-theme.why.no-roles'), words('wp-theme.next.choose'), []);
   }
   // The palette's colours no role took, or that could not be read.
   for (const p of palette) {
     if (used.has(key(p.path))) continue;
-    if (p.hex) tell('color', `${p.name}（${p.hex}）`, 'WebGenEngine の色の役割に割り当てていません', 'ページの中で使われていれば、ページのインポート（今後の版）で扱います。', [p.path], p.hex);
+    if (p.hex) tell('color', withValue(p.name, p.hex), words('wp-theme.why.no-role'), words('wp-theme.next.page-import'), [p.path], p.hex);
     else tell('color', p.name, p.problem, '', [p.path]);
   }
 
@@ -728,31 +763,30 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const ref = presetRef(raw);
     if (ref?.kind === 'font-size') {
       const p = sizePresets.find((x) => x.slug === ref.slug);
-      if (p === undefined) return { problem: `文字サイズの一覧に無い大きさ（${ref.slug}）を指しています`, path };
-      return p.problem ? { problem: `文字サイズ「${p.name}」は、${p.problem}`, path } : { ...p, paths: [path, p.path], words: `「${p.name}」` };
+      if (p === undefined) return { problem: words('wp-theme.why.size-not-in-list', { slug: ref.slug }), path };
+      return p.problem ? { problem: words('wp-theme.why.size-problem', { name: p.name, problem: p.problem }), path } : { ...p, paths: [path, p.path], said: quote(p.name) };
     }
     const l = readLength(raw);
-    return l.problem ? { problem: l.problem, path } : { ...l, paths: [path], words: `（${shortName(String(raw))}）`, literal: true };
+    return l.problem ? { problem: l.problem, path } : { ...l, paths: [path], said: shortName(String(raw)) };
   };
-  const approxWords = (x) => (x.approx ? `（画面の幅 ${SCREEN}px のときの値）` : '');
+  // What a value comes from; one that follows the screen's width, with the width it is of.
+  const fromWords = (from, x) => (x.approx ? words('wp-theme.from.approx', { from, width: SCREEN }) : from);
   let body = sizeAt(['styles', 'typography', 'fontSize']);
   if (body?.problem) {
-    tell('size', '本文の文字サイズ', body.problem, '詳細設定の「本文の文字」で入力してください。', [body.path]);
+    tell('size', words('wp-theme.what.body-size'), body.problem, words('wp-theme.next.body-size'), [body.path]);
     body = null;
   }
-  let bodyWords = '';
+  // The size taken for the body for want of one of its own: its name.
+  let medium = null;
   if (body === null) {
-    const medium = sizePresets.find((x) => x.slug === 'medium' && !x.problem);
-    if (medium !== undefined) {
-      body = { ...medium, paths: [medium.path], words: `「${medium.name}」` };
-      bodyWords = '本文の文字サイズの指定が無いため';
-    }
+    medium = sizePresets.find((x) => x.slug === 'medium' && !x.problem) ?? null;
+    if (medium !== null) body = { ...medium, paths: [medium.path] };
   }
   if (body !== null && body.px !== null) {
     use(...body.paths);
     if (body.approx) fluidUsed();
-    const said = bodyWords === '' ? `WordPress の本文の文字サイズ${body.literal ? body.words : `（${body.words}）`}` : `WordPress の文字サイズ${body.words}（${bodyWords}）`;
-    put('fontSize.md', body.value, `${said}${approxWords(body)}`, body.paths, body.approx);
+    const said = medium === null ? words('wp-theme.from.body-size', { size: body.said }) : words('wp-theme.from.medium-size', { name: medium.name });
+    put('fontSize.md', body.value, fromWords(said, body), body.paths, body.approx);
     const bodySlug = sizePresets.find((x) => body.paths.some((p) => key(p) === key(x.path)))?.slug;
     if (bodySlug) sizes[bodySlug] = 'md';
     const ok = sizePresets.filter((x) => !x.problem && x.px !== null && x.slug !== bodySlug);
@@ -760,12 +794,13 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const larger = ok.filter((x) => x.px > body.px);
     const sm = smaller.find((x) => x.slug === 'small') ?? smaller.sort((a, b) => b.px - a.px)[0];
     const lg = larger.find((x) => x.slug === 'large') ?? larger.sort((a, b) => a.px - b.px)[0];
-    for (const [k, x, why] of [['sm', sm, '本文より小さい文字サイズ'], ['lg', lg, '本文より大きい文字サイズ']]) {
+    for (const [k, x] of [['sm', sm], ['lg', lg]]) {
       if (x === undefined) continue;
       use(x.path);
       if (x.approx) fluidUsed();
       sizes[x.slug] = k;
-      put(`fontSize.${k}`, x.value, `WordPress の${why}「${x.name}」${approxWords(x)}`, [x.path], x.approx);
+      const from = k === 'sm' ? words('wp-theme.from.size-smaller', { name: x.name }) : words('wp-theme.from.size-larger', { name: x.name });
+      put(`fontSize.${k}`, x.value, fromWords(from, x), [x.path], x.approx);
     }
   }
   // The first three headings' sizes on a wide screen (fontSize.h1-h3, rendering.md §4.1, §8): each level's
@@ -786,17 +821,17 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     }
     use(...x.paths);
     if (x.approx) fluidUsed();
-    const who = at === all ? `見出し ${n}（見出し全体の指定）` : `見出し ${n} `;
-    put(`fontSize.h${n}`, x.value, `WordPress の${who}の文字サイズ${x.literal ? x.words : `（${x.words}）`}${approxWords(x)}`, x.paths, x.approx);
+    const from = at === all ? words('wp-theme.from.heading-size-all', { level: n, size: x.said }) : words('wp-theme.from.heading-size', { level: n, size: x.said });
+    put(`fontSize.h${n}`, x.value, fromWords(from, x), x.paths, x.approx);
   }
   for (const { x, all, levels } of unwritten.values()) {
-    const who = `見出し ${levels.join('・')}${all ? '（見出し全体の指定）' : ' '}の文字サイズ`;
-    if (x.problem) tell('size', who, x.problem, '', [x.path]);
-    else tell('size', `${who}${x.literal ? x.words : `（${x.words}）`}`, '割合（%）の大きさは写せないため、WebGenEngine の既定の大きさのままにします', '', x.paths);
+    const what = all ? words('wp-theme.what.heading-size-all', { levels: listed(levels) }) : words('wp-theme.what.heading-size', { levels: listed(levels) });
+    if (x.problem) tell('size', what, x.problem, '', [x.path]);
+    else tell('size', withValue(what, x.said), words('wp-theme.why.size-percent'), '', x.paths);
   }
   const unusedSizes = sizePresets.filter((x) => !used.has(key(x.path)));
   if (unusedSizes.length > 0) {
-    tell('size', `使わなかった文字サイズ: ${unusedSizes.map((x) => `「${x.name}」`).join('・')}`, 'WebGenEngine の文字サイズ（小さい文字・本文の文字・大きい文字と、見出し 1〜3）のどれにも当たらない大きさです', '', unusedSizes.map((x) => x.path));
+    tell('size', words('wp-theme.what.unused-sizes', { names: listed(unusedSizes.map((x) => quote(x.name))) }), words('wp-theme.why.unused-sizes'), '', unusedSizes.map((x) => x.path));
   }
 
   // ---- spaces
@@ -815,15 +850,15 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   if (gapRaw !== undefined) {
     const ref = presetRef(gapRaw);
     const step = ref?.kind === 'spacing' ? steps.find((x) => x.slug === ref.slug) : null;
-    gap = ref?.kind === 'spacing' ? (step && !step.problem ? { ...step, paths: [['styles', 'spacing', 'blockGap'], step.path] } : { problem: `余白の段階に無い値（${ref.slug}）を指しています` }) : { ...readLength(gapRaw), paths: [['styles', 'spacing', 'blockGap']] };
+    gap = ref?.kind === 'spacing' ? (step && !step.problem ? { ...step, paths: [['styles', 'spacing', 'blockGap'], step.path] } : { problem: words('wp-theme.why.space-not-in-list', { slug: ref.slug }) }) : { ...readLength(gapRaw), paths: [['styles', 'spacing', 'blockGap']] };
     if (gap.problem) {
-      tell('space', 'ブロックの間隔', gap.problem, '詳細設定の余白「中」で入力してください。', [['styles', 'spacing', 'blockGap']]);
+      tell('space', words('wp-theme.what.block-gap'), gap.problem, words('wp-theme.next.block-gap'), [['styles', 'spacing', 'blockGap']]);
       gap = null;
     }
   }
   if (gap !== null) {
     use(...gap.paths);
-    put('space.md', gap.value, `WordPress のブロックの間隔${approxWords(gap)}`, gap.paths, gap.approx);
+    put('space.md', gap.value, fromWords(words('wp-theme.from.block-gap'), gap), gap.paths, gap.approx);
   }
   const numeric = steps.length > 0 && steps.every((x) => /^\d+$/.test(x.slug));
   const wanted = SPACE_KEYS.filter((k) => k !== 'md' || gap === null);
@@ -839,35 +874,36 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const x = pick[k];
     if (x === undefined) continue;
     if (x.problem) {
-      tell('space', `余白の段階「${x.name}」`, x.problem, '', [x.path]);
+      tell('space', words('wp-theme.what.space', { name: x.name }), x.problem, '', [x.path]);
       continue;
     }
     use(x.path);
     spaces[x.slug] = k;
-    put(`space.${k}`, x.value, `WordPress の余白の段階「${x.name}」${x.generated ? '（余白の比率から作った値）' : ''}${approxWords(x)}`, [x.path], x.approx);
+    const from = x.generated ? words('wp-theme.from.space-scale', { name: x.name }) : words('wp-theme.from.space', { name: x.name });
+    put(`space.${k}`, x.value, fromWords(from, x), [x.path], x.approx);
   }
   const unusedSteps = steps.filter((x) => !x.generated && !used.has(key(x.path)) && !reported.has(key(x.path)));
-  if (unusedSteps.length > 0) tell('space', `使わなかった余白の段階: ${unusedSteps.map((x) => `「${x.name}」`).join('・')}`, 'WebGenEngine の余白は 6 段階（ごく小〜最大）です', '', unusedSteps.map((x) => x.path));
+  if (unusedSteps.length > 0) tell('space', words('wp-theme.what.unused-spaces', { names: listed(unusedSteps.map((x) => quote(x.name))) }), words('wp-theme.why.unused-spaces'), '', unusedSteps.map((x) => x.path));
   const pad = get(data, ['styles', 'spacing', 'padding']);
-  if (pad !== undefined) tell('space', 'サイトの左右の余白', 'WebGenEngine では、セクションの左右の余白が余白「中」と共通です', '必要なら詳細設定で余白「中」を調整してください。', [['styles', 'spacing', 'padding']]);
+  if (pad !== undefined) tell('space', words('wp-theme.what.side-padding'), words('wp-theme.why.side-padding'), words('wp-theme.next.side-padding'), [['styles', 'spacing', 'padding']]);
 
   // ---- widths
   let normal = null;
-  for (const [k, path, words] of [['normal', ['settings', 'layout', 'contentSize'], '本文の幅'], ['wide', ['settings', 'layout', 'wideSize'], '幅広の幅']]) {
+  for (const [k, path, what] of [['normal', ['settings', 'layout', 'contentSize'], words('wp-theme.from.width')], ['wide', ['settings', 'layout', 'wideSize'], words('wp-theme.from.width-wide')]]) {
     const raw = get(data, path);
     if (raw === undefined) continue;
     const l = readLength(raw);
     if (l.problem) {
-      tell('space', `WordPress の${words}`, l.problem, '詳細設定の「幅と角」で入力してください。', [path]);
+      tell('space', what, l.problem, words('wp-theme.next.width'), [path]);
       continue;
     }
     use(path);
-    put(`width.${k}`, l.value, `WordPress の${words}${approxWords(l)}`, [path], l.approx);
+    put(`width.${k}`, l.value, fromWords(what, l), [path], l.approx);
     if (k === 'normal') normal = l;
   }
   const narrowNow = readLength(current?.width?.narrow);
   if (normal !== null && normal.px !== null && narrowNow.px !== null && narrowNow.px !== undefined && narrowNow.px > normal.px) {
-    put('width.narrow', normal.value, '本文の幅より広くならないように、本文の幅と同じにします');
+    put('width.narrow', normal.value, words('wp-theme.from.width-narrow'));
   }
 
   // ---- the buttons' corners, the words' line height, the buttons' weight
@@ -878,13 +914,13 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
       const corners = Object.values(raw);
       raw = corners.length > 0 && corners.every((c) => c === corners[0]) ? corners[0] : null;
     }
-    const l = raw === null ? { problem: '4 隅の丸みが違うためインポートできません' } : readLength(raw);
-    if (l.problem) tell('space', 'ボタンの角の丸み', l.problem, '詳細設定の「角の丸み」で入力してください。', [radiusPath]);
-    else if (l.px === null) tell('space', `ボタンの角の丸み（${l.value}）`, '% の丸みは、カードなどにも効く WebGenEngine の角の丸みには使いませんでした', '', [radiusPath]);
-    else if (l.px > MAX_RADIUS_PX) tell('space', `ボタンの角の丸み（${shortName(String(raw))}）`, '大きいため、カード・表などにも効く WebGenEngine の角の丸みには使いませんでした', '', [radiusPath]);
+    const l = raw === null ? { problem: words('wp-theme.why.radius-corners') } : readLength(raw);
+    if (l.problem) tell('space', words('wp-theme.what.radius'), l.problem, words('wp-theme.next.radius'), [radiusPath]);
+    else if (l.px === null) tell('space', withValue(words('wp-theme.what.radius'), l.value), words('wp-theme.why.radius-percent'), '', [radiusPath]);
+    else if (l.px > MAX_RADIUS_PX) tell('space', withValue(words('wp-theme.what.radius'), shortName(String(raw))), words('wp-theme.why.radius-large'), '', [radiusPath]);
     else {
       use(radiusPath);
-      put('radius', l.value, `WordPress のボタンの角の丸み${approxWords(l)}`, [radiusPath], l.approx);
+      put('radius', l.value, fromWords(words('wp-theme.from.radius'), l), [radiusPath], l.approx);
     }
   }
   const lhPath = ['styles', 'typography', 'lineHeight'];
@@ -894,8 +930,8 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const r = Math.round(n * 100) / 100;
     if (Number.isFinite(r) && r >= 1 && r < 4) {
       use(lhPath);
-      put('font.lineHeight', fmt(r), 'WordPress の本文の行間', [lhPath]);
-    } else tell('element', `本文の行間（${valueWords(lh)}）`, 'WebGenEngine の行間は、単位の無い 1〜3.99 の数です', '詳細設定の「本文の行間」で入力してください。', [lhPath]);
+      put('font.lineHeight', fmt(r), words('wp-theme.from.line-height'), [lhPath]);
+    } else tell('element', withValue(words('wp-theme.what.line-height'), valueWords(lh)), words('wp-theme.why.line-height'), words('wp-theme.next.line-height'), [lhPath]);
   }
   const weightPath = get(data, [...BUTTON, 'typography', 'fontWeight']) !== undefined ? [...BUTTON, 'typography', 'fontWeight'] : get(data, [...BLOCK_BUTTON, 'typography', 'fontWeight']) !== undefined ? [...BLOCK_BUTTON, 'typography', 'fontWeight'] : null;
   if (weightPath !== null) {
@@ -903,8 +939,8 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const value = w === 'normal' ? '400' : w === 'bold' ? '700' : /^[1-9]00$/.test(w) ? w : null;
     if (value !== null) {
       use(weightPath);
-      put('font.buttonWeight', value, 'WordPress のボタンの文字の太さ', [weightPath]);
-    } else tell('element', `ボタンの文字の太さ（${valueWords(get(data, weightPath))}）`, 'WebGenEngine の太さは 100〜900 の 100 刻みです', '詳細設定の「ボタンの文字の太さ」で選んでください。', [weightPath]);
+      put('font.buttonWeight', value, words('wp-theme.from.button-weight'), [weightPath]);
+    } else tell('element', withValue(words('wp-theme.what.button-weight'), valueWords(get(data, weightPath))), words('wp-theme.why.button-weight'), words('wp-theme.next.button-weight'), [weightPath]);
   }
 
   // ---- fonts: said, not written (theme-import.md §3.5)
@@ -917,16 +953,16 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const ref = presetRef(raw);
     if (ref?.kind === 'font-family') {
       const f = families.find((x) => x.slug === ref.slug);
-      if (f === undefined) return { problem: `フォントの一覧に無いフォント（${ref.slug}）を指しています`, path };
+      if (f === undefined) return { problem: words('wp-theme.why.font-not-in-list', { slug: ref.slug }), path };
       return { stack: f.stack, words: f.name, paths: [path, [...f.path, 'fontFamily'], [...f.path, 'name'], [...f.path, 'slug']] };
     }
-    return typeof raw === 'string' ? { stack: raw, words: stackNames(raw)[0] ?? raw, paths: [path] } : { problem: 'フォントの指定を読み取れません', path };
+    return typeof raw === 'string' ? { stack: raw, words: stackNames(raw)[0] ?? raw, paths: [path] } : { problem: words('wp-theme.font.unread'), path };
   };
   const fontsOut = [];
   const fontList = Array.isArray(fonts) ? fonts : null;
-  const slots = [['body', '本文', [['styles', 'typography', 'fontFamily']]], ['heading', '見出し', [['styles', 'elements', 'heading', 'typography', 'fontFamily'], ['styles', 'elements', 'h1', 'typography', 'fontFamily']]]];
+  const slots = [['body', [['styles', 'typography', 'fontFamily']]], ['heading', [['styles', 'elements', 'heading', 'typography', 'fontFamily'], ['styles', 'elements', 'h1', 'typography', 'fontFamily']]]];
   let bodyFont = null;
-  for (const [slot, words, paths] of slots) {
+  for (const [slot, paths] of slots) {
     const path = paths.find((p) => get(data, p) !== undefined);
     const found = path === undefined ? null : fontAt(path);
     if (found === null) {
@@ -934,7 +970,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
       continue;
     }
     if (found.problem) {
-      tell('font', `${words}のフォント`, found.problem, '「フォント」の画面で選んでください。', [found.path]);
+      tell('font', slot === 'body' ? words('wp-theme.what.font-body') : words('wp-theme.what.font-heading'), found.problem, words('wp-theme.next.font'), [found.path]);
       continue;
     }
     use(...found.paths);
@@ -944,11 +980,14 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     const one = { slot, words: shortName(found.words), candidate, basis: near.basis ?? null, problem: near.problem ?? null, same, sameAsBody: false };
     fontsOut.push(one);
     if (slot === 'body') bodyFont = one;
-    if (near.problem) tell('font', `${words}のフォント「${shortName(found.words)}」`, near.problem, '「フォント」の画面で近いものを選んでください。', []);
+    if (near.problem) {
+      const what = slot === 'body' ? words('wp-theme.what.font-body-named', { name: one.words }) : words('wp-theme.what.font-heading-named', { name: one.words });
+      tell('font', what, near.problem, words('wp-theme.next.font-near'), []);
+    }
   }
   for (const f of families) {
     const face = get(data, [...f.path, 'fontFace']);
-    if (face !== undefined) tell('font', `「${f.name}」のフォントファイル`, 'テーマに同梱のフォントファイルはインポートしません', '近いフォントを「フォント」の画面で選んでください。', [[...f.path, 'fontFace']]);
+    if (face !== undefined) tell('font', words('wp-theme.what.font-files', { name: f.name }), words('wp-theme.why.font-files'), words('wp-theme.next.font-files'), [[...f.path, 'fontFace']]);
   }
 
   // ---- the theme: each value checked alone in the default theme, as the screen checks a field
@@ -984,7 +1023,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   for (const s of sets) {
     if (s.value !== '' && refused(s.key, s.value)) {
       s.paths.forEach((p) => used.delete(key(p)));
-      tell('other', `${s.value}（設定名: ${s.key}）`, 'WebGenEngine のテーマの値の形にできませんでした', '詳細設定で入力してください。', s.paths);
+      tell('other', words('wp-theme.report.setting', { value: s.value, key: s.key }), words('wp-theme.why.refused'), words('wp-theme.next.enter'), s.paths);
       continue;
     }
     // A colour WordPress has nothing for, that the draft does not have either: nothing changes.
@@ -1065,61 +1104,63 @@ function reportRest(data, used, reported, tell) {
     const props = (from) => {
       const byWords = new Map();
       for (const l of ls) {
-        const words = propWords(l.path.slice(from));
-        if (!byWords.has(words)) byWords.set(words, new Set());
+        const prop = propWords(l.path.slice(from));
+        if (!byWords.has(prop)) byWords.set(prop, new Set());
         const v = valueWords(l.value);
-        if (v !== '') byWords.get(words).add(v);
+        if (v !== '') byWords.get(prop).add(v);
       }
-      return [...byWords].slice(0, 8).map(([w, vs]) => (vs.size === 0 || vs.size > 3 ? w : `${w}（${[...vs].join('・')}）`)).join('・');
+      return listed([...byWords].slice(0, 8).map(([prop, vs]) => (vs.size === 0 || vs.size > 3 ? prop : words('wp-theme.report.prop-values', { prop, values: listed([...vs]) }))));
     };
     switch (make) {
       case 'gradients':
-        tell('color', `グラデーション ${count(ls, 4)} 個`, 'WebGenEngine のテーマにはグラデーションがありません', '', paths);
+        tell('color', words('wp-theme.what.gradients', { count: count(ls, 4) }), words('wp-theme.why.gradients'), '', paths);
         break;
       case 'duotone':
-        tell('color', `デュオトーン ${count(ls, 4)} 個`, '画像の色の加工はインポートしません', '', paths);
+        tell('color', words('wp-theme.what.duotone', { count: count(ls, 4) }), words('wp-theme.why.duotone'), '', paths);
         break;
       case 'family': {
         const f = get(data, ls[0].path.slice(0, 4));
-        tell('font', `使わなかったフォント「${shortName(str(f?.name) || str(f?.slug))}」`, '本文と見出しのどちらにも使われていません', 'ブロックごとに使われていれば、そのブロックのスタイルとして下に表示されます。', paths);
+        tell('font', words('wp-theme.what.unused-font', { name: shortName(str(f?.name) || str(f?.slug)) }), words('wp-theme.why.unused-font'), words('wp-theme.next.unused-font'), paths);
         break;
       }
       case 'shadow':
-        tell('other', '影の設定', 'WebGenEngine の影は、カードの影の有無だけです', '詳細設定の「カードの影」で選べます。', paths);
+        tell('other', words('wp-theme.what.shadow'), words('wp-theme.why.shadow'), words('wp-theme.next.shadow'), paths);
         break;
       case 'custom':
-        tell('other', `テーマ独自の値 ${count(ls, 3)} 件（設定名: custom）`, 'テーマ独自の値はインポートしません', '', paths);
+        tell('other', words('wp-theme.what.custom', { count: count(ls, 3) }), words('wp-theme.why.custom'), '', paths);
         break;
       case 'settingsBlocks':
-        tell('editor', `ブロックごとの設定 ${count(ls, 3)} 件`, 'WordPress の編集画面でブロックに出す設定です。見た目には効きません', '', paths);
+        tell('editor', words('wp-theme.what.block-settings', { count: count(ls, 3) }), words('wp-theme.why.block-settings'), '', paths);
         break;
       case 'editor':
-        tell('editor', `編集画面の設定（設定名: ${[...new Set(ls.map((l) => l.path.slice(1, 3).join('.')))].slice(0, 12).join('・')}）`, 'WordPress の編集画面の動きを決める設定です。見た目には効きません', '', paths);
+        tell('editor', words('wp-theme.what.editor', { names: listed([...new Set(ls.map((l) => l.path.slice(1, 3).join('.')))].slice(0, 12)) }), words('wp-theme.why.editor'), '', paths);
         break;
       case 'blocks': {
         const names = prefixes(ls, 3).map((x) => x[2]);
-        tell('block', `ブロック ${names.length} 種類（設定名: ${names.slice(0, 12).join('・')}${names.length > 12 ? ' など' : ''}）`, 'ブロックごとの見た目は、WebGenEngine では部品ごとに決まっています', 'ページのインポート（今後の版）で、部品の設定に対応するものは変換します。', paths);
+        const some = { count: names.length, names: listed(names.slice(0, 12)) };
+        const what = names.length > 12 ? words('wp-theme.what.blocks-more', some) : words('wp-theme.what.blocks', some);
+        tell('block', what, words('wp-theme.why.blocks'), words('wp-theme.next.blocks'), paths);
         break;
       }
       case 'element': {
         const el = ls[0].path[2];
-        tell('element', `${Object.hasOwn(ELEMENT_WORDS, el) ? ELEMENT_WORDS[el] : el}: ${props(3)}`, 'WebGenEngine ではまだテーマで変えられない項目です', '', paths);
+        tell('element', words('wp-theme.report.element', { element: Object.hasOwn(ELEMENT_WORDS, el) ? ELEMENT_WORDS[el] : el, props: props(3) }), words('wp-theme.why.not-yet'), '', paths);
         break;
       }
       case 'variations':
-        tell('block', `ブロックのスタイル ${count(ls, 3)} 件`, 'ブロックのスタイル（セクションのスタイルなど）はインポートしません', '', paths);
+        tell('block', words('wp-theme.what.block-styles', { count: count(ls, 3) }), words('wp-theme.why.block-styles'), '', paths);
         break;
       case 'css':
-        tell('other', '追加 CSS', '公開ページに任意の CSS を入れないため、インポートしません', '', paths);
+        tell('other', words('wp-theme.what.additional-css'), words('wp-theme.why.additional-css'), '', paths);
         break;
       case 'styles':
-        tell('element', `ページ全体: ${props(1)}`, 'WebGenEngine ではまだテーマで変えられない項目です', '', paths);
+        tell('element', words('wp-theme.what.page', { props: props(1) }), words('wp-theme.why.not-yet'), '', paths);
         break;
       case 'template':
-        tell('template', `テンプレート・パターン ${count(ls, 2)} 件（設定名: ${ls[0].path[0]}）`, 'テンプレート・パターンは、次の段階でヘッダー・フッターなどの変換に使います', '', paths);
+        tell('template', words('wp-theme.what.templates', { count: count(ls, 2), key: ls[0].path[0] }), words('wp-theme.why.templates'), '', paths);
         break;
       default:
-        tell('other', `知らない項目（設定名: ${shortName(String(ls[0].path[0]))}）`, 'インポートしません', '', paths);
+        tell('other', words('wp-theme.what.unknown', { key: shortName(String(ls[0].path[0])) }), words('wp-theme.why.not-imported'), '', paths);
     }
   }
 }

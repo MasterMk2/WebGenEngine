@@ -8,6 +8,8 @@ import {
 } from './import-core.mjs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+/** A word as the Japanese table has it (words/ja/<group>.json). */
+const japanese = (key) => JSON.parse(read(`./words/ja/${key.split('.')[0]}.json`))[key];
 
 // A report in the server's shape (WpImport.php, wp-import.md §5), made up.
 const note = (kind, detail = '', near = '') => ({ kind, message: `${kind} の説明`, detail, near });
@@ -246,17 +248,18 @@ test('the screen says what the server says (third review, L3): インポート�
   const html = read('./import.html');
   assert.doesNotMatch(html, /書き出/);
   // The migration plugin's zip is chosen in the same field (classic-theme-import.md E3a).
-  assert.match(html, /<label for="file">WordPress のエクスポートファイル（\.xml）、または移行用プラグインの zip<\/label>/);
+  assert.match(html, /<label for="file"[^>]*>WordPress のエクスポートファイル（\.xml）、または移行用プラグインの zip<\/label>/);
   assert.doesNotMatch(fileProblem({ size: 0 }, 1000), /書き出/);
   const big = fileProblem({ size: 9 * 1024 * 1024 }, 8 * 1024 * 1024);
   assert.doesNotMatch(big, /書き出/);
   assert.ok(big.endsWith('大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。'), big);
   // When this PHP cannot read an export (or a theme's files), the screen says the server's own refusal.
   const refusal = (file) => read(`../server/${file}`).match(/refusal\('import-unavailable', '([^']+)'\)/)[1];
-  for (const [screen, server] of [['./import.mjs', 'WpImport.php'], ['./theme-parts.mjs', 'WpThemeParts.php']]) {
+  for (const [screen, key, server] of [['./import.mjs', 'import.status.no-reader', 'WpImport.php'], ['./theme-parts.mjs', 'theme-parts.unavailable', 'WpThemeParts.php']]) {
     const said = refusal(server);
     assert.doesNotMatch(said.split('（詳細:')[0], /XML|DOM|HTML/, server);
-    assert.ok(read(screen).includes(`'${said}'`), `${screen} says ${said}`);
+    assert.ok(read(screen).includes(`words('${key}')`), `${screen} says ${key}`);
+    assert.equal(japanese(key), said, `${screen} says ${said}`);
   }
   // The note of a frame not taken in is named apart from an embed made a link, in words.
   assert.doesNotMatch(KIND_LABELS.iframe, /iframe/i);
@@ -264,7 +267,10 @@ test('the screen says what the server says (third review, L3): インポート�
 });
 
 test('the screen\'s own line of the placeholder photos ends as the server\'s notes beside it do (third review, L7)', () => {
-  for (const file of ['./import.mjs', './theme-parts.mjs']) assert.match(read(file), /：公開する前に、本物の(?:写真|画像)に差し替えてください。`/, file);
+  for (const [file, key] of [['./import.mjs', 'import.fix.placeholder-line'], ['./theme-parts.mjs', 'theme-parts.part.placeholder-line']]) {
+    assert.ok(read(file).includes(`wordsParts('${key}'`), `${file} says ${key}`);
+    assert.match(japanese(key), /：公開する前に、本物の(?:写真|画像)に差し替えてください。$/, file);
+  }
 });
 
 // An import in steps (wp-import.md §13): where the server's time limit is short, it answers "more" with

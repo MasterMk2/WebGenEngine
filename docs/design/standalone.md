@@ -497,7 +497,7 @@ style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typeki
 
 - 本物のレンタルサーバー（LiteSpeed、前段のキャッシュ）の下での 304 と、前段が ETag を書き換える形（Apache の mod_deflate の `-gzip` は `test-apache.php` で確かめた）
 - OPcache ありでの差（手元のイメージは OPcache が有効。1 本 約 2ms の中での差は測っていない）
-- `classic-worker.mjs`（WordPress からインポートの Worker）：変える前も後も、Chromium で `new Worker(…, {type: 'module'})` が `node:fs` の読み込みで止まる（`words.mjs` が Worker の中を node と見なすため）。CSP とは関係なく、この変更の前からのこと（同じ確かめを変える前の入口でもして、同じ止まり方だった）。そのとき画面が Worker の無いときの道に戻るかは見ていない
+- `classic-worker.mjs`（WordPress からインポートの Worker）：変える前も後も、Chromium で `new Worker(…, {type: 'module'})` が `node:fs` の読み込みで止まる（`words.mjs` が Worker の中を node と見なすため）。CSP とは関係なく、この変更の前からのこと（同じ確かめを変える前の入口でもして、同じ止まり方だった）。そのとき画面が Worker の無いときの道に戻るかは見ていない（→ 2026-12-22、段 4b で見た：`error` で主スレッドの道に落ち、変換は終わる。Worker でも言葉の表を読むようにする直しは admin-english.md §28.3）
 - 前段の形で、前段のアプリが `/editor/words/<言語>.json` を通すか（通さなければ、画面はまとまりごとの読み方に戻る。`words-load.test.mjs`）
 
 ## 8. レンタルサーバーに置く（2026-11-30）

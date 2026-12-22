@@ -19,9 +19,11 @@
 // "__proto__" or a "constructor" is a name like any other) and never made keys of a plain object;
 // choices and layouts are read whether they came as a list or as an object.
 
-import { plainLabel } from './classic-theme-core.mjs';
+import { plainLabel, quotable } from './classic-theme-core.mjs';
 import { entryId } from './data-core.mjs';
+import { FIELD_LABELS, NO_FIELD_LABEL, NO_TYPE_LABEL, PERSONAL_FIELDS_JA, PERSONAL_NAMES_JA, YES_NO } from './import-site-words.mjs';
 import { idFromName, LIMITS as TYPE_LIMITS, uniqueId } from './types-core.mjs';
+import { words } from './words.mjs';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => isObject(o) && Object.prototype.hasOwnProperty.call(o, k);
@@ -106,6 +108,8 @@ function textValue(s, kind, max, notes) {
 }
 
 const number = (n) => n.toLocaleString('en-US');
+/** A number as words() takes it for {count}: written as number() does, 1 itself (English's form for one). */
+const counted = (n) => (n === 1 ? 1 : number(n));
 
 // ------------------------------------------------------------ HTML as text
 
@@ -195,28 +199,28 @@ export const ACF_KINDS = {
   message: 'none', accordion: 'none', tab: 'none', group: 'group', repeater: 'drop', flexible_content: 'drop', clone: 'drop',
 };
 
-/** Why a kind is not taken (the report's words, after the field's label). */
+/** Why a kind is not taken (the report's words of the field of that label). */
 const DROPPED = {
-  password: 'パスワードの項目のため移しません',
-  user: 'ユーザーの項目のため移しません',
-  gallery: 'ギャラリー（複数の画像）の項目のため移せません。画像は WordPress の画面で確認してください',
-  repeater: '繰り返しの項目のため移せません。値は WordPress の画面で確認してください',
-  flexible_content: '柔軟コンテンツの項目のため移せません。値は WordPress の画面で確認してください',
-  clone: 'クローンの項目のため移せません。クローン先で入力した値は WordPress の画面で確認してください',
-  icon_picker: 'アイコンの項目のため移せません',
+  password: (label) => words('acf.dropped.password', { field: label }),
+  user: (label) => words('acf.dropped.user', { field: label }),
+  gallery: (label) => words('acf.dropped.gallery', { field: label }),
+  repeater: (label) => words('acf.dropped.repeater', { field: label }),
+  flexible_content: (label) => words('acf.dropped.flexible-content', { field: label }),
+  clone: (label) => words('acf.dropped.clone', { field: label }),
+  icon_picker: (label) => words('acf.dropped.icon-picker', { field: label }),
 };
 
-/** What a kind taken otherwise becomes (the report's words, after the field's label); none when it is as it was. */
+/** What a kind taken otherwise becomes (the report's words of the field of that label); none when it is as it was. */
 const OTHERWISE = {
-  html: 'は書式（太字・リンク・画像など）が移らず、複数行テキストになります',
-  choices: 'は複数選択のため、選ばれた項目を「、」でつないだ 1 行テキストになります',
-  link: 'はリンクのアドレスだけを移します（リンクの文字と開き方は移りません）',
-  posts: 'は、関連する記事などのタイトルを「、」でつないだ 1 行テキストになります',
-  map: 'は地図ではなく、住所の 1 行テキストになります',
-  date: 'は日付の入力欄ではなく、「2026-12-11」の形の 1 行テキストになります',
-  datetime: 'は日時の入力欄ではなく、「2026-12-11 10:00」の形の 1 行テキストになります',
-  time: 'は時刻の入力欄ではなく、「10:00」の形の 1 行テキストになります',
-  file: 'は旧サイトのファイルのアドレスになります。ファイルはインポートされません',
+  html: (label) => words('acf.becomes.rich-text', { field: label }),
+  choices: (label) => words('acf.becomes.choices', { field: label }),
+  link: (label) => words('acf.becomes.link', { field: label }),
+  posts: (label) => words('acf.becomes.posts', { field: label }),
+  map: (label) => words('acf.becomes.map', { field: label }),
+  date: (label) => words('acf.becomes.date', { field: label }),
+  datetime: (label) => words('acf.becomes.datetime', { field: label }),
+  time: (label) => words('acf.becomes.time', { field: label }),
+  file: (label) => words('acf.becomes.file', { field: label }),
 };
 
 /** The value read by each "how" when it is not one value: a list of items. */
@@ -320,6 +324,9 @@ function readLocation(v) {
   return { or, cut };
 }
 
+/** Names as the screen quotes them, one after another with nothing between in Japanese (「a」「b」). */
+const quotedRun = (names) => names.map((name) => words('acf.names.quoted', { text: quotable(name) })).join(words('acf.names.run-separator'));
+
 /** A report's line: { code, level ('warn': the person should look; 'info'), text, ...where }. */
 const tell = (code, level, text, where = {}) => ({ code, level, text, ...where });
 
@@ -334,26 +341,29 @@ export function readGroups(acf) {
   const groups = [];
   list.slice(0, LIMITS.groups).forEach((g, index) => {
     if (!isObject(g)) {
-      report.push(tell('acf-unread', 'warn', `${index + 1} 番目のフィールドグループは形が正しくないため、読み込みませんでした。`));
+      report.push(tell('acf-unread', 'warn', words('acf.group.bad-form', { number: index + 1 })));
       return;
     }
-    const title = nameOf(g.title, 200) || nameOf(g.key, 100) || `${index + 1} 番目のフィールドグループ`;
+    // (A group's title is only said, never kept in the site: quotable.)
+    const title = quotable(nameOf(g.title, 200) || nameOf(g.key, 100)) || words('acf.group.numbered', { number: index + 1 });
     const state = { count: 0, bad: 0, many: false, deep: false };
     const fields = readFields(g.fields, 1, state);
     if (state.many || state.deep) {
-      report.push(tell('acf-unread', 'warn', `フィールドグループ「${title}」は${state.many ? `項目が ${number(LIMITS.fields)} 個を超える` : '入れ子が深すぎる'}ため、読み込みませんでした。`, { group: title }));
+      report.push(tell('acf-unread', 'warn', state.many ? words('acf.group.too-many-fields', { group: title, max: number(LIMITS.fields) }) : words('acf.group.too-deep', { group: title }), { group: title }));
       return;
     }
-    if (state.bad > 0) report.push(tell('acf-unread', 'warn', `フィールドグループ「${title}」の項目のうち ${state.bad} 個は、形が正しくないため読み込みませんでした。`, { group: title }));
+    if (state.bad > 0) report.push(tell('acf-unread', 'warn', words('acf.group.bad-fields', { group: title, count: state.bad }), { group: title }));
     const location = readLocation(g.location);
-    if (location.cut) report.push(tell('acf-location', 'warn', `フィールドグループ「${title}」の表示の条件が多すぎるため、${LIMITS.or} 組（1 組 ${LIMITS.and} 個）までを読み込みました。`, { group: title }));
+    if (location.cut) report.push(tell('acf-location', 'warn', words('acf.group.many-rules', { group: title, max: LIMITS.or, each: LIMITS.and }), { group: title }));
     const order = Number.isInteger(g.menu_order) ? g.menu_order : Number.isInteger(Number(scalar(g.menu_order))) ? Number(g.menu_order) : 0;
     groups.push({ key: scalar(g.key)?.slice(0, 100) ?? '', title, order, index, active: g.active !== false && g.active !== 0 && g.active !== '0', fields, location: location.or });
   });
   if (list.length > LIMITS.groups) {
     const rest = list.slice(LIMITS.groups);
     const titles = rest.slice(0, 10).map((g) => nameOf(g?.title, 40)).filter((t) => t !== '');
-    report.push(tell('acf-unread', 'warn', `フィールドグループが ${LIMITS.groups} 個を超えるため、残りの ${number(rest.length)} 個（${titles.map((t) => `「${t}」`).join('')}${rest.length > titles.length ? 'ほか' : ''}）は読み込みませんでした。`));
+    report.push(tell('acf-unread', 'warn', rest.length > titles.length
+      ? words('acf.group.too-many-more', { max: LIMITS.groups, count: counted(rest.length), names: quotedRun(titles) })
+      : words('acf.group.too-many', { max: LIMITS.groups, count: counted(rest.length), names: quotedRun(titles) })));
   }
   groups.sort((a, b) => a.order - b.order || a.index - b.index);
   return { groups, report };
@@ -363,8 +373,8 @@ export function readGroups(acf) {
 
 /** The things a group may be put on other than posts, pages and post types: not taken (the words of where). */
 const ELSEWHERE = {
-  taxonomy: 'カテゴリー・タグ', user_form: 'ユーザー', user_role: 'ユーザー', attachment: 'メディア', comment: 'コメント',
-  widget: 'ウィジェット', nav_menu: 'メニュー', nav_menu_item: 'メニューの項目', block: 'ブロック', options_page: 'オプションページ',
+  taxonomy: words('acf.where.taxonomy'), user_form: words('acf.where.user'), user_role: words('acf.where.user'), attachment: words('acf.where.media'), comment: words('acf.where.comment'),
+  widget: words('acf.where.widget'), nav_menu: words('acf.where.menu'), nav_menu_item: words('acf.where.menu-item'), block: words('acf.where.block'), options_page: words('acf.where.options-page'),
 };
 /** Rules that put a group on posts or on pages without naming the post type. */
 const ON_POSTS = ['post_category', 'post_format', 'post_taxonomy', 'post_template'];
@@ -377,15 +387,24 @@ const NARROWING = ['post_status', 'current_user', 'current_user_role'];
  * the media, the menus, the reusable blocks, the forms of Contact Form 7), WordPress's own data (as
  * WpImport::THEME) and ACF's own settings.
  */
-const HANDLED = { post: '記事', page: '固定ページ', attachment: 'メディア', nav_menu_item: 'メニュー', wp_block: '再利用ブロック', wpcf7_contact_form: 'お問い合わせフォーム' };
+const HANDLED = {
+  post: (type, n) => words('acf.type.as-posts', { type, count: n }),
+  page: (type, n) => words('acf.type.as-pages', { type, count: n }),
+  attachment: (type, n) => words('acf.type.as-media', { type, count: n }),
+  nav_menu_item: (type, n) => words('acf.type.as-menus', { type, count: n }),
+  wp_block: (type, n) => words('acf.type.as-blocks', { type, count: n }),
+  wpcf7_contact_form: (type, n) => words('acf.type.as-forms', { type, count: n }),
+};
+const OF_WORDPRESS = (type, n) => words('acf.type.of-wordpress', { type, count: n });
+const OF_ACF = (type, n) => words('acf.type.of-acf', { type, count: n });
 export const WORDPRESS_TYPES = ['wp_template', 'wp_template_part', 'wp_global_styles', 'wp_navigation', 'wp_font_family', 'wp_font_face', 'custom_css', 'customize_changeset', 'oembed_cache', 'user_request', 'revision'];
 export const ACF_TYPES = ['acf-field-group', 'acf-field', 'acf-post-type', 'acf-taxonomy', 'acf-ui-options-page'];
 
-/** Why a post type is not a candidate (the words of the report), or null when it is one. */
+/** Why a post type is not a candidate (the report's words of the type and its number of items), or null when it is one. */
 function notCandidate(type) {
-  if (own(HANDLED, type)) return `${HANDLED[type]}として扱うため`;
-  if (WORDPRESS_TYPES.includes(type)) return ' WordPress の内部のデータのため';
-  if (ACF_TYPES.includes(type)) return ' ACF の設定のデータのため';
+  if (own(HANDLED, type)) return HANDLED[type];
+  if (WORDPRESS_TYPES.includes(type)) return OF_WORDPRESS;
+  if (ACF_TYPES.includes(type)) return OF_ACF;
   return null;
 }
 
@@ -428,7 +447,7 @@ function whereOf(rules, posts) {
     if (not.has(type) || type === 'all' || type === '') return { none: true, unknown };
     if (type === 'attachment') return { elsewhere: ELSEWHERE.attachment };
     const why = type === 'post' || type === 'page' ? null : notCandidate(type);
-    if (why !== null) return { elsewhere: `投稿タイプ「${type}」` };
+    if (why !== null) return { elsewhere: words('acf.where.post-type', { type }) };
     return { to: type, unknown };
   }
   if (onPosts !== onPages) return { to: onPosts ? 'post' : 'page', unknown };
@@ -455,9 +474,13 @@ export function destinationsOf(group, posts = {}) {
     for (const u of w.unknown ?? []) unknown.add(u);
   }
   if (group.location.length === 0) none = true;
-  for (const e of elsewhere) report.push(tell('acf-elsewhere', 'info', `フィールドグループ「${group.title}」は${e}に付くため、移しません。`, at));
-  if (none) report.push(tell('acf-location', 'warn', `フィールドグループ「${group.title}」は、表示の条件の${to.length > 0 || elsewhere.size > 0 ? '一部から' : 'どれからも'}付く先を決められないため、その条件の分は移しません。`, at));
-  if (unknown.size > 0) report.push(tell('acf-location', 'info', `フィールドグループ「${group.title}」の表示の条件のうち、${[...unknown].slice(0, 5).map((u) => `「${u}」`).join('')}は確認できないため、条件として使いません。`, at));
+  for (const e of elsewhere) report.push(tell('acf-elsewhere', 'info', words('acf.group.elsewhere', { group: group.title, where: e }), at));
+  if (none) {
+    report.push(tell('acf-location', 'warn', to.length > 0 || elsewhere.size > 0
+      ? words('acf.group.some-rules', { group: group.title })
+      : words('acf.group.no-rules', { group: group.title }), at));
+  }
+  if (unknown.size > 0) report.push(tell('acf-location', 'info', words('acf.group.unknown-rules', { group: group.title, rules: quotedRun([...unknown].slice(0, 5)) }), at));
   return { to, report };
 }
 
@@ -610,15 +633,13 @@ const PERSONAL_NAMES = [
   'reservation', 'applicant', 'application', 'inquiry', 'enquiry', 'contact', 'lead', 'feedback', 'donation', 'donor',
   'user', 'account', 'patient', 'flamingo', 'inbound', 'outbound',
 ];
-const PERSONAL_NAMES_JA = ['注文', '受注', '会員', '顧客', '購入', '決済', '請求', '予約', '応募', '申込', '申し込み', '問い合わせ', '問合せ', '寄付', '患者', '名簿'];
 /** Words of a field's name or label (or a meta key) that say it holds an e-mail address, a phone number or an address. */
 const PERSONAL_FIELDS = {
   email: ['email', 'mail', 'e_mail', 'emails'],
   tel: ['tel', 'phone', 'telephone', 'fax', 'mobile', 'cellphone'],
   address: ['address', 'addr', 'zip', 'zipcode', 'postcode', 'postal', 'street'],
 };
-const PERSONAL_FIELDS_JA = { email: ['メール'], tel: ['電話', '携帯', 'ファックス', 'FAX'], address: ['住所', '郵便番号', '所在地'] };
-const PERSONAL_WORDS = { email: 'メールアドレス', tel: '電話番号', address: '住所' };
+const PERSONAL_WORDS = { email: words('acf.personal.email'), tel: words('acf.personal.tel'), address: words('acf.personal.address') };
 
 /** The words of a name (Latin letters and digits, by _ - and spaces), lower case. */
 const tokens = (s) => s.normalize('NFKC').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t !== '');
@@ -692,11 +713,12 @@ export function personalMarks(slug, label, fields, metaKeys, keysCut = false) {
 }
 
 /** A mark in words (the candidate's list and the report). */
-export function markWords(mark, label) {
-  if (mark.code === 'personal-name') return `「${label}」は、名前から注文・会員・問い合わせなどの個人情報を含むデータと思われるため、既定では選んでいません。`;
-  if (mark.code === 'personal-unchecked') return `「${label}」は、項目が多いため、個人情報を含むかを確認できませんでした。既定では選んでいません。個人情報を含まないことを確認してから選んでください。`;
-  const kinds = mark.kinds.map((k) => PERSONAL_WORDS[k]).join('・');
-  return `「${label}」には、${kinds}に当たる項目（${mark.fields.join('、')}）があるため、既定では選んでいません。個人情報を含まないことを確認してから選んでください。`;
+export function markWords(mark, name) {
+  const label = quotable(name);
+  if (mark.code === 'personal-name') return words('acf.personal.by-label', { label });
+  if (mark.code === 'personal-unchecked') return words('acf.personal.unchecked', { label });
+  const kinds = mark.kinds.map((k) => PERSONAL_WORDS[k]).join(words('acf.names.separator'));
+  return words('acf.personal.by-field', { label, kinds, fields: mark.fields.join(words('common.list.separator')) });
 }
 
 // ------------------------------------------------------------ fields as specs (§3.4)
@@ -711,7 +733,8 @@ export function markWords(mark, label) {
 function specOf(item, at, said, report) {
   const { field: f, path, labels } = item;
   const how0 = own(ACF_KINDS, f.type) ? ACF_KINDS[f.type] : 'unknown';
-  const label = nameOf(labels.join('：'), TYPE_LIMITS.label) || nameOf(f.name, TYPE_LIMITS.label) || '項目';
+  const label = nameOf(labels.join('\uff1a'), TYPE_LIMITS.label) || nameOf(f.name, TYPE_LIMITS.label) || NO_FIELD_LABEL;
+  const quoted = quotable(label);
   const where = { group: at.group, field: label, key: f.key };
   const once = (code, level, text) => {
     if (said.has(`${code}|${f.key}`)) return;
@@ -720,14 +743,15 @@ function specOf(item, at, said, report) {
   };
   if (how0 === 'none' || how0 === 'group') return null;
   if (how0 === 'drop') {
-    once('acf-dropped', f.type === 'password' || f.type === 'user' ? 'info' : 'warn', `「${label}」は${DROPPED[f.type]}。`);
+    once('acf-dropped', f.type === 'password' || f.type === 'user' ? 'info' : 'warn', DROPPED[f.type](quoted));
     return null;
   }
   if (how0 === 'unknown') {
-    once('acf-dropped', 'warn', `「${label}」（種類: ${nameOf(f.type, 64) || '不明'}）は、当てはまる入力形式が無いため移せません。`);
+    const kind = nameOf(f.type, 64) || words('acf.kind.unknown');
+    once('acf-dropped', 'warn', words('acf.dropped.unknown', { field: quoted, kind }));
     return null;
   }
-  if (f.conditional) once('acf-condition', 'info', `「${label}」の条件つきの表示（ほかの項目の値で表示を切り替える設定）は移しません。`);
+  if (f.conditional) once('acf-condition', 'info', words('acf.note.condition', { field: quoted }));
   let how = how0;
   if (how === 'select' && (f.multiple || f.type === 'checkbox')) how = 'choices';
   if (how === 'select' && f.other) how = 'other';
@@ -738,16 +762,16 @@ function specOf(item, at, said, report) {
   const stats = at.stats?.get(f.key);
   const table = at.mode === 'table';
   // In a table every value is words: only what is lost of a wysiwyg's is said there.
-  if (OTHERWISE[how] !== undefined && (!table || how === 'html')) once('acf-kind', 'info', `「${label}」${OTHERWISE[how]}。`);
+  if (OTHERWISE[how] !== undefined && (!table || how === 'html')) once('acf-kind', 'info', OTHERWISE[how](quoted));
   switch (how) {
     case 'text':
     case 'color':
     case 'email':
     case 'other':
-      if (how === 'email') once('acf-email', 'warn', `「${label}」はメールアドレスの項目です。公開すると、ページに表示されることがあります。`);
+      if (how === 'email') once('acf-email', 'warn', words('acf.note.email', { field: quoted }));
       if (stats !== undefined && stats.longest > 500 && !table) {
         Object.assign(spec, { kind: 'longtext', max: TYPE_LIMITS.max.longtext });
-        once('acf-kind', 'info', `「${label}」は 500 文字を超える値があるため、複数行テキストになります。`);
+        once('acf-kind', 'info', words('acf.note.long-text', { field: quoted }));
       } else if (stats !== undefined && !table) spec.max = Math.min(500, Math.max(200, stats.longest));
       if (!table) spec.alternatives = ['text', 'longtext'];
       if (how === 'other') spec.map = f.choices;
@@ -755,7 +779,7 @@ function specOf(item, at, said, report) {
     case 'longtext':
     case 'html':
       Object.assign(spec, { kind: 'longtext', max: TYPE_LIMITS.max.longtext });
-      if (stats !== undefined && stats.longest > TYPE_LIMITS.max.longtext) once('acf-cut', 'warn', `「${label}」は ${number(TYPE_LIMITS.max.longtext)} 文字を超える値があります。超えた分は切ります。`);
+      if (stats !== undefined && stats.longest > TYPE_LIMITS.max.longtext) once('acf-cut', 'warn', words('acf.note.cut', { field: quoted, max: number(TYPE_LIMITS.max.longtext) }));
       break;
     case 'number': {
       // Whole numbers when ACF's step is one (or not set) and every value read is one (§3.4).
@@ -768,7 +792,7 @@ function specOf(item, at, said, report) {
         delete spec.max;
       } else {
         spec.max = 200;
-        if (!whole || (stats !== undefined && stats.notInt > 0)) once('acf-kind', 'info', `「${label}」は小数を含む値があるため、1 行テキストになります。`);
+        if (!whole || (stats !== undefined && stats.notInt > 0)) once('acf-kind', 'info', words('acf.note.decimals', { field: quoted }));
       }
       break;
     }
@@ -783,7 +807,7 @@ function specOf(item, at, said, report) {
     case 'image':
       spec.kind = 'image';
       delete spec.max;
-      once('acf-image', 'info', `「${label}」の画像は移りません。元の画像のアドレスを一覧に表示します。`);
+      once('acf-image', 'info', words('acf.note.image', { field: quoted }));
       break;
     case 'select': {
       spec.map = f.choices;
@@ -794,14 +818,14 @@ function specOf(item, at, said, report) {
       if (fits) {
         Object.assign(spec, { kind: 'choice', values, alternatives: ['choice', 'text'] });
         delete spec.max;
-      } else once('acf-kind', 'info', `「${label}」は、選択肢が ${TYPE_LIMITS.values} 個を超えるか ${TYPE_LIMITS.label} 文字を超える選択肢があるため、1 行テキストになります。`);
+      } else once('acf-kind', 'info', words('acf.note.many-choices', { field: quoted, max: TYPE_LIMITS.values, length: TYPE_LIMITS.label }));
       break;
     }
     case 'choices':
       spec.map = f.choices;
       break;
     case 'bool': {
-      const pair = f.on !== '' && f.off !== '' && f.on !== f.off ? [f.on, f.off] : ['はい', 'いいえ'];
+      const pair = f.on !== '' && f.off !== '' && f.on !== f.off ? [f.on, f.off] : [...YES_NO];
       Object.assign(spec, { on: pair[0], off: pair[1] });
       if (!table) {
         Object.assign(spec, { kind: 'choice', values: pair });
@@ -815,7 +839,7 @@ function specOf(item, at, said, report) {
       if (!table && target !== null && target !== at.own && at.ids.has(target)) {
         Object.assign(spec, { kind: 'ref', to: at.ids.get(target), target, alternatives: ['ref', 'text'] });
         delete spec.max;
-      } else if (!table) once('acf-kind', 'info', `「${label}」は、参照先のタイトルの 1 行テキストになります。`);
+      } else if (!table) once('acf-kind', 'info', words('acf.note.reference', { field: quoted }));
       break;
     }
     default:
@@ -896,7 +920,7 @@ export function planOf(acf, summaries = [], opts = {}) {
   const byDest = new Map();
   for (const g of read.groups) {
     if (!g.active) {
-      report.push(tell('acf-inactive', 'info', `フィールドグループ「${g.title}」は無効になっているため、移しません。`, { group: g.title }));
+      report.push(tell('acf-inactive', 'info', words('acf.group.inactive', { group: g.title }), { group: g.title }));
       continue;
     }
     const w = destinationsOf(g, isObject(opts.posts) ? opts.posts : {});
@@ -913,11 +937,11 @@ export function planOf(acf, summaries = [], opts = {}) {
   for (const s of sums) {
     const why = notCandidate(s.type);
     if (why !== null) {
-      report.push(tell('acf-not-candidate', 'info', `投稿タイプ「${s.type}」（${number(s.count)} 件）は${why}、データの種類の候補にしません。`, { type: s.type }));
+      report.push(tell('acf-not-candidate', 'info', why(s.type, counted(s.count)), { type: s.type }));
       continue;
     }
     const groups = byDest.get(s.type) ?? [];
-    const label = s.label || made.types.get(s.type)?.label || nameOf(s.type, TYPE_LIMITS.label) || 'データ';
+    const label = s.label || made.types.get(s.type)?.label || nameOf(s.type, TYPE_LIMITS.label) || NO_TYPE_LABEL;
     const fields = groups.flatMap((g) => flatten(g.fields));
     const marks = personalMarks(s.type, label, fields, s.metaKeys, s.metaKeysCut);
     const chosen = ownChoice(choices.types, s.type);
@@ -929,7 +953,7 @@ export function planOf(acf, summaries = [], opts = {}) {
   }
   for (const [dest, gs] of byDest) {
     if (dest === 'post' || dest === 'page' || sums.some((s) => s.type === dest)) continue;
-    for (const g of gs) report.push(tell('acf-no-items', 'info', `フィールドグループ「${g.title}」が付く投稿タイプ「${dest}」の投稿は、WordPress のエクスポートファイルにありません。データの種類は作成しません。`, { group: g.title, type: dest }));
+    for (const g of gs) report.push(tell('acf-no-items', 'info', words('acf.group.no-items', { group: g.title, type: dest }), { group: g.title, type: dest }));
   }
 
   // The types: ids first (a ref names the id of the type it points to), then the fields.
@@ -966,7 +990,7 @@ export function planOf(acf, summaries = [], opts = {}) {
     if (!isKept && use) room--;
     if (!use) {
       ids.delete(c.type);
-      report.push(tell('acf-types-limit', 'warn', `データの種類は合わせて ${TYPE_LIMITS.types} 個までのため、「${c.label}」は作成できません。ほかのデータの種類の選択を解除してください。`, { type: c.type }));
+      report.push(tell('acf-types-limit', 'warn', words('acf.type.limit', { max: TYPE_LIMITS.types, label: quotable(c.label) }), { type: c.type }));
     }
     types.push({ c, id, use, kept: isKept });
   }
@@ -976,8 +1000,8 @@ export function planOf(acf, summaries = [], opts = {}) {
   const out = types.map(({ c, id, use, kept: isKept }) => {
     const fields = use ? typeFields(c, byDest.get(c.type) ?? [], made, ids, choices, said, report, budget) : [];
     const base = tentative.get(c.type);
-    if (use && isKept) report.push(tell('acf-kept', 'info', `データの種類「${c.label}」（識別名: ${id}）は作成済みのため、データをそこに追加します。`, { type: c.type }));
-    else if (use && id !== base) report.push(tell('acf-same-id', 'warn', `識別名「${base}」は項目の違うデータの種類が使っているため、データの種類「${c.label}」は識別名「${id}」で作成します。`, { type: c.type }));
+    if (use && isKept) report.push(tell('acf-kept', 'info', words('acf.type.kept', { label: quotable(c.label), id }), { type: c.type }));
+    else if (use && id !== base) report.push(tell('acf-same-id', 'warn', words('acf.type.same-id', { id: base, label: quotable(c.label), newId: id }), { type: c.type }));
     const used = fields.filter((f) => f.use);
     const image = used.find((f) => f.kind === 'image');
     const declaration = { id, label: c.label, title: 'title', fields: used.map(declField), ...(image !== undefined ? { card: { image: image.name } } : {}) };
@@ -987,7 +1011,7 @@ export function planOf(acf, summaries = [], opts = {}) {
     // a page of is not sent: said here, with the address (the review of #207; the server checks again).
     let archive = c.summary.archive === false ? null : c.summary.archive !== null ? { path: c.summary.archive, known: true } : m?.archiveKnown ? (m.archive !== null ? { path: m.archive, known: true } : null) : { path: `/${c.type}/`, known: false };
     if (archive !== null && !listPathOk(archive.path)) {
-      report.push(tell('acf-list-address', 'info', `データの種類「${c.label}」の元の一覧のアドレス（${nameOf(archive.path, 300)}）は、WebGenEngine のページのアドレスにできないため、一覧のページは作成しません。`, { type: c.type }));
+      report.push(tell('acf-list-address', 'info', words('acf.type.list-address', { label: quotable(c.label), address: nameOf(archive.path, 300) }), { type: c.type }));
       archive = null;
     }
     return { cpt: c.type, id, label: c.label, count: c.count, use, kept: isKept, archive, fields, declaration };
@@ -1008,7 +1032,9 @@ export function planOf(acf, summaries = [], opts = {}) {
         const use = spec.how !== 'image' && (typeof chosen === 'boolean' ? chosen : first);
         fields.push({ ...spec, use: use && takeMaps(budget, spec, report, { group: g.title }) });
       }
-      report.push(tell('acf-table', 'info', `フィールドグループ「${g.title}」の値は、${dest === 'post' ? '記事' : '固定ページ'}ごとに、下書きの本文の最後に表として追加します。表に含める項目は選べます。`, { group: g.title }));
+      report.push(tell('acf-table', 'info', dest === 'post'
+        ? words('acf.group.post-table', { group: g.title })
+        : words('acf.group.page-table', { group: g.title }), { group: g.title }));
     }
     posts[dest] = { groups: groups.map((g) => g.title), fields };
   }
@@ -1023,9 +1049,9 @@ export function planOf(acf, summaries = [], opts = {}) {
  */
 function typeFields(c, groups, made, ids, choices, said, report, budget) {
   const s = c.summary;
-  const specs = [{ from: 'title', label: 'タイトル', how: 'title', kind: 'text', max: 500, required: true }];
-  if (s.bodies !== 0) specs.push({ from: 'body', label: '本文', how: 'body', kind: 'longtext', max: TYPE_LIMITS.max.longtext });
-  if (s.images !== 0) specs.push({ from: 'image', label: 'アイキャッチ画像', how: 'thumbnail', kind: 'image' });
+  const specs = [{ from: 'title', label: FIELD_LABELS.title, how: 'title', kind: 'text', max: 500, required: true }];
+  if (s.bodies !== 0) specs.push({ from: 'body', label: FIELD_LABELS.body, how: 'body', kind: 'longtext', max: TYPE_LIMITS.max.longtext });
+  if (s.images !== 0) specs.push({ from: 'image', label: FIELD_LABELS.image, how: 'thumbnail', kind: 'image' });
   for (const g of groups) {
     for (const item of flatten(g.fields)) {
       const spec = specOf(item, { mode: 'type', group: g.title, own: c.type, ids, stats: s.stats }, said, report);
@@ -1033,7 +1059,7 @@ function typeFields(c, groups, made, ids, choices, said, report, budget) {
     }
   }
   for (const t of s.taxonomies) {
-    const label = t.label || made.taxes.get(t.taxonomy) || nameOf(t.taxonomy, TYPE_LIMITS.label) || '分類';
+    const label = t.label || made.taxes.get(t.taxonomy) || nameOf(t.taxonomy, TYPE_LIMITS.label) || FIELD_LABELS.terms;
     // (The terms' names made plain as a value is: fit's choice, and the server's AcfValue::fit.)
     const values = [...new Set(t.terms.map((x) => nameOf(x, TYPE_LIMITS.label + 1)))];
     const fits = !t.more && t.most <= 1 && values.length > 0 && values.length <= TYPE_LIMITS.values && values.every((v) => v !== '' && [...v].length <= TYPE_LIMITS.label);
@@ -1066,7 +1092,7 @@ function typeFields(c, groups, made, ids, choices, said, report, budget) {
       use = false;
       if (!told) {
         told = true;
-        report.push(tell('acf-too-many', 'warn', `データの種類「${c.label}」の項目が ${TYPE_LIMITS.fields} 個を超えるため、${TYPE_LIMITS.fields + 1} 個目からは選んでいません。使う項目を選び直してください。`, { type: c.type }));
+        report.push(tell('acf-too-many', 'warn', words('acf.type.too-many-fields', { label: quotable(c.label), max: TYPE_LIMITS.fields, next: TYPE_LIMITS.fields + 1 }), { type: c.type }));
       }
     }
     if (use && !takeMaps(budget, spec, report, { type: c.type })) use = false;
@@ -1086,7 +1112,7 @@ function takeMaps(budget, spec, report, where) {
     budget.maps += spec.map.length;
     return true;
   }
-  if (!budget.full) report.push(tell('acf-choices-limit', 'warn', `選択肢が合わせて ${number(LIMITS.maps)} 個を超えるため、「${spec.label}」から後の選択肢のある項目は選んでいません。使う項目を選び直してください。`, where));
+  if (!budget.full) report.push(tell('acf-choices-limit', 'warn', words('acf.type.too-many-options', { max: number(LIMITS.maps), field: quotable(spec.label) }), where));
   budget.full = true;
   return false;
 }
@@ -1364,14 +1390,14 @@ function fit(spec, s, notes) {
 
 /** A value's note in words, after the item and the field (the server's report on each item uses the same). */
 export const NOTE_WORDS = {
-  cut: '長すぎるため、超えた分を切りました。',
-  'not-int': '整数ではないため、空にしました。',
-  'not-url': 'アドレスの形ではないため、空にしました。',
-  'not-choice': '選択肢に無い値のため、空にしました。',
-  missing: '参照先（記事・ファイル・カテゴリーなど）がエクスポートファイルに無いため、移せない値があります。',
-  elsewhere: '参照先（記事・ファイルなど）が別の WordPress のエクスポートファイルにあるため、移せない値があります。',
-  'old-address': '旧サイトのページを指しています。インポートした記事・ページではないため、旧サイトのアドレスのままです。',
-  unread: '値の形が想定と違うため、空にしました。',
-  'as-is': '日付・時刻の形が想定と違うため、書かれたままの文字にしました。',
-  image: '画像は移りません。元の画像のアドレスを一覧に表示します。',
+  cut: words('acf.value.cut'),
+  'not-int': words('acf.value.not-int'),
+  'not-url': words('acf.value.not-url'),
+  'not-choice': words('acf.value.not-choice'),
+  missing: words('acf.value.missing'),
+  elsewhere: words('acf.value.elsewhere'),
+  'old-address': words('acf.value.old-address'),
+  unread: words('acf.value.unread'),
+  'as-is': words('acf.value.as-is'),
+  image: words('acf.value.image'),
 };

@@ -1,153 +1,155 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-words-groups="import theme-parts wp-theme wp-export palette classic acf cf7">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WordPress からインポート – WebGenEngine</title>
+<title data-words="import.page.title">WordPress からインポート – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 <!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
 <script src="look-boot.js"></script>
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">WordPress からインポート</span>
+  <span class="page-name" data-words="import.page.heading">WordPress からインポート</span>
   <div class="group end"></div>
 </header>
 <main class="posts" id="import">
   <section class="wpi-section" aria-labelledby="import-title">
-    <h1 id="import-title">WordPress からインポート</h1>
-    <p class="posts-hint">WordPress の「ツール → エクスポート」で「すべてのコンテンツ」を選んでエクスポートしたファイル（.xml）から、記事とページ（WordPress の固定ページ）を下書きとして作成します。公開はしません。画像は仮の写真で入るので、インポートしたあとで差し替えてください。</p>
-    <p class="posts-hint">WordPress に移行用プラグイン（WebGenEngine へエクスポート）を入れて作成した zip を選択すると、本文・テーマの見た目・主要プラグインのデータをまとめてインポートできます。</p>
+    <h1 id="import-title" data-words="import.page.heading">WordPress からインポート</h1>
+    <p class="posts-hint" data-words="import.lead.file">WordPress の「ツール → エクスポート」で「すべてのコンテンツ」を選んでエクスポートしたファイル（.xml）から、記事とページ（WordPress の固定ページ）を下書きとして作成します。公開はしません。画像は仮の写真で入るので、インポートしたあとで差し替えてください。</p>
+    <p class="posts-hint" data-words="import.lead.plugin-zip">WordPress に移行用プラグイン（WebGenEngine へエクスポート）を入れて作成した zip を選択すると、本文・テーマの見た目・主要プラグインのデータをまとめてインポートできます。</p>
   </section>
-  <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+  <p class="posts-status" id="status" role="status" aria-live="polite" data-words="import.loading">読み込んでいます…</p>
 
   <section class="wpi-section" id="choose" aria-labelledby="choose-title" hidden>
-    <h2 id="choose-title">1. ファイルを選択</h2>
+    <h2 id="choose-title" data-words="import.choose.heading">1. ファイルを選択</h2>
     <div class="form-field">
-      <label for="file">WordPress のエクスポートファイル（.xml）、または移行用プラグインの zip</label>
+      <label for="file" data-words="import.file.label">WordPress のエクスポートファイル（.xml）、または移行用プラグインの zip</label>
       <input type="file" id="file" accept=".xml,text/xml,application/xml,.zip,application/zip" aria-describedby="file-note">
-      <p class="posts-hint" id="file-note">選択すると、作成するものを事前チェックします（まだインポートしません）。</p>
+      <p class="posts-hint" id="file-note" data-words="import.file.hint">選択すると、作成するものを事前チェックします（まだインポートしません）。</p>
       <p class="posts-hint" id="time-note" hidden></p>
       <p class="posts-hint" id="memory-note" hidden></p>
     </div>
   </section>
 
   <section class="wpi-section" id="zip-check" aria-labelledby="zip-check-title" hidden>
-    <h2 id="zip-check-title" tabindex="-1">2. 事前チェック</h2>
+    <h2 id="zip-check-title" tabindex="-1" data-words="import.check.heading">2. 事前チェック</h2>
     <ul class="wpi-summary" id="zip-about"></ul>
     <section class="wpi-block" aria-labelledby="zip-content-title">
-      <h3 class="wpi-sub" id="zip-content-title">記事とページ</h3>
+      <h3 class="wpi-sub" id="zip-content-title" data-words="import.zip.content">記事とページ</h3>
       <div class="wpi-block-body" id="zip-content"></div>
     </section>
     <section class="wpi-block" aria-labelledby="zip-theme-title">
-      <h3 class="wpi-sub" id="zip-theme-title">テーマの見た目 <span class="trial-tag">試験提供</span></h3>
-      <p class="posts-hint">従来型のテーマの見た目を、ページの表示結果から推定して変換します。試験提供のため、見た目が同じになることは保証しません。変換できなかった箇所は一覧に表示します。インポートするまでサイトは変わりません。</p>
+      <h3 class="wpi-sub" id="zip-theme-title" data-words-parts="import.zip.theme">テーマの見た目 <span class="trial-tag" data-words-slot="trial" data-words="import.zip.trial">試験提供</span></h3>
+      <p class="posts-hint" data-words="import.zip.theme-hint">従来型のテーマの見た目を、ページの表示結果から推定して変換します。試験提供のため、見た目が同じになることは保証しません。変換できなかった箇所は一覧に表示します。インポートするまでサイトは変わりません。</p>
       <div class="wpi-block-body" id="zip-theme"></div>
     </section>
     <section class="wpi-block" aria-labelledby="zip-plugins-title">
-      <h3 class="wpi-sub" id="zip-plugins-title">主要プラグインのデータ</h3>
+      <h3 class="wpi-sub" id="zip-plugins-title" data-words="import.zip.plugins">主要プラグインのデータ</h3>
       <ul class="wpi-summary" id="zip-plugins"></ul>
       <div class="wpi-block-body" id="zip-forms" hidden></div>
       <div class="wpi-block-body" id="zip-acf" hidden></div>
     </section>
     <section class="wpi-block" aria-labelledby="zip-apply-title">
-      <h3 class="wpi-sub" id="zip-apply-title">インポートするもの</h3>
+      <h3 class="wpi-sub" id="zip-apply-title" data-words="import.zip.apply">インポートするもの</h3>
       <div class="wpi-choices" id="zip-choices"></div>
-      <p class="posts-hint" id="zip-privacy">コメントと、メールアドレス・IP アドレスはインポートしません。WebGenEngine には残りません。作成者は表示名（表示名が無いときはログイン名）だけをインポートの記録に残します。測ったページの内容とサイトの情報は、このブラウザの中で変換に使うだけで、サーバーには送りません。</p>
+      <p class="posts-hint" id="zip-privacy" data-words="import.zip.privacy">コメントと、メールアドレス・IP アドレスはインポートしません。WebGenEngine には残りません。作成者は表示名（表示名が無いときはログイン名）だけをインポートの記録に残します。測ったページの内容とサイトの情報は、このブラウザの中で変換に使うだけで、サーバーには送りません。</p>
       <div class="wpi-actions">
-        <button type="button" class="primary" id="zip-run" aria-describedby="zip-run-status">下書きとしてインポート</button>
+        <button type="button" class="primary" id="zip-run" aria-describedby="zip-run-status" data-words="import.start">下書きとしてインポート</button>
         <p class="posts-status" id="zip-run-status" role="status" aria-live="polite"></p>
       </div>
     </section>
   </section>
 
   <section class="wpi-section" id="zip-result" aria-labelledby="zip-result-title" hidden>
-    <h2 id="zip-result-title" tabindex="-1">インポートの結果</h2>
+    <h2 id="zip-result-title" tabindex="-1" data-words="import.result.heading">インポートの結果</h2>
     <div class="wpi-block-body" id="zip-result-body"></div>
   </section>
 
   <section class="wpi-section" id="check" aria-labelledby="check-title" hidden>
-    <h2 id="check-title" tabindex="-1">2. 事前チェック</h2>
+    <h2 id="check-title" tabindex="-1" data-words="import.check.heading">2. 事前チェック</h2>
     <ul class="wpi-summary" id="check-summary"></ul>
     <div class="wpi-actions">
-      <button type="button" class="primary" id="run">下書きとしてインポート</button>
+      <button type="button" class="primary" id="run" data-words="import.start">下書きとしてインポート</button>
       <p class="posts-status" id="run-status" role="status" aria-live="polite"></p>
     </div>
     <details class="wpi-more" id="check-more">
-      <summary id="check-more-label">作成するものの一覧</summary>
+      <summary id="check-more-label" data-words="import.check.more">作成するものの一覧</summary>
       <ul class="post-list wpi-pages" id="check-items"></ul>
     </details>
   </section>
 
   <section class="wpi-section" id="result" aria-labelledby="result-title" hidden>
-    <h2 id="result-title" tabindex="-1">インポートの結果</h2>
+    <h2 id="result-title" tabindex="-1" data-words="import.result.heading">インポートの結果</h2>
     <ul class="wpi-summary" id="result-summary"></ul>
-    <h3 class="wpi-sub">次にすること</h3>
+    <h3 class="wpi-sub" data-words="import.result.next">次にすること</h3>
     <ol class="wpi-summary" id="result-next"></ol>
-    <h3 class="wpi-sub" id="result-pages-title">作成したページと修正が必要な箇所</h3>
+    <h3 class="wpi-sub" id="result-pages-title" data-words="import.result.pages">作成したページと修正が必要な箇所</h3>
     <ul class="post-list wpi-pages" id="result-pages" aria-labelledby="result-pages-title"></ul>
     <div id="result-more"></div>
   </section>
 
   <section class="wpi-section" id="theme" aria-labelledby="theme-title" hidden>
-    <h2 id="theme-title">テーマのヘッダー・フッター・レイアウト</h2>
-    <p class="posts-hint">WordPress のブロックテーマのフォルダを選択すると、ヘッダー・フッター（parts フォルダ）と、記事・記事一覧・ページ・トップのレイアウト（templates フォルダ）を変換して、下書きを作成します。サイトエディターでテンプレートやパーツ、色やスタイルを変更している場合と、WordPress のナビゲーション（メニュー）のとおりにメニューを作成する場合は、WordPress のエクスポートファイル（.xml）も選択してください。公開はしません。テーマの色とスタイル（theme.json）は、「色・スタイル」の画面で確認して保存します。</p>
+    <h2 id="theme-title" data-words="theme-parts.heading">テーマのヘッダー・フッター・レイアウト</h2>
+    <p class="posts-hint" data-words="theme-parts.lead">WordPress のブロックテーマのフォルダを選択すると、ヘッダー・フッター（parts フォルダ）と、記事・記事一覧・ページ・トップのレイアウト（templates フォルダ）を変換して、下書きを作成します。サイトエディターでテンプレートやパーツ、色やスタイルを変更している場合と、WordPress のナビゲーション（メニュー）のとおりにメニューを作成する場合は、WordPress のエクスポートファイル（.xml）も選択してください。公開はしません。テーマの色とスタイル（theme.json）は、「色・スタイル」の画面で確認して保存します。</p>
     <div class="form-field">
-      <label for="theme-folder">テーマのフォルダ</label>
+      <label for="theme-folder" data-words="theme-parts.folder">テーマのフォルダ</label>
       <input type="file" id="theme-folder" webkitdirectory multiple aria-describedby="theme-files-note">
     </div>
     <div class="form-field">
-      <label for="theme-files">またはファイルを選択（parts フォルダの .html・patterns フォルダの .php。複数選択できます）</label>
+      <label for="theme-files" data-words="theme-parts.files">またはファイルを選択（parts フォルダの .html・patterns フォルダの .php。複数選択できます）</label>
       <input type="file" id="theme-files" multiple accept=".html,.php" aria-describedby="theme-files-note">
-      <p class="posts-hint" id="theme-files-note">選択すると、変換した結果を事前チェックします（まだ下書きは作成しません）。</p>
+      <p class="posts-hint" id="theme-files-note" data-words="theme-parts.files-hint">選択すると、変換した結果を事前チェックします（まだ下書きは作成しません）。</p>
     </div>
     <div class="form-field">
-      <label for="theme-wxr">WordPress のエクスポートファイル（任意。.xml）</label>
+      <label for="theme-wxr" data-words="theme-parts.wxr">WordPress のエクスポートファイル（任意。.xml）</label>
       <input type="file" id="theme-wxr" accept=".xml" aria-describedby="theme-wxr-note">
-      <p class="posts-hint" id="theme-wxr-note">サイトエディターで変更したテンプレート・パーツと色・スタイル、ナビゲーション（メニュー）を、テーマのファイルより先に使います。ファイルはこの画面の中で読み、サーバーに送るのはテンプレート・パーツとナビゲーションだけです。</p>
+      <p class="posts-hint" id="theme-wxr-note" data-words="theme-parts.wxr-hint">サイトエディターで変更したテンプレート・パーツと色・スタイル、ナビゲーション（メニュー）を、テーマのファイルより先に使います。ファイルはこの画面の中で読み、サーバーに送るのはテンプレート・パーツとナビゲーションだけです。</p>
     </div>
     <div id="theme-colors" hidden>
-      <h3 class="wpi-sub" id="theme-colors-title">色とスタイル</h3>
+      <h3 class="wpi-sub" id="theme-colors-title" data-words="theme-parts.colors.heading">色とスタイル</h3>
       <p class="posts-hint" id="theme-colors-note"></p>
       <div class="wpi-actions">
-        <a class="button-link" id="theme-colors-open" href="theme.html" aria-describedby="theme-colors-note theme-colors-status">「色・スタイル」の画面で反映する</a>
+        <a class="button-link" id="theme-colors-open" href="theme.html" aria-describedby="theme-colors-note theme-colors-status" data-words="theme-parts.colors.open">「色・スタイル」の画面で反映する</a>
         <p class="posts-status" id="theme-colors-status" role="status" aria-live="polite"></p>
       </div>
     </div>
     <p class="posts-status" id="theme-status" role="status" aria-live="polite"></p>
     <div class="wpi-section" id="theme-check" hidden>
-      <h3 class="wpi-sub" id="theme-check-title" tabindex="-1">事前チェック</h3>
+      <h3 class="wpi-sub" id="theme-check-title" tabindex="-1" data-words="theme-parts.check-heading">事前チェック</h3>
       <ul class="wpi-summary" id="theme-summary"></ul>
       <div class="wpi-parts" id="theme-parts"></div>
-      <h3 class="wpi-sub" id="theme-preview-title">プレビュー</h3>
+      <h3 class="wpi-sub" id="theme-preview-title" data-words="theme-parts.preview.heading">プレビュー</h3>
       <div class="form-field" id="theme-preview-pick" hidden>
-        <label for="theme-preview-kind">表示するページ</label>
+        <label for="theme-preview-kind" data-words="theme-parts.preview.page">表示するページ</label>
         <select id="theme-preview-kind">
-          <option value="front">トップページ</option>
-          <option value="single">記事</option>
-          <option value="list">記事一覧</option>
-          <option value="page">ページ</option>
+          <option value="front" data-words="theme-parts.preview.front">トップページ</option>
+          <option value="single" data-words="theme-parts.preview.single">記事</option>
+          <option value="list" data-words="theme-parts.preview.list">記事一覧</option>
+          <option value="page" data-words="theme-parts.preview.pages">ページ</option>
         </select>
       </div>
-      <p class="posts-hint" id="theme-preview-note">変換したヘッダーとフッターを、このサイトの色・スタイルで表示しています。見た目の確認用で、プレビューの中は操作できません。</p>
-      <iframe class="wpi-preview" id="theme-preview" title="変換した内容のプレビュー" sandbox="allow-same-origin" inert></iframe>
+      <p class="posts-hint" id="theme-preview-note" data-words="theme-parts.preview.note">変換したヘッダーとフッターを、このサイトの色・スタイルで表示しています。見た目の確認用で、プレビューの中は操作できません。</p>
+      <iframe class="wpi-preview" id="theme-preview" title="変換した内容のプレビュー" data-words-title="theme-parts.preview.frame" sandbox="allow-same-origin" inert></iframe>
       <div id="theme-ignored"></div>
       <div class="wpi-actions">
-        <button type="button" class="primary" id="theme-run" aria-describedby="theme-run-status">下書きとしてインポート</button>
+        <button type="button" class="primary" id="theme-run" aria-describedby="theme-run-status" data-words="import.start">下書きとしてインポート</button>
         <p class="posts-status" id="theme-run-status" role="status" aria-live="polite"></p>
       </div>
     </div>
     <div class="wpi-section" id="theme-result" hidden>
-      <h3 class="wpi-sub" id="theme-result-title" tabindex="-1">インポートの結果</h3>
+      <h3 class="wpi-sub" id="theme-result-title" tabindex="-1" data-words="import.result.heading">インポートの結果</h3>
       <ul class="wpi-summary" id="theme-result-lines"></ul>
-      <p class="posts-hint">エディタで開いて内容を確認し、問題がなければ公開してください。ヘッダー・フッターを公開すると、サイトのすべてのページが変わります。レイアウトを公開すると、その種類のページ（記事・記事一覧・ページ・トップ）が変わります。</p>
+      <p class="posts-hint" data-words="theme-parts.result-hint">エディタで開いて内容を確認し、問題がなければ公開してください。ヘッダー・フッターを公開すると、サイトのすべてのページが変わります。レイアウトを公開すると、その種類のページ（記事・記事一覧・ページ・トップ）が変わります。</p>
       <div class="wpi-actions wpi-open" id="theme-result-open"></div>
     </div>
   </section>
 
   <section class="wpi-section" id="history" aria-labelledby="history-title" hidden>
-    <h2 id="history-title">過去のインポート</h2>
+    <h2 id="history-title" data-words="import.history.heading">過去のインポート</h2>
     <ul class="post-list" id="runs" aria-labelledby="history-title"></ul>
   </section>
 </main>

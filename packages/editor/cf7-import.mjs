@@ -7,9 +7,16 @@
 // cf7-import-core.mjs's.
 
 import { h, newId, text } from './admin-dom.mjs';
-import { fieldRows, formsAcross, formsSummary, notifyAfter, notifyOff, placeOf, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesThere, rulesToSave } from './cf7-import-core.mjs';
+import { fieldRows, formsAcross, formsSummary, notifyAfter, notifyOff, placeOf, recipientChoices, rulePlans, rulesThere, rulesToSave } from './cf7-import-core.mjs';
+import { quotable } from './classic-theme-core.mjs';
 import { KIND_LABELS, refusalWords } from './import-core.mjs';
 import { call } from './session.mjs';
+import { words, wordsParts } from './words.mjs';
+
+/** Sentences put one after another (the empty ones left out). */
+const sentences = (...list) => list.filter((s) => s !== '').join(words('common.sentence.separator'));
+/** Names (pages', forms') as the screen quotes them, one after another. */
+const quoted = (list) => list.map((name) => words('cf7.names.quoted', { text: quotable(name) })).join(words('cf7.names.separator'));
 
 /**
  * What the section needs read before it is drawn: the rules there (rulesThere), the notices' settings
@@ -29,16 +36,16 @@ const labelOf = (kind) => (Object.hasOwn(KIND_LABELS, kind) ? KIND_LABELS[kind] 
  */
 export function checkNodes(cf7, reports, site) {
   if (cf7 === null) return null;
-  const out = [text('h4', 'wpi-sub', 'お問い合わせフォーム（Contact Form 7）')];
+  const out = [text('h4', 'wpi-sub', words('cf7.heading'))];
   if (!cf7.ok) {
-    out.push(text('p', 'posts-status error', `${cf7.why}フォームは作成しません。記事とページはインポートできます。`));
+    out.push(text('p', 'posts-status error', sentences(cf7.why, words('cf7.export.no-forms'))));
     return out;
   }
   const across = formsAcross(reports);
   out.push(text('p', 'posts-hint', formsSummary(cf7, across)));
-  out.push(text('p', 'posts-hint', 'フォームは、ショートコードやブロックがあった場所に、下書きのページの部品として置きます。差出人は WebGenEngine の設定のアドレスになり、送信完了などの文は WebGenEngine の決まった文になります。送信者への自動返信メールと、WordPress に保存されていた問い合わせ（Flamingo）は移せません。'));
+  out.push(text('p', 'posts-hint', words('cf7.check.about')));
   for (const f of cf7.forms) out.push(formDetails(f, across.get(f.id) ?? null));
-  if (cf7.skipped.length > 0) out.push(text('p', 'posts-hint', `ほかに ${cf7.skipped.length} 件のフォームがあります（変換できるのは 200 件までです）。`));
+  if (cf7.skipped.length > 0) out.push(text('p', 'posts-hint', words('cf7.check.skipped', { count: cf7.skipped.length })));
   out.push(rulesNodes(cf7, across, site));
   out.push(recipientNodes(cf7, site));
   return out;
@@ -49,27 +56,27 @@ function formDetails(f, m) {
   const title = f.shown;
   const pages = m?.pages ?? [];
   const place = placeOf(m);
-  const where = f.source === null ? '作成できません' : place === 'put' ? `${pages.length} ページに置きます` : place === 'before' ? '前のインポートで置いています' : 'どのページにも置きません';
+  const where = f.source === null ? words('cf7.form.cannot') : place === 'put' ? words('cf7.form.on-pages', { count: pages.length }) : place === 'before' ? words('cf7.form.before') : words('cf7.form.nowhere');
   const body = [];
-  if (f.source === null) body.push(text('p', 'posts-status error', 'このフォームは作成できません（理由は下の報告にあります）。'));
-  else if (place === 'put') body.push(text('p', 'wpi-detail', `置くページ：${pages.map((p) => `「${p.title}」`).join('・')}（識別名 ${m.name}）`));
-  else if (place === 'before') body.push(text('p', 'wpi-detail', `前のインポートでページに置いています（識別名 ${m.name}）。インポート済みのページは作成し直さないため、今回は置きません。`));
-  else body.push(text('p', 'wpi-detail', `どのページにも置きません（WordPress のページに、このフォームのショートコードやブロックがありません）。フォームを使うときは、エディタでお問い合わせフォームの部品を置いてください（識別名 ${m?.name ?? f.name}）。`));
-  if (m?.before) body.push(text('p', 'wpi-detail', `前のインポートでは識別名「${m.before}」でしたが、ほかのページがその名前を使っているため、新しい名前にしました。前の名前のフォームのルールがあれば、フォームのルールの画面で確認してください。`));
-  for (const p of m?.notPlacedPages ?? []) body.push(text('p', 'wpi-detail', `置かなかった所：「${p.title}」（${labelOf(p.kind)}）`));
-  if (f.members) body.push(text('p', 'posts-status warn', 'WordPress ではログインした人だけが送れるフォームでした。WebGenEngine では誰でも送れます。'));
+  if (f.source === null) body.push(text('p', 'posts-status error', words('cf7.form.cannot-why')));
+  else if (place === 'put') body.push(text('p', 'wpi-detail', words('cf7.form.pages', { pages: quoted(pages.map((p) => p.title)), id: m.name })));
+  else if (place === 'before') body.push(text('p', 'wpi-detail', words('cf7.form.before-why', { id: m.name })));
+  else body.push(text('p', 'wpi-detail', words('cf7.form.nowhere-why', { id: m?.name ?? f.name })));
+  if (m?.before) body.push(text('p', 'wpi-detail', words('cf7.form.new-id', { id: m.before })));
+  for (const p of m?.notPlacedPages ?? []) body.push(text('p', 'wpi-detail', words('cf7.form.not-placed', { page: p.title, why: labelOf(p.kind) })));
+  if (f.members) body.push(text('p', 'posts-status warn', words('cf7.form.members')));
   const rows = fieldRows(f);
   if (rows.length > 0) {
     body.push(h('div', { class: 'wpi-scroll' }, h('table', { class: 'wpi-table cf7-fields' },
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col', text: 'Contact Form 7 の欄' }), h('th', { scope: 'col', text: 'WebGenEngine の欄' }))),
-      h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { 'data-label': 'Contact Form 7 の欄', text: r.from }), h('td', { 'data-label': 'WebGenEngine の欄', text: r.to })))))));
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col', text: words('cf7.form.from') }), h('th', { scope: 'col', text: words('cf7.form.to') }))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { 'data-label': words('cf7.form.from'), text: r.from }), h('td', { 'data-label': words('cf7.form.to'), text: r.to })))))));
   }
   if (f.report.length > 0) {
-    body.push(h('ul', { class: 'wpi-notes' }, f.report.map((r) => h('li', { class: r.strong ? 'problem' : '' }, text('span', '', r.text), r.label ? text('span', 'wpi-detail', `（一緒に外した見出し：${r.label}）`) : null))));
+    body.push(h('ul', { class: 'wpi-notes' }, f.report.map((r) => h('li', { class: r.strong ? 'problem' : '' }, text('span', '', r.text), r.label ? text('span', 'wpi-detail', words('cf7.form.label-gone', { label: r.label })) : null))));
   }
-  if (f.mail2) body.push(text('p', 'wpi-detail', `送信者への自動返信メール（移せません）：件名「${f.mail2.subject}」`));
-  if (f.sentOk) body.push(text('p', 'wpi-detail', `元の送信完了の文：「${f.sentOk}」`));
-  return h('details', { class: 'wpi-more cf7-form' }, h('summary', {}, text('span', '', title), text('span', 'wpi-detail', `（${where}）`)), ...body);
+  if (f.mail2) body.push(text('p', 'wpi-detail', words('cf7.form.mail2', { subject: f.mail2.subject })));
+  if (f.sentOk) body.push(text('p', 'wpi-detail', words('cf7.form.sent-ok', { text: f.sentOk })));
+  return h('details', { class: 'wpi-more cf7-form' }, h('summary', {}, text('span', '', title), text('span', 'wpi-detail', words('cf7.form.where', { where }))), ...body);
 }
 
 /**
@@ -77,31 +84,31 @@ function formDetails(f, m) {
  * at first, unless it has an address in it: said why).
  */
 function rulesNodes(cf7, across, site) {
-  const box = h('fieldset', { class: 'wpi-part cf7-rules' }, h('legend', { text: '通知のルール' }));
+  const box = h('fieldset', { class: 'wpi-part cf7-rules' }, h('legend', { text: words('cf7.rules.heading') }));
   if (!site?.rules?.ok) {
-    box.append(text('p', 'posts-hint', site?.rules?.why ? `${site.rules.why}` : 'フォームのルールを読めなかったため、ルールは作成しません。'));
+    box.append(text('p', 'posts-hint', site?.rules?.why ? `${site.rules.why}` : words('cf7.rules.unread')));
     return box;
   }
   const plans = rulePlans(cf7, across, site.rules.rules);
   if (plans.length === 0) {
-    box.append(text('p', 'posts-hint', 'メールで通知していたフォームはありません。'));
+    box.append(text('p', 'posts-hint', words('cf7.rules.none')));
     return box;
   }
-  box.append(text('p', 'posts-hint', '選択したフォームに、問い合わせが届いたら通知するルールを作成します（インポートのあとに作成します。フォームのページを公開するまでは動きません）。通知に内容を含めるかは、通知の設定のとおりです。'));
+  box.append(text('p', 'posts-hint', words('cf7.rules.about')));
   for (const p of plans) {
     const id = newId('cf7-rule');
     const subject = p.rule ? p.rule.do[0].subject : '';
     const input = h('input', { type: 'checkbox', id, value: String(p.formId), checked: p.state === 'new' && p.checked, disabled: p.state !== 'new', 'data-cf7-rule': String(p.formId), 'aria-describedby': `${id}-why` });
-    const words = p.state === 'new' ? `「${p.title}」：件名「${subject}」で通知するルールを作成` : `「${p.title}」`;
-    const why = p.state === 'new' ? `ルールの名前「${p.rule.label}」。${p.note}` : p.why;
-    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', words)), h('p', { class: 'wpi-detail', id: `${id}-why`, text: why })));
+    const says = p.state === 'new' ? words('cf7.rules.create', { form: p.title, subject: quotable(subject) }) : quoted([p.title]);
+    const why = p.state === 'new' ? sentences(words('cf7.rules.label', { label: quotable(p.rule.label) }), p.note) : p.why;
+    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', says)), h('p', { class: 'wpi-detail', id: `${id}-why`, text: why })));
   }
   return box;
 }
 
 /** The recipients offered: none chosen at first; the WordPress administrator's address typed in. */
 function recipientNodes(cf7, site) {
-  const box = h('fieldset', { class: 'wpi-part cf7-recipients' }, h('legend', { text: '通知の宛先に追加するアドレス' }));
+  const box = h('fieldset', { class: 'wpi-part cf7-recipients' }, h('legend', { text: words('cf7.to.heading') }));
   const notify = site?.notify ?? null;
   // Without the site's address no recipient can be added: said, none offered.
   if (site?.notifyOff) {
@@ -110,26 +117,28 @@ function recipientNodes(cf7, site) {
   }
   const choices = recipientChoices(cf7, notify);
   if (notify !== null) {
-    box.append(h('p', { class: 'posts-hint' }, `今の通知：${notify.on ? 'オン' : 'オフ'}（内容を含める：${notify.content ? 'オン' : 'オフ'}）。宛先 ${notify.to.length} 件。`, h('a', { class: 'link', href: 'inquiries.html', text: 'お問い合わせの通知の設定を開く' })));
+    const onOff = (on) => (on ? words('cf7.now.on') : words('cf7.now.off'));
+    const link = h('a', { class: 'link', href: 'inquiries.html', text: words('cf7.now.open') });
+    box.append(h('p', { class: 'posts-hint' }, ...wordsParts('cf7.now.state', { state: onOff(notify.on), details: onOff(notify.content), count: notify.to.length, link })));
   }
   if (choices.length === 0) {
-    box.append(text('p', 'posts-hint', '追加できる宛先はありません（決まったアドレスの宛先が無いか、送信者の入力で宛先が決まる設定でした）。'));
+    box.append(text('p', 'posts-hint', words('cf7.to.none')));
     return box;
   }
   // (The core's note speaks of one address; here it is said of those chosen.)
-  box.append(text('p', 'posts-hint', `選択したアドレスだけを追加します。${RECIPIENT_NOTE.replace(/^このアドレスは/u, '追加したアドレスは')}Contact Form 7 の宛先はフォームごとでしたが、WebGenEngine の通知の宛先はサイトで 1 つです。`));
+  box.append(text('p', 'posts-hint', words('cf7.to.about')));
   for (const r of choices) {
     const id = newId('cf7-to');
     // Cc or Bcc in WordPress (the extra headers) said so: a hidden copy is not taken for a recipient.
-    const forms = `（${r.forms.map((t) => `「${t}」`).join('・')}の${r.via === '' ? '宛先' : ` ${r.via}`}）`;
-    const via = r.via === '' ? '' : `WordPress では ${r.via} の宛先でした（メールの追加のヘッダー）。`;
+    const forms = r.via === '' ? words('cf7.to.forms', { forms: quoted(r.forms) }) : words('cf7.to.forms-via', { forms: quoted(r.forms), via: r.via });
+    const via = r.via === '' ? '' : words('cf7.to.via', { via: r.via });
     if (r.kind === 'admin') {
       const input = h('input', { type: 'email', id, autocomplete: 'off', 'data-cf7-to-typed': '1', 'aria-describedby': `${id}-why` });
-      box.append(h('div', { class: 'form-field cf7-admin' }, h('label', { for: id, text: `WordPress の管理者のメールアドレス${forms}` }), input, h('p', { class: 'wpi-detail', id: `${id}-why`, text: `${via}${r.note}空のままなら追加しません。` })));
+      box.append(h('div', { class: 'form-field cf7-admin' }, h('label', { for: id, text: words('cf7.to.admin-label', { forms }) }), input, h('p', { class: 'wpi-detail', id: `${id}-why`, text: sentences(via, r.note, words('cf7.to.admin-empty')) })));
       continue;
     }
     const input = h('input', { type: 'checkbox', id, value: r.address, checked: false, disabled: r.state !== 'new', 'data-cf7-to': '1', 'aria-describedby': `${id}-why` });
-    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', `${r.address}${forms}`)), h('p', { class: 'wpi-detail', id: `${id}-why`, text: r.state === 'new' ? via : r.note })));
+    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', words('cf7.to.of-forms', { address: r.address, forms }))), h('p', { class: 'wpi-detail', id: `${id}-why`, text: r.state === 'new' ? via : r.note })));
   }
   return box;
 }
@@ -154,7 +163,7 @@ export async function afterImport(cf7, reports, pick) {
     const res0 = await call('/rules');
     // (rules.json that cannot be read is never written over from here: rulesThere.)
     const now = rulesThere(res0);
-    if (!now.ok) done.rules.why = res0.ok || res0.reason === 'no-site-url' ? now.why : `フォームのルールを読めませんでした：${refusalWords(res0)}`;
+    if (!now.ok) done.rules.why = res0.ok || res0.reason === 'no-site-url' ? now.why : words('cf7.rules.unreadable-why', { why: refusalWords(res0) });
     else {
       const plans = rulePlans(cf7, across, now.rules);
       const save = rulesToSave(now.rules, plans, pick.rules);
@@ -165,7 +174,7 @@ export async function afterImport(cf7, reports, pick) {
         else done.rules.why = typeof res.message === 'string' ? res.message : refusalWords(res);
       }
       const unplaced = plans.filter((p) => pick.rules.has(p.formId) && p.state !== 'new');
-      if (unplaced.length > 0 && done.rules.why === '') done.rules.why = unplaced.map((p) => `「${p.title}」：${p.why}`).join('');
+      if (unplaced.length > 0 && done.rules.why === '') done.rules.why = sentences(...unplaced.map((p) => words('cf7.rules.not-made', { form: p.title, why: p.why })));
     }
   }
   if (pick.to.length > 0) {
@@ -189,7 +198,7 @@ export async function afterImport(cf7, reports, pick) {
 /** What was done, for the result: the forms and their pages, the rules made, the recipients added. */
 export function resultNodes(cf7, done) {
   if (cf7 === null || !cf7.ok) return [];
-  const out = [text('h3', 'wpi-sub', 'お問い合わせフォーム（Contact Form 7）')];
+  const out = [text('h3', 'wpi-sub', words('cf7.heading'))];
   const lines = [];
   // (Only where the posts and pages were imported this time: their reports are the forms'.)
   for (const f of done.across.size > 0 ? cf7.forms : []) {
@@ -197,19 +206,19 @@ export function resultNodes(cf7, done) {
     if (f.source === null) continue;
     const title = f.shown;
     const place = placeOf(m);
-    lines.push(text('li', '', place === 'put' ? `「${title}」を ${m.pages.length} ページに置きました（識別名 ${m.name}）：${m.pages.map((p) => `「${p.title}」`).join('・')}`
-      : place === 'before' ? `「${title}」は、前のインポートでページに置いたものです（識別名 ${m.name}）。` : `「${title}」は、どのページにも置いていません。`));
+    lines.push(text('li', '', place === 'put' ? words('cf7.done.placed', { form: title, count: m.pages.length, id: m.name, pages: quoted(m.pages.map((p) => p.title)) })
+      : place === 'before' ? words('cf7.done.before', { form: title, id: m.name }) : words('cf7.done.nowhere', { form: title })));
   }
-  for (const r of done.rules.added) lines.push(text('li', '', `通知のルール「${r.label}」を作成しました。`));
+  for (const r of done.rules.added) lines.push(text('li', '', words('cf7.done.rule', { label: quotable(r.label) })));
   if (done.rules.why) lines.push(h('li', { class: 'problem', text: done.rules.why }));
-  if (done.recipients.added.length > 0) lines.push(text('li', '', `通知の宛先に ${done.recipients.added.join('・')} を追加しました。サイトのすべてのお問い合わせフォームの通知が届きます。`));
-  if ((done.recipients.there ?? []).length > 0) lines.push(text('li', '', `${done.recipients.there.join('・')} は、すでに通知の宛先にあったため、追加していません。`));
-  if (done.recipients.why) lines.push(h('li', { class: 'problem', text: `通知の宛先を追加できませんでした：${done.recipients.why}` }));
+  if (done.recipients.added.length > 0) lines.push(text('li', '', words('cf7.done.added', { addresses: done.recipients.added.join(words('cf7.names.separator')) })));
+  if ((done.recipients.there ?? []).length > 0) lines.push(text('li', '', words('cf7.done.there', { addresses: done.recipients.there.join(words('cf7.names.separator')) })));
+  if (done.recipients.why) lines.push(h('li', { class: 'problem', text: words('cf7.done.not-added', { why: done.recipients.why }) }));
   out.push(h('ul', { class: 'wpi-summary' }, lines));
   const links = [];
-  if (done.rules.added.length > 0 || done.rules.why) links.push(h('a', { class: 'link', href: 'rules.html', text: 'フォームのルールを開く' }));
-  if (done.recipients.added.length > 0 || done.recipients.why) links.push(h('a', { class: 'link', href: 'inquiries.html', text: 'お問い合わせの通知の設定を開く' }));
+  if (done.rules.added.length > 0 || done.rules.why) links.push(h('a', { class: 'link', href: 'rules.html', text: words('cf7.done.open-rules') }));
+  if (done.recipients.added.length > 0 || done.recipients.why) links.push(h('a', { class: 'link', href: 'inquiries.html', text: words('cf7.now.open') }));
   if (links.length > 0) out.push(h('div', { class: 'wpi-actions wpi-open' }, links));
-  out.push(text('p', 'posts-hint', 'フォームは下書きのページの中にあります。ページを公開すると、フォームから送信できるようになります。'));
+  out.push(text('p', 'posts-hint', words('cf7.done.drafts')));
   return out;
 }

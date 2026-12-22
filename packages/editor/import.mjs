@@ -8,11 +8,15 @@
 
 import { base64Of } from './media.mjs';
 import { h, status, text } from './admin-dom.mjs';
+import { applyWords, words, wordsParts } from './words.mjs';
 import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import {
   addressHint, addressRows, checkListLabel, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, inSteps, itemMeta, madeItems, nextSteps, noPagesWords, otherItems, othersLines,
   redirectLines, refusalWords, runLabel, stepWords, summaryLines, termLines,
 } from './import-core.mjs';
+
+// The page's words put in its language first: the file's note is read from the page below.
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 const fileNote = $('file-note').textContent;
@@ -32,14 +36,14 @@ import('./theme-parts.mjs').then((m) => m.setUpThemeParts()).catch(() => {});
 const state = await call('/import');
 if (!state.ok) {
   if (signedOut(state)) offerSignIn(() => location.reload());
-  status($('status'), state.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。' : said(state, 'このサーバーでは、WordPress からのインポートを利用できません。'), 'error');
+  status($('status'), state.reason === 'forbidden' ? words('import.refused.forbidden') : said(state, words('import.status.unavailable-here')), 'error');
   await new Promise(() => {});
 }
 if (!state.available) {
   // As the server refuses one (WpImport: import-unavailable).
-  status($('status'), 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）。', 'error');
+  status($('status'), words('import.status.no-reader'), 'error');
 } else if (state.refused) {
-  $('status').replaceChildren(state.refused, ' ', h('a', { class: 'link', href: 'settings.html', text: 'サイト設定を開く' }));
+  $('status').replaceChildren(state.refused, ' ', h('a', { class: 'link', href: 'settings.html', text: words('import.status.open-settings') }));
   $('status').className = 'posts-status error';
 } else {
   status($('status'), '');
@@ -81,17 +85,17 @@ async function check() {
   if (problem) return;
   busy = true;
   $('file').disabled = true;
-  status($('status'), `「${file.name}」を事前チェックしています…`);
+  status($('status'), words('import.check.running', { file: file.name }));
   let data = '';
   try {
     data = await base64Of(file);
   } catch {
     finish();
-    status($('status'), 'ファイルを読めませんでした。もう一度選択してください。', 'error');
+    status($('status'), words('import.file.unread'), 'error');
     return;
   }
   // Where the server's time limit is short, in steps (wp-import.md §13): how far it is, said meanwhile.
-  const res = await inSteps(call, { name: file.name, data, dryRun: true }, (s) => status($('status'), `「${file.name}」を事前チェックしています…（${stepWords(s)}）`));
+  const res = await inSteps(call, { name: file.name, data, dryRun: true }, (s) => status($('status'), words('import.check.running-steps', { file: file.name, steps: stepWords(s) })));
   finish();
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(check);
@@ -118,8 +122,8 @@ function showCheck(report) {
   fillCheck({ summary: $('check-summary'), label: $('check-more-label'), items: $('check-items') }, report);
   const work = hasWork(report);
   $('run').disabled = !work;
-  $('run').textContent = '下書きとしてインポート';
-  status($('run-status'), work ? '' : '作成するものが無いため、インポートできません。');
+  $('run').textContent = words('import.start');
+  status($('run-status'), work ? '' : words('import.check.no-work'));
   $('check').hidden = false;
   $('check-title').focus();
 }
@@ -147,7 +151,7 @@ async function checkZip(file) {
   try {
     zip ??= await import('./classic-import.mjs');
   } catch {
-    status($('status'), '画面の一部を読み込めませんでした。再読み込みしてから、もう一度選択してください。', 'error');
+    status($('status'), words('import.status.part-unread'), 'error');
     return;
   }
   noteFile(null);
@@ -175,14 +179,14 @@ async function run() {
   busy = true;
   $('run').disabled = true;
   $('file').disabled = true;
-  $('run').textContent = 'インポートしています…';
+  $('run').textContent = words('import.running');
   status($('run-status'), '');
-  const res = await inSteps(call, { name: checked.name, data: checked.data, dryRun: false }, (s) => status($('run-status'), `インポートしています…（${stepWords(s)}）`));
+  const res = await inSteps(call, { name: checked.name, data: checked.data, dryRun: false }, (s) => status($('run-status'), words('import.running-steps', { steps: stepWords(s) })));
   busy = false;
   $('file').disabled = false;
   if (!res.ok) {
     $('run').disabled = false;
-    $('run').textContent = '下書きとしてインポート';
+    $('run').textContent = words('import.start');
     if (signedOut(res)) offerSignIn(run);
     status($('run-status'), refusalWords(res), 'error');
     return;
@@ -199,7 +203,8 @@ async function run() {
 // ------------------------------------------------------------ the report
 
 function showResult(report, justNow) {
-  $('result-title').textContent = justNow ? 'インポートの結果' : `インポートの結果（${runLabel({ at: report.at, by: report.by, file: report.file.name, created: report.counts.create, already: report.counts.exists })}）`;
+  $('result-title').textContent = justNow ? words('import.result.heading')
+    : words('import.result.heading-past', { run: runLabel({ at: report.at, by: report.by, file: report.file.name, created: report.counts.create, already: report.counts.exists }) });
   fillResult({ summary: $('result-summary'), next: $('result-next'), pages: $('result-pages'), more: $('result-more') }, report);
   $('result').hidden = false;
   $('result-title').focus();
@@ -209,7 +214,7 @@ function showResult(report, justNow) {
 function resultBlock(report, level = 'h4') {
   const t = { summary: h('ul', { class: 'wpi-summary' }), next: h('ol', { class: 'wpi-summary' }), pages: h('ul', { class: 'post-list wpi-pages' }), more: h('div', {}) };
   fillResult(t, report);
-  return [t.summary, text(level, 'wpi-sub', '次にすること'), t.next, text(level, 'wpi-sub', '作成したページと修正が必要な箇所'), t.pages, t.more];
+  return [t.summary, text(level, 'wpi-sub', words('import.result.next')), t.next, text(level, 'wpi-sub', words('import.result.pages')), t.pages, t.more];
 }
 
 /** A result's summary, what to do next, the pages made and the rest, in the elements given. */
@@ -221,27 +226,29 @@ function fillResult(t, report) {
   const more = [];
   const others = otherItems(report);
   if (others.length > 0) {
-    more.push(details(`作成しなかったもの（${others.length} 件）`, h('ul', { class: 'post-list wpi-pages' }, others.map(otherLine))));
+    more.push(details(words('import.result.others', { count: others.length }), h('ul', { class: 'post-list wpi-pages' }, others.map(otherLine))));
   }
   const images = imageRows(report);
   if (images.length > 0) {
-    more.push(details(`画像の一覧（${images.length} 枚）`, h('p', { class: 'posts-hint', text: '旧サイトの画像のアドレスです。WebGenEngine は旧サイトから画像を取得しません。旧サイトやお手元から画像を用意して、各ページの仮の写真を差し替えてください。' }),
-      table(['ページ', '旧サイトの画像', '代替テキスト', '場所'], images.map((r) => [r.page, r.url || '（アドレスなし）', r.alt || '（なし）', r.where]), 'wpi-images')));
+    more.push(details(words('import.result.images', { count: images.length }), h('p', { class: 'posts-hint', text: words('import.result.images-hint') }),
+      table([words('import.column.page'), words('import.column.image'), words('import.column.alt'), words('import.column.place')],
+        images.map((r) => [r.page, r.url || words('import.result.image-no-url'), r.alt || words('import.result.image-no-alt'), r.where]), 'wpi-images')));
   }
   const addresses = addressRows(report);
   if (addresses.length > 0) {
     const changed = addresses.filter((r) => !r.same).length;
     // With the redirects made, the way to their list (redirects.html), where each can be deleted.
-    const hint = h('p', { class: 'posts-hint' }, addressHint(report), ...(report.redirects ? [' ', h('a', { href: 'redirects.html', text: 'アドレスの転送を開く' })] : []));
-    more.push(details(`アドレスの対応表（変わるもの ${changed} 件）`, hint,
-      table(['ページ', 'WordPress のアドレス', '新しいアドレス', '変更'], addresses.map((r) => [r.title, r.old, r.address, r.same ? '同じ' : '変わる']), 'wpi-addresses')));
+    const hint = h('p', { class: 'posts-hint' }, addressHint(report), ...(report.redirects ? [' ', h('a', { href: 'redirects.html', text: words('import.address.open-list') })] : []));
+    more.push(details(words('import.result.addresses', { count: changed }), hint,
+      table([words('import.column.page'), words('import.column.old'), words('import.column.new'), words('import.column.change')],
+        addresses.map((r) => [r.title, r.old, r.address, words(r.same ? 'import.address.same' : 'import.address.changes')]), 'wpi-addresses')));
   }
   const left = othersLines(report.others);
-  if (left.length > 0) more.push(details('インポートしなかったもの', h('ul', { class: 'wpi-summary' }, left.map((line) => text('li', '', line)))));
+  if (left.length > 0) more.push(details(words('import.result.left'), h('ul', { class: 'wpi-summary' }, left.map((line) => text('li', '', line)))));
   const terms = termLines(report.terms, true);
   if (terms.length > 0) {
-    more.push(details('カテゴリーとタグ', h('ul', { class: 'wpi-summary' }, terms.map((line) => text('li', '', line))),
-      h('p', { class: 'posts-hint' }, '名前の変更や削除は「', h('a', { href: 'terms.html', text: 'カテゴリー・タグを管理' }), '」でできます。')));
+    more.push(details(words('import.result.terms'), h('ul', { class: 'wpi-summary' }, terms.map((line) => text('li', '', line))),
+      h('p', { class: 'posts-hint' }, wordsParts('import.result.terms-hint', { link: h('a', { href: 'terms.html', text: words('import.result.terms-link') }) }))));
   }
   t.more.replaceChildren(...more);
 }
@@ -252,11 +259,11 @@ function pageLine(item, made) {
   const title = made && !gone ? h('a', { href: editorHref(item), text: item.title }) : text('strong', '', item.title);
   const head = h('div', { class: 'wpi-page-head' }, title, text('span', 'wpi-meta', itemMeta(item)));
   const fixes = groupNotes(item.notes).map((g) => h('li', {},
-    text('strong', '', g.label), `（${g.count} か所）：${g.message}`,
-    ...(g.details.length > 0 ? [text('span', 'wpi-detail', g.details.join(' ／ '))] : [])));
-  if (imagesOf(item) > 0) fixes.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${imagesOf(item)} 枚）：公開する前に、本物の写真に差し替えてください。`));
-  const body = fixes.length > 0 ? h('ul', { class: 'wpi-notes' }, fixes) : text('p', 'wpi-detail', '修正が必要な箇所はありません（公開する前に内容を確認してください）。');
-  const state = gone ? text('p', 'wpi-detail problem', 'このページは今はありません（バックアップから復元したなど）。') : (made && item.trash ? text('p', 'wpi-detail', 'ゴミ箱にあります。') : null);
+    wordsParts('import.fix.line', { label: text('strong', '', g.label), count: g.count, message: g.message }),
+    ...(g.details.length > 0 ? [text('span', 'wpi-detail', g.details.join(words('import.fix.detail-separator')))] : [])));
+  if (imagesOf(item) > 0) fixes.unshift(h('li', {}, wordsParts('import.fix.placeholder-line', { label: text('strong', '', words('import.fix.placeholder')), count: imagesOf(item) })));
+  const body = fixes.length > 0 ? h('ul', { class: 'wpi-notes' }, fixes) : text('p', 'wpi-detail', words('import.fix.none'));
+  const state = gone ? text('p', 'wpi-detail problem', words('import.item.gone')) : (made && item.trash ? text('p', 'wpi-detail', words('import.item.trash')) : null);
   return h('li', {}, head, state, body);
 }
 
@@ -284,7 +291,7 @@ function showRuns(runs) {
     return;
   }
   $('runs').replaceChildren(...runs.map((r) => {
-    const open = h('button', { type: 'button', text: '結果を表示', onclick: () => openRun(r.run, open) });
+    const open = h('button', { type: 'button', text: words('import.history.show'), onclick: () => openRun(r.run, open) });
     return h('li', {}, text('span', '', runLabel(r)), open);
   }));
   $('history').hidden = false;
@@ -296,7 +303,7 @@ async function openRun(n, button) {
   button.disabled = false;
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(() => openRun(n, button));
-    status($('status'), said(res, 'このインポートの結果を読み込めませんでした。'), 'error');
+    status($('status'), said(res, words('import.history.unread')), 'error');
     return;
   }
   $('check').hidden = true;

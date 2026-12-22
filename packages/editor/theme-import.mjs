@@ -10,10 +10,11 @@
 // A block theme's theme.json and its site editor's styles handed from there (theme-import.md §13) are
 // read again here as chosen files are, laid, and converted as a chosen theme.json is.
 // theme.mjs reads that module apart and hands it here, so that a front that passes the editor's files
-// on one by one without it still has this part (theme-import.md §6).
+// on one by one without it still has this part (theme-import.md §6). The words are wp-theme.json's.
 
 import { h, newId, status, text } from './admin-dom.mjs';
 import { failureWords, readability } from './palette-core.mjs';
+import { words } from './words.mjs';
 import { checkFiles, convertWpTheme, mergeStyle, readFile, REPORT_GROUPS, SCREEN, sortFiles } from './wp-theme-core.mjs';
 
 // fonts.json's candidates: undefined until first needed, null when they could not be read (a front
@@ -31,7 +32,7 @@ async function loadFonts() {
   return fontList;
 }
 
-const KIND_WORDS = { system: '端末のフォント', google: 'Google Fonts' };
+const KIND_WORDS = { system: words('wp-theme.font.system'), google: 'Google Fonts' };
 
 /** A square of a colour (set through the style object, not an attribute). */
 function swatch(color) {
@@ -57,40 +58,39 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
   const styleTitle = newId('ws');
   const styleList = h('div', { class: 'import-style-list', role: 'radiogroup', 'aria-labelledby': styleTitle });
   const styleNote = text('p', 'posts-hint', '');
-  const styleBox = h('div', { class: 'import-styles', hidden: true }, h('h3', { id: styleTitle, text: 'WordPress のスタイル' }), styleNote, styleList);
+  const styleBox = h('div', { class: 'import-styles', hidden: true }, h('h3', { id: styleTitle, text: words('wp-theme.style.heading') }), styleNote, styleList);
 
   const changesHead = text('h3', '', '');
   const changesList = h('ul', { class: 'import-changes' });
   const changesNone = text('p', 'posts-hint', '');
-  const approxNote = text('p', 'posts-hint', `画面の幅で変わる大きさは、幅 ${SCREEN}px のときの値にしました。スマホ表示では WordPress と大きさが違って見えることがあります。`);
+  const approxNote = text('p', 'posts-hint', words('wp-theme.change.approx', { width: SCREEN }));
   const fontsList = h('ul', { class: 'import-fonts' });
-  const fontsNote = text('p', 'posts-hint', 'フォントはこの画面では変更しません。近いフォントを「フォント」の画面で選んでください。');
+  const fontsNote = text('p', 'posts-hint', words('wp-theme.font.hint'));
   const readLine = h('div', { class: 'import-readable' });
-  const apply = h('button', { type: 'button', text: 'この内容を反映' });
+  const apply = h('button', { type: 'button', text: words('wp-theme.apply.button') });
   const applyLine = h('p', { class: 'posts-status', role: 'status', 'aria-live': 'polite' });
   const reportSummary = h('summary', {});
   const reportBody = h('div', { class: 'import-report-body' });
   const report = h('details', { class: 'look-more import-report' }, reportSummary, reportBody);
   const result = h('div', { class: 'import-result', hidden: true },
     h('section', { class: 'import-block' }, changesHead, changesNone, changesList, approxNote),
-    h('section', { class: 'import-block' }, text('h3', '', 'フォント'), fontsList, fontsNote),
-    h('section', { class: 'import-block' }, text('h3', '', '読みやすさ'), readLine),
+    h('section', { class: 'import-block' }, text('h3', '', words('wp-theme.font.heading')), fontsList, fontsNote),
+    h('section', { class: 'import-block' }, text('h3', '', words('wp-theme.readable.heading')), readLine),
     h('div', { class: 'import-apply' }, apply, applyLine),
     report);
   // What was handed from 「WordPress からインポート」, said above its values.
   const handedHead = text('span', '', '');
   const handedWords = text('p', 'posts-hint', '');
   const handedNote = h('div', { class: 'import-handed', hidden: true },
-    h('h3', {}, handedHead, ' ', text('span', 'trial-tag', '試験提供')), handedWords);
-  const AFTER = '「この内容を反映」を押して見本と読みやすさを確認し、「保存」すると、サイトの色とスタイルが変わります。';
-  const showHanded = (head, words) => {
+    h('h3', {}, handedHead, ' ', text('span', 'trial-tag', words('wp-theme.handed.beta'))), handedWords);
+  const showHanded = (head, about) => {
     handedHead.textContent = head;
-    handedWords.textContent = `${words}${AFTER}`;
+    handedWords.textContent = [about, words('wp-theme.handed.after')].join(words('common.sentence.separator'));
     handedNote.hidden = false;
   };
   const box = h('fieldset', { class: 'import-box', disabled: readOnly },
-    text('p', 'posts-hint', 'WordPress のテーマのフォルダにある theme.json を選びます。styles フォルダの .json も一緒に選ぶと、スタイルを選べます。選んだファイルはこの画面の中で読むだけで、「保存」を押すまでサイトは変わりません。'),
-    h('div', { class: 'form-field import-pick' }, h('label', { for: inputId, text: 'テーマのファイル（theme.json と styles フォルダの .json）' }), input),
+    text('p', 'posts-hint', words('wp-theme.pick.hint')),
+    h('div', { class: 'form-field import-pick' }, h('label', { for: inputId, text: words('wp-theme.pick.label') }), input),
     line, refusedList, styleBox, handedNote, result);
   host.replaceChildren(box);
 
@@ -106,13 +106,13 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
   // What was put into the draft last: { json, changes }.
   let applied = null;
 
-  const words = (key) => {
-    const w = fieldWords(key);
-    return key.startsWith('space.') ? `余白「${w}」` : w;
+  const labelOf = (key) => {
+    const label = fieldWords(key);
+    return key.startsWith('space.') ? words('wp-theme.change.space', { size: label }) : label;
   };
-  const valueWords = (key, v) => (v !== '' ? v : key.startsWith('color.') ? '既定（ほかの色から自動）' : '既定');
+  const valueWords = (key, v) => (v !== '' ? v : key.startsWith('color.') ? words('wp-theme.change.default-auto') : words('wp-theme.change.default'));
   const changeItem = (c) => h('li', {},
-    text('span', 'import-what', words(c.key)),
+    text('span', 'import-what', labelOf(c.key)),
     h('span', { class: 'import-values' },
       c.key.startsWith('color.') && c.from !== '' ? swatch(c.from) : null, text('span', '', valueWords(c.key, c.from)),
       text('span', 'import-arrow', '→'),
@@ -120,9 +120,9 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     text('span', 'import-why', c.basis));
 
   function drawStyles() {
-    const options = [...(sorted.base !== null ? [[-1, '元のテーマ（既定のスタイル）']] : []), ...sorted.styles.map((s, i) => [i, s.title])];
+    const options = [...(sorted.base !== null ? [[-1, words('wp-theme.style.theme-itself')]] : []), ...sorted.styles.map((s, i) => [i, s.title])];
     styleBox.hidden = sorted.styles.length === 0;
-    styleNote.textContent = sorted.base === null ? 'テーマ本体（theme.json）が選ばれていないため、スタイルの中の値だけをインポートします。' : 'WordPress のサイトエディターの「スタイル」で選べる見た目です。1 つ選んでください。';
+    styleNote.textContent = sorted.base === null ? words('wp-theme.style.no-theme') : words('wp-theme.style.hint');
     styleList.replaceChildren(...options.map(([i, title]) => {
       const radio = h('input', { type: 'radio', name: `${styleTitle}-r`, value: String(i) });
       radio.checked = i === chosen;
@@ -152,7 +152,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
         handedNote.hidden = true;
         result.hidden = true;
         letGo();
-        status(line, '「WordPress からインポート」の画面から渡されたテーマの色とスタイルを、変換できませんでした。「色・スタイル」の画面で theme.json を選択してください。', 'error');
+        status(line, words('wp-theme.handed.unconverted'), 'error');
         return;
       }
       converted = { ...r, report: [...fromBlock.report, ...r.report] };
@@ -170,56 +170,56 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     const isApplied = applied !== null && applied.json === JSON.stringify(draft);
     // What changes now, or, just after it was put into the draft, what was put.
     const shown = isApplied ? applied.changes : r.changes;
-    changesHead.textContent = isApplied ? `反映した項目（${shown.length} 項目）` : `変わるところ（${shown.length} 項目）`;
+    changesHead.textContent = isApplied ? words('wp-theme.change.applied', { count: shown.length }) : words('wp-theme.change.heading', { count: shown.length });
     changesList.replaceChildren(...shown.map(changeItem));
-    changesNone.textContent = shown.length === 0 ? '今の色・スタイルと同じです。' : '';
+    changesNone.textContent = shown.length === 0 ? words('wp-theme.change.none') : '';
     changesNone.hidden = shown.length > 0;
     approxNote.hidden = !shown.some((c) => c.approx);
 
     fontsList.replaceChildren(...r.fonts.map((f) => {
-      const slot = f.slot === 'body' ? '本文' : '見出し';
-      if (f.sameAsBody) return h('li', {}, text('span', 'import-what', slot), text('span', '', '本文と同じ'));
-      const near = f.candidate === null ? (f.problem ?? '候補を決められません') : `近い候補「${f.candidate.label}」（${KIND_WORDS[f.candidate.kind] ?? f.candidate.kind}）${f.same ? '。今のフォントと同じです' : ''}`;
+      const slot = f.slot === 'body' ? words('wp-theme.font.body') : words('wp-theme.font.headings');
+      if (f.sameAsBody) return h('li', {}, text('span', 'import-what', slot), text('span', '', words('wp-theme.font.same-as-body')));
+      const font = f.candidate === null ? null : { font: f.candidate.label, kind: KIND_WORDS[f.candidate.kind] ?? f.candidate.kind };
+      const near = font === null ? (f.problem ?? words('wp-theme.font.undecided')) : f.same ? words('wp-theme.font.near-same', font) : words('wp-theme.font.near', font);
       return h('li', {},
-        text('span', 'import-what', `${slot}: ${f.words}`),
+        text('span', 'import-what', words('wp-theme.font.slot', { slot, font: f.words })),
         text('span', f.candidate === null ? 'import-bad' : '', near),
         f.basis ? text('span', 'import-why', f.basis) : null);
     }));
-    fontsNote.textContent = fontList === null ? 'フォントの候補を読み込めなかったため、近いフォントを表示できません。フォントは「フォント」の画面で選んでください。'
-      : r.fonts.length === 0 ? 'このテーマには、本文と見出しのフォントの指定がありません。' : 'フォントはこの画面では変更しません。近いフォントを「フォント」の画面で選んでください。';
+    fontsNote.textContent = fontList === null ? words('wp-theme.font.no-list')
+      : r.fonts.length === 0 ? words('wp-theme.font.no-fonts') : words('wp-theme.font.hint');
 
     const target = isApplied ? draft : r.theme;
     const check = readability(target.color);
-    const lead = isApplied ? '反映した色では、' : '反映すると、';
-    if (check.failing.length === 0 && check.unread.length === 0) readLine.replaceChildren(text('p', 'palette-good', `${lead}どの所も目安を満たしています（${check.pairs.length} の組み合わせ）。`));
+    if (check.failing.length === 0 && check.unread.length === 0) readLine.replaceChildren(text('p', 'palette-good', isApplied ? words('wp-theme.readable.good-applied', { count: check.pairs.length }) : words('wp-theme.readable.good', { count: check.pairs.length })));
     else {
       readLine.replaceChildren(
-        text('p', 'palette-bad', `${lead}読みにくい組み合わせが ${check.failing.length} か所あります。`),
+        text('p', 'palette-bad', isApplied ? words('wp-theme.readable.bad-applied', { count: check.failing.length }) : words('wp-theme.readable.bad', { count: check.failing.length })),
         h('ul', {}, check.failing.slice(0, 3).map((p) => text('li', '', failureWords(p)))),
-        text('p', 'posts-hint', `${check.failing.length > 3 ? 'ほかの所も含めて、' : ''}反映したあと、上の「配色とスタイル」の読みやすさとメインカラーの案、または詳細設定で直せます。読みにくい所があっても保存はできます。`));
+        text('p', 'posts-hint', check.failing.length > 3 ? words('wp-theme.readable.fix-more') : words('wp-theme.readable.fix')));
     }
 
     // The renderer's check of the whole theme: one of the values put in refused (never expected; each is checked alone).
     const blocked = !isApplied && r.refusal !== null && r.changes.some((c) => c.key === r.refusal.key);
     apply.hidden = !isApplied && r.changes.length === 0;
-    apply.textContent = isApplied ? '反映済み' : 'この内容を反映';
+    apply.textContent = isApplied ? words('wp-theme.apply.done') : words('wp-theme.apply.button');
     apply.setAttribute('aria-disabled', String(isApplied || blocked));
-    if (blocked) status(applyLine, `インポートした値に、使えない値があります（設定名: ${r.refusal.key}）。詳細設定で入力してください。`, 'error');
-    else if (isApplied) status(applyLine, '反映しました。見本と読みやすさを確認して「保存」を押してください。元に戻すには「変更を取り消す」を押します。', 'ok');
-    else status(applyLine, r.changes.length > 0 ? '反映しても、「保存」を押すまでサイトは変わりません。' : '');
+    if (blocked) status(applyLine, words('wp-theme.apply.blocked', { key: r.refusal.key }), 'error');
+    else if (isApplied) status(applyLine, words('wp-theme.apply.applied'), 'ok');
+    else status(applyLine, r.changes.length > 0 ? words('wp-theme.apply.hint') : '');
 
-    reportSummary.textContent = `インポートできなかった項目（${r.report.length} 件）`;
+    reportSummary.textContent = words('wp-theme.report.heading', { count: r.report.length });
     report.hidden = r.report.length === 0;
     reportBody.replaceChildren(
-      text('p', 'posts-hint', 'WebGenEngine に対応する項目が無いか、値を読み取れなかったものです。必要なら詳細設定やほかの画面で修正してください。'),
+      text('p', 'posts-hint', words('wp-theme.report.hint')),
       ...REPORT_GROUPS.map((g) => {
         const items = r.report.filter((x) => x.group === g.id);
         if (items.length === 0) return null;
         return h('section', { class: 'import-group' },
-          text('h4', '', `${g.words}（${items.length}）`),
+          text('h4', '', words('wp-theme.report.group', { group: g.words, count: items.length })),
           h('ul', {}, items.map((x) => h('li', {},
             h('span', { class: 'import-what' }, x.swatch ? swatch(x.swatch) : null, text('span', '', x.title)),
-            text('span', 'import-why', x.next ? `${x.why}。${x.next}` : `${x.why}。`)))));
+            text('span', 'import-why', x.next ? words('wp-theme.report.why-next', { why: x.why, next: x.next }) : words('wp-theme.report.why', { why: x.why }))))));
       // A group with nothing in it is left out (replaceChildren would write a null as the word "null").
       }).filter((group) => group !== null));
     result.hidden = false;
@@ -238,7 +238,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
   input.addEventListener('change', async () => {
     const files = [...(input.files ?? [])];
     if (files.length === 0) return;
-    status(line, 'ファイルを読み込んでいます…');
+    status(line, words('wp-theme.pick.reading'));
     result.hidden = true;
     styleBox.hidden = true;
     handedNote.hidden = true;
@@ -252,7 +252,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
       try {
         content = await files[i].text();
       } catch {
-        refused.push({ name: files[i].name, why: `${files[i].name} を読み込めませんでした。` });
+        refused.push({ name: files[i].name, why: words('wp-theme.pick.unread', { name: files[i].name }) });
         continue;
       }
       const one = readFile(files[i].name, content);
@@ -266,35 +266,38 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     if (got.problem !== null || (got.base === null && got.styles.length === 0)) {
       sorted = null;
       converted = null;
-      status(line, got.problem ?? '読み込めるファイルがありませんでした。', 'error');
+      status(line, got.problem ?? words('wp-theme.pick.none'), 'error');
       return;
     }
     sorted = got;
     chosen = sorted.base !== null ? -1 : 0;
-    const parts = [sorted.base !== null ? `テーマ本体（${sorted.base.name}）` : null, sorted.styles.length > 0 ? `スタイル ${sorted.styles.length} 個` : null].filter(Boolean);
-    const skipped = sorted.blockStyles.length > 0 ? `一部のブロックだけのスタイル ${sorted.blockStyles.length} 個は読み込みません。` : '';
-    status(line, `${parts.join('と')}を読み込みました。${skipped}${refused.length > 0 ? '読み込めなかったファイルがあります（下の一覧）。' : ''}`, 'ok');
+    const count = sorted.styles.length;
+    const said = [sorted.base === null ? words('wp-theme.pick.read-styles', { count })
+      : count > 0 ? words('wp-theme.pick.read-both', { file: sorted.base.name, count }) : words('wp-theme.pick.read-theme', { file: sorted.base.name })];
+    if (sorted.blockStyles.length > 0) said.push(words('wp-theme.pick.block-styles', { count: sorted.blockStyles.length }));
+    if (refused.length > 0) said.push(words('wp-theme.pick.some-unread'));
+    status(line, said.join(words('common.sentence.separator')), 'ok');
     drawStyles();
     convert();
   });
 
   if (handed !== null && applyHanded !== null) {
     fromHand = handed;
-    showHanded('移行用プラグインの zip から変換した値', '「WordPress からインポート」の画面で、従来型のテーマの表示結果から推定した色とスタイルです。');
+    showHanded(words('wp-theme.handed.classic'), words('wp-theme.handed.classic-hint'));
     convert();
   } else if (handedBlock !== null) {
     // Read again as chosen files are (handed texts are anyone's of this origin to write): what was not read said.
     refusedList.replaceChildren(...handedBlock.refused.map((why) => text('li', '', why)));
     refusedList.hidden = handedBlock.refused.length === 0;
     if (handedBlock.data === null) {
-      status(line, '「WordPress からインポート」の画面から渡されたテーマの色とスタイルを、読み込めませんでした（下の一覧）。', 'error');
+      status(line, words('wp-theme.handed.unread'), 'error');
     } else {
       fromBlock = handedBlock;
-      const named = handedBlock.theme !== '' ? `（テーマ「${handedBlock.theme}」）` : '';
-      showHanded('ブロックテーマから変換した値', handedBlock.base && handedBlock.user
-        ? `「WordPress からインポート」の画面で選んだテーマの theme.json を、サイトエディターで変更した色・スタイル${named}で上書きした値です。`
-        : handedBlock.base ? '「WordPress からインポート」の画面で選んだテーマの theme.json の値です。'
-          : `サイトエディターで変更した色・スタイル${named}だけの値です。テーマの theme.json が無いため、テーマの色を指す値は読み込めないことがあります（下の「インポートできなかった項目」）。`);
+      const { theme } = handedBlock;
+      showHanded(words('wp-theme.handed.block'), handedBlock.base && handedBlock.user
+        ? (theme !== '' ? words('wp-theme.handed.both-theme', { theme }) : words('wp-theme.handed.both'))
+        : handedBlock.base ? words('wp-theme.handed.theme')
+          : theme !== '' ? words('wp-theme.handed.site-theme', { theme }) : words('wp-theme.handed.site'));
       loadFonts().then(() => convert());
     }
   }

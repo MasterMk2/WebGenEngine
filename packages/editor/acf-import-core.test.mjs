@@ -451,8 +451,8 @@ test('the section\'s words are the screens\' (wording.md): the core\'s sentences
     // The marks' words, the one of keys cut too (§10.6).
     markLines({ label: '声', marks: [{ code: 'personal-unchecked' }, { code: 'personal-name', word: 'order' }] }).join(''),
   ];
-  // The screen's own strings (acf-import.mjs: it reads the session, so its words are read as text).
-  const screen = [...read('./acf-import.mjs').matchAll(/'([^']*[ぁ-んァ-ヶ一-龠][^']*)'|`([^`]*[ぁ-んァ-ヶ一-龠][^`]*)`/gu)].map((m) => m[1] ?? m[2]);
+  // The screen's own strings (acf-import.mjs reads the session, so its words are read in the Japanese table: words/ja/acf.json, admin-english.md §28).
+  const screen = Object.values(JSON.parse(read('./words/ja/acf.json'))).filter((s) => /[ぁ-んァ-ヶ一-龠]/u.test(s));
   assert.ok(screen.length > 20);
   for (const s of [...sentences, ...screen]) {
     for (const old of ['足す', '足し', '外す', '外し', '外せ', '下見', '取り込', '書き出', '書き直', '名札', '確かめ', '断ら', '題名', '中身', '打っ', '出ません', '出ます']) assert.ok(!s.includes(old), `${old}: ${s}`);

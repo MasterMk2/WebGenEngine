@@ -33,7 +33,9 @@ import { validateTheme } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createTemplates } from '../source/js/templates.mjs';
 import { contrast, over, parseColor, toHex } from './palette-core.mjs';
+import { FOOTER_MENU_LABEL, HEADER_MENU_LABEL, madeFrom, NO_ADDRESS, pictureFrom, SIDEBAR_LABEL, SKIP_LABEL } from './import-site-words.mjs';
 import { nearestFont, readColor } from './wp-theme-core.mjs';
+import { words, wordsLang } from './words.mjs';
 import { pageProblem, STYLE_DEFAULTS } from './wp-export-core.mjs';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -54,26 +56,32 @@ const ROOT_PX = 16;
 // Text's largest size (base.css: clamp(1.375rem, 6vw, 2.125rem)) on a 1280px screen.
 const XL_PX = 34;
 
-export const SPACE_WORDS = { none: 'なし', xs: 'ごく小', sm: '小', md: '中', lg: '大', xl: '特大', '2xl': '最大' };
-const TEXT_SIZE_WORDS = { sm: '小', md: '本文と同じ', lg: '大', xl: '特大' };
-const WIDTH_WORDS = { narrow: '狭い', normal: '標準', wide: '広い', full: '全幅' };
+export const SPACE_WORDS = { none: words('classic.space.none'), xs: words('classic.space.xs'), sm: words('classic.space.sm'), md: words('classic.space.medium'), lg: words('classic.space.lg'), xl: words('classic.space.xl'), '2xl': words('classic.space.2xl') };
+const TEXT_SIZE_WORDS = { sm: words('classic.size.sm'), md: words('classic.size.medium'), lg: words('classic.size.lg'), xl: words('classic.size.xl') };
+const WIDTH_WORDS = { narrow: words('classic.width.narrow'), normal: words('classic.width.normal'), wide: words('classic.width.wide'), full: words('classic.width.full') };
 const AREA_WORDS = {
-  header: 'ヘッダー', footer: 'フッター', top: 'トップページ', sidebar: 'サイドバー',
-  'layout-post': '記事のレイアウト', 'layout-posts': '記事一覧のレイアウト', 'layout-page': 'ページのレイアウト', 'layout-front': 'トップページのレイアウト',
+  header: words('classic.area.header'), footer: words('classic.area.footer'), top: words('classic.area.top'), sidebar: words('classic.area.sidebar'),
+  'layout-post': words('classic.area.layout-post'), 'layout-posts': words('classic.area.layout-posts'), 'layout-page': words('classic.area.layout-page'), 'layout-front': words('classic.area.layout-front'),
 };
-const PAGE_WORDS = { front: 'トップページ', single: '記事', page: '固定ページ', list: '記事一覧' };
-const LAYOUT_WORDS = { post: '記事', posts: '記事一覧', page: 'ページ', front: 'トップページ' };
-const UNMEASURED_WORDS = { post: '記事のページ', posts: '記事一覧のページ', page: '固定ページ' };
+// The theme's colours a section's ground can be.
+const ROLE_WORDS = { subtle: words('classic.color.subtle'), inverse: words('classic.color.inverse'), primary: words('classic.color.primary') };
+const PAGE_WORDS = { front: words('classic.page.front'), single: words('classic.page.single'), page: words('classic.page.page'), list: words('classic.page.list') };
+// A band of the page, inside a sentence.
+const WHERE_WORDS = { header: words('classic.where.header'), footer: words('classic.where.footer'), section: words('classic.where.section') };
+const LAYOUT_WORDS = { post: words('classic.layout.post'), posts: words('classic.layout.posts'), page: words('classic.layout.page'), front: words('classic.layout.front') };
+const UNMEASURED_WORDS = { post: words('classic.unmeasured.post'), posts: words('classic.unmeasured.posts'), page: words('classic.unmeasured.page') };
 // What a layout leaves out changes from one of these to the next (a post's comments, a list's pages).
-const CHANGES_WORDS = { post: '記事', posts: '一覧', page: 'ページ' };
+const CHANGES_WORDS = { post: words('classic.changes.post'), posts: words('classic.changes.posts'), page: words('classic.changes.page') };
+const changesWhy = (kind) => words('classic.changes.why', { one: CHANGES_WORDS[kind] });
+const changesNext = (kind) => words('classic.changes.next', { one: CHANGES_WORDS[kind] });
 // The boxes of one post or page that no layout holds: by their names, what they are (§3.7.7).
 const DYNAMIC = [
-  { test: /comment|コメント/, code: 'comments', title: 'コメント', why: 'コメントの機能はまだないため、移せません' },
-  { test: /related|関連/, title: '関連記事' },
-  { test: /author|byline|著者/, title: '著者の紹介' },
-  { test: /share|sns|social|シェア/, title: 'SNS のボタン' },
-  { test: /breadcrumb|パンくず/, title: 'パンくずリスト' },
-  { test: /(^|[-_])toc([-_]|$)|目次/, title: '目次' },
+  { test: /comment|コメント/, code: 'comments', title: words('classic.dynamic.comments'), why: words('classic.dynamic.comments-why') },
+  { test: /related|関連/, title: words('classic.dynamic.related') },
+  { test: /author|byline|著者/, title: words('classic.dynamic.author') },
+  { test: /share|sns|social|シェア/, title: words('classic.dynamic.share') },
+  { test: /breadcrumb|パンくず/, title: words('classic.dynamic.breadcrumb') },
+  { test: /(^|[-_])toc([-_]|$)|目次/, title: words('classic.dynamic.toc') },
 ];
 // The names WordPress gives a post by what it is (post_class: category-news, tag-summer…), not what a box shows.
 const POST_CLASS = /^(category|tag|post|type|status|format|postid)-|^hentry$/;
@@ -82,13 +90,15 @@ const LIST_TITLE = ['page-title', 'archive-title'];
 const LIST_TEXT = ['archive-description', 'taxonomy-description', 'term-description', 'page-description'];
 const POST_NAV = ['post-navigation', 'navigation', 'nav-links', 'post-nav'];
 const PAGINATION = ['pagination', 'nav-links', 'posts-navigation', 'page-numbers'];
-const THUMB_WORDS = { top: '画像は上', start: '画像は左', end: '画像は右', none: '画像なし' };
+// A menu's item of no words.
+const NO_NAME = words('classic.names.none');
+const THUMB_WORDS = { top: words('classic.thumb.top'), start: words('classic.thumb.start'), end: words('classic.thumb.end'), none: words('classic.thumb.none') };
 // The two columns' ratios (Grid sizes, §3.7.2), by the share of the left one; null: one width each.
 const SIZES = [['1-3', 1 / 4], ['1-2', 1 / 3], [null, 1 / 2], ['2-1', 2 / 3], ['3-1', 3 / 4]];
 // The headings' looks as the theme screen names them (palette-core.mjs).
 const LOOK_WORDS = {
-  2: { plain: 'なし', rule: 'メインカラーの文字と下の線', band: 'メインカラーを薄く敷いた帯', bar: '左にメインカラーの線' },
-  3: { plain: 'なし', rule: '下にメインカラーの細い線', bar: '左にメインカラーの線' },
+  2: { plain: words('classic.look.none'), rule: words('classic.look.rule-2'), band: words('classic.look.band'), bar: words('classic.look.bar') },
+  3: { plain: words('classic.look.none'), rule: words('classic.look.rule-3'), bar: words('classic.look.bar') },
 };
 
 // Styles a box takes from its parent when the measuring left them out, and the page's own values.
@@ -110,7 +120,7 @@ const PLAIN_WIDGETS = new Set(['text', 'custom_html', 'block', 'media_image', 'n
 // The widgets that list the blog (§3.7.6): the part the server fills, in place of the list they showed.
 const WIDGET_PARTS = new Set(['recent-posts', 'categories', 'tag_cloud']);
 const WIDGET_NEXT = {
-  search: '検索は今後の版で対応します。',
+  search: words('classic.widget.search-next'),
 };
 const MAX_RECENT = 20;
 // The top page's lists of the latest posts made RecentPosts (the review of #225, information 1); the others as measured, said.
@@ -198,7 +208,7 @@ export function columnSizes(left, right) {
     const tie = best !== null && Math.abs(d - best.d) <= 1e-9;
     if (best === null || (d < best.d && !tie) || (tie && Math.abs(v - 1 / 2) < Math.abs(best.v - 1 / 2))) best = { sizes, v, d };
   }
-  return { sizes: best.sizes, words: best.sizes === null ? '同じ幅' : best.sizes.replace('-', ':'), off: best.d * total };
+  return { sizes: best.sizes, words: best.sizes === null ? words('classic.columns.same') : best.sizes.replace('-', ':'), off: best.d * total };
 }
 
 /**
@@ -212,16 +222,16 @@ export function headingLook(level, { ground, start, under }) {
   let look = 'plain';
   if (level === 2 && ground) {
     look = 'band';
-    if (start >= 2) dropped.push('左の線');
-    if (under >= 1) dropped.push('下の線');
+    if (start >= 2) dropped.push(words('classic.heading.start'));
+    if (under >= 1) dropped.push(words('classic.heading.under'));
   } else if (start >= 2) {
     look = 'bar';
-    if (ground) dropped.push('背景色');
-    if (under >= 1) dropped.push('下の線');
+    if (ground) dropped.push(words('classic.heading.ground'));
+    if (under >= 1) dropped.push(words('classic.heading.under'));
   } else if (under >= 1) {
     look = 'rule';
-    if (ground) dropped.push('背景色');
-  } else if (ground) dropped.push('背景色');
+    if (ground) dropped.push(words('classic.heading.ground'));
+  } else if (ground) dropped.push(words('classic.heading.ground'));
   return { look, dropped };
 }
 
@@ -244,6 +254,16 @@ export function plainLabel(v) {
 }
 
 /**
+ * A name read as the screen's sentences quote it: plainLabel, and where the screen is in English the marks
+ * it quotes names in (“”) made ‘’ too, so that no name closes the screen's own. What is kept in the site
+ * (a part's name, a rule's) is plainLabel's, whatever the language of the screen.
+ */
+export const shownLabel = (v) => quotable(plainLabel(v));
+
+/** A name made fit for the screen's own quotes already (plainLabel), in those of an English screen: “” made ‘’. */
+export const quotable = (name) => (wordsLang() === 'en' ? name.replace(/[“”]/gu, (c) => (c === '“' ? '‘' : '’')) : name);
+
+/**
  * Words made of names read (a sentence that quotes them in 「」 of its own, as the core of ACF's
  * report says them: D3c): what turns or hides the words around it taken out, one line; the brackets kept.
  */
@@ -256,7 +276,13 @@ export function cleanWords(v) {
 function spacedWords(v) {
   return String(v ?? '').replace(LONE, '\ufffd').replace(CONTROL, ' ').replace(/[ \t\r\n]+/g, ' ');
 }
-const shown = (s, max = 40) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+const shown = (s, max = 40) => quotable(s.length > max ? `${s.slice(0, max - 1)}…` : s);
+// The report's words put together: sentences one after another, each with its full stop; clauses the same
+// where Japanese leaves the stop to the screen (a line's "why"); names in the screen's quotes, or in a row.
+export const sentences = (...list) => list.filter((x) => x !== '').join(words('common.sentence.separator'));
+const clauses = (...list) => list.filter((x) => x !== '').join(words('classic.clause.separator'));
+const quoted = (text) => words('classic.names.quoted', { text });
+export const listed = (list) => list.join(words('classic.names.separator'));
 const wide = (cp) => cp !== undefined && ((cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3)
   || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xffef) || (cp >= 0x20000 && cp <= 0x3fffd));
 
@@ -270,26 +296,26 @@ const wide = (cp) => cp !== undefined && ((cp >= 0x1100 && cp <= 0x115f) || (cp 
  */
 export function linkTarget(raw, home, base = home) {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (s === '' || s.length > 2048) return { refused: 'リンク先がありません' };
-  if (s.startsWith('#')) return { refused: 'ページの中の場所へのリンクです' };
+  if (s === '' || s.length > 2048) return { refused: words('classic.link.none') };
+  if (s.startsWith('#')) return { refused: words('classic.link.anchor') };
   let u;
   let h = null;
   try {
     u = new URL(s, base || undefined);
     h = home ? new URL(home) : null;
   } catch {
-    return { refused: 'リンク先を読み取れません' };
+    return { refused: words('classic.link.unreadable') };
   }
   const scheme = u.protocol.slice(0, -1).toLowerCase();
-  if (scheme === 'mailto' || scheme === 'tel') return /[\x00-\x20\x7f]/.test(u.href) ? { refused: 'リンク先を読み取れません' } : { href: u.href };
-  if (scheme !== 'http' && scheme !== 'https') return { refused: `${shown(scheme, 20)}: のリンクは使えません` };
+  if (scheme === 'mailto' || scheme === 'tel') return /[\x00-\x20\x7f]/.test(u.href) ? { refused: words('classic.link.unreadable') } : { href: u.href };
+  if (scheme !== 'http' && scheme !== 'https') return { refused: words('classic.link.scheme', { scheme: shown(scheme, 20) }) };
   if (h !== null && u.origin === h.origin) {
     const root = h.pathname.endsWith('/') ? h.pathname : `${h.pathname}/`;
     if (u.pathname === h.pathname || u.pathname.startsWith(root)) {
       // The slashes after the root as one ("https://site//host/x", and "\" read as "/"): else the
       // path "//host/x" is another host's address (the review of E3a, L3).
       const path = `/${u.pathname.slice(root.length).replace(/^\/+/, '')}`;
-      if (path === '/' && u.hash !== '' && u.search === '' && base && new URL(base).pathname === u.pathname) return { refused: 'ページの中の場所へのリンクです' };
+      if (path === '/' && u.hash !== '' && u.search === '' && base && new URL(base).pathname === u.pathname) return { refused: words('classic.link.anchor') };
       return { href: `${path}${u.search}${u.hash}` };
     }
   }
@@ -700,6 +726,12 @@ function postListOf(page, middle, outside) {
   return null;
 }
 
+// The parts the server fills, as the editor names them.
+const PART_WORDS = { list: words('classic.part.list'), recent: words('classic.part.recent'), tags: words('classic.part.tags'), categories: words('classic.part.categories') };
+
+// How a list of posts looks, in words: rows, or cards so many across, and where their pictures are.
+const lookWords = (props) => (props.view === 'rows' ? words('classic.view.rows', { thumb: THUMB_WORDS[props.thumb] }) : words('classic.view.cards', { columns: props.columns, thumb: THUMB_WORDS[props.thumb] }));
+
 // What a widget of WIDGET_PARTS becomes: the part, its attributes and what it does not keep, in words.
 const truthy = (v) => v === true || v === 1 || v === '1' || v === 'on';
 function widgetPart(w) {
@@ -709,15 +741,15 @@ function widgetPart(w) {
     const asked = Math.abs(Number.parseInt(String(s.number ?? ''), 10));
     const wanted = Number.isFinite(asked) && asked > 0 ? asked : 5;
     const count = Math.min(wanted, MAX_RECENT);
-    const notes = `${wanted > MAX_RECENT ? `WordPress の ${wanted} 件は、${MAX_RECENT} 件までにしました。` : ''}${truthy(s.show_date) ? '日付は表示されません。' : ''}`;
-    return { part: 'RecentPosts', props: { view: 'titles', count }, words: '最近の記事', said: `（${count} 件）`, notes };
+    const notes = sentences(wanted > MAX_RECENT ? words('classic.widget.capped', { wanted, max: MAX_RECENT }) : '', truthy(s.show_date) ? words('classic.widget.no-date') : '');
+    return { part: 'RecentPosts', props: { view: 'titles', count }, words: PART_WORDS.recent, count, notes };
   }
   if (w.type === 'tag_cloud') {
     const kind = s.taxonomy === 'category' ? 'categories' : 'tags';
-    return { part: 'TermList', props: { kind }, words: kind === 'tags' ? 'タグの一覧' : 'カテゴリーの一覧', said: '', notes: '文字の大きさの違いは表示されません。' };
+    return { part: 'TermList', props: { kind }, words: PART_WORDS[kind], count: null, notes: words('classic.widget.no-sizes') };
   }
-  const notes = `${truthy(s.count) ? '記事の数は表示されません。' : ''}${truthy(s.dropdown) ? 'ドロップダウンではなく、リンクの一覧で表示されます。' : ''}${truthy(s.hierarchical) ? '階層は表示されません。' : ''}`;
-  return { part: 'TermList', props: { kind: 'categories' }, words: 'カテゴリーの一覧', said: '', notes };
+  const notes = sentences(truthy(s.count) ? words('classic.widget.no-count') : '', truthy(s.dropdown) ? words('classic.widget.no-dropdown') : '', truthy(s.hierarchical) ? words('classic.widget.no-levels') : '');
+  return { part: 'TermList', props: { kind: 'categories' }, words: PART_WORDS.categories, count: null, notes };
 }
 
 // ------------------------------------------------------------ the source written
@@ -745,7 +777,7 @@ function makeWriter(schema) {
   const check = (src) => {
     try {
       const again = fmt2.serializeCanonical(fmt2.parse(src));
-      return again === src ? null : { code: 'E_ROUND_TRIP', message: '読み直すと同じになりません' };
+      return again === src ? null : { code: 'E_ROUND_TRIP', message: words('classic.source.round-trip') };
     } catch (e) {
       return { code: e.code ?? 'E_PARSE', message: e.message };
     }
@@ -864,15 +896,15 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const [kind, width] = name.split('-');
     const problem = pageProblem(box, { page: kind, width: Number(width) });
     if (problem !== null) {
-      tell('page-refused', 'page', 'skip', `${PAGE_WORDS[kind] ?? kind}（幅 ${width}px）の測った結果`, `内容が正しくないため使いませんでした（詳細: ${problem}）`, '移行用プラグインでもう一度エクスポートしてください。', [], name);
+      tell('page-refused', 'page', 'skip', words('classic.page-refused.what', { page: PAGE_WORDS[kind] ?? kind, width }), words('classic.page-refused.why', { detail: problem }), words('classic.next.export-again'), [], name);
       continue;
     }
     pages[name] = loadPage(name, box);
   }
   step(0.25);
   for (const p of Object.values(pages)) {
-    if (p.box.truncated === true) tell('truncated', 'page', 'skip', `${PAGE_WORDS[p.kind]}（幅 ${p.width}px）`, '要素が多すぎるため、ページの途中までしか測れていません', '測れなかった所は変換していません。元のページと比べてください。', [], p.name);
-    if (p.broken.length > 0) tell('marks-broken', 'page', 'guess', `${PAGE_WORDS[p.kind]}（幅 ${p.width}px）の区画の印`, '始まりと終わりが対応していない印があったため、その印は使わずに推定しました', '', [], p.name);
+    if (p.box.truncated === true) tell('truncated', 'page', 'skip', words('classic.truncated.what', { page: PAGE_WORDS[p.kind], width: p.width }), words('classic.truncated.why'), words('classic.truncated.next'), [], p.name);
+    if (p.broken.length > 0) tell('marks-broken', 'page', 'guess', words('classic.marks-broken.what', { page: PAGE_WORDS[p.kind], width: p.width }), words('classic.marks-broken.why'), '', [], p.name);
   }
   const wide1280 = PART_PAGES.map((k) => pages[`${k}-1280`]).filter(Boolean);
   const regions = new Map(wide1280.map((p) => [p, regionsOf(p)]));
@@ -881,13 +913,13 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const overlaysSaid = new Set();
   for (const p of wide1280) {
     for (const n of regions.get(p).overlays) {
-      const words = shown(textOf(n) || n.tag);
-      if (overlaysSaid.has(words)) {
+      const said = shown(textOf(n) || n.tag);
+      if (overlaysSaid.has(said)) {
         mark(reportedKeys, n);
         continue;
       }
-      overlaysSaid.add(words);
-      tell('overlay', 'page', 'skip', `「${words}」`, 'テーマの外枠の外で、ページに重ねて表示される要素のため、変換していません', '必要なら、エディタで追加してください。', [n], p.name);
+      overlaysSaid.add(said);
+      tell('overlay', 'page', 'skip', quoted(said), words('classic.overlay.why'), words('classic.overlay.next'), [n], p.name);
     }
   }
 
@@ -908,16 +940,16 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const rr = regions.get(ref);
       for (const area of ['header', 'footer']) {
         if (r[area].map(signature).join('+') === rr[area].map(signature).join('+')) continue;
-        tell('part-differs', area, 'guess', `${PAGE_WORDS[p.kind]}の${AREA_WORDS[area]}`, `ほかのページの${AREA_WORDS[area]}と違います。共通パーツには${PAGE_WORDS[ref.kind]}の${AREA_WORDS[area]}を使いました`, '違いが必要なら、変換したあとにエディタで修正してください。', r[area].length > 0 ? r[area] : [], p.name);
+        tell('part-differs', area, 'guess', words('classic.part-differs.what', { page: PAGE_WORDS[p.kind], where: WHERE_WORDS[area] }), words('classic.part-differs.why', { where: WHERE_WORDS[area], page: PAGE_WORDS[ref.kind] }), words('classic.next.edit-after'), r[area].length > 0 ? r[area] : [], p.name);
       }
     }
   } else {
-    tell('no-pages', 'page', 'skip', '測ったページ', '幅 1280px で測ったページが無いため、ヘッダー・フッター・トップページ・色とスタイルは変換していません', '移行用プラグインでもう一度エクスポートしてください。', [], null);
+    tell('no-pages', 'page', 'skip', words('classic.no-pages.what'), words('classic.no-pages.why'), words('classic.next.export-again'), [], null);
   }
   const narrowOf = (p) => (p ? pages[`${p.kind}-375`] ?? null : null);
-  if (ref !== null && narrowOf(ref) === null) tell('no-narrow', 'page', 'guess', 'スマホ表示', 'スマホ表示（幅 375px）を測っていないため、メニューの開閉などはパソコンの表示から推定しました', '', [], ref.name);
+  if (ref !== null && narrowOf(ref) === null) tell('no-narrow', 'page', 'guess', words('classic.no-narrow.what'), words('classic.no-narrow.why'), '', [], ref.name);
   for (const p of [ref].filter(Boolean)) {
-    if (!p.hasMarks) tell('no-marks', 'page', 'guess', '区画の印', '測ったページに区画の印が無かったため、ヘッダー・本文・サイドバー・フッターをページの構造から推定しました', '元のページと比べてください。', [], p.name);
+    if (!p.hasMarks) tell('no-marks', 'page', 'guess', words('classic.no-marks.what'), words('classic.no-marks.why'), words('classic.next.compare'), [], p.name);
   }
 
   // ---- the theme (§3.2), before the parts: their tokens are the theme's
@@ -935,7 +967,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const spaceOf = (value, what, nodes, area, place = null) => {
     const t = nearestToken(value, spaceScale);
     if (t === null) return null;
-    if (t.d > 1) tell('round-space', area, 'round', `${what} ${pxWords(value)} → ${SPACE_WORDS[t.name]}（${pxWords(t.px)}）`, 'WebGenEngine の余白・間隔は、テーマの段階から選びます', '', nodes, null, place);
+    if (t.d > 1) tell('round-space', area, 'round', words('classic.round-space.what', { what, from: pxWords(value), name: SPACE_WORDS[t.name], to: pxWords(t.px) }), words('classic.round-space.why'), '', nodes, null, place);
     return t.name;
   };
 
@@ -996,8 +1028,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const logo = inMarked(img, 'logo') || img.cls.includes('custom-logo');
       images.push({ url, alt, area, key: img.key, logo, page: page.name });
       use(img);
-      if (logo) tell('logo', area, 'guess', 'ロゴ', 'ロゴの画像は仮の写真にしました（画像のファイルはインポートしません）', 'ロゴの画像をアップロードして差し替えてください。', [img]);
-      const said = url === '' ? '（アドレスなし）' : url.replace(/-->/g, '--%3E');
+      if (logo) tell('logo', area, 'guess', words('classic.logo.what'), words('classic.logo.why'), words('classic.logo.next'), [img]);
+      const said = url === '' ? NO_ADDRESS : url.replace(/-->/g, '--%3E');
       const props = { src: PLACEHOLDER, alt };
       // A small picture (a logo, an icon) keeps its size; a wide one takes its column's.
       const container = [...ancestors(img)].find((a) => a.rect.w > img.rect.w + 1) ?? null;
@@ -1010,7 +1042,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         if (t.href) props.href = t.href;
         use(link);
       }
-      return [C(` WordPress の画像: ${said} `), E('Image', props)];
+      return [C(pictureFrom(said)), E('Image', props)];
     }
 
     // Inline words of a box: its own words in their places among its inline children's, as measured
@@ -1048,7 +1080,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const runs = n.runs ?? null;
       if (runs === null) {
         if (n.text !== '') add(T(n.text));
-        if (n.text !== '' && n.kids.some((k) => !offscreen(k) && textOf(k) !== '')) tell('words-order', area, 'guess', '文とリンクなどの並び順', '文と、その中のリンクや強調の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
+        if (n.text !== '' && n.kids.some((k) => !offscreen(k) && textOf(k) !== '')) tell('words-order', area, 'guess', words('classic.words-order.inline'), words('classic.words-order.inline-why'), words('classic.next.compare'), [n]);
       }
       // In the measured order: a run's spaces are its own (it joins as it is, and what comes after it
       // too; one space where two meet, none at a line break); between two children with no run, the
@@ -1097,7 +1129,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
             place([E('Link', { href: t.href }, inner2)]);
             continue;
           }
-          tell('link', area, 'skip', `リンク「${shown(textOf(k))}」`, `${t.refused}。リンクを解除して文字だけにしました`, '必要なら、エディタでリンクを設定してください。', [k]);
+          tell('link', area, 'skip', words('classic.link.what', { text: shown(textOf(k)) }), clauses(t.refused, words('classic.link.unlinked')), words('classic.link.next'), [k]);
         } else if (['strong', 'b'].includes(k.tag)) {
           place([E('Strong', {}, inner2)]);
           continue;
@@ -1137,13 +1169,13 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       if (size !== null) {
         const t = nearestToken(size, sizeScale);
         if (t && t.name !== 'md') props.size = t.name;
-        if (t && t.d > 1) tell('round-size', area, 'round', `文字サイズ ${pxWords(size)} → ${TEXT_SIZE_WORDS[t.name]}（${pxWords(t.px)}）`, 'WebGenEngine の文字サイズは、テーマの段階から選びます', '', [n]);
+        if (t && t.d > 1) tell('round-size', area, 'round', words('classic.round-size.what', { from: pxWords(size), name: TEXT_SIZE_WORDS[t.name], to: pxWords(t.px) }), words('classic.round-size.why'), '', [n]);
       }
-      const words = colorWords(n);
+      const ink = colorWords(n);
       const refWords = textRef(n);
-      if (words && refWords && words !== refWords && chroma(words) <= 24) {
+      if (ink && refWords && ink !== refWords && chroma(ink) <= 24) {
         const g = groundOf(n);
-        if (ratio(words, g) < ratio(refWords, g)) props.tone = 'muted';
+        if (ratio(ink, g) < ratio(refWords, g)) props.tone = 'muted';
       }
       const ta = st(n, 'textAlign');
       if (ta === 'center') props.align = 'center';
@@ -1161,7 +1193,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         let at = level[1];
         if (opts.kind && at === '1') {
           // A layout holds no heading 1 (the page's title is the page's own, or the post's PostTitle).
-          tell('heading1', area, 'guess', `見出し 1「${shown(textOf(n), 20)}」→ 見出し 2`, 'レイアウトには見出し 1 を置けないため、見出し 2 にしました', '', [n]);
+          tell('heading1', area, 'guess', words('classic.heading1.what', { text: shown(textOf(n), 20) }), words('classic.heading1.why'), '', [n]);
           at = '2';
         }
         return E('Heading', { level: at, align: ta === 'center' ? 'center' : ['right', 'end'].includes(ta) ? 'end' : null }, kids);
@@ -1179,41 +1211,41 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const menu = menuId === null ? null : (menus?.menus ?? []).find((m) => m.id === menuId) ?? null;
       const links = [...walk(n)].filter((x) => x.tag === 'a' && !offscreen(x));
       // (Read aloud: plainLabel, as a sidebar's; the server takes no name that turns or hides words.)
-      const label = plainLabel(n.attrs['aria-label'] ?? '') || plainLabel(location?.label ?? '') || plainLabel(menu?.name ?? '') || (area === 'header' ? 'メインメニュー' : 'フッターのメニュー');
+      const label = plainLabel(n.attrs['aria-label'] ?? '') || plainLabel(location?.label ?? '') || plainLabel(menu?.name ?? '') || (area === 'header' ? HEADER_MENU_LABEL : FOOTER_MENU_LABEL);
       const items = [];
       if (menu) {
         const top = (Array.isArray(menu.items) ? menu.items : []).filter((it) => it.parent === 0).sort((a, b) => a.order - b.order);
         const sub = (Array.isArray(menu.items) ? menu.items : []).filter((it) => it.parent !== 0);
         for (const it of top) {
-          const words = cleanWords(it.title);
+          const named = cleanWords(it.title);
           const t = linkTarget(it.url, home, page.box.url);
-          const seen = links.filter((a) => textOf(a) === words || linkTarget(a.attrs.href, home, page.box.url).href === t.href);
+          const seen = links.filter((a) => textOf(a) === named || linkTarget(a.attrs.href, home, page.box.url).href === t.href);
           seen.forEach(useAll);
-          if (!t.href || words === '') {
-            tell('menu-link', area, 'skip', `メニューの項目「${shown(words || '（名前なし）')}」`, `${t.refused ?? '名前がありません'}。この項目は追加していません`, '必要なら、エディタでメニューに追加してください。', seen);
+          if (!t.href || named === '') {
+            tell('menu-link', area, 'skip', words('classic.menu-link.what', { item: named === '' ? NO_NAME : shown(named) }), clauses(t.refused ?? words('classic.menu-link.no-name'), words('classic.menu-link.left-out')), words('classic.menu-link.next'), seen);
             continue;
           }
-          items.push([t.href, words]);
+          items.push([t.href, named]);
         }
-        if (sub.length > 0) tell('menu-sub', area, 'skip', `メニューの 2 段目: ${sub.map((it) => `「${shown(cleanWords(it.title), 20)}」`).join('・')}`, 'WebGenEngine のメニューは 1 段です。2 段目の項目は追加していません', '1 段目に並べるか、ページの中のリンクにしてください。', [...walk(n)].filter((x) => x.tag === 'a' && sub.some((it) => cleanWords(it.title) === textOf(x))));
+        if (sub.length > 0) tell('menu-sub', area, 'skip', words('classic.menu-sub.what', { items: listed(sub.map((it) => quoted(shown(cleanWords(it.title), 20)))) }), words('classic.menu-sub.why'), words('classic.menu-sub.next'), [...walk(n)].filter((x) => x.tag === 'a' && sub.some((it) => cleanWords(it.title) === textOf(x))));
         const extra = links.filter((a) => !used.get(page.name)?.has(a.key) && !reportedKeys.get(page.name)?.has(a.key));
-        if (extra.length > 0) tell('menu-extra', area, 'skip', `メニューの中のリンク: ${extra.map((a) => `「${shown(textOf(a), 20)}」`).join('・')}`, 'WordPress のメニューの項目ではないため（テーマが追加したもの）、追加していません', '必要なら、エディタでメニューに追加してください。', extra);
+        if (extra.length > 0) tell('menu-extra', area, 'skip', words('classic.menu-extra.what', { items: listed(extra.map((a) => quoted(shown(textOf(a), 20)))) }), words('classic.menu-extra.why'), words('classic.menu-link.next'), extra);
       } else {
         for (const a of links) {
-          const words = textOf(a);
+          const named = textOf(a);
           const t = linkTarget(a.attrs.href, home, page.box.url);
-          if (!t.href || words === '') {
-            tell('menu-link', area, 'skip', `メニューの項目「${shown(words || '（名前なし）')}」`, `${t.refused ?? '名前がありません'}。この項目は追加していません`, '必要なら、エディタでメニューに追加してください。', [a]);
+          if (!t.href || named === '') {
+            tell('menu-link', area, 'skip', words('classic.menu-link.what', { item: named === '' ? NO_NAME : shown(named) }), clauses(t.refused ?? words('classic.menu-link.no-name'), words('classic.menu-link.left-out')), words('classic.menu-link.next'), [a]);
             continue;
           }
           useAll(a);
-          items.push([t.href, words]);
+          items.push([t.href, named]);
         }
       }
       for (const x of walk(n)) if (!SHOWING.has(x.tag) && x.text === '') use(x);
       const seenHref = new Set();
       const kept = items.filter(([h]) => !seenHref.has(h) && seenHref.add(h));
-      if (kept.length > MAX_NAV) tell('menu-many', area, 'skip', `メニューの項目 ${kept.length - MAX_NAV} 個`, `メニューの項目は ${MAX_NAV} 個までにしました`, '', [n]);
+      if (kept.length > MAX_NAV) tell('menu-many', area, 'skip', words('classic.menu-many.what', { count: kept.length - MAX_NAV }), words('classic.menu-many.why', { max: MAX_NAV }), '', [n]);
       if (kept.length === 0) return null;
       // Folding on a phone: the same box at 375px holds a button that opens it, or the menu is hidden.
       let fold = area === 'header' ? 'menu' : 'list';
@@ -1223,7 +1255,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         const toggle = togglesOf(narrow).some((x) => ids.has(x.attrs['aria-controls']) || (there && within(x, there)));
         fold = toggle ? 'menu' : there && [...walk(there)].some((x) => x.tag === 'a') ? 'list' : fold;
       } else if (opts.firstNav !== false) {
-        tell('nav-narrow', area, 'guess', `メニュー「${shown(label, 20)}」のスマホ表示`, `スマホ表示を測っていないため、${fold === 'menu' ? 'ボタンで開閉するメニュー' : '縦に並ぶメニュー'}にしました`, '', [n]);
+        tell('nav-narrow', area, 'guess', words('classic.nav-narrow.what', { menu: shown(label, 20) }), fold === 'menu' ? words('classic.nav-narrow.button') : words('classic.nav-narrow.list'), '', [n]);
       }
       return E('Nav', { 'aria-label': label, narrow: fold, current: 'auto' }, kept.slice(0, MAX_NAV).map(([h, w]) => E('NavLink', { href: h }, [T(w)])));
     }
@@ -1236,14 +1268,14 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
           if (role.dup) return [];
           if (role.part === 'PostList') {
             const v = role.view;
-            tell('post-list', area, 'guess', `記事一覧: ${v.props.view === 'rows' ? '行' : `カード ${v.props.columns} 列`}（${THUMB_WORDS[v.props.thumb]}）`, `WebGenEngine の「記事一覧」の部品にしました。${v.notes}見た目は WebGenEngine の形になります`, '', [], null, n);
-            if (v.many) tell('list-columns', area, 'round', `記事一覧の ${v.many} 列`, '記事一覧のカードは 3 列までです。3 列にしました', '', [n]);
+            tell('post-list', area, 'guess', words('classic.post-list.what', { look: lookWords(v.props) }), sentences(words('classic.part.made', { part: PART_WORDS.list }), v.notes, words('classic.part.look')), '', [], null, n);
+            if (v.many) tell('list-columns', area, 'round', words('classic.list-columns.what', { columns: v.many }), words('classic.list-columns.why'), '', [n]);
           }
           if (role.part === 'RecentPosts' && role.recent) {
             // The posts measured are not kept: the part shows the site's latest (B14).
             const r = role.recent;
-            const how = r.props.view === 'titles' ? 'タイトルだけ' : `${r.props.view === 'rows' ? '行' : `カード ${r.props.columns} 列`}（${THUMB_WORDS[r.props.thumb]}）`;
-            tell('front-recent', area, 'guess', `記事の並び（${r.measured} 件）→ 最近の記事: ${how}`, `WebGenEngine の「最近の記事」の部品にしました（${r.count} 件）。測ったときの記事のタイトルは使わず、公開した記事を新しい順に表示します。${r.notes}見た目は WebGenEngine の形になります`, '', [], null, n);
+            const how = r.props.view === 'titles' ? words('classic.view.titles') : lookWords(r.props);
+            tell('front-recent', area, 'guess', words('classic.front-recent.what', { count: r.measured, look: how }), sentences(words('classic.part.made-count', { part: PART_WORDS.recent, count: r.count }), words('classic.front-recent.latest'), r.notes, words('classic.part.look')), '', [], null, n);
           }
           return [E(role.part, role.props ?? {})];
         }
@@ -1251,7 +1283,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
           const w = widgetPart(role.widget);
           fillAll(n, w.part);
           if (!role.first) return [];
-          tell('widget-part', area, 'guess', `ウィジェット「${shown(cleanWords(role.widget.name || role.widget.type), 30)}」→ ${w.words}`, `WebGenEngine の「${w.words}」の部品にしました${w.said}。${w.notes}見た目は WebGenEngine の形になります`, '', [], null, n);
+          tell('widget-part', area, 'guess', words('classic.widget-part.what', { widget: shown(cleanWords(role.widget.name || role.widget.type), 30), part: w.words }), sentences(w.count === null ? words('classic.part.made', { part: w.words }) : words('classic.part.made-count', { part: w.words, count: w.count }), w.notes, words('classic.part.look')), '', [], null, n);
           return [E(w.part, w.props)];
         }
         case 'report':
@@ -1259,7 +1291,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
           return [];
         case 'sidebar':
           if (role.name === null) {
-            tell('sidebar-missing', area, 'skip', 'サイドバー', 'サイドバーの共通パーツを作成できなかったため、レイアウトに置いていません', 'エディタでサイドバーを作成してください。', [n]);
+            tell('sidebar-missing', area, 'skip', words('classic.area.sidebar'), words('classic.sidebar-missing.why'), words('classic.sidebar-missing.next'), [n]);
             return [];
           }
           return [E('Aside', { 'aria-label': role.label }, [E('Part', { name: role.name })])];
@@ -1283,20 +1315,20 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const sideFirst = role.side.rect.x < role.main.rect.x;
       const [left, right] = sideFirst ? [role.side, role.main] : [role.main, role.side];
       const cols = columnSizes(left.rect.w, right.rect.w);
-      if (cols.off > RULES.edge) tell('round-columns', area, 'round', `列の幅 ${pxWords(left.rect.w)}・${pxWords(right.rect.w)} → ${cols.words}`, 'WebGenEngine の 2 列の幅は、決まった比から選びます', '', [], null, n);
+      if (cols.off > RULES.edge) tell('round-columns', area, 'round', words('classic.round-columns.what', { left: pxWords(left.rect.w), right: pxWords(right.rect.w), to: cols.words }), words('classic.round-columns.why'), '', [], null, n);
       const props = { columns: 2, sizes: cols.sizes };
-      const gap = spaceOf(Math.max(0, right.rect.x - (left.rect.x + left.rect.w)), '列の間隔', [], area, n);
+      const gap = spaceOf(Math.max(0, right.rect.x - (left.rect.x + left.rect.w)), words('classic.gap.columns'), [], area, n);
       if (gap !== null && gap !== 'md') props.gap = gap;
       for (const k of n.kids) {
         if (k === role.main || k === role.side || offscreen(k) || ![...walk(k)].some(shows)) continue;
-        tell('layout-extra', area, 'skip', `「${shown(textOf(k) || k.tag)}」`, '本文とサイドバーの列のほかにある内容は、レイアウトに入れていません', '必要なら、エディタでレイアウトに追加してください。', [k]);
+        tell('layout-extra', area, 'skip', quoted(shown(textOf(k) || k.tag)), words('classic.layout-extra.beside'), words('classic.layout-extra.next'), [k]);
       }
       if (sideFirst) {
         // WGE's grid is one column on a phone, its first cell on top: the sidebar above the text.
         const there = narrowOf(page)?.byKey.get(role.sidebar.key) ?? null;
         const mainThere = narrowOf(page)?.byKey.get(role.main.key) ?? null;
         const below = there && mainThere && there.rect.y >= mainThere.rect.y + mainThere.rect.h - RULES.edge;
-        tell('sidebar-left', area, 'guess', '左のサイドバー', `WebGenEngine では、スマホ表示でサイドバーが本文の上に表示されます${below ? '（元のテーマでは本文の下）' : ''}`, '本文の下に表示したいときは、エディタでサイドバーを右の列に移してください。', [], null, role.side);
+        tell('sidebar-left', area, 'guess', words('classic.sidebar-left.what'), below ? words('classic.sidebar-left.above-was-below') : words('classic.sidebar-left.above'), words('classic.sidebar-left.next'), [], null, role.side);
       }
       return [E('Grid', props, sideFirst ? [...aside, cell] : [cell, ...aside])];
     }
@@ -1305,7 +1337,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     function convert(n) {
       if (opts.skip?.has(n)) return [];
       if (offscreen(n)) {
-        if ([...walk(n)].some(shows)) tell('hidden', area, 'skip', `画面に表示されない「${shown(textOf(n) || n.tag)}」`, '読み上げのためだけの文などは変換しません', '', [n]);
+        if ([...walk(n)].some(shows)) tell('hidden', area, 'skip', words('classic.hidden.what', { text: shown(textOf(n) || n.tag) }), words('classic.hidden.why'), '', [n]);
         return [];
       }
       const role = roleOf(n);
@@ -1313,14 +1345,14 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       if (holds.has(n)) return boxes(n);
       if (opts.extra?.(n)) {
         if ([...walk(n)].some(shows)) {
-          tell('layout-extra', area, 'skip', `「${shown(textOf(n) || n.tag)}」`, `${CHANGES_WORDS[opts.kind]}ごとに変わる内容のため、レイアウトには入れていません`, `全部の${CHANGES_WORDS[opts.kind]}に同じ内容を表示するなら、エディタでレイアウトに追加してください。`, [n]);
+          tell('layout-extra', area, 'skip', quoted(shown(textOf(n) || n.tag)), changesWhy(opts.kind), changesNext(opts.kind), [n]);
           return [];
         }
         use(n);
         return [];
       }
       if (slider(n)) {
-        tell('slider', area, 'choose', 'スライダー', 'スライダーは移せません', '最初の画像を 1 枚の画像として置くこともできます。', [n]);
+        tell('slider', area, 'choose', words('classic.slider.what'), words('classic.slider.why'), words('classic.slider.next'), [n]);
         return [];
       }
       const widget = rangesWith(n).find((r) => r.name === 'widget');
@@ -1328,24 +1360,26 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         const w = (widgets?.areas ?? []).flatMap((a2) => a2.widgets ?? []).find((x) => x.id === widget.arg) ?? null;
         if (w && !PLAIN_WIDGETS.has(w.type) && !WIDGET_PARTS.has(w.type)) {
           if (widget.boxes[0] !== n) return [];
-          tell('widget', area, 'skip', `ウィジェット「${shown(cleanWords(w.name || w.type), 30)}」`, 'このウィジェットは移せません', WIDGET_NEXT[w.type] ?? '必要なら、文章やリンクで作成してください。', widget.boxes);
+          tell('widget', area, 'skip', words('classic.widget.what', { widget: shown(cleanWords(w.name || w.type), 30) }), words('classic.widget.why'), WIDGET_NEXT[w.type] ?? words('classic.widget.next'), widget.boxes);
           return [];
         }
       }
       if (n.tag === 'form') {
-        tell('form', area, 'skip', `フォーム${textOf(n) ? `「${shown(textOf(n))}」` : ''}`, '検索などのフォームは移せません', 'お問い合わせのフォームは、エディタのフォームの部品で作成してください。', [n]);
+        tell('form', area, 'skip', textOf(n) ? words('classic.form.named', { text: shown(textOf(n)) }) : words('classic.form.what'), words('classic.form.why'), words('classic.form.next'), [n]);
         return [];
       }
       if (['iframe', 'object', 'embed', 'video', 'audio', 'canvas'].includes(n.tag)) {
-        tell('embed', area, 'skip', `埋め込み（${n.tag}）${n.attrs.src ? `: ${shown(cleanWords(n.attrs.src), 60)}` : ''}`, '埋め込みや動画は移せません', 'YouTube の動画や地図なら、エディタの埋め込みの部品で追加してください。', [n]);
+        tell('embed', area, 'skip', n.attrs.src ? words('classic.embed.at', { tag: n.tag, address: shown(cleanWords(n.attrs.src), 60) }) : words('classic.embed.what', { tag: n.tag }), words('classic.embed.why'), words('classic.embed.next'), [n]);
         return [];
       }
       if (['svg', 'button', 'input', 'select', 'textarea'].includes(n.tag)) {
-        tell('control', area, 'skip', `${n.tag === 'svg' ? 'アイコン' : 'ボタン・入力欄'}${textOf(n) ? `「${shown(textOf(n))}」` : ''}`, 'スクリプトで動くボタンやアイコンの図は移せません', '', [n]);
+        const said = shown(textOf(n));
+        const what = n.tag === 'svg' ? (said === '' ? words('classic.control.icon') : words('classic.control.icon-named', { text: said })) : said === '' ? words('classic.control.field') : words('classic.control.field-named', { text: said });
+        tell('control', area, 'skip', what, words('classic.control.why'), '', [n]);
         return [];
       }
       if (!n.band && !['none', ''].includes(st(n, 'backgroundImage'))) {
-        tell('bg-image', area, 'skip', '背景の画像', '背景の画像は移せません', '必要なら、画像の部品で追加してください。', [n]);
+        tell('bg-image', area, 'skip', words('classic.bg-image.what'), words('classic.bg-image.why'), words('classic.bg-image.next'), [n]);
       }
       if (n.tag === 'img') return picture(n, n.parent?.tag === 'a' ? n.parent : null);
       const menu = rangesWith(n).find((r) => r.name === 'menu' && r.boxes[0] === n);
@@ -1365,16 +1399,16 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       }
       if (buttonish(n)) {
         const t = linkTarget(n.attrs.href, home, page.box.url);
-        const words = textOf(n);
+        const caption = textOf(n);
         useAll(n);
         if (!t.href) {
-          tell('link', area, 'skip', `ボタン「${shown(words)}」`, `${t.refused}。文字だけにしました`, '必要なら、エディタでリンク先を設定してください。', [n]);
-          return [E('Text', {}, [T(words)])];
+          tell('link', area, 'skip', words('classic.button.what', { text: shown(caption) }), clauses(t.refused, words('classic.button.unlinked')), words('classic.button.next'), [n]);
+          return [E('Text', {}, [T(caption)])];
         }
         const g = ownGround(n);
         const props = { href: t.href };
         if (g === null || g !== roles.primary) props.variant = 'secondary';
-        return [E('Button', props, [T(words)])];
+        return [E('Button', props, [T(caption)])];
       }
       if (/^h[1-6]$/.test(n.tag) || (n.kids.length === 0 && n.text !== '') || (n.text !== '' && inlineOnly(n)) || (n.kids.length > 0 && inlineOnly(n) && textOf(n) !== '')) {
         const node = textNode(n);
@@ -1401,13 +1435,13 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const runs = n.runs ?? null;
       if (runs !== null && runs.every((r) => r.at === 0 || r.at === n.kids.length)) {
         const props = textProps(n);
-        const words = (at) => cleanWords(runs.filter((r) => r.at === at).map((r) => r.text).join(''));
-        const before = words(0);
-        const after = words(n.kids.length);
+        const said = (at) => cleanWords(runs.filter((r) => r.at === at).map((r) => r.text).join(''));
+        const before = said(0);
+        const after = said(n.kids.length);
         return [...(before ? [E('Text', props, [T(before)])] : []), ...laid, ...(after ? [E('Text', { ...props }, [T(after)])] : [])];
       }
       // A box's own words beside its boxes: their order is not measured, so the words go first.
-      tell('words-order', area, 'guess', '文とほかの部品の並び順', '文と、同じ所にあるほかの部品の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
+      tell('words-order', area, 'guess', words('classic.words-order.boxes'), words('classic.words-order.boxes-why'), words('classic.next.compare'), [n]);
       return [E('Text', textProps(n), [T(n.text)]), ...laid];
     }
 
@@ -1442,7 +1476,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const gaps = items.slice(1).map((it, i) => Math.max(0, it.rect.y - (items[i].rect.y + items[i].rect.h)));
       const grouping = groupGaps(gaps);
       if (grouping.parts.some((p) => typeof p !== 'number')) {
-        tell('gap-split', area, 'guess', `間隔 ${gaps.map(pxWords).join('・')}`, '間隔が揃っていないため（差が 25% を超えるため）、グループを分けました', '', [node]);
+        tell('gap-split', area, 'guess', words('classic.gap.what', { gaps: listed(gaps.map(pxWords)) }), words('classic.gap.split'), '', [node]);
       }
       // Each item's place across the box. Words as wide as the box stand where their alignment puts
       // them; a group made only to place one part stands where it places it; a menu as wide as the
@@ -1461,7 +1495,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
               const flex = links[0].parent?.parent ?? null;
               const hint = flex ? st(flex, 'justifyContent') : '';
               const css = hint === 'center' ? 'center' : ['flex-end', 'end', 'right'].includes(hint) ? 'end' : null;
-              tell('choose-align', area, css ? 'guess' : 'choose', `メニュー「${shown(textOf(it.n), 30)}」の位置`, `左から ${pxWords(w.left)}・右から ${pxWords(w.right)} で、位置から決められません。${css ? `元のテーマの指定に合わせて${css === 'center' ? '中央' : '右'}揃えにしました` : '左揃えにしました'}`, '左揃え・中央揃え・右揃えから選択してください。', [it.n]);
+              tell('choose-align', area, css ? 'guess' : 'choose', words('classic.align.menu', { text: shown(textOf(it.n), 30) }), sentences(words('classic.align.undecided', { left: pxWords(w.left), right: pxWords(w.right) }), css === 'center' ? words('classic.align.by-theme-center') : css ? words('classic.align.by-theme-end') : words('classic.align.left')), words('classic.align.next'), [it.n]);
               if (css) return { ...it, where: { at: css, off: 0 } };
             }
           }
@@ -1469,8 +1503,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         return { ...it, where };
       });
       for (const it of placed) {
-        if (it.where.at === 'center' && Math.abs(it.where.off) >= 1 && !it.where.text) tell('center', area, 'guess', `中央から ${pxWords(Math.abs(it.where.off))} → 中央揃え`, `中央から ${RULES.center}px 以内のため、中央揃えにしました`, '', [it.n]);
-        if (it.where.at === 'unknown') tell('choose-align', area, 'choose', `「${shown(textOf(it.n) || it.n.tag)}」の位置`, `左から ${pxWords(it.where.left)}・右から ${pxWords(it.where.right)} で、左・中央・右のどれとも決められません。左揃えにしました`, '左揃え・中央揃え・右揃えから選択してください。', [it.n]);
+        if (it.where.at === 'center' && Math.abs(it.where.off) >= 1 && !it.where.text) tell('center', area, 'guess', words('classic.align.off-center', { off: pxWords(Math.abs(it.where.off)) }), words('classic.align.off-center-why', { max: RULES.center }), '', [it.n]);
+        if (it.where.at === 'unknown') tell('choose-align', area, 'choose', words('classic.align.what', { text: shown(textOf(it.n) || it.n.tag) }), sentences(words('classic.align.none', { left: pxWords(it.where.left), right: pxWords(it.where.right) }), words('classic.align.left')), words('classic.align.next'), [it.n]);
       }
       // All centred, and not only words: the group centres them.
       const allCentre = placed.every((it) => it.where.at === 'center') && placed.some((it) => !it.where.text);
@@ -1494,7 +1528,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         }
         const props = { ...(isTop ? extra : {}) };
         if (allCentre) props.align = 'center';
-        const gap = group.gap === null ? null : spaceOf(group.gap, '間隔', [node], area);
+        const gap = group.gap === null ? null : spaceOf(group.gap, words('classic.gap.one'), [node], area);
         if (gap !== null && gap !== 'md') props.gap = gap;
         if (!isTop || kids.filter((k) => k.type !== 'comment').length > 1 || Object.keys(props).length > 0) return E('Stack', props, kids);
         return kids;
@@ -1521,7 +1555,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         const hint = st(node, 'justifyContent');
         const css = hint === 'center' ? 'center' : ['flex-end', 'end', 'right'].includes(hint) ? 'end' : null;
         if (css) props.justify = css;
-        tell('choose-align', area, 'choose', `横並びの「${shown(textOf(node))}」の位置`, `左から ${pxWords(all.x - box.x)}・右から ${pxWords(box.x + box.w - all.x - all.w)} で、位置から決められません。${css ? '元のテーマの指定に合わせました' : '左揃えにしました'}`, '左揃え・中央揃え・右揃えから選択してください。', [node]);
+        tell('choose-align', area, 'choose', words('classic.align.row', { text: shown(textOf(node)) }), sentences(words('classic.align.undecided', { left: pxWords(all.x - box.x), right: pxWords(box.x + box.w - all.x - all.w) }), css ? words('classic.align.by-theme') : words('classic.align.left')), words('classic.align.next'), [node]);
       }
       // Across the row: centres, tops or bottoms in line.
       const tops = sorted.map((i) => i.rect.y);
@@ -1536,8 +1570,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       if (!between) {
         const gaps = sorted.slice(1).map((it, i) => Math.max(0, it.rect.x - (sorted[i].rect.x + sorted[i].rect.w)));
         const g = groupGaps(gaps);
-        if (g.parts.some((p) => typeof p !== 'number')) tell('gap-uneven', area, 'guess', `横の間隔 ${gaps.map(pxWords).join('・')}`, '間隔が揃っていないため、中央値に近い間隔にしました', '', [node]);
-        const gap = spaceOf(median(gaps), '横の間隔', [node], area);
+        if (g.parts.some((p) => typeof p !== 'number')) tell('gap-uneven', area, 'guess', words('classic.gap.across-what', { gaps: listed(gaps.map(pxWords)) }), words('classic.gap.uneven'), '', [node]);
+        const gap = spaceOf(median(gaps), words('classic.gap.across'), [node], area);
         if (gap !== null && gap !== 'md') props.gap = gap;
       }
       return [E('Stack', props, sorted.flatMap((i) => i.out))];
@@ -1549,14 +1583,14 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const colGaps = rows.flatMap((row) => row.slice(1).map((it, i) => Math.max(0, it.rect.x - (row[i].rect.x + row[i].rect.w))));
       const rowGaps = rows.slice(1).map((row, i) => Math.max(0, Math.min(...row.map((it) => it.rect.y)) - Math.max(...rows[i].map((it) => it.rect.y + it.rect.h))));
       const props = { columns: Math.min(6, columns) };
-      if (columns > 6) tell('grid-many', area, 'skip', `${columns} 列の並び`, 'グリッドは 6 列までです。6 列にしました', '', [node]);
+      if (columns > 6) tell('grid-many', area, 'skip', words('classic.grid.many', { columns }), words('classic.grid.many-why'), '', [node]);
       const gaps = colGaps.length > 0 ? colGaps : rowGaps;
       // The theme's own gap when it says one (cells left out leave wider gaps between those kept).
       const css = ['grid', 'inline-grid', 'flex'].includes(st(node, 'display')) ? px(st(node, 'columnGap')) : null;
       if (gaps.length > 0 || css) {
         const g = groupGaps(gaps);
-        if (css === null && g.parts.some((p) => typeof p !== 'number')) tell('gap-uneven', area, 'guess', `間隔 ${gaps.map(pxWords).join('・')}`, '間隔が揃っていないため、中央値に近い間隔にしました', '', [node]);
-        const gap = spaceOf(css ?? median(gaps), '間隔', [node], area);
+        if (css === null && g.parts.some((p) => typeof p !== 'number')) tell('gap-uneven', area, 'guess', words('classic.gap.what', { gaps: listed(gaps.map(pxWords)) }), words('classic.gap.uneven'), '', [node]);
+        const gap = spaceOf(css ?? median(gaps), words('classic.gap.one'), [node], area);
         if (gap !== null && gap !== 'md') props.gap = gap;
       }
       // On a phone WGE's grid is one column: said when the theme kept more.
@@ -1564,7 +1598,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       if (there) {
         const kids = there.kids.filter((k) => !offscreen(k));
         if (rowsOf(kids.map((k) => ({ n: k, rect: k.rect }))).some((row) => row.length > 1)) {
-          tell('grid-narrow', area, 'guess', `${columns} 列の並びのスマホ表示`, 'スマホ表示でも横に並んでいましたが、WebGenEngine のグリッドはスマホ表示で 1 列になります', '', [node]);
+          tell('grid-narrow', area, 'guess', words('classic.grid.narrow', { columns }), words('classic.grid.narrow-why'), '', [node]);
         }
       }
       const cells = sorted.map((it) => (it.out.length === 1 ? it.out[0] : E('Stack', {}, it.out)));
@@ -1607,9 +1641,9 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const extra = {};
       if (card(n)) {
         extra.surface = 'card';
-        tell('card-look', area, 'guess', 'カードの見た目', `背景色（${ownGround(n)}）・角の丸み・影・内側の余白は、WebGenEngine のカードの形になります`, '', [n]);
+        tell('card-look', area, 'guess', words('classic.card.what'), words('classic.card.why', { color: ownGround(n) }), '', [n]);
       } else if (ownGround(n) !== null && ownGround(n) !== groundOf(n.parent ?? n) && !n.band) {
-        tell('bg-box', area, 'skip', `背景色（${ownGround(n)}）`, 'セクションの中のグループやカードには、この背景色を付けられません', '', [n]);
+        tell('bg-box', area, 'skip', words('classic.bg-box.what', { color: ownGround(n) }), words('classic.bg-box.why'), '', [n]);
       }
       if (items.length === 0) return [];
       const tracks = tracksOf(n);
@@ -1665,7 +1699,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   function sectionOf(band, conv, area, column = null) {
     const page = band.page;
     const props = {};
-    const where = area === 'header' || area === 'footer' ? AREA_WORDS[area] : 'セクション';
+    const where = WHERE_WORDS[area] ?? WHERE_WORDS.section;
     // A box with a role in a layout is not a box that only holds others.
     const plainHere = (k) => plainBox(k) && conv.role(k) === null;
     const g = ownGround(band);
@@ -1678,9 +1712,9 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       else bg = 'subtle';
       props.background = bg;
       const role = { primary: 'primary', inverse: 'inverse', subtle: 'subtle' }[bg];
-      if (roles[role] && roles[role] !== g) tell('bg-differs', area, 'guess', `${where}の背景色（${g}）`, `テーマの${bg === 'subtle' ? '薄い色' : bg === 'inverse' ? '濃い色' : 'メインカラー'}（${roles[role]}）と違うため、その色になります`, '', [band]);
+      if (roles[role] && roles[role] !== g) tell('bg-differs', area, 'guess', words('classic.bg-differs.what', { where, color: g }), words('classic.bg-differs.why', { role: ROLE_WORDS[bg], color: roles[role] }), '', [band]);
     }
-    if (st(band, 'backgroundImage') !== 'none' && st(band, 'backgroundImage') !== '') tell('bg-image', area, 'skip', `${where}の背景の画像`, '背景の画像は移せません', '必要なら、画像の部品で追加してください。', [band]);
+    if (st(band, 'backgroundImage') !== 'none' && st(band, 'backgroundImage') !== '') tell('bg-image', area, 'skip', words('classic.bg-image.of', { where }), words('classic.bg-image.why'), words('classic.bg-image.next'), [band]);
     // The room above and below: its own padding, else the gap to the band above.
     const top = px(st(band, 'paddingTop')) ?? 0;
     const bottom = px(st(band, 'paddingBottom')) ?? 0;
@@ -1692,11 +1726,11 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       room = Math.max(0, first - band.rect.y) + (band.gapAbove ?? 0);
     }
     if (top > 0 && bottom > 0 && Math.abs(top - bottom) > RULES.spread * Math.max(top, bottom)) {
-      tell('padding-uneven', area, 'round', `${where}の上下の余白 ${pxWords(top)}・${pxWords(bottom)}`, 'セクションの上下の余白は 1 つの値のため、上の余白に合わせました', '', [band]);
+      tell('padding-uneven', area, 'round', words('classic.padding.uneven', { where, top: pxWords(top), bottom: pxWords(bottom) }), words('classic.padding.uneven-why'), '', [band]);
     }
     const pad = nearestToken(room, spaceScale);
     if (pad !== null) {
-      if (pad.d > 1) tell('round-space', area, 'round', `${where}の上下の余白 ${pxWords(room)} → ${SPACE_WORDS[pad.name]}（${pxWords(pad.px)}）`, 'WebGenEngine の余白は、テーマの段階から選びます', '', [band]);
+      if (pad.d > 1) tell('round-space', area, 'round', words('classic.padding.rounded', { where, from: pxWords(room), name: SPACE_WORDS[pad.name], to: pxWords(pad.px) }), words('classic.padding.rounded-why'), '', [band]);
       if (pad.name !== 'lg') props.padding = pad.name;
     }
     // The column: the band's own children when they stand evenly in it, else its inside.
@@ -1724,7 +1758,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const t = nearestToken(widthPxNow, scale);
       if (t) {
         if (t.name !== 'normal') props.width = t.name;
-        if (t.d > RULES.edge) tell('round-width', area, 'round', `${where}の幅 ${pxWords(widthPxNow)} → ${WIDTH_WORDS[t.name]}（${pxWords(t.px)}）`, 'WebGenEngine のセクションの幅は、テーマの段階から選びます', '', [band]);
+        if (t.d > RULES.edge) tell('round-width', area, 'round', words('classic.round-width.what', { where, from: pxWords(widthPxNow), name: WIDTH_WORDS[t.name], to: pxWords(t.px) }), words('classic.round-width.why'), '', [band]);
       }
     }
     let blocks;
@@ -1737,7 +1771,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   }
 
   // ---- a part (header or footer) or the top: its blocks written and read again
-  const head = C(` WordPress のテーマ（従来型）から変換（試験提供）${/^\d{4}-\d{2}-\d{2}$/.test(date) ? `・${date}` : ''} `);
+  const head = C(madeFrom(/^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ''));
   // check: the rule the server holds the source to when it is saved (a layout's kind, a part's), or null.
   function finish(area, blocks, sections = null, page = null, before = null, check = null) {
     if (blocks.length === 0) return null;
@@ -1746,7 +1780,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     if (problem === null && check !== null) problem = check(writer.parse(src));
     if (problem) {
       const added = page && before ? rollback(page, before) : [];
-      tell('source', area, 'skip', AREA_WORDS[area], `ソースを作成できませんでした（詳細: ${problem.code}）`, '元のページを見ながら、エディタで作成してください。', added);
+      tell('source', area, 'skip', AREA_WORDS[area], words('classic.source.why', { detail: problem.code }), words('classic.source.next'), added);
       return null;
     }
     return sections === null ? { source: src } : { source: src, sections };
@@ -1764,14 +1798,14 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const conv = converter(ref, 'header');
       const skipLink = skipLinkOf(ref, r);
       if (skipLink) use(skipLink);
-      const blocks = [E('SkipLink', {}, [T(skipLink ? skipLink.text : '本文へ移動')])];
+      const blocks = [E('SkipLink', {}, [T(skipLink ? skipLink.text : SKIP_LABEL)])];
       for (const b of r.header) {
         const s = sectionOf(b, conv, 'header');
         if (s) blocks.push(s);
       }
-      if (conv.headings.length > 0) tell('heading-in-part', 'header', 'guess', `見出し: ${conv.headings.map((h) => `「${shown(textOf(h), 20)}」`).join('・')}`, '共通パーツの見出しはページの見出しの順を崩すため、太字の文章にしました', '', conv.headings);
+      if (conv.headings.length > 0) tell('heading-in-part', 'header', 'guess', words('classic.heading-in-part.what', { headings: listed(conv.headings.map((h) => quoted(shown(textOf(h), 20)))) }), words('classic.heading-in-part.why'), '', conv.headings);
       header = finish('header', blocks, null, ref, before);
-    } else if (ref) tell('no-header', 'header', 'skip', 'ヘッダー', 'ヘッダーが見つからなかったため、作成していません', 'エディタでヘッダーを作成してください。', []);
+    } else if (ref) tell('no-header', 'header', 'skip', words('classic.area.header'), words('classic.no-header.why'), words('classic.no-header.next'), []);
     if (r.footer.length > 0) {
       const before = snapshot(ref);
       const conv = converter(ref, 'footer');
@@ -1780,9 +1814,9 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         const s = sectionOf(b, conv, 'footer');
         if (s) blocks.push(s);
       }
-      if (conv.headings.length > 0) tell('heading-in-part', 'footer', 'guess', `見出し: ${conv.headings.map((h) => `「${shown(textOf(h), 20)}」`).join('・')}`, '共通パーツの見出しはページの見出しの順を崩すため、太字の文章にしました', '', conv.headings);
+      if (conv.headings.length > 0) tell('heading-in-part', 'footer', 'guess', words('classic.heading-in-part.what', { headings: listed(conv.headings.map((h) => quoted(shown(textOf(h), 20)))) }), words('classic.heading-in-part.why'), '', conv.headings);
       footer = finish('footer', blocks, null, ref, before);
-    } else tell('no-footer', 'footer', 'skip', 'フッター', 'フッターが見つからなかったため、作成していません', 'エディタでフッターを作成してください。', []);
+    } else tell('no-footer', 'footer', 'skip', words('classic.area.footer'), words('classic.no-footer.why'), words('classic.no-footer.next'), []);
   }
 
   step(0.52);
@@ -1812,7 +1846,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   for (const [p, sb] of sidebarAt) {
     if (sb === null) continue;
     // Its name: the part's name to show and its Aside's aria-label (plainLabel: nothing that turns or hides words).
-    const label = plainLabel(sb.node?.attrs['aria-label'] ?? '') || plainLabel((widgets?.areas ?? []).find((a) => a.id === sb.area)?.name ?? '') || 'サイドバー';
+    const label = plainLabel(sb.node?.attrs['aria-label'] ?? '') || plainLabel((widgets?.areas ?? []).find((a) => a.id === sb.area)?.name ?? '') || SIDEBAR_LABEL;
     const known = sidebarParts.get(sb.key);
     const before = snapshot(p);
     const conv = converter(p, 'sidebar');
@@ -1821,7 +1855,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const blocks = conv.layout(node);
     if (known === undefined) {
       const name = sidebarParts.size === 0 ? 'sidebar' : `sidebar-${sidebarParts.size + 1}`;
-      if (conv.headings.length > 0) tell('heading-in-part', 'sidebar', 'guess', `見出し: ${conv.headings.map((h) => `「${shown(textOf(h), 20)}」`).join('・')}`, '共通パーツの見出しはページの見出しの順を崩すため、太字の文章にしました', '', conv.headings);
+      if (conv.headings.length > 0) tell('heading-in-part', 'sidebar', 'guess', words('classic.heading-in-part.what', { headings: listed(conv.headings.map((h) => quoted(shown(textOf(h), 20)))) }), words('classic.heading-in-part.why'), '', conv.headings);
       const made = finish('sidebar', blocks, null, p, before, (doc) => templates.templateProblem(doc, null) ?? partsOf.definitionProblem(doc));
       sidebarParts.set(sb.key, { name: made ? name : null, label, source: made?.source ?? null, page: p });
       if (made) sidebars.push({ name, title: label, area: sb.area, source: made.source, page: p.name });
@@ -1832,14 +1866,14 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     images.length = before.images;
     if (known.source === null || again !== known.source) {
       rollback(p, before);
-      tell('sidebar-differs', 'sidebar', 'guess', `${PAGE_WORDS[p.kind]}のサイドバー`, `ほかのページのサイドバーと違います。共通パーツには${PAGE_WORDS[known.page.kind]}のサイドバーを使いました`, '違いが必要なら、変換したあとにエディタで修正してください。', sb.nodes);
+      tell('sidebar-differs', 'sidebar', 'guess', words('classic.sidebar-differs.what', { page: PAGE_WORDS[p.kind] }), words('classic.sidebar-differs.why', { page: PAGE_WORDS[known.page.kind] }), words('classic.next.edit-after'), sb.nodes);
     }
   }
 
   // The frame of one kind of page from its measured page (§3.7.7), or null (said).
   function layoutOf(kind, p) {
     const area = `layout-${kind}`;
-    const title = `${LAYOUT_WORDS[kind]}のレイアウト`;
+    const title = AREA_WORDS[area];
     const r = regions.get(p);
     const middle = middleOf(r);
     const sb = sidebarAt.get(p) ?? null;
@@ -1856,12 +1890,12 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     }
     const anchor = kind === 'posts' ? list?.node : content[0];
     if (!anchor) {
-      tell(kind === 'posts' ? 'no-list' : 'no-content', area, 'skip', title, kind === 'posts' ? '記事の並びが見つからなかったため、作成していません' : '本文の場所が見つからなかったため、作成していません', 'レイアウトはエディタで作成してください。', p.kind === 'front' ? [] : middle, p.name);
+      tell(kind === 'posts' ? 'no-list' : 'no-content', area, 'skip', title, kind === 'posts' ? words('classic.no-layout.no-list') : words('classic.no-layout.no-content'), words('classic.no-layout.next'), p.kind === 'front' ? [] : middle, p.name);
       return null;
     }
     if (sb !== null) {
       const part = sidebarParts.get(sb.key);
-      sideNodes.forEach((n, i) => roleMap.set(n, i === 0 ? { type: 'sidebar', name: part?.name ?? null, label: part?.label ?? 'サイドバー' } : { type: 'none' }));
+      sideNodes.forEach((n, i) => roleMap.set(n, i === 0 ? { type: 'sidebar', name: part?.name ?? null, label: part?.label ?? SIDEBAR_LABEL } : { type: 'none' }));
     }
     // The top page's lists of the latest posts (§3.7.7, B14): the posts are WordPress's when it was
     // measured, so RecentPosts (the site's latest) stands for each; outside the page's own text and the sidebar.
@@ -1889,7 +1923,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         const names = [n.id, ...n.cls].filter((c) => c && !POST_CLASS.test(c)).concat(cleanWords(n.attrs['aria-label'] ?? '') || []);
         const d = DYNAMIC.find((x) => names.some((c) => x.test.test(c)));
         if (d) {
-          roleMap.set(n, { type: 'report', code: d.code ?? 'layout-extra', title: d.title, why: d.why ?? `${CHANGES_WORDS[kind]}ごとに変わる内容のため、レイアウトには入れていません`, next: d.code ? '' : `全部の${CHANGES_WORDS[kind]}に同じ内容を表示するなら、エディタでレイアウトに追加してください。` });
+          roleMap.set(n, { type: 'report', code: d.code ?? 'layout-extra', title: d.title, why: d.why ?? changesWhy(kind), next: d.code ? '' : changesNext(kind) });
           return;
         }
       }
@@ -1899,11 +1933,11 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         const term = n.tag === 'a' ? termOf(n) : null;
         if (term !== null) return roleMap.set(n, { type: 'part', part: 'PostTerms', props: { kind: term }, dup: !first(term) });
         if (!once.has('pager') && navish(n, POST_NAV) && (hasCls(n, POST_NAV) || n.rect.y >= anchor.rect.y + anchor.rect.h - RULES.edge)) return roleMap.set(n, { type: 'part', part: 'PostPager', dup: !first('pager') });
-        if (navish(n, [])) return roleMap.set(n, { type: 'report', code: 'layout-extra', title: `「${shown(textOf(n) || n.tag)}」`, why: '記事ごとに変わる内容のため、レイアウトには入れていません', next: '全部の記事に同じ内容を表示するなら、エディタでレイアウトに追加してください。' });
+        if (navish(n, [])) return roleMap.set(n, { type: 'report', code: 'layout-extra', title: quoted(shown(textOf(n) || n.tag)), why: changesWhy('post'), next: changesNext('post') });
       } else if (kind === 'posts') {
         if (n.tag === 'h1' || hasCls(n, LIST_TITLE)) return roleMap.set(n, { type: 'part', part: 'ListTitle', dup: !first('title') });
         if (hasCls(n, LIST_TEXT)) return roleMap.set(n, { type: 'part', part: 'ListTitle', dup: true });
-        if (navish(n, PAGINATION)) return roleMap.set(n, { type: 'report', code: 'pagination', title: 'ページ送り', why: 'WebGenEngine の記事一覧は、10 件ごとのページ送りを自動で表示するため、テーマのページ送りは使いません', next: '' });
+        if (navish(n, PAGINATION)) return roleMap.set(n, { type: 'report', code: 'pagination', title: words('classic.pagination.what'), why: words('classic.pagination.why'), next: '' });
       } else if (kind === 'page' && n.tag === 'h1' && first('title')) {
         // A page's title is the first heading of its own text in WGE (wp-import.md §2.4).
         return roleMap.set(n, { type: 'part', part: 'Content', dup: true });
@@ -1941,7 +1975,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const fixed = kind === 'front' ? [] : middle.filter((b) => others.has(signature(b)));
     const before = snapshot(p);
     // More lists of the latest posts than the top page makes RecentPosts: the rest as measured (said once).
-    if (moreRecent) tell('front-recent-many', area, 'guess', `記事の並び（${MAX_FRONT_RECENT + 1} つ目から）`, `「最近の記事」の部品にするのは、トップページの記事の並び ${MAX_FRONT_RECENT} つまでです。${MAX_FRONT_RECENT + 1} つ目からは、測ったときの記事のタイトルのまま変換しました`, '必要なら、エディタで「最近の記事」の部品に置き換えてください。', [], p.name);
+    if (moreRecent) tell('front-recent-many', area, 'guess', words('classic.front-recent.more', { from: MAX_FRONT_RECENT + 1 }), words('classic.front-recent.more-why', { max: MAX_FRONT_RECENT, from: MAX_FRONT_RECENT + 1 }), words('classic.front-recent.more-next'), [], p.name);
     const conv = converter(p, area, { roles: roleMap, kind, extra: kind === 'front' ? null : (n) => !fixed.some((b) => within(n, b)) });
     const split = splitBands(p, middle);
     gapsAbove([...r.header, ...split, ...r.footer]);
@@ -1950,7 +1984,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     for (const b of split) {
       const held = [...roleMap.keys()].some((n) => within(n, b));
       if (kind !== 'front' && !held && !fixed.some((x) => within(b, x))) {
-        if ([...walk(b)].some(shows)) tell('layout-extra', area, 'skip', `「${shown(textOf(b) || b.tag)}」`, `${CHANGES_WORDS[kind]}ごとに変わる内容のため、レイアウトには入れていません`, `全部の${CHANGES_WORDS[kind]}に同じ内容を表示するなら、エディタでレイアウトに追加してください。`, [b]);
+        if ([...walk(b)].some(shows)) tell('layout-extra', area, 'skip', quoted(shown(textOf(b) || b.tag)), changesWhy(kind), changesNext(kind), [b]);
         continue;
       }
       // A band that only holds the row: the grid at the top of the page (as §3.7.1), not in a section.
@@ -1965,7 +1999,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     // A post's layout holds its title once (PostTitle): when none was found, before its text, said.
     if (kind === 'post' && !once.has('title')) {
       insertBefore(blocks, 'Content', E('PostTitle'));
-      tell('no-title', area, 'guess', '記事のタイトル', '記事のタイトル（見出し 1）が見つからなかったため、本文の前に置きました', '', [], p.name);
+      tell('no-title', area, 'guess', words('classic.no-title.what'), words('classic.no-title.why'), '', [], p.name);
     }
     const quiet = (code, why) => {
       lines.length = before.lines;
@@ -1975,12 +2009,12 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     };
     const real = blocks.filter((x) => x.type !== 'comment');
     if (real.length === 1 && real[0].type === 'Content' && !(kind === 'front' && layouts.page !== null)) {
-      return quiet('layout-plain', `元のテーマの${PAGE_WORDS[p.kind]}は本文だけのため、作成していません（今の WebGenEngine の形のままです）`);
+      return quiet('layout-plain', words('classic.layout-plain.why', { page: PAGE_WORDS[p.kind] }));
     }
     const made = finish(area, blocks, null, p, before, (doc) => templates.templateProblem(doc, kind));
     if (made === null) return null;
     if (kind === 'front' && layouts.page !== null && made.source === layouts.page.source) {
-      return quiet('layout-same', 'ページのレイアウトと同じため、作成していません（トップページには、ページのレイアウトが使われます）');
+      return quiet('layout-same', words('classic.layout-same.why'));
     }
     return { source: made.source, page: p.name, sidebar: position };
   }
@@ -2017,7 +2051,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     else props.thumb = 'top';
     const dated = list.items.some((it) => [...walk(it)].some((x) => x.tag === 'time'));
     const termed = list.items.some((it) => [...walk(it)].some((x) => x.tag === 'a' && /\/(category|tag)\//.test(String(x.attrs.href ?? ''))));
-    const notes = `${dated ? '' : '元のテーマに無い日付が表示されます。'}${termed ? 'カテゴリー・タグは表示されません。' : ''}`;
+    const notes = sentences(dated ? '' : words('classic.notes.dated'), termed ? words('classic.notes.no-terms') : '');
     return { props, view: { props, notes, many: across > 3 ? across : 0 } };
   }
   // The top page's lists of the latest posts (§3.7.7, B14; the review of #225): boxes of one shape side
@@ -2089,20 +2123,20 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   function recentProps(items, paths) {
     const pictured = items.some((it) => [...walk(it)].some((x) => x.tag === 'img' && !offscreen(x)));
     const dated = items.some((it) => [...walk(it)].some((x) => x.tag === 'time'));
-    let notes = '';
+    const notes = [];
     let props;
     if (pictured) {
       const look = postListProps({ items });
       props = { ...look.props };
-      notes += look.view.notes;
-      if (look.view.many) notes += `カードは 3 列までのため、3 列にしました（元は ${look.view.many} 列）。`;
+      notes.push(look.view.notes);
+      if (look.view.many) notes.push(words('classic.notes.columns', { columns: look.view.many }));
     } else props = dated ? { view: 'rows', thumb: 'none' } : { view: 'titles' };
     const count = Math.min(items.length, MAX_RECENT);
     props.count = count;
-    if (props.view !== 'titles') notes += '説明文のある記事は、説明文も表示されます。';
-    if (items.length > MAX_RECENT) notes += `元の ${items.length} 件は、${MAX_RECENT} 件までにしました。`;
-    if (posts !== null && !paths.every((path, i) => posts[i]?.path === path)) notes += '元の並びは、最新の記事の順と違います（カテゴリーなどで選んだ記事の可能性があります）。WebGenEngine は最新の記事を表示します。';
-    return { props, notes, count, measured: items.length };
+    if (props.view !== 'titles') notes.push(words('classic.notes.excerpts'));
+    if (items.length > MAX_RECENT) notes.push(words('classic.notes.capped', { count: items.length, max: MAX_RECENT }));
+    if (posts !== null && !paths.every((path, i) => posts[i]?.path === path)) notes.push(words('classic.notes.order'));
+    return { props, notes: sentences(...notes), count, measured: items.length };
   }
   // The page's own text out of the section around it, to the top of the page, when only groups of
   // one column stand between them: a post's text is sections of its own (blog.md §7).
@@ -2143,7 +2177,11 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   }
   step(0.85);
   const unmeasured = ['post', 'posts', 'page'].filter((k) => !layoutPages[k]);
-  if (ref !== null && unmeasured.length > 0) tell('no-layout', 'page', 'skip', `レイアウト（${unmeasured.map((k) => LAYOUT_WORDS[k]).join('・')}）`, `${unmeasured.map((k) => UNMEASURED_WORDS[k]).join('・')}を測っていないため、作成していません`, '', [], null);
+  if (ref !== null && unmeasured.length > 0) {
+    tell('no-layout', 'page', 'skip', words('classic.no-layout.what', { kinds: listed(unmeasured.map((k) => LAYOUT_WORDS[k])) }), words('classic.no-layout.unmeasured', { pages: listed(unmeasured.map((k) => UNMEASURED_WORDS[k])) }), '', [], null);
+    // Which, for the screen to say it of each (classic-import-core.mjs notMadeWords).
+    lines[lines.length - 1].kinds = unmeasured;
+  }
 
   // ---- the width of a fixed page's own text (§3.7.7, B14, 推奨で決定): the width the import of the
   // posts and pages gives the pages' sections, narrow or normal (as wp-import.md §2.4 has them; never
@@ -2157,23 +2195,23 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const scale = ['narrow', 'normal'].map((k) => [k, widthPx(k)]).filter(([, v]) => v !== null).sort((a, b) => a[1] - b[1]);
     const t = w >= p.viewport - 2 * RULES.edge ? null : nearestToken(w, scale);
     if (t === null || t.name === 'normal') return null;
-    tell('page-width', 'layout-page', t.d > RULES.edge ? 'round' : 'guess', `固定ページの本文の幅 ${pxWords(w)} → ${WIDTH_WORDS[t.name]}（${pxWords(t.px)}）`, '記事とページのインポートで作るページの、セクションの幅にします（WebGenEngine のセクションの幅は、テーマの段階から選びます）', '', [], p.name);
+    tell('page-width', 'layout-page', t.d > RULES.edge ? 'round' : 'guess', words('classic.page-width.what', { from: pxWords(w), name: WIDTH_WORDS[t.name], to: pxWords(t.px) }), words('classic.page-width.why'), '', [], p.name);
     return t.name;
   })();
 
   // ---- the top page's body (§3.1): measured, both the theme's sections and the page's words
   const front = pages['front-1280'] ?? null;
   if (site?.front?.show === 'posts') {
-    tell('front-posts', 'top', 'skip', 'トップページ', 'WordPress のトップページは記事一覧の表示のため、本文は作成していません', layouts.posts ? '記事一覧は、記事一覧のレイアウトに変換しました。' : '', front ? regionsOf(front).bands.filter((b) => !regions.get(front)?.header.includes(b) && !regions.get(front)?.footer.includes(b)) : []);
+    tell('front-posts', 'top', 'skip', words('classic.area.top'), words('classic.front-posts.why'), layouts.posts ? words('classic.front-posts.next') : '', front ? regionsOf(front).bands.filter((b) => !regions.get(front)?.header.includes(b) && !regions.get(front)?.footer.includes(b)) : []);
   } else if (front === null) {
-    if (ref !== null) tell('no-front', 'top', 'skip', 'トップページ', 'トップページを測っていないため、本文は作成していません', '', [], null);
+    if (ref !== null) tell('no-front', 'top', 'skip', words('classic.area.top'), words('classic.no-front.why'), '', [], null);
   } else {
     const r = regions.get(front);
     if (front !== ref) {
       // Its header and footer are covered by the reference page's (said above when they differ).
       const skipLink = skipLinkOf(front, r);
       if (skipLink) use(skipLink);
-      for (const b of [...r.header, ...r.footer]) if (!reportedKeys.get(front.name)?.has(b.key)) tell('part-same', 'page', 'guess', `${PAGE_WORDS[front.kind]}の${r.header.includes(b) ? 'ヘッダー' : 'フッター'}`, `${PAGE_WORDS[ref.kind]}と同じ内容のため、そちらから変換しました`, '', [b]);
+      for (const b of [...r.header, ...r.footer]) if (!reportedKeys.get(front.name)?.has(b.key)) tell('part-same', 'page', 'guess', words('classic.part-differs.what', { page: PAGE_WORDS[front.kind], where: WHERE_WORDS[r.header.includes(b) ? 'header' : 'footer'] }), words('classic.part-same.why', { page: PAGE_WORDS[ref.kind] }), '', [b]);
     }
     const middle = [...r.before, r.content, ...r.after].filter(Boolean);
     const sidebar = middle.map((b) => sidebarOf(front, b)).find(Boolean) ?? null;
@@ -2181,9 +2219,9 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     if (sidebar) {
       const nodes = sidebar.node ? [sidebar.node] : sidebar.boxes;
       nodes.forEach((n) => skip.add(n));
-      const names = rangesOf(front, 'widget').filter((w) => nodes.some((n) => within(w.parent, n) || w.boxes.some((b) => within(b, n)))).map((w) => (widgets?.areas ?? []).flatMap((a) => a.widgets ?? []).find((x) => x.id === w.arg)).filter(Boolean).map((w) => `「${shown(cleanWords(w.name), 20)}」`);
+      const names = rangesOf(front, 'widget').filter((w) => nodes.some((n) => within(w.parent, n) || w.boxes.some((b) => within(b, n)))).map((w) => (widgets?.areas ?? []).flatMap((a) => a.widgets ?? []).find((x) => x.id === w.arg)).filter(Boolean).map((w) => quoted(shown(cleanWords(w.name), 20)));
       const part = sidebarParts.get(sidebar.area ?? '');
-      tell('sidebar', 'top', 'skip', `サイドバー${names.length > 0 ? `（ウィジェット: ${names.join('・')}）` : ''}`, 'サイドバーは、トップページの本文には入れていません', part?.name ? `サイドバーは、共通パーツ「${part.label}」に変換しました。` : '', nodes);
+      tell('sidebar', 'top', 'skip', names.length > 0 ? words('classic.sidebar.with-widgets', { widgets: listed(names) }) : words('classic.area.sidebar'), words('classic.sidebar.why'), part?.name ? words('classic.sidebar.next', { part: quotable(part.label) }) : '', nodes);
     }
     const topBefore = snapshot(front);
     const conv = converter(front, 'top', { skip });
@@ -2202,7 +2240,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       sections.push({ inside: ins === 0 ? 'outside' : ins === added.length ? 'inside' : 'mixed' });
     }
     top = finish('top', blocks, sections, front, topBefore);
-    if (blocks.length === 0) tell('no-top', 'top', 'skip', 'トップページの本文', '本文の区画が見つからなかったため、作成していません', '', []);
+    if (blocks.length === 0) tell('no-top', 'top', 'skip', words('classic.no-top.what'), words('classic.no-top.why'), '', []);
   }
 
   step(0.97);
@@ -2211,7 +2249,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const coverPages = [...new Set([front, ref, pages['single-1280'], pages['list-1280'], pages['page-1280']].filter(Boolean))];
   for (const p of coverPages) {
     for (const n of uncoveredIn(p, [used, filled], reportedKeys, coverRoots(p, regions.get(p), p === ref))) {
-      tell('unhandled', 'page', 'skip', `「${shown(textOf(n) || n.tag)}」`, '変換できませんでした', '元のページと比べて、必要ならエディタで作成してください。', [n]);
+      tell('unhandled', 'page', 'skip', quoted(shown(textOf(n) || n.tag)), words('classic.unhandled.why'), words('classic.unhandled.next'), [n]);
     }
   }
 
@@ -2310,11 +2348,11 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
   // The page's ground and words.
   const bg = ownGround(body) ?? '#ffffff';
   roles.background = bg;
-  put('color.background', bg, ownGround(body) ? '元のページの背景色' : 'ページの背景色の指定が無いため白');
-  const words = colorWords(body);
-  if (words) {
-    roles.text = words;
-    put('color.text', words, '元のページの文字色');
+  put('color.background', bg, ownGround(body) ? words('classic.basis.background') : words('classic.basis.background-white'));
+  const ink = colorWords(body);
+  if (ink) {
+    roles.text = ink;
+    put('color.text', ink, words('classic.basis.text'));
   }
   // The main colour: the first button's ground, else the links' colour in the body.
   let button = null;
@@ -2327,9 +2365,9 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
   }
   if (button) {
     roles.primary = ownGround(button);
-    put('color.primary', roles.primary, `ボタン「${shown(textOf(button), 20)}」の背景色`);
+    put('color.primary', roles.primary, words('classic.basis.button-ground', { button: shown(textOf(button), 20) }));
     const on = colorWords(button);
-    if (on) put('color.on-primary', on, `ボタン「${shown(textOf(button), 20)}」の文字色`);
+    if (on) put('color.on-primary', on, words('classic.basis.button-text', { button: shown(textOf(button), 20) }));
   } else {
     const counts = new Map();
     for (const p of ordered) {
@@ -2338,31 +2376,33 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
       for (const n of walk(rr.content)) {
         if (n.tag !== 'a' || offscreen(n)) continue;
         const c = colorWords(n);
-        if (c && c !== words) counts.set(c, (counts.get(c) ?? 0) + 1);
+        if (c && c !== ink) counts.set(c, (counts.get(c) ?? 0) + 1);
       }
     }
     const link = [...counts].sort((a, b) => b[1] - a[1])[0];
     if (link) {
       roles.primary = link[0];
-      put('color.primary', link[0], '本文のリンクの色（ボタンが無いため）');
-    } else tell('no-primary', 'theme', 'guess', 'メインカラー', 'ボタンも、文字色と違う色のリンクも無かったため、メインカラーは変えていません', '「色・スタイル」の画面で選択してください。', [], ref.name);
+      put('color.primary', link[0], words('classic.basis.link'));
+    } else tell('no-primary', 'theme', 'guess', words('classic.no-primary.what'), words('classic.no-primary.why'), words('classic.no-primary.next'), [], ref.name);
   }
   // Dark and light grounds of the sections: the footer first, then the header (§3.2).
   const bands = [...r.footer, ...r.header, ...r.before, ...r.after];
   const darkBand = bands.find((b) => ownGround(b) !== null && ownGround(b) !== roles.primary && ratio(ownGround(b), bg) >= 3);
   if (darkBand) {
     roles.inverse = ownGround(darkBand);
-    put('color.inverse', roles.inverse, `${r.footer.includes(darkBand) ? 'フッター' : r.header.includes(darkBand) ? 'ヘッダー' : 'セクション'}の背景色`);
+    const where = WHERE_WORDS[r.footer.includes(darkBand) ? 'footer' : r.header.includes(darkBand) ? 'header' : 'section'];
+    put('color.inverse', roles.inverse, words('classic.basis.ground', { where }));
     const on = colorWords(darkBand);
-    if (on) put('color.on-inverse', on, `${r.footer.includes(darkBand) ? 'フッター' : r.header.includes(darkBand) ? 'ヘッダー' : 'セクション'}の文字色`);
+    if (on) put('color.on-inverse', on, words('classic.basis.ground-text', { where }));
   }
   const lightBand = [...r.header, ...r.footer, ...r.before, ...r.after].find((b) => ownGround(b) !== null && ownGround(b) !== bg && ownGround(b) !== roles.primary && ratio(ownGround(b), bg) < 3);
   if (lightBand) {
     roles.subtle = ownGround(lightBand);
-    put('color.subtle', roles.subtle, `${r.header.includes(lightBand) ? 'ヘッダー' : r.footer.includes(lightBand) ? 'フッター' : 'セクション'}の背景色（ページの背景色と違う、明るい地）`);
+    const where = WHERE_WORDS[r.header.includes(lightBand) ? 'header' : r.footer.includes(lightBand) ? 'footer' : 'section'];
+    put('color.subtle', roles.subtle, words('classic.basis.ground-light', { where }));
   }
   // Lines: the header's bottom line, else the footer's top line.
-  const line = [...r.header].reverse().map((b) => [b, 'borderBottomWidth', 'borderBottomColor', 'ヘッダーの下の線の色']).concat(r.footer.map((b) => [b, 'borderTopWidth', 'borderTopColor', 'フッターの上の線の色']))
+  const line = [...r.header].reverse().map((b) => [b, 'borderBottomWidth', 'borderBottomColor', words('classic.basis.header-line')]).concat(r.footer.map((b) => [b, 'borderTopWidth', 'borderTopColor', words('classic.basis.footer-line')]))
     .find(([b, w]) => (px(st(b, w)) ?? 0) > 0);
   if (line) {
     const c = hexOf(st(line[0], line[2]));
@@ -2377,22 +2417,22 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
       if (n.text === '' || offscreen(n)) continue;
       const g = groundOf(n);
       const c = colorWords(n);
-      if (c && words && c !== words && ratio(g, bg) < 1.25 && chroma(c) <= 24 && ratio(c, g) < ratio(words, g)) greys.set(c, [...(greys.get(c) ?? []), n]);
+      if (c && ink && c !== ink && ratio(g, bg) < 1.25 && chroma(c) <= 24 && ratio(c, g) < ratio(ink, g)) greys.set(c, [...(greys.get(c) ?? []), n]);
       if (/^h[1-6]$/.test(n.tag) || [...ancestors(n)].some((a) => /^h[1-6]$/.test(a.tag))) continue;
       const s = px(st(n, 'fontSize'));
       if (s !== null) sizes.set(s, (sizes.get(s) ?? 0) + 1);
     }
   }
   const grey = [...greys].sort((a, b) => b[1].length - a[1].length)[0];
-  if (grey) put('color.muted', grey[0], `灰色の控えめな文字の色（「${shown(textOf(grey[1][0]), 20)}」など）`);
+  if (grey) put('color.muted', grey[0], words('classic.basis.muted', { text: shown(textOf(grey[1][0]), 20) }));
   // Sizes: the body's, and the smaller and larger sizes most used for words that are not headings.
-  put('fontSize.md', rem(bodySize), `本文の文字サイズ（${pxWords(bodySize)}）`);
+  put('fontSize.md', rem(bodySize), words('classic.basis.body-size', { size: pxWords(bodySize) }));
   // The most used; of two used as often, the one nearer the body's.
   const most = (test) => [...sizes].filter(([s]) => test(s)).sort((a, b) => b[1] - a[1] || Math.abs(a[0] - bodySize) - Math.abs(b[0] - bodySize))[0];
   const small = most((s) => s < bodySize - 0.5);
-  if (small) put('fontSize.sm', rem(small[0]), `本文より小さい文字でいちばん多い大きさ（${pxWords(small[0])}・${small[1]} か所）`);
+  if (small) put('fontSize.sm', rem(small[0]), words('classic.basis.small', { size: pxWords(small[0]), count: small[1] }));
   const large = most((s) => s > bodySize + 0.5);
-  if (large) put('fontSize.lg', rem(large[0]), `本文より大きい文字でいちばん多い大きさ（${pxWords(large[0])}・${large[1]} か所）`);
+  if (large) put('fontSize.lg', rem(large[0]), words('classic.basis.large', { size: pxWords(large[0]), count: large[1] }));
   // The first three headings' sizes on a wide screen (fontSize.h1-h3, rendering.md §8): for each level, the
   // size most used in the pages 1280px wide; of two used as often, the larger. The pages' own headings, as
   // they are converted: in the bands between the site's header and footer as found (regionsOf, not by their
@@ -2426,26 +2466,26 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
   }
   for (const [level, of] of counts) {
     const top = [...of].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
-    if (top) put(`fontSize.h${level}`, rem(top[0]), `見出し ${level} でいちばん多い大きさ（${pxWords(top[0])}・${top[1]} か所）`);
+    if (top) put(`fontSize.h${level}`, rem(top[0]), words('classic.basis.heading-size', { level, size: pxWords(top[0]), count: top[1] }));
   }
   const lh = px(st(body, 'lineHeight'));
   if (lh !== null && bodySize > 0) {
     const v = Math.round((lh / bodySize) * 100) / 100;
-    if (v >= 1 && v < 4) put('font.lineHeight', fmt(v), `本文の行間（${pxWords(lh)} ÷ ${pxWords(bodySize)}）`);
+    if (v >= 1 && v < 4) put('font.lineHeight', fmt(v), words('classic.basis.line-height', { line: pxWords(lh), size: pxWords(bodySize) }));
   }
   // The content's width: the largest max-width of the body's boxes, else its column.
   const widthBox = [...(r.content ? walk(r.content) : []), ...r.header.flatMap((b) => [...walk(b)])].map((n) => [n, px(st(n, 'maxWidth'))]).filter(([, v]) => v !== null && v > 0).sort((a, b) => b[1] - a[1])[0];
   let normalPx = null;
   if (widthBox) {
     normalPx = widthBox[1];
-    put('width.normal', rem(widthBox[1]), `本文の箱の最大幅（${pxWords(widthBox[1])}）`);
+    put('width.normal', rem(widthBox[1]), words('classic.basis.box-width', { width: pxWords(widthBox[1]) }));
   } else if (r.content) {
     const flow = r.content.kids.filter((k) => !offscreen(k));
     if (flow.length > 0) {
       const u = union(flow.map((k) => k.rect));
       if (u.w < ref.viewport - 2 * RULES.edge) {
         normalPx = Math.round(u.w);
-        put('width.normal', rem(Math.round(u.w)), `本文の区画の幅（${pxWords(u.w)}）`);
+        put('width.normal', rem(Math.round(u.w)), words('classic.basis.section-width', { width: pxWords(u.w) }));
       }
     }
   }
@@ -2455,7 +2495,7 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
   if (column.length > 0) {
     const w = column.length === 1 ? inner(column[0]).w : union(column.map((n) => n.rect)).w;
     const normal = normalPx ?? lengthPx(current?.width?.normal) ?? lengthPx(defaults?.width?.normal);
-    if (w >= 320 && normal !== null && w < normal - RULES.edge) put('width.narrow', rem(Math.round(w)), `記事の本文の幅（${pxWords(w)}）`);
+    if (w >= 320 && normal !== null && w < normal - RULES.edge) put('width.narrow', rem(Math.round(w)), words('classic.basis.text-width', { width: pxWords(w) }));
   }
   // The looks of the headings of the posts' text (§3.7.9): of a post, else a fixed page, else the top
   // page; the look most of them have.
@@ -2474,19 +2514,19 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
         looks.get(k).nodes.push(h);
       }
       const best = [...looks.values()].sort((a, b) => b.nodes.length - a.nodes.length)[0];
-      const what = [best.f.ground && '背景色', best.f.start >= 2 && `左の線 ${pxWords(best.f.start)}`, best.f.under >= 1 && `下の線 ${pxWords(best.f.under)}`].filter(Boolean).join('・') || '飾りなし';
-      put(`decor.heading${level}`, best.look, `${PAGE_WORDS[kind]}の本文の見出し ${level}（${what}）`);
+      const what = listed([best.f.ground && words('classic.heading.ground'), best.f.start >= 2 && words('classic.heading.start-width', { width: pxWords(best.f.start) }), best.f.under >= 1 && words('classic.heading.under-width', { width: pxWords(best.f.under) })].filter(Boolean)) || words('classic.heading.plain');
+      put(`decor.heading${level}`, best.look, words('classic.basis.heading', { page: PAGE_WORDS[kind], level, look: what }));
       if (best.look !== 'plain' || best.dropped.length > 0) {
-        const why = [`${PAGE_WORDS[kind]}の本文の見出し ${level}（${what}）から選びました`, best.look === 'plain' ? '' : '色はメインカラーになります', best.dropped.length > 0 ? `${best.dropped.join('・')}は付きません` : ''].filter(Boolean).join('。');
-        tell('heading-look', 'theme', 'guess', `見出し ${level} のスタイル: ${LOOK_WORDS[level][best.look]}`, why, '', best.nodes);
+        const why = clauses(words('classic.heading-look.from', { page: PAGE_WORDS[kind], level, look: what }), best.look === 'plain' ? '' : words('classic.heading-look.color'), best.dropped.length > 0 ? words('classic.heading-look.dropped', { what: listed(best.dropped) }) : '');
+        tell('heading-look', 'theme', 'guess', words('classic.heading-look.what', { level, look: LOOK_WORDS[level][best.look] }), why, '', best.nodes);
       }
       break;
     }
   }
   if (button) {
     const rad = px(st(button, 'borderRadius'));
-    if (rad !== null && rad > 0 && rad <= 24) put('radius', rem(rad), `ボタンの角の丸み（${pxWords(rad)}）`);
-    else if (rad !== null && rad > 24) tell('radius', 'theme', 'skip', `ボタンの角の丸み（${pxWords(rad)}）`, '大きいため、カード・表などにも効く WebGenEngine の角の丸みには使いませんでした', '', [], ref.name);
+    if (rad !== null && rad > 0 && rad <= 24) put('radius', rem(rad), words('classic.basis.radius', { radius: pxWords(rad) }));
+    else if (rad !== null && rad > 24) tell('radius', 'theme', 'skip', words('classic.basis.radius', { radius: pxWords(rad) }), words('classic.radius.why'), '', [], ref.name);
   }
   // The width a phone's layout starts at: the most used max-width of the page's @media.
   const widths = new Map();
@@ -2497,8 +2537,8 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
     }
   }
   const bp = [...widths].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
-  if (bp) put('breakpoint', rem(bp[0]), `スマホ表示に切り替わる幅（${pxWords(bp[0])}）`);
-  if (r.header.some((b) => ['sticky', 'fixed'].includes(st(b, 'position')))) put('decor.header', 'sticky', 'ヘッダーが画面の上に留まるため');
+  if (bp) put('breakpoint', rem(bp[0]), words('classic.basis.breakpoint', { width: pxWords(bp[0]) }));
+  if (r.header.some((b) => ['sticky', 'fixed'].includes(st(b, 'position')))) put('decor.header', 'sticky', words('classic.basis.sticky'));
 
   // Fonts: said, not written (theme-import.md §3.5).
   const fontsOut = [];
@@ -2536,7 +2576,7 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
       validateTheme(schema, setIn(plain(defaults), s.key, s.value));
     } catch (e) {
       if (typeof e?.key !== 'string') throw e;
-      tell('theme-value', 'theme', 'skip', `${s.value}（設定名: ${s.key}）`, 'WebGenEngine のテーマの値の形にできませんでした', '「色・スタイル」の画面で入力してください。', [], ref.name);
+      tell('theme-value', 'theme', 'skip', words('classic.theme-value.what', { value: s.value, key: s.key }), words('classic.theme-value.why'), words('classic.theme-value.next'), [], ref.name);
       continue;
     }
     const from = valueOf(theme, s.key);
