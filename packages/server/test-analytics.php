@@ -49,6 +49,7 @@ use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -377,7 +378,7 @@ $siteJson = static fn (): ?array => is_file($ssDir . '/site.json') ? json_decode
 [$status, $body] = $ss('GET', '/api/settings');
 check($status === 200 && $body['analyticsAllowed'] === false && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && count($body['settings']) === 12, 'the settings say both (empty), and that Google Analytics may not be on here (the site shares the editor\'s origin): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'analytics' => $id], 'expectedHash' => null]);
-check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] === 'analytics' && $body['message'] === SiteAdmin::ANALYTICS_REFUSED && $siteJson() === null, 'where the site shares the editor\'s origin, Google Analytics is refused, saying why, and nothing is written');
+check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] === 'analytics' && $body['message'] === Words::in('ja')->t(SiteAdmin::ANALYTICS_REFUSED) && $siteJson() === null, 'where the site shares the editor\'s origin, Google Analytics is refused, saying why, and nothing is written');
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'verification' => 'not-a-token'], 'expectedHash' => null]);
 check($status === 422 && $body['key'] === 'verification' && $siteJson() === null, 'a token not of its form is refused, the key named');
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'verification' => $token], 'expectedHash' => null]);

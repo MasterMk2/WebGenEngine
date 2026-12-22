@@ -68,7 +68,18 @@ const MOVED = {
   // One a line, by stage 5's parts (admin-english.md §30).
   server: [
     'Accounts.php',
+    'Backups.php',
+    'Cron.php',
+    'Design.php',
+    'FormRules.php',
+    'Schedules.php',
+    'Security.php',
+    'SiteAdmin.php',
+    'SiteFiles.php',
+    'Updates.php',
     'Words.php',
+    'standalone-entry.php',
+    'trusted-front.php',
   ],
 };
 const NOT_YET = {};

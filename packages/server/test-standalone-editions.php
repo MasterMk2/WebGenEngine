@@ -501,6 +501,8 @@ if (TestDb::onMysql()) {
         [$status, $body] = $http('POST', "/api/editions/2026/{$what}", ['settings' => []]);
         check($status === 409 && ($body['reason'] ?? null) === 'edition-at-root', "the one at the root: its {$what} changed on the site's own screens (409): " . json_encode($body, JSON_UNESCAPED_UNICODE));
     }
+    [, $body] = $http('POST', '/api/editions/2026/settings', ['settings' => []], 'chief', ['X-WGE-Lang: en']);
+    check(is_string($body['message'] ?? null) && preg_match('/[\x{3000}-\x{30ff}\x{4e00}-\x{9fff}]/u', $body['message']) === 0, 'and said in English to an editor in English: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
     [$status, $body] = $http('GET', '/api/editions/2027/theme');
     [$status2] = $http('GET', '/api/editions/2027/theme/history');
     [$status3] = $http('GET', '/api/editions/2027/types');

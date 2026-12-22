@@ -53,9 +53,9 @@ final class Api
     /** A site's map for search engines, at the site's root (site.md §4.1). */
     private const SITEMAP = 'sitemap.xml';
     private const TITLES = ['top' => 'トップページ', Site::NOT_FOUND => 'ページが見つかりません'];
-    /** What a layout is called where pages are listed (a part's users, the layouts): by its kind, and another language's by it. */
-    private const LAYOUT_WORDS = ['post' => '記事', 'posts' => '記事一覧', 'page' => 'ページ', 'front' => 'トップページ'];
-    private const LANG_WORDS = ['ja' => '日本語', 'en' => '英語'];
+    /** What a layout is called where pages are listed (a part's users, the layouts): by its kind, and another language's by it (words/<language>/api.json). */
+    private const LAYOUT_WORDS = ['post' => 'api.layout.post', 'posts' => 'api.layout.posts', 'page' => 'api.layout.page', 'front' => 'api.layout.front'];
+    private const LANG_WORDS = ['ja' => 'api.lang.ja', 'en' => 'api.lang.en'];
     /** Rewrites a blog's parts' pictures for its contents page (relink), made when first needed. */
     private ?Site $blogLinks = null;
     /** The blog in the site's main language (blogOut), made when first needed. */
@@ -574,17 +574,17 @@ final class Api
 
     // ------------------------------------------------------------ raw HTML of admins (rendering.md §7.23)
 
-    /** Why an Html's content is not trusted, by rawProblem()'s code, in the admin's words. */
+    /** Why an Html's content is not trusted, by rawProblem()'s code, in the admin's words (words/<language>/api.json). */
     private const RAW_PROBLEMS = [
-        'tag' => 'タグや属性の途中で終わっています。タグを閉じてください',
-        'comment' => 'コメント（<!-- -->）が閉じていません',
-        'raw-text' => 'script・style・iframe・textarea などが閉じていません。閉じタグを書いてください',
-        'script-comment' => 'script の中に <!-- があります。取り除いてください',
-        'plaintext' => 'plaintext は使えません',
-        'foreign' => 'svg と math は使えません。画像として置いてください',
-        'select' => 'select は使えません',
-        'template' => 'template は使えません',
-        'noscript' => 'noscript の中のタグが閉じていません（スクリプトを無効にしたブラウザは、中をタグとして読みます）',
+        'tag' => 'api.raw.tag',
+        'comment' => 'api.raw.comment',
+        'raw-text' => 'api.raw.raw-text',
+        'script-comment' => 'api.raw.script-comment',
+        'plaintext' => 'api.raw.plaintext',
+        'foreign' => 'api.raw.foreign',
+        'select' => 'api.raw.select',
+        'template' => 'api.raw.template',
+        'noscript' => 'api.raw.noscript',
     ];
 
     /** raw_html made in this request (rawHtmlTable), once. */
@@ -776,10 +776,10 @@ final class Api
             $inDraft = false;
         }
         if (!$inDraft) {
-            return self::reply(409, ['ok' => false, 'reason' => 'raw-html-not-in-draft', 'message' => 'この HTML は、保存された下書きにありません。保存してから、もう一度押してください。']);
+            return self::reply(409, ['ok' => false, 'reason' => 'raw-html-not-in-draft', 'message' => Words::say('api.raw.not-in-draft')]);
         }
         if (($problem = HtmlSanitizer::rawProblem($content)) !== null) {
-            return self::reply(422, ['ok' => false, 'reason' => 'raw-html-open', 'problem' => $problem, 'message' => self::RAW_PROBLEMS[$problem] ?? $problem]);
+            return self::reply(422, ['ok' => false, 'reason' => 'raw-html-open', 'problem' => $problem, 'message' => isset(self::RAW_PROBLEMS[$problem]) ? Words::say(self::RAW_PROBLEMS[$problem]) : $problem]);
         }
         $this->db->prepare('INSERT OR REPLACE INTO raw_html (page, hash, content, actor, at) VALUES (?, ?, ?, ?, ?)')
             ->execute([$pageId, $hash, $content, self::actorOf($headers), $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000)]);
@@ -969,7 +969,7 @@ final class Api
         $plugin = $this->isLoaded($pageId) ? null : ($this->pluginParts()[Site::partName($pageId)] ?? null);
         if ($plugin !== null) {
             return self::reply(409, ['ok' => false, 'reason' => 'part-plugin', 'plugin' => $plugin['plugin'],
-                'message' => 'ソースでの名前「' . Site::partName($pageId) . '」は、プラグイン「' . $plugin['pluginName'] . '」の共通パーツが使っています。別の名前にしてください。']);
+                'message' => Words::say('api.part.plugin-has-other', ['name' => Site::partName($pageId), 'plugin' => $plugin['pluginName']])]);
         }
         $state = $store->load($source);
         $q = $this->hasPartMeta() ? $this->db->prepare('SELECT 1 FROM part_meta WHERE id = ?') : null;
@@ -1391,7 +1391,7 @@ final class Api
         } catch (PartError $e) {
             $code = $e->errorCode === 'part-missing' && isset($unpublished[$e->part]) ? 'part-unpublished' : $e->errorCode;
             $message = $code === 'part-unpublished'
-                ? '共通パーツ「' . $this->partMetaOf(Site::PART_PREFIX . $e->part)['label'] . '」をまだ公開していません。共通パーツの一覧から公開してください。'
+                ? Words::say('api.part.unpublished', ['label' => $this->partMetaOf(Site::PART_PREFIX . $e->part)['label']])
                 : (string) preg_replace('/^\S+ (?:\(\d+:\d+\) )?/', '', $e->getMessage());
             return self::reply(422, ['ok' => false, 'reason' => $code, 'code' => $code, 'part' => $e->part, 'line' => $e->sourceLine, 'column' => $e->sourceColumn, 'message' => $message] + ($e->slot === null ? [] : ['slot' => $e->slot]));
         }
@@ -1414,6 +1414,12 @@ final class Api
         return ($kind === 'post' || $kind === 'posts') && !$this->withBlog() ? null : $kind;
     }
 
+    /** What the screens call a language of the site's, in the language of now; one with no word, its code. */
+    private static function langShown(string $lang): string
+    {
+        return isset(self::LANG_WORDS[$lang]) ? Words::say(self::LANG_WORDS[$lang]) : $lang;
+    }
+
     /** What the layout $pageId is called: レイアウト（記事）, レイアウト（ページ・英語）; null for any other id. */
     private function layoutTitle(string $pageId): ?string
     {
@@ -1422,7 +1428,8 @@ final class Api
             return null;
         }
         $lang = $this->site->layoutLang($pageId);
-        return 'レイアウト（' . self::LAYOUT_WORDS[$kind] . ($lang === null ? '' : '・' . (self::LANG_WORDS[$lang] ?? $lang)) . '）';
+        $kind = Words::say(self::LAYOUT_WORDS[$kind]);
+        return $lang === null ? Words::say('api.layout.title', ['kind' => $kind]) : Words::say('api.layout.title-lang', ['kind' => $kind, 'lang' => self::langShown($lang)]);
     }
 
     /** The published layout $id, its addresses made relative for a page $depth folders down (as a page's); null when none. */
@@ -3601,9 +3608,10 @@ final class Api
      * A thing of a declared type as the notices of a request name it (mail.md §14, review.md §4.7):
      * its type's name and the title of the version asked for, $version ("企画：合成の夕べ", "（タイトルなし）"
      * without one), never of what was written since (anyone who edits may retitle the draft). The draft's
-     * without a version. Null for anything else, which is named as before.
+     * without a version. Null for anything else, which is named as before. In $words, the language of
+     * whoever reads the notice (admin-english.md §4.4), never that of the request; without them, Japanese.
      */
-    public function entryTitle(string $pageId, ?int $version = null): ?string
+    public function entryTitle(string $pageId, ?int $version = null, ?Words $words = null): ?string
     {
         $of = $this->entryOf($pageId);
         $type = $of === null ? null : $this->data->type($of[0]);
@@ -3615,7 +3623,13 @@ final class Api
             : $this->db->prepare('SELECT source FROM versions WHERE page = ? AND id = ?');
         $q->execute($version === null ? [$pageId] : [$pageId, $version]);
         $title = Data::titleOf($type, (string) $q->fetchColumn());
-        return $type['label'] . '：' . ($title !== '' ? $title : '（タイトルなし）');
+        return self::entryNamed($words ?? Words::in('ja'), $type['label'], $title);
+    }
+
+    /** A thing by its type's name and its title ("企画：合成の夕べ"), said without one when it has none. */
+    private static function entryNamed(Words $words, string $type, string $title): string
+    {
+        return $title !== '' ? $words->t('api.entry.title', ['type' => $type, 'title' => $title]) : $words->t('api.entry.no-title', ['type' => $type]);
     }
 
     // Publishing needs the required fields (the title's too); a draft may be without them.
@@ -4361,10 +4375,10 @@ final class Api
         return self::reply($result['ok'] ? 200 : 409, $result);
     }
 
-    /** The words of form-closed (shown by the editor as they are, as a front's are). */
+    /** The words of form-closed (shown by the editor as they are, as a front's are; words/<language>/api.json). */
     private const FORM_CLOSED = [
-        'save' => 'このサイトでは、お問い合わせフォームを使えません（送信された内容の受け取り先がありません）。フォーム（欄と送信ボタンも）を削除すると保存できます。書いた内容はこの画面に残っています。',
-        'publish' => 'このサイトでは、お問い合わせフォームを使えません（送信された内容の受け取り先がありません）。フォーム（欄と送信ボタンも）を削除してから公開してください。',
+        'save' => 'api.form.closed-save',
+        'publish' => 'api.form.closed-publish',
     ];
 
     /**
@@ -4382,13 +4396,13 @@ final class Api
         } catch (SourceError) {
             return null;
         }
-        return self::hasFormPart($doc) ? self::reply(422, ['ok' => false, 'reason' => 'form-closed', 'message' => self::FORM_CLOSED[$doing]]) : null;
+        return self::hasFormPart($doc) ? self::reply(422, ['ok' => false, 'reason' => 'form-closed', 'message' => Words::say(self::FORM_CLOSED[$doing])]) : null;
     }
 
-    /** The words of part-closed (shown by the editor as they are). */
+    /** The words of part-closed (shown by the editor as they are; words/<language>/api.json). */
     private const PART_CLOSED = [
-        'save' => 'このサイトでは、共通パーツ（ソースの <Part>）を使えません。<Part> を削除すると保存できます。書いた内容はこの画面に残っています。',
-        'publish' => 'このサイトでは、共通パーツ（ソースの <Part>）を使えません。<Part> を削除してから公開してください。',
+        'save' => 'api.part.closed-save',
+        'publish' => 'api.part.closed-publish',
     ];
 
     /**
@@ -4407,7 +4421,7 @@ final class Api
         } catch (SourceError) {
             return null;
         }
-        return self::hasType($doc, 'Part') ? self::reply(422, ['ok' => false, 'reason' => 'part-closed', 'message' => self::PART_CLOSED[$doing]]) : null;
+        return self::hasType($doc, 'Part') ? self::reply(422, ['ok' => false, 'reason' => 'part-closed', 'message' => Words::say(self::PART_CLOSED[$doing])]) : null;
     }
 
     /**
@@ -4470,7 +4484,7 @@ final class Api
         if ($problem === null) {
             return null;
         }
-        $message = $problem['message'] . ($doing === 'save' ? 'この部品を削除すると保存できます。書いた内容はこの画面に残っています。' : 'この部品を削除してから公開してください。');
+        $message = $doing === 'save' ? Words::say('api.block.closed-save', ['problem' => $problem['message']]) : Words::say('api.block.closed-publish', ['problem' => $problem['message']]);
         return self::reply(422, ['ok' => false, 'reason' => $problem['code'], 'code' => $problem['code'], 'line' => $problem['line'], 'column' => $problem['column'], 'message' => $message]);
     }
 
@@ -4537,13 +4551,13 @@ final class Api
     public function userPartRefusal(string $pageId): ?array
     {
         if (!$this->takesParts()) {
-            return ['no-parts', 'このサイトでは、共通パーツを作成できません。'];
+            return ['no-parts', Words::say('api.part.not-here')];
         }
         if (!$this->isUserPart($pageId)) {
-            return ['part-name', 'ソースでの名前「' . Site::partName($pageId) . '」は、共通パーツには使えません。'];
+            return ['part-name', Words::say('api.part.name-not-allowed', ['name' => Site::partName($pageId)])];
         }
         $plugin = $this->isLoaded($pageId) ? null : ($this->pluginParts()[Site::partName($pageId)] ?? null);
-        return $plugin === null ? null : ['part-plugin', 'ソースでの名前「' . Site::partName($pageId) . '」は、プラグイン「' . $plugin['pluginName'] . '」の共通パーツが使っています。'];
+        return $plugin === null ? null : ['part-plugin', Words::say('api.part.plugin-has', ['name' => Site::partName($pageId), 'plugin' => $plugin['pluginName']])];
     }
 
     /**
@@ -5572,7 +5586,7 @@ final class Api
     {
         // A part people made has no title but its name to show (nocode-plugins.md §3.4: the bin).
         if ($row['title'] === null && $this->isUserPart((string) $row['id'])) {
-            return '共通パーツ「' . $this->partMetaOf((string) $row['id'])['label'] . '」';
+            return Words::say('api.part.named', ['label' => $this->partMetaOf((string) $row['id'])['label']]);
         }
         return $row['title'] !== null ? (string) $row['title'] : (self::TITLES[$row['id']] ?? (string) $row['id']);
     }
@@ -5586,8 +5600,10 @@ final class Api
     private function describeForMedia(string $pageId): array
     {
         if (preg_match('/^part-(header|footer)(?:-([a-z]{2}))?$/D', $pageId, $m) === 1) {
-            $lang = ['ja' => '日本語', 'en' => '英語'][$m[2] ?? ''] ?? ($m[2] ?? '');
-            return ['title' => ($m[1] === 'header' ? 'ヘッダー' : 'フッター') . ($lang === '' ? '' : '（' . $lang . '）'), 'kind' => 'part'];
+            $lang = ($m[2] ?? '') === '' ? null : ['lang' => self::langShown($m[2])];
+            return ['title' => $m[1] === 'header'
+                ? ($lang === null ? Words::say('api.part.header') : Words::say('api.part.header-lang', $lang))
+                : ($lang === null ? Words::say('api.part.footer') : Words::say('api.part.footer-lang', $lang)), 'kind' => 'part'];
         }
         // A part people made, by the name it shows (nocode-plugins.md §2.6).
         if ($this->isUserPart($pageId)) {
@@ -5597,14 +5613,14 @@ final class Api
         // name; its displays (display-templates.md §4) when it has no part.
         if (str_starts_with($pageId, 'plugin:')) {
             $name = null;
-            $what = 'の表示の形';
+            $what = 'api.part.displays-of-plugin';
             foreach ($this->pluginDisplays() as $display) {
                 $name = $display['plugin'] === substr($pageId, 7) ? $display['pluginName'] : $name;
             }
             foreach ($this->pluginParts() as $part) {
-                [$name, $what] = $part['plugin'] === substr($pageId, 7) ? [$part['pluginName'], 'の共通パーツ'] : [$name, $what];
+                [$name, $what] = $part['plugin'] === substr($pageId, 7) ? [$part['pluginName'], 'api.part.of-plugin'] : [$name, $what];
             }
-            return ['title' => 'プラグイン「' . ($name ?? substr($pageId, 7)) . '」' . ($name === null ? 'の共通パーツ' : $what), 'kind' => 'plugin'];
+            return ['title' => Words::say($name === null ? 'api.part.of-plugin' : $what, ['name' => $name ?? substr($pageId, 7)]), 'kind' => 'plugin'];
         }
         // A layout, by its kind (レイアウト（記事）; classic-theme-import.md §3.7.11).
         if (($layout = $this->layoutTitle($pageId)) !== null) {
@@ -5617,7 +5633,7 @@ final class Api
             $of = $this->hasData() ? $this->data->entryOf($pageId) : null;
             $type = $of === null ? null : $this->data->type($of[0]);
             $title = $type === null ? '' : Data::titleOf($type, (string) $row['draft_source']);
-            return ['title' => $type === null ? $pageId : $type['label'] . '：' . ($title !== '' ? $title : '（タイトルなし）'), 'kind' => 'entry'];
+            return ['title' => $type === null ? $pageId : self::entryNamed(Words::now(), $type['label'], $title), 'kind' => 'entry'];
         }
         return ['title' => $this->titleOf(['id' => $pageId, 'title' => $row['title']]), 'kind' => $this->isPost($pageId) || ($this->blog !== null && $this->site === null && $pageId !== 'top') ? 'post' : 'page'];
     }

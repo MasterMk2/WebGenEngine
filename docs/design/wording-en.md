@@ -287,6 +287,26 @@
 | この内容を反映 | Apply this content | 「保存」（Save）までサイトは変わらない |
 | インポートできなかった項目 | Items that could not be imported | |
 
+### 3.x 段 5c で使った言葉（案。2026-12-22）
+
+サーバーが返す、データの種類・フォームのルール・サイト設定・履歴の文（`packages/server/words/` の `data`・`rules`・`forms`・`site`・`api`・`backups`）で使った。画面の表（`packages/editor/words/en/`）に同じ文があるものは、その言い方にそろえた。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 処理時間（の上限） | Execution time | PHP の max_execution_time |
+| サーバー会社 | Hosting provider | 「サーバー管理者」（Server administrator）とは別 |
+| データの種類の id | Data type ID | |
+| 使えない項目です（JSON の） | Unknown key | ファイルの中の名前。画面の「項目」（Field）とは別 |
+| （履歴の）版 | Version | |
+| この時点に復元 | Restore to this point | バックアップの画面のボタン |
+| ページの書き直し | Rewriting the pages | 公開中のページを作り直して書くこと |
+| 共通パーツ（ソースの `<Part>`） | Shared part (`<Part>` in the source) | |
+| レイアウト（ページ・英語） | Layout (Page · English) | |
+| 番号／受信日時（CSV の見出し） | Number / Received | |
+| 既読／未読 | Read / Unread | |
+| チェックあり／チェックなし | Checked / Not checked | |
+| サイトのソース一式 | The whole source of a site | zip の README |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること

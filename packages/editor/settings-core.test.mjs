@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -301,4 +302,28 @@ test('a version that sets Google\'s scripts or Search Console\'s token says thei
   // The operator's value is not the version's: not said as changed.
   const fixed = readSiteSettings(answer({ settings: { ...empty, name: '合成の喫茶', tagManager: 'GTM-FIX12345' }, fixed: ['tagManager'], kind: 'site', firstTime: false }));
   assert.deepEqual(settingsChanges({ ...empty, name: '合成の喫茶', tagManager: 'GTM-OLD1234' }, fixed).values, []);
+});
+
+test('on a screen in English the server\'s words are said too, but not its check of a value\'s form (admin-english.md §32)', () => {
+  const table = JSON.parse(readFileSync(new URL('../server/words/en/site.json', import.meta.url), 'utf8'));
+  const said = { zone: table['site.settings.time-zone'], fixed: table['site.settings.kind-fixed'], unreadable: table['site.version.unreadable-why'].replace('{problem}', 'x') };
+  const form = 'settings.icon, settings.image, settings.pageType: the site\'s icon must be …';
+  // The screen's language is taken as words.mjs is read: another process, in English.
+  const run = `
+    import { siteRefusal, settingsRestoreRefusal } from ${JSON.stringify(new URL('./settings-core.mjs', import.meta.url).href)};
+    const { said, form } = JSON.parse(process.env.SAID);
+    const zone = (message) => siteRefusal({ reason: 'site-settings', key: 'timeZone', message });
+    const restore = (message) => settingsRestoreRefusal({ reason: 'site-settings', key: null, message });
+    console.log(JSON.stringify({ zone: zone(said.zone), zoneNone: zone(undefined), zoneForm: zone('settings.timeZone must be …'), fixed: restore(said.fixed), unreadable: restore(said.unreadable), form: restore(form), none: restore(''), japanese: zone('タイムゾーンは一覧から選んでください').text }));`;
+  const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', run], { env: { ...process.env, WGE_LANG: 'en', SAID: JSON.stringify({ said, form }) }, encoding: 'utf8' }));
+  assert.deepEqual(out, {
+    zone: { field: 'timeZone', text: said.zone },
+    zoneNone: { field: 'timeZone', text: 'Please choose a time zone from the list.' },
+    zoneForm: { field: 'timeZone', text: 'Please choose a time zone from the list.' },
+    fixed: `This version cannot be restored. ${said.fixed}.`,
+    unreadable: `This version cannot be restored. ${said.unreadable}.`,
+    form: 'This version cannot be restored.',
+    none: 'This version cannot be restored.',
+    japanese: 'タイムゾーンは一覧から選んでください',
+  });
 });

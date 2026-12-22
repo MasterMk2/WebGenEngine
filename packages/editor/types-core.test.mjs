@@ -368,6 +368,12 @@ test('putting a version back: the question, the closing words, the result and th
   assert.match(restoreRefusal({ reason: 'version-unknown' }, manage), /この版は見つかりません/);
   assert.equal(restoreRefusal({ reason: 'types-invalid', message: 'この版は今の決まりに合わないため、復元できません: types[0].title: タイトルにする text の項目の名前にしてください' }, manage),
     'この版は今のデータの種類の決まりに合わないため、復元できません（詳細: types[0].title: タイトルにする text の項目の名前にしてください）。');
+  // The server's own words in either language (packages/server/words): what is said twice is said once.
+  for (const lang of ['ja', 'en']) {
+    const table = JSON.parse(readFileSync(new URL(`../server/words/${lang}/site.json`, import.meta.url), 'utf8'));
+    assert.equal(restoreRefusal({ reason: 'types-invalid', message: table['site.version.no-match'].replace('{problem}', 'types[0].title: x') }, manage),
+      'この版は今のデータの種類の決まりに合わないため、復元できません（詳細: types[0].title: x）。', lang);
+  }
   assert.equal(restoreRefusal({ reason: 'types-invalid', message: 'この版は大きすぎるため、復元できません' }, manage), 'この版は大きすぎるため、復元できません。');
   assert.equal(restoreRefusal({ reason: 'types-invalid' }, manage), 'この版は今のデータの種類の決まりに合わないため、復元できません。');
   assert.match(restoreRefusal({ reason: 'bad-request', message: 'name…' }, manage), /復元する版を正しく送れませんでした。「再読み込み」を押してから/);

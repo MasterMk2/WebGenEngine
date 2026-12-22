@@ -1,0 +1,13 @@
+{
+  "backups.readme.title": "WebGenEngine のバックアップ（{id}）",
+  "backups.readme.holds": "中身：ページ・下書き・履歴・予約などのデータベースの写し（SQLite のファイル、または表ごとの行）、色・スタイル・データの種類・フォームのルール・サイトの設定・プラグインのファイル（data/）、画像（media/）。",
+  "backups.readme.left-out": "入れていないもの：ユーザー（パスワードのハッシュ）、2 段階認証の秘密と予備コード、パスキー、ユーザーのメールアドレス、フォームの通知先（{tables} の表。manifest.json の withheld）。サーバーの設定ファイル（settings.php）も入っていません。",
+  "backups.readme.left-out.separator": "・",
+  "backups.readme.keep-safe": "ページの作成者の名前など、サイトの中身は入っています。他人に渡さず、使い終わったら削除してください。",
+  "backups.readme.for": "この zip は、ユーザーとログインの情報を今のまま残す戻し方（下の手順）のためのものです。データベースのファイル（wge.sqlite）を手で置き換える、全体の戻しには使えません（ユーザーがいなくなり、だれもログインできなくなります）。",
+  "backups.readme.how": "戻すとき（サーバーにファイルを置ける人）：",
+  "backups.readme.step-folder": "1. {id}/ のフォルダを、WebGenEngine のデータフォルダの backups/ に置きます（data/backups/{id}/）。",
+  "backups.readme.step-media": "2. media/ の中の画像を、data/backups/media/ に置きます（同じ名前のファイルがあれば、置かなくてかまいません）。",
+  "backups.readme.step-restore": "3. 管理者の画面「バックアップ」で「この時点に復元」を押すか、SSH で php index.php --restore-backup {id} を実行します。ユーザー・2 段階認証・パスキー・メールアドレスは、今のまま残ります。",
+  "backups.readme.not-in": "名前に使えない文字を含む、または大文字と小文字だけが違う名前がほかにあるため入れなかったファイル：{count} 個（サーバーの data/backups/{id}/ にあります）"
+}
