@@ -68,6 +68,10 @@ const MOVED = {
   // One a line, by stage 5's parts (admin-english.md §30).
   server: [
     'Accounts.php',
+    'FormNotices.php',
+    'MailWords.php',
+    'Notices.php',
+    'Passkeys.php',
     'Words.php',
   ],
 };

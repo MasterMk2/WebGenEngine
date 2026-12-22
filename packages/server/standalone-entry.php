@@ -1155,6 +1155,8 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
 // the answer is out (§22); and the security status's to the admins (security-status.md §13), which
 // cron sends too, at once. Cron's environment may not say where the editor is: then no address.
 $people = new Notices($db, $opened['mail'], $opened['mailName'] ?: ($origins === null ? 'WebGenEngine' : Standalone::hostOf($origins[0])), $origins === null ? '' : $origins[0] . $base, $timeZone, outbox: $outbox);
+// The contact forms' notices go to a user's address in that user's language (admin-english.md §35.3).
+$notices?->people($people->langAt(...));
 // The updater's trial of this version (updates.md §5): it loaded, opened the copy of the data, and
 // writes the published pages into the check's own folder. Nothing else is done.
 if ($check !== null) {

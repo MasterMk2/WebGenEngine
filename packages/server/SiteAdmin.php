@@ -343,7 +343,7 @@ final class SiteAdmin
         $mail = new Mail(Mail::fromSetting($mailFrom, $siteTop ?? $siteUrl), $siteName ?: $blogTitle, null, $smtp);
         // An edition not at the root takes no form, nor their notices and rules (§2.4).
         $notices = $edition === null && $origins !== null && $base !== null && $siteUrl !== null
-            ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone, outbox: $outbox)
+            ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone, outbox: $outbox, siteLang: $langs[0] ?? null)
             : null;
         // The forms' rules (rules.md): what admins write in rules.json, run after a message is kept. They
         // make drafts through the Api made below, and read the data types it has; then the rules of the

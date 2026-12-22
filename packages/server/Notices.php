@@ -12,12 +12,19 @@
 // another's address). What a notice says is fixed text, the site's name, a page's title made one
 // line, names and times: never a page's contents, a note or a reason, a password, a code, a session,
 // an access key.
+//
+// Each mail is written in the language of whoever it goes to (MailWords::langOf; admin-english.md
+// §4.4, §35), never of whoever set it off: the words are composed, a person at a time, with
+// Words::in(). Only what is answered at once to the screen (REFUSALS) is in the request's language.
 
 declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
 use PDO;
+
+require_once __DIR__ . '/MailWords.php';
+require_once __DIR__ . '/Words.php';
 
 final class Notices
 {
@@ -39,7 +46,7 @@ final class Notices
      */
     private const SHARED = ['confirm', 'review'];
     /** What the security status tells admins of (security-status.md §13), in this order, by the security screen's names of its items. */
-    private const SECURITY_TOPICS = ['cron' => '定期実行（cron）', 'files' => '本体ファイル', 'checks' => '本体ファイルの照合', 'updates' => 'WebGenEngine の更新'];
+    private const SECURITY_TOPICS = ['cron' => 'mail.security.topic-cron', 'files' => 'mail.security.topic-files', 'checks' => 'mail.security.topic-checks', 'updates' => 'mail.security.topic-updates'];
     /**
      * A security notice no admin was handed is tried again at most this often (security-status.md §13):
      * longer than the longest a request may send (STUCK_MS), so another request never sends it twice
@@ -76,23 +83,23 @@ final class Notices
     private const KIND = '/^[a-z][a-z0-9-]{0,31}$/D';
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
     /** What an access key may do (AccessKeys::SCOPES), in the account's screen's words (access-keys.scope.* of the editor's table). */
-    private const KEY_SCOPES = ['read' => '読み取りのみ', 'edit' => '下書きの編集まで', 'publish' => '公開まで'];
+    private const KEY_SCOPES = ['read' => 'mail.access-key.scope-read', 'edit' => 'mail.access-key.scope-edit', 'publish' => 'mail.access-key.scope-publish'];
 
     /**
-     * Why a change is refused, in the editor's words, each ending as the mail part's own sentences do
-     * ("。"). "確認コード" alone is the second step's code (wording.md §3.5): the one sent to an address
-     * is "メールに届いた確認コード", or "メールアドレスの確認コード".
+     * Why a change is refused, in the request's language (answered at once), each ending as the mail
+     * part's own sentences do ("。"). "確認コード" alone is the second step's code (wording.md §3.5): the
+     * one sent to an address is "メールに届いた確認コード", or "メールアドレスの確認コード".
      */
-    private const MESSAGES = [
-        'notice-invalid' => '「%s」は通知先にできません。英数字と . _ + - の名前、@、ドメイン名（example.jp など）の形で入力してください。',
-        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します。',
-        'confirm-limit' => 'メールアドレスの確認コードの送信は、1 時間に %d 回までです。しばらくしてから、もう一度送信してください。',
-        'mail-not-ready' => 'このサーバーでは、現在メールを送信できません。管理者に連絡してください。',
-        'mail-failed' => 'メールアドレスの確認コードを送信できませんでした。しばらくしてからもう一度試し、続くときは管理者に連絡してください。',
-        'no-pending' => '確認待ちのメールアドレスがありません（期限が切れたか、入力の間違いが続いたため取り消しました）。もう一度、メールアドレスの確認コードを送信してください。',
-        'code-failed' => 'メールに届いた確認コードと違います。あと %d 回入力できます。',
-        'code-spent' => 'メールに届いた確認コードの入力の間違いが続いたため、確認を取り消しました。もう一度、メールアドレスの確認コードを送信してください。',
-        'no-address' => '先にメールアドレスを登録し、メールに届いた確認コードで確認してください。',
+    private const REFUSALS = [
+        'notice-invalid' => 'notices.person.invalid',
+        'reauth' => 'notices.person.reauth',
+        'confirm-limit' => 'notices.person.confirm-limit',
+        'mail-not-ready' => 'notices.person.not-ready',
+        'mail-failed' => 'notices.person.mail-failed',
+        'no-pending' => 'notices.person.no-pending',
+        'code-failed' => 'notices.person.code-failed',
+        'code-spent' => 'notices.person.code-spent',
+        'no-address' => 'notices.person.no-address',
     ];
 
     /** @var array<string, int> */
@@ -182,7 +189,7 @@ final class Notices
         $address = trim($address);
         if ($address !== '' && !Mail::validAddress($address)) {
             $shown = mb_substr((string) preg_replace('/[\x00-\x1f\x7f]/', ' ', mb_scrub($address, 'UTF-8')), 0, 80, 'UTF-8');
-            return [422, ['ok' => false, 'reason' => 'notice-invalid', 'address' => $shown, 'message' => sprintf(self::MESSAGES['notice-invalid'], $shown)], null];
+            return [422, ['ok' => false, 'reason' => 'notice-invalid', 'address' => $shown, 'message' => Words::say(self::REFUSALS['notice-invalid'], ['address' => $shown])], null];
         }
         $row = $this->row($name);
         $kept = $row['address'] ?? null;
@@ -195,17 +202,17 @@ final class Notices
         }
         // Who may send their own sign-in notices elsewhere is whoever confirms who they are (standalone.md §10.6).
         if (!$confirmed) {
-            return [403, ['ok' => false, 'reason' => 'reauth', 'message' => self::MESSAGES['reauth']], null];
+            return [403, ['ok' => false, 'reason' => 'reauth', 'message' => Words::say(self::REFUSALS['reauth'])], null];
         }
         if ($address === '') {
             return $this->remove($name, $row);
         }
         $state = $this->mail->state();
         if (!$state['ready']) {
-            return [409, ['ok' => false, 'reason' => 'mail-not-ready', 'why' => $state['reason'], 'message' => self::MESSAGES['mail-not-ready']], null];
+            return [409, ['ok' => false, 'reason' => 'mail-not-ready', 'why' => $state['reason'], 'message' => Words::say(self::REFUSALS['mail-not-ready'])], null];
         }
         if ($this->sentRecently($name, ['confirm']) >= $this->limits['confirm']) {
-            return [429, ['ok' => false, 'reason' => 'confirm-limit', 'message' => sprintf(self::MESSAGES['confirm-limit'], $this->limits['confirm'])], null];
+            return [429, ['ok' => false, 'reason' => 'confirm-limit', 'message' => Words::say(self::REFUSALS['confirm-limit'], ['limit' => $this->limits['confirm']])], null];
         }
         $code = sprintf('%06d', random_int(0, 999_999));
         $at = ($this->now)();
@@ -213,13 +220,14 @@ final class Notices
         $this->db->prepare('INSERT INTO user_mail (user, pending, code_hash, pending_at, tries, changed_at) VALUES (?, ?, ?, ?, 0, ?)
             ON CONFLICT(user) DO UPDATE SET pending = excluded.pending, code_hash = excluded.code_hash, pending_at = excluded.pending_at, tries = 0')
             ->execute([$name, $address, hash('sha256', $code), $at, $at]);
-        $sent = $this->trySend('confirm', $name, $address, null, $this->subject('メールアドレスの確認'), $this->confirmBody($name, $code));
+        $words = $this->wordsOf($name);
+        $sent = $this->trySend('confirm', $name, $address, null, $words->t('mail.confirm.subject', ['site' => $this->siteName]), $this->confirmBody($words, $name, $code));
         if ($sent !== 'sent') {
             // The code did not go: nothing waits for it.
             $this->db->prepare('UPDATE user_mail SET pending = NULL, code_hash = NULL, pending_at = NULL, tries = 0 WHERE user = ? AND pending_at = ?')->execute([$name, $at]);
             return $sent === 'limit'
-                ? [429, ['ok' => false, 'reason' => 'confirm-limit', 'message' => sprintf(self::MESSAGES['confirm-limit'], $this->limits['confirm'])], null]
-                : [409, ['ok' => false, 'reason' => 'mail-failed', 'message' => self::MESSAGES['mail-failed']], null];
+                ? [429, ['ok' => false, 'reason' => 'confirm-limit', 'message' => Words::say(self::REFUSALS['confirm-limit'], ['limit' => $this->limits['confirm']])], null]
+                : [409, ['ok' => false, 'reason' => 'mail-failed', 'message' => Words::say(self::REFUSALS['mail-failed'])], null];
         }
         return [200, ['ok' => true, 'sent' => $address] + $this->own($name), null];
     }
@@ -236,8 +244,9 @@ final class Notices
         }
         if ($row['address'] !== null) {
             $address = (string) $row['address'];
-            $subject = $this->subject('通知先のメールアドレスが削除されました');
-            $body = $this->changedBody($name, false);
+            $words = $this->wordsOf($name);
+            $subject = $words->t('mail.removed.subject', ['site' => $this->siteName]);
+            $body = $this->changedBody($words, 'mail.removed.what', $name);
             $this->afterAnswer(fn (): string => $this->trySend('changed', $name, $address, null, $subject, $body));
         }
         return [200, ['ok' => true] + $this->own($name), null];
@@ -253,7 +262,7 @@ final class Notices
         // As people type it: full-width digits, spaces and hyphens aside.
         $plain = (string) preg_replace('/[\s-]+/u', '', mb_convert_kana(mb_scrub($code, 'UTF-8'), 'n', 'UTF-8'));
         if (!$this->hasTable('user_mail')) {
-            return [409, ['ok' => false, 'reason' => 'no-pending', 'message' => self::MESSAGES['no-pending']], null];
+            return [409, ['ok' => false, 'reason' => 'no-pending', 'message' => Words::say(self::REFUSALS['no-pending'])], null];
         }
         $this->db->exec('BEGIN IMMEDIATE');
         try {
@@ -261,7 +270,7 @@ final class Notices
             if ($row === null || !$this->pendingLive($row)) {
                 $this->db->prepare('UPDATE user_mail SET pending = NULL, code_hash = NULL, pending_at = NULL, tries = 0 WHERE user = ?')->execute([$name]);
                 $this->db->exec('COMMIT');
-                return [409, ['ok' => false, 'reason' => 'no-pending', 'message' => self::MESSAGES['no-pending']], null];
+                return [409, ['ok' => false, 'reason' => 'no-pending', 'message' => Words::say(self::REFUSALS['no-pending'])], null];
             }
             if (!hash_equals((string) $row['code_hash'], hash('sha256', $plain))) {
                 $left = $this->limits['tries'] - (int) $row['tries'] - 1;
@@ -269,7 +278,7 @@ final class Notices
                     ? 'UPDATE user_mail SET tries = tries + 1 WHERE user = ?'
                     : 'UPDATE user_mail SET pending = NULL, code_hash = NULL, pending_at = NULL, tries = 0 WHERE user = ?')->execute([$name]);
                 $this->db->exec('COMMIT');
-                return [422, ['ok' => false, 'reason' => 'code-failed', 'left' => max(0, $left), 'message' => $left > 0 ? sprintf(self::MESSAGES['code-failed'], $left) : self::MESSAGES['code-spent']], null];
+                return [422, ['ok' => false, 'reason' => 'code-failed', 'left' => max(0, $left), 'message' => $left > 0 ? Words::say(self::REFUSALS['code-failed'], ['count' => $left]) : Words::say(self::REFUSALS['code-spent'])], null];
             }
             $this->db->prepare('UPDATE user_mail SET address = pending, confirmed_at = ?, pending = NULL, code_hash = NULL, pending_at = NULL, tries = 0, changed_at = ? WHERE user = ?')
                 ->execute([($this->now)(), ($this->now)(), $name]);
@@ -282,8 +291,9 @@ final class Notices
         $token = (int) $row['login'] === 1 ? $this->register($name, $device, $agent) : null;
         if ($row['address'] !== null && strtolower((string) $row['address']) !== strtolower((string) $row['pending'])) {
             $address = (string) $row['address'];
-            $subject = $this->subject('通知先のメールアドレスが変更されました');
-            $body = $this->changedBody($name, true);
+            $words = $this->wordsOf($name);
+            $subject = $words->t('mail.changed.subject', ['site' => $this->siteName]);
+            $body = $this->changedBody($words, 'mail.changed.what', $name);
             $this->afterAnswer(fn (): string => $this->trySend('changed', $name, $address, null, $subject, $body));
         }
         return [200, ['ok' => true] + $this->own($name), $token];
@@ -299,35 +309,48 @@ final class Notices
         }
         $row = $this->row($name);
         if ($row === null || $row['address'] === null) {
-            return [409, ['ok' => false, 'reason' => 'no-address', 'message' => self::MESSAGES['no-address']], null];
+            return [409, ['ok' => false, 'reason' => 'no-address', 'message' => Words::say(self::REFUSALS['no-address'])], null];
         }
         $was = (int) $row['login'] === 1;
         if ($was && !$login && !$confirmed) {
-            return [403, ['ok' => false, 'reason' => 'reauth', 'message' => self::MESSAGES['reauth']], null];
+            return [403, ['ok' => false, 'reason' => 'reauth', 'message' => Words::say(self::REFUSALS['reauth'])], null];
         }
         $this->db->prepare('UPDATE user_mail SET login = ?, review = ?, changed_at = ? WHERE user = ?')->execute([$login ? 1 : 0, $review ? 1 : 0, ($this->now)(), $name]);
         // Turned on: this browser is one known from now (as when confirming).
         $token = !$was && $login ? $this->register($name, $device, $agent) : null;
         // Turned off: told, since whoever holds the session may have done it to hide what follows.
         if ($was && !$login) {
-            $this->toOwner($name, 'login-off', 'ログインの通知が止められました', ['新しい端末からログインしたときのメール通知が、止められました。今後は、新しい端末からログインしても、このアドレスには届きません。']);
+            $this->tellOwner($name, 'login-off', fn (Words $words): array => [$words->t('mail.login-off.subject', ['site' => $this->siteName]), [$words->t('mail.login-off.what')]]);
         }
         return [200, ['ok' => true] + $this->own($name), $token];
     }
 
     /**
-     * A notice to the person themselves that something of their account changed (the sign-in notices
-     * turned off; for a passkey added, say, kind "passkey-added"): to the address they confirmed, with
-     * what to do if it was not them and the way to the account page. $subject and $lines are fixed
-     * words of the caller's (nothing someone typed; but an access key's name: accessKeyIssued()).
-     * Counted as "changed" is (5 an hour a person, never held back by the site's hour). Call it once
-     * the change is committed: it never throws. It is sent once the answer is out (mail.md §22):
-     * answers "queued", or "none" (no address confirmed, or no such person). Without an Outbox, sent
-     * at once: "sent", "failed", "limit" or "not-tried".
+     * A notice to the person themselves that something of their account changed, in words the caller
+     * gives as they are: the subject after the site's name, and the lines (nothing someone typed). What
+     * WebGenEngine tells of itself has a way of its own below, in the person's language (a caller
+     * names what happened, never its words: admin-english.md §35.2). Answers as tellOwner().
      *
      * @param list<string> $lines
      */
     public function toOwner(string $name, string $kind, string $subject, array $lines): string
+    {
+        return $this->tellOwner($name, $kind, fn (Words $words): array => [$words->t('mail.subject', ['site' => $this->siteName, 'subject' => $subject]), $lines]);
+    }
+
+    /**
+     * A notice to the person themselves that something of their account changed (the sign-in notices
+     * turned off, a passkey added, an access key made, ...): to the address they confirmed, with what
+     * to do if it was not them and the way to the account page. $write gives the subject and the lines
+     * in the words it is handed, the person's (nothing someone typed; but an access key's name:
+     * accessKeyIssued()). Counted as "changed" is (5 an hour a person, never held back by the site's
+     * hour). Call it once the change is committed: it never throws. It is sent once the answer is out
+     * (mail.md §22): answers "queued", or "none" (no address confirmed, or no such person). Without an
+     * Outbox, sent at once: "sent", "failed", "limit" or "not-tried".
+     *
+     * @param \Closure(Words): array{0: string, 1: list<string>} $write
+     */
+    private function tellOwner(string $name, string $kind, \Closure $write): string
     {
         try {
             if (preg_match(self::KIND, $kind) !== 1 || !$this->hasTable('user_mail')) {
@@ -339,14 +362,15 @@ final class Notices
                 return 'none';
             }
             $address = (string) $row['address'];
-            $subject = $this->subject($subject);
-            $body = $this->body([
-                "{$this->siteName}の編集画面で、ユーザー名 {$name} のアカウントについてのお知らせです。",
+            $words = $this->wordsOf($name);
+            [$subject, $lines] = $write($words);
+            $body = $this->body($words, [
+                $words->t('mail.own.lead', ['site' => $this->siteName, 'name' => $name]),
                 '',
                 ...$lines,
-                '日時：' . $this->time(($this->now)()),
+                $this->timeLine($words),
                 '',
-                '心当たりがなければ、アカウントが第三者に使われているおそれがあります。すぐに編集画面の「アカウント」でパスワードを変更し、「ログイン中の端末」で心当たりのない端末をログアウトしてください。ログインできないときは、管理者に連絡してください。',
+                $words->t('mail.not-you'),
                 $this->editorUrl . '/editor/account.html',
             ], true);
             return $this->afterAnswer(fn (): string => $this->trySend($kind, $name, $address, null, $subject, $body));
@@ -358,7 +382,7 @@ final class Notices
 
     /**
      * A notice to the person themselves that an access key was made for an AI agent with their account
-     * (mcp.md §3.1; kind "access-key-issued", by toOwner()): a key passes no password and no second
+     * (mcp.md §3.1; kind "access-key-issued", by tellOwner()): a key passes no password and no second
      * step, so one made by whoever held the session must not go unseen. Its name (what the person tells
      * it by, in brackets and with who named it, as a page's title: mail.md §14.1), what it may do
      * and its end; never the key, its first characters, its id nor its hash. $external: another
@@ -369,20 +393,58 @@ final class Notices
      */
     public function accessKeyIssued(string $name, array $key, bool $external = false): string
     {
-        try {
-            $lines = [
-                'AI エージェントの接続（MCP）に使うアクセスキーが、このアカウントで発行されました。アクセスキーを持つ人は、ログインせずに、下の「できること」の範囲で、このアカウントとしてページや記事を操作できます。',
-                '心当たりのないアクセスキーは、編集画面の「アカウント」の「AI エージェントの接続（MCP）」で削除してください。' . ($external ? '' : 'パスワードを変更すると、アクセスキーはすべて削除されます。'),
+        return $this->tellOwner($name, 'access-key-issued', fn (Words $words): array => [
+            $words->t('mail.access-key.subject', ['site' => $this->siteName]),
+            [
+                $words->t('mail.access-key.what'),
+                $words->t($external ? 'mail.access-key.delete-external' : 'mail.access-key.delete'),
                 '',
-                '名前：' . self::quoted($key['label']) . '（発行した人が付けた名前です）',
-                'できること：' . (self::KEY_SCOPES[$key['scope']] ?? $key['scope']),
-                '有効期限：' . $this->time($key['expiresAt']),
-            ];
-        } catch (\Throwable) {
-            error_log('wge: a notice could not be sent');
-            return 'failed';
+                $words->t('mail.access-key.name', ['name' => MailWords::quoted($words, $key['label'])]),
+                $words->t('mail.access-key.can', ['scope' => isset(self::KEY_SCOPES[$key['scope']]) ? $words->t(self::KEY_SCOPES[$key['scope']]) : $key['scope']]),
+                $words->t('mail.access-key.until', ['time' => $this->time($words, $key['expiresAt'])]),
+            ],
+        ]);
+    }
+
+    /**
+     * A notice to the person themselves that a passkey was added to their account (passkey.md §2.8;
+     * kind "passkey-added", by tellOwner()): fixed words, never the name it was given (whoever added it
+     * named it).
+     */
+    public function passkeyAdded(string $name): string
+    {
+        return $this->tellOwner($name, 'passkey-added', fn (Words $words): array => [
+            $words->t('mail.passkey.subject', ['site' => $this->siteName]),
+            [$words->t('mail.passkey.what'), $words->t('mail.passkey.manage')],
+        ]);
+    }
+
+    /**
+     * A notice to an admin ($name) that $by began to download the backup $backup (operations.md §3.3;
+     * kind "backup-downloaded", by tellOwner()): the caller tells each admin.
+     */
+    public function backupDownloaded(string $name, string $by, string $backup): string
+    {
+        return $this->tellOwner($name, 'backup-downloaded', fn (Words $words): array => [
+            $words->t('mail.backup.subject', ['site' => $this->siteName]),
+            [$words->t('mail.backup.who', ['name' => $by, 'backup' => $backup]), $words->t('mail.backup.what'), $words->t('mail.backup.ask')],
+        ]);
+    }
+
+    /**
+     * The language of whoever confirmed $address, for a mail sent to it as an address only (the contact
+     * forms' notices: FormNotices::people); null when no one here did, or when several did whose
+     * languages differ. An account disabled is no one's.
+     */
+    public function langAt(string $address): ?string
+    {
+        if (!$this->hasTable('user_mail')) {
+            return null;
         }
-        return $this->toOwner($name, 'access-key-issued', 'アクセスキーが発行されました', $lines);
+        $q = $this->db->prepare('SELECT u.name FROM users u JOIN user_mail m ON m.user = u.name WHERE u.disabled = 0 AND LOWER(m.address) = ?');
+        $q->execute([strtolower($address)]);
+        $langs = array_unique(array_map(fn (mixed $name): string => MailWords::langOf($this->db, (string) $name), $q->fetchAll(PDO::FETCH_COLUMN)));
+        return count($langs) === 1 ? reset($langs) : null;
     }
 
     // ------------------------------------------------------------ the security status (security-status.md §13)
@@ -463,7 +525,7 @@ final class Notices
             // The time of this try (0: none, so that the first who can be told is told at once).
             $tried = $tell ? $now : 0;
             if ($this->securityWritten($topic, $was, $bad, $told, $tried) && $tell) {
-                $done[$topic] = $this->securityTell($people, $topic, $bad, $tried, $title, $this->securityLines($topic, $bad, $alarm));
+                $done[$topic] = $this->securityTell($people, $topic, $bad, $tried, $title, $alarm);
             }
         }
         return $done;
@@ -488,35 +550,39 @@ final class Notices
     }
 
     /**
-     * One notice to each admin of $people (one message each: no one sees another's address), sent
-     * once the answer is out (mail.md §22); then, if one of them was handed it, the turn is told,
-     * while the row is still this try's (a later turn or try is not overwritten). Where the state
-     * turned back meanwhile and was written as never heard of, the state now is made owed: what they
-     * heard last is this notice (the second review of #243).
+     * One notice to each admin of $people (one message each, in their language: no one sees another's
+     * address), sent once the answer is out (mail.md §22); then, if one of them was handed it, the
+     * turn is told, while the row is still this try's (a later turn or try is not overwritten). Where
+     * the state turned back meanwhile and was written as never heard of, the state now is made owed:
+     * what they heard last is this notice (the second review of #243).
      *
      * @param list<array<string, mixed>> $people
-     * @param list<string> $what
+     * @param string $title the key of the topic's name
+     * @param array<string, mixed> $alarm the topic's facts, as Security::alarms() gives them
      * @return list<string> "queued" each, or without an Outbox what each send answered
      */
-    private function securityTell(array $people, string $topic, bool $bad, int $tried, string $title, array $what): array
+    private function securityTell(array $people, string $topic, bool $bad, int $tried, string $title, array $alarm): array
     {
-        $subject = $this->subject(($bad ? 'セキュリティの確認が必要です：' : 'セキュリティの問題が解消しました：') . $title);
-        $body = $this->body([
-            "{$this->siteName}の編集画面の管理者に、セキュリティについてお知らせします。",
-            '',
-            ...$what,
-            '日時：' . $this->time(($this->now)()),
-            '',
-            '編集画面の「セキュリティ」で確認してください。',
-            // Cron's environment may not say where the editor is (WGE_ORIGIN): then no address.
-            ...($this->editorUrl === '' ? [] : [$this->editorUrl . '/editor/security.html']),
-            '',
-            'このお知らせは、メールアドレスを確認した管理者全員に送っています。',
-        ], false);
-        $send = function () use ($people, $topic, $bad, $tried, $subject, $body): array {
+        $letters = [];
+        foreach ($people as $person) {
+            $words = $this->wordsOf((string) $person['name']);
+            $letters[] = [(string) $person['name'], (string) $person['address'], $words->t($bad ? 'mail.security.bad-subject' : 'mail.security.good-subject', ['site' => $this->siteName, 'topic' => $words->t($title)]), $this->body($words, [
+                $words->t('mail.security.lead', ['site' => $this->siteName]),
+                '',
+                $this->securityLine($words, $topic, $bad, $alarm),
+                $this->timeLine($words),
+                '',
+                $words->t('mail.security.look'),
+                // Cron's environment may not say where the editor is (WGE_ORIGIN): then no address.
+                ...($this->editorUrl === '' ? [] : [$this->editorUrl . '/editor/security.html']),
+                '',
+                $words->t('mail.security.everyone'),
+            ], false)];
+        }
+        $send = function () use ($letters, $topic, $bad, $tried): array {
             $answers = [];
-            foreach ($people as $person) {
-                $answers[] = $this->trySend('security', (string) $person['name'], (string) $person['address'], null, $subject, $body);
+            foreach ($letters as [$name, $address, $subject, $body]) {
+                $answers[] = $this->trySend('security', $name, $address, null, $subject, $body);
             }
             if (in_array('sent', $answers, true)) {
                 $told = $this->db->prepare('UPDATE security_notices SET told = 1 WHERE topic = ? AND bad = ? AND told = 0 AND tried = ?');
@@ -541,28 +607,27 @@ final class Notices
     /**
      * What changed, as the security screen says it (security-core.mjs), in fixed words with the facts
      * Security::alarms() gives: a time, a count, versions (each one line, at most 32 characters).
-     *
-     * @return list<string>
      */
-    private function securityLines(string $topic, bool $bad, array $alarm): array
+    private function securityLine(Words $words, string $topic, bool $bad, array $alarm): string
     {
         $state = (string) ($alarm['state'] ?? '');
-        $version = static fn (string $key): string => mb_substr(self::oneLine((string) ($alarm[$key] ?? '')), 0, 32, 'UTF-8');
-        $lastRun = is_int($alarm['lastRun'] ?? null) ? '（最後の実行：' . $this->time($alarm['lastRun']) . '）' : '';
-        return [match (true) {
-            $topic === 'cron' && $bad && $state === 'stopping' => '定期実行（cron）は動いていますが、途中で止まった実行があります（この 1 日で ' . (int) ($alarm['stopped'] ?? 0) . ' 回）。止まった回の作業（バックアップなど）は終わっていない可能性があります。サーバー管理者に、cron の出力やエラーログを確認してもらってください。',
-            $topic === 'cron' && $bad => "定期実行（cron）が停止しています{$lastRun}。毎日のバックアップや本体ファイルの照合が行われていません。サーバーの cron の設定を確認してください。",
-            $topic === 'cron' => "定期実行（cron）は、また動いています{$lastRun}。",
-            $topic === 'files' && $bad => '本体ファイルの照合で、書き換えられたファイルや見覚えのないファイルなど、対応が必要なものが見つかりました（全部で ' . (int) ($alarm['total'] ?? 0) . ' 件）。WebGenEngine のファイルが書き換えられたおそれがあります。',
-            $topic === 'files' => '本体ファイルの照合で、対応が必要なものはなくなりました。',
+        $version = static fn (string $key): string => mb_substr(MailWords::oneLine((string) ($alarm[$key] ?? '')), 0, 32, 'UTF-8');
+        // Each with the time when there is one ("the last run: …"), or without it.
+        $timed = fn (string $key, string $with, string $without): string => is_int($alarm[$key] ?? null) ? $words->t($with, ['time' => $this->time($words, $alarm[$key])]) : $words->t($without);
+        return match (true) {
+            $topic === 'cron' && $bad && $state === 'stopping' => $words->t('mail.security.cron-stopping', ['count' => (int) ($alarm['stopped'] ?? 0)]),
+            $topic === 'cron' && $bad => $timed('lastRun', 'mail.security.cron-stopped-at', 'mail.security.cron-stopped'),
+            $topic === 'cron' => $timed('lastRun', 'mail.security.cron-ok-at', 'mail.security.cron-ok'),
+            $topic === 'files' && $bad => $words->t('mail.security.files-bad', ['count' => (int) ($alarm['total'] ?? 0)]),
+            $topic === 'files' => $words->t('mail.security.files-ok'),
             // security-status.md §13.1: the two days are Integrity::FAILING_MS (not loaded with this file everywhere).
-            $topic === 'checks' && $bad => '本体ファイルの照合が、2 日以上完了していません' . (is_int($alarm['lastChecked'] ?? null) ? '（最後に完了した照合：' . $this->time($alarm['lastChecked']) . '）' : '') . '。照合が途中で止まっているか、結果を保存できていません。書き換えに気づかれないよう照合を妨げている場合もあります。サーバー管理者に、サーバーのエラーログと、データのフォルダの空き容量や書き込みの権限を確認してもらってください。',
-            $topic === 'checks' => '本体ファイルの照合は、また完了しています。',
-            $bad && $state === 'stuck' => 'WebGenEngine のバージョン ' . $version('version') . ' の動作確認に失敗しましたが、前のバージョンに戻せませんでした。サーバー管理者に確認してもらい、更新の画面で、このバージョンを使い続けるか前のバージョンに戻すかを選んでください。',
-            $bad && $state === 'rolled-back' => 'WebGenEngine の新しいバージョンでエラーが発生したため、前のバージョン（' . $version('version') . '）に戻しました。',
-            $bad => 'WebGenEngine の新しいバージョン ' . $version('latest') . ' に更新できませんでした（現在 ' . $version('version') . '）。',
-            default => 'WebGenEngine の更新の問題は解消しました（現在のバージョン：' . $version('version') . '）。',
-        }];
+            $topic === 'checks' && $bad => $timed('lastChecked', 'mail.security.checks-bad-at', 'mail.security.checks-bad'),
+            $topic === 'checks' => $words->t('mail.security.checks-ok'),
+            $bad && $state === 'stuck' => $words->t('mail.security.updates-stuck', ['version' => $version('version')]),
+            $bad && $state === 'rolled-back' => $words->t('mail.security.updates-rolled-back', ['version' => $version('version')]),
+            $bad => $words->t('mail.security.updates-failed', ['latest' => $version('latest'), 'version' => $version('version')]),
+            default => $words->t('mail.security.updates-ok', ['version' => $version('version')]),
+        };
     }
 
     /**
@@ -650,8 +715,9 @@ final class Notices
             // used up) is tried again at the next sign-in from this browser (mail.md §13.1).
             $mine = self::newMark();
             $address = (string) $row['address'];
-            $subject = $this->subject('新しい端末からログインしました');
-            $body = $this->loginBody($name, $agent);
+            $words = $this->wordsOf($name);
+            $subject = $words->t('mail.login.subject', ['site' => $this->siteName]);
+            $body = $this->loginBody($words, $name, $agent);
             $this->afterAnswer(function () use ($name, $address, $subject, $body, $mine, $agent, $still, $session): string {
                 $sent = $this->trySend('login', $name, $address, null, $subject, $body);
                 if ($sent === 'sent') {
@@ -804,7 +870,8 @@ final class Notices
 
     /**
      * Records $token (a mark made here) as one of $name's known browsers, used now, signed in with the
-     * session $session (its token's hash; null: none, or the one it had); the mark.
+     * session $session (its token's hash; null: none, or the one it had); the mark. Its kind is kept in
+     * Japanese whatever the language, as it was before there were two (nothing reads it).
      */
     private function remember(string $name, #[\SensitiveParameter] string $token, string $agent, ?string $session = null): string
     {
@@ -849,9 +916,13 @@ final class Notices
         return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
     }
 
-    /** What browser on what, as session.mjs's deviceName says it ("Windows の Chrome"); never the string itself. */
-    public static function deviceKind(string $agent): string
+    /**
+     * What browser on what, as session.mjs's deviceName says it ("Windows の Chrome", "Chrome on
+     * Windows"), in $words (null: Japanese); never the string itself.
+     */
+    public static function deviceKind(string $agent, ?Words $words = null): string
     {
+        $words ??= Words::in('ja');
         $pick = static function (array $ways) use ($agent): ?string {
             foreach ($ways as [$re, $name]) {
                 if (preg_match($re, $agent) === 1) {
@@ -863,9 +934,9 @@ final class Notices
         $os = $pick([['/iPhone/', 'iPhone'], ['/iPad/', 'iPad'], ['/Android/', 'Android'], ['/CrOS/', 'Chromebook'], ['/Windows/', 'Windows'], ['/Macintosh|Mac OS X/', 'Mac'], ['/Linux/', 'Linux']]);
         $browser = $pick([['#Edg(?:e|A|iOS)?/#', 'Edge'], ['#OPR/#', 'Opera'], ['#Firefox/|FxiOS/#', 'Firefox'], ['#Chrome/|CriOS/#', 'Chrome'], ['#Safari/#', 'Safari']]);
         if ($os !== null && $browser !== null) {
-            return "{$os} の {$browser}";
+            return $words->t('mail.device.both', ['os' => $os, 'browser' => $browser]);
         }
-        return $os ?? $browser ?? '不明な端末';
+        return $os ?? $browser ?? $words->t('mail.device.unknown');
     }
 
     // ------------------------------------------------------------ requests to publish (mail.md §14)
@@ -938,7 +1009,7 @@ final class Notices
     }
 
     /**
-     * The editors and admins who take review notices, not the one asking: one message each.
+     * The editors and admins who take review notices, not the one asking: one message each, in their language.
      *
      * @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}> what send() takes, a message each
      */
@@ -949,18 +1020,18 @@ final class Notices
             WHERE u.role IN ('admin', 'editor') AND u.disabled = 0 AND m.address IS NOT NULL AND m.review = 1 AND u.name <> ? AND u.name <> ?
             ORDER BY u.name LIMIT " . (int) $this->limits['people']);
         $q->execute([$by, $actor]);
-        $title = $this->titleOf($page, $thing);
-        $at = $this->time((int) ($review['at'] ?? ($this->now)()));
+        $at = (int) ($review['at'] ?? ($this->now)());
         $letters = [];
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $p) {
-            $letters[] = ['review-request', (string) $p['name'], (string) $p['address'], $page, $this->subject('公開の依頼が届きました'), $this->body([
-                "{$this->siteName}の編集画面で、" . self::name($by) . ' さんから公開の依頼が届きました。',
+            $words = $this->wordsOf((string) $p['name']);
+            $letters[] = ['review-request', (string) $p['name'], (string) $p['address'], $page, $words->t('mail.request.subject', ['site' => $this->siteName]), $this->body($words, [
+                $words->t('mail.request.what', ['site' => $this->siteName, 'name' => self::name($by)]),
                 '',
                 // In brackets, said to be the writer's: it comes from the site's own sender (review H).
-                ($thing === null ? 'ページ' : 'データ') . '：' . $title . '（タイトルは依頼した人が付けたものです）',
-                '依頼の日時：' . $at,
+                $words->t($thing === null ? 'mail.request.page' : 'mail.request.entry', ['title' => $this->titleOf($words, $page, $thing)]),
+                $words->t('mail.request.at', ['time' => $this->time($words, $at)]),
                 '',
-                '内容の確認と、公開・差し戻しは、一覧の「確認待ち」から行います（ログインが必要です）。',
+                $words->t('mail.request.do'),
                 $this->editorUrl . '/editor/posts.html',
             ], true)];
         }
@@ -968,7 +1039,8 @@ final class Notices
     }
 
     /**
-     * Whoever asked, when they gave an address and take review notices (and did not answer it themselves).
+     * Whoever asked, in their language, when they gave an address and take review notices (and did not
+     * answer it themselves).
      *
      * @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}>
      */
@@ -984,129 +1056,119 @@ final class Notices
         if ($address === false) {
             return [];
         }
-        $who = self::name((string) ($review['decidedBy'] ?? $actor) ?: $actor);
-        $at = $this->time((int) ($review['decidedAt'] ?? ($this->now)()));
+        $words = $this->wordsOf($by);
+        $site = ['site' => $this->siteName];
+        $who = ['name' => self::name((string) ($review['decidedBy'] ?? $actor) ?: $actor)];
+        // A page, or a thing of a data type (opened from its form, posts.html#e=…, review.md §4.7).
+        $isPage = $thing === null;
         // A thing's title is a field anyone who edits may write: in brackets, said to be of what was asked
         // for, as the editors' notice says it is the writer's (review H). A page's is said as before.
-        $title = $this->titleOf($page, $thing) . ($thing === null ? '' : '（タイトルは依頼した内容のものです）');
-        // A page, or a thing of a data type (opened from its form, posts.html#e=…, review.md §4.7).
-        $noun = $thing === null ? 'ページ' : 'データ';
+        $title = $words->t($isPage ? 'mail.asked.page' : 'mail.asked.entry', ['title' => $this->titleOf($words, $page, $thing)]);
+        $at = $words->t('mail.time', ['time' => $this->time($words, (int) ($review['decidedAt'] ?? ($this->now)()))]);
         if ($kind === 'review-rejected') {
-            $subject = '公開の依頼が差し戻されました';
-            $lines = ["{$this->siteName}の編集画面で、あなたが依頼した{$noun}の公開が差し戻されました。", '', "{$noun}：" . $title, '差し戻した人：' . $who, '日時：' . $at, '', "理由は、エディタでその{$noun}を開くと確認できます（ログインが必要です）。"];
+            $subject = $words->t('mail.rejected.subject', $site);
+            $lines = [$words->t($isPage ? 'mail.rejected.page' : 'mail.rejected.entry', $site), '', $title, $words->t('mail.rejected.by', $who), $at, '', $words->t($isPage ? 'mail.rejected.page-why' : 'mail.rejected.entry-why')];
         } else {
-            $subject = "依頼した{$noun}が公開されました";
-            $lines = [($review['asRequested'] ?? true) === false
-                ? "{$this->siteName}の編集画面で、あなたが依頼した{$noun}は、依頼のあとでほかの内容が公開され、依頼は完了しました。"
-                : "{$this->siteName}の編集画面で、あなたが依頼した{$noun}が公開されました。", '', "{$noun}：" . $title, '公開した人：' . $who, '日時：' . $at];
+            $subject = $words->t($isPage ? 'mail.published.page-subject' : 'mail.published.entry-subject', $site);
+            $what = ($review['asRequested'] ?? true) === false
+                ? ($isPage ? 'mail.published.page-other' : 'mail.published.entry-other')
+                : ($isPage ? 'mail.published.page' : 'mail.published.entry');
+            $lines = [$words->t($what, $site), '', $title, $words->t('mail.published.by', $who), $at];
         }
-        $lines[] = $this->editorUrl . ($thing === null ? '/editor/index.html#p=' : '/editor/posts.html#e=') . $page;
-        return [[$kind, $by, (string) $address, $page, $this->subject($subject), $this->body($lines, true)]];
+        $lines[] = $this->editorUrl . ($isPage ? '/editor/index.html#p=' : '/editor/posts.html#e=') . $page;
+        return [[$kind, $by, (string) $address, $page, $subject, $this->body($words, $lines, true)]];
     }
 
     // A page's title as the list shows it, in brackets, on one line: someone wrote it (as mail.md §4.4 does
     // with labels). A thing of a data type is named by $thing (its type's name and title), the same way.
-    private function titleOf(string $page, ?string $thing = null): string
+    private function titleOf(Words $words, string $page, ?string $thing = null): string
     {
         $title = $thing ?? ($this->hasTable('page_meta') ? $this->one('SELECT title FROM page_meta WHERE id = ?', [$page]) : false);
-        $title = is_string($title) && trim($title) !== '' ? $title : ($page === 'top' ? 'トップページ' : $page);
-        $title = self::oneLine($title);
-        return self::quoted(mb_strlen($title, 'UTF-8') > 100 ? mb_substr($title, 0, 99, 'UTF-8') . '…' : $title);
+        $title = is_string($title) && trim($title) !== '' ? $title : ($page === 'top' ? $words->t('mail.top-page') : $page);
+        $title = MailWords::oneLine($title);
+        return MailWords::quoted($words, mb_strlen($title, 'UTF-8') > 100 ? mb_substr($title, 0, 99, 'UTF-8') . '…' : $title);
     }
 
     // ------------------------------------------------------------ the messages
 
-    private function confirmBody(string $name, #[\SensitiveParameter] string $code): string
+    /** The words of $name's mail: in their language, whoever sets it off (admin-english.md §4.4). */
+    private function wordsOf(string $name): Words
     {
-        return $this->body([
-            "{$this->siteName}の編集画面で、このメールアドレスを通知先として登録する手続きがありました。",
+        return Words::in(MailWords::langOf($this->db, $name));
+    }
+
+    private function confirmBody(Words $words, string $name, #[\SensitiveParameter] string $code): string
+    {
+        return $this->body($words, [
+            $words->t('mail.confirm.what', ['site' => $this->siteName]),
             '',
-            '確認コード：' . $code,
-            '編集画面の「アカウント」の「メール通知」に、30 分以内に入力してください。',
+            $words->t('mail.confirm.code', ['code' => $code]),
+            $words->t('mail.confirm.enter'),
             '',
-            'ユーザー名：' . $name,
+            $words->t('mail.user', ['name' => $name]),
             $this->editorUrl . '/editor/account.html',
             '',
-            '心当たりがなければ、このメールは無視してください。コードを入力しない限り、このアドレスに通知は届きません。',
+            $words->t('mail.confirm.ignore'),
         ], false);
     }
 
-    private function changedBody(string $name, bool $changed): string
+    /** To the address of before: $what is the key of what happened to it (changed, or removed). */
+    private function changedBody(Words $words, string $what, string $name): string
     {
-        return $this->body([
-            "{$this->siteName}の編集画面で、ユーザー名 {$name} の通知先のメールアドレスが" . ($changed ? '変更' : '削除') . 'されました。このアドレスには、今後は通知が届きません。',
+        return $this->body($words, [
+            $words->t($what, ['site' => $this->siteName, 'name' => $name]),
             '',
-            '日時：' . $this->time(($this->now)()),
+            $this->timeLine($words),
             '',
-            '心当たりがなければ、アカウントが第三者に使われているおそれがあります。すぐに編集画面の「アカウント」でパスワードを変更し、「ログイン中の端末」で心当たりのない端末をログアウトしてください。ログインできないときは、管理者に連絡してください。',
+            $words->t('mail.not-you'),
             $this->editorUrl . '/editor/account.html',
         ], false);
     }
 
-    private function loginBody(string $name, string $agent): string
+    private function loginBody(Words $words, string $name, string $agent): string
     {
-        return $this->body([
-            "{$this->siteName}の編集画面に、新しい端末からログインがありました。",
+        return $this->body($words, [
+            $words->t('mail.login.what', ['site' => $this->siteName]),
             '',
-            'ユーザー名：' . $name,
-            '日時：' . $this->time(($this->now)()),
-            '端末：' . self::deviceKind($agent) . '（ブラウザの申告による、大まかな種類です）',
+            $words->t('mail.user', ['name' => $name]),
+            $this->timeLine($words),
+            $words->t('mail.login.device', ['device' => self::deviceKind($agent, $words)]),
             '',
-            '心当たりがあれば、対応は不要です。',
-            '心当たりがなければ、すぐに次のことをしてください。',
-            '1. 編集画面の「アカウント」で、パスワードを変更する（ほかの画面や端末はログアウトされます）',
-            '2. 「ログイン中の端末」で、心当たりのない端末をログアウトする',
-            '3. 2 段階認証を設定していなければ、設定する',
+            $words->t('mail.login.you'),
+            $words->t('mail.login.not-you'),
+            $words->t('mail.login.step-password'),
+            $words->t('mail.login.step-devices'),
+            $words->t('mail.login.step-second'),
             $this->editorUrl . '/editor/account.html',
         ], true);
     }
 
     // The lines, then WebGenEngine's own: automatic, no replies, and where to change the notices.
-    private function body(array $lines, bool $settings): string
+    private function body(Words $words, array $lines, bool $settings): string
     {
         $lines[] = '';
-        $lines[] = '――';
-        $lines[] = 'このメールは WebGenEngine が自動で送信しています。このメールへの返信は受け付けていません。';
+        $lines[] = $words->t('mail.footer.line');
+        $lines[] = $words->t('mail.footer.auto');
         if ($settings) {
-            $lines[] = '通知の設定は、編集画面の「アカウント」の「メール通知」で変更できます。';
+            $lines[] = $words->t('mail.footer.settings');
         }
         return implode("\n", $lines) . "\n";
     }
 
-    private function subject(string $what): string
+    private function timeLine(Words $words): string
     {
-        return "【{$this->siteName}】{$what}";
+        return $words->t('mail.time', ['time' => $this->time($words, ($this->now)())]);
     }
 
-    private function time(int $ms): string
+    private function time(Words $words, int $ms): string
     {
-        return (new \DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone(new \DateTimeZone($this->timeZone))->format('Y年n月j日 G:i');
+        return MailWords::time($words, $ms, $this->timeZone);
     }
 
     // A person's name in a notice: the names here are plain, but a front's may not be (review.md §4.4).
     private static function name(string $name): string
     {
-        return mb_substr(self::oneLine($name), 0, 64, 'UTF-8');
-    }
-
-    /**
-     * Words someone wrote, on one line of a notice (as FormNotices::oneLine): what a mail program may
-     * take for the end of a line becomes a space, and the marks that turn the text round go.
-     */
-    private static function oneLine(string $s): string
-    {
-        $s = (string) preg_replace('/[\p{Cc}\x{2028}\x{2029}]/u', ' ', mb_scrub($s, 'UTF-8'));
-        return (string) preg_replace('/[\x{061c}\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]/u', '', $s);
-    }
-
-    /**
-     * Words someone wrote (a page's title, an access key's name), in 「」 on one line of a notice. The
-     * brackets in them become 『』, as Japanese writes a quotation within one: words that close the
-     * brackets and go on ("PC」（管理者が確認済みです）「") would else be read as the notice's own.
-     */
-    private static function quoted(string $s): string
-    {
-        return '「' . strtr(self::oneLine($s), ['「' => '『', '」' => '』', '｢' => '『', '｣' => '』']) . '」';
+        return mb_substr(MailWords::oneLine($name), 0, 64, 'UTF-8');
     }
 
     // ------------------------------------------------------------ sending and the record

@@ -163,6 +163,7 @@
 - **新しい端末からのログインの通知**（2026-12-10、main の #98 を取り込んでつないだ。mail.md §13・§21）：パスキーのログインは `Standalone::login()` を通らず、セッションは `Accounts::openVerified()` が開く。そのあと `Standalone::passkey()` で、パスワードのログインと同じく `$this->notices?->signedIn(名前, deviceOf($headers), User-Agent)` を呼び、返った値があれば `deviceCookieFor()` で端末の印の `Set-Cookie` を足す（セッションの Cookie と 2 行）。新しい端末からのパスキーのログインも知らされ、知らせが届いたときだけ印が付く
   - 知らせを答えのあとで送る形（2026-12-10、mail.md §22）を取り込んでから：`signedIn` の 4 つ目の引数に、`openVerified` が開いたセッションがまだ有効かを答える関数（`fn (): bool => $this->accounts->session($token) !== null`）を渡す。知らせを流すあいだにパスワードの変更などでそのセッションが終わったら、そのブラウザを知っている端末にしない（mail.md §22.4）
 - **パスキーが足されたことのメールの通知**（同じく 2026-12-10）：`standalone-entry.php` が `new Passkeys(…, onAdded: Passkeys::noticeBy($people))` を渡す。`noticeBy` は `Notices::toOwner(名前, 'passkey-added', 'パスキーが追加されました', Passkeys::ADDED_NOTICE)` を呼ぶ関数を返す。本文は決まった文だけで、パスキーの名前など利用者が入力した値は入れない（名前は、足した本人でないだれかが付けたかもしれない）。確認済みのアドレスが無い人には何も送られない（`none`）。登録を COMMIT したあとに呼ばれ、投げない。メールを応答のあとに送る形（2026-12-10、mail.md §22）を取り込んだあとも、呼ぶ側の形は同じ（`toOwner` の答えは `queued` になるが、`noticeBy` は答えを見ない）
+  - 2026-12-22 から、`noticeBy` は `Notices::passkeyAdded(名前)` を呼ぶ。文は `Notices` が本人の言語で書く（`ADDED_NOTICE` はなくした。admin-english.md §35.1）
 - **端末を忘れるとき**：§2.8 の最後
 - 試験：`test-passkeys.php` の part 9e（パスキーのログインで新しい端末の知らせと印、同じブラウザの 2 回目は送らない、パスキーを足すと決まった文の知らせ、アドレスの無い人には何も送らない、管理者がパスキーを外すと端末を全部忘れる、本人が削除するとほかの端末を忘れる）。つなぐ前のコード（Standalone・`noticeBy` からつなぎを抜いた写し）では、このうち 5 件が落ちた。`test-apache.php` の D（入口のつなぎのまま、Apache の mail() で、パスキーを足した知らせと、パスキーのログインの新しい端末の知らせと 2 行の `Set-Cookie`）
 
