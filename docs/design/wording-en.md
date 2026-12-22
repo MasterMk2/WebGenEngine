@@ -341,6 +341,25 @@
 | 元に戻す（記事・ファイル） | Move back / put back | 切り替えそのものは「Undo」 |
 | （アドレスが）リンク切れになる | Stops working | |
 | ドキュメントルート | Document root | ウェブサーバーの設定 |
+### 3.x 段 5e で使った言葉（案。2026-12-22）
+
+インポートの報告（サーバーが返す文）で使った。画面の側（段 4a・4b）と同じ言葉は載せない。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| アドレスの対応表 | Table of old and new URLs | `content/links.json` |
+| 部品（ページに置くもの） | Block | 「HTML」の部品は “HTML” block |
+| 再利用ブロック | Reusable block | WordPress の名前 |
+| 仮の名前 | Placeholder name | サイト名が無いとき |
+| 検索結果のタイトル | Search result title | エディタの欄の名前 |
+| エディタの右の欄 | Settings panel on the right of the editor | |
+| お問い合わせフォームの部品 | “Contact form” block | |
+| 識別名（フォームの） | Identifier | |
+| 番号 5（WordPress の） | ID 5 | |
+| （名前なし） | (no name) | ファイルの名前が無いとき |
+| 〜から後はインポートしていません | Nothing from here on was imported | |
+| 移せない値 | Values that could not be imported | |
+| ヘッダーは作成しません（区画が主語の文） | Header: not created, because … | 「{area}: …」の形。冠詞と数を文の中で決めない |
 
 ## 4. 試験と見直し
 

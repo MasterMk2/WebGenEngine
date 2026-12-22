@@ -22,6 +22,8 @@ namespace WebGenEngine\Server;
 use PDO;
 use WebGenEngine\Source\SourceFormat;
 
+require_once __DIR__ . '/Words.php';
+
 final class WpThemeParts
 {
     /**
@@ -65,24 +67,24 @@ final class WpThemeParts
     public const LAYOUT_COMPONENTS = ['Content', 'PostTitle', 'PostDate', 'PostTerms', 'PostPager', 'ListTitle', 'PostList', 'Aside', 'Part'];
     /** The parts people make a classic theme's import may make at once at most (its sidebars). */
     public const MAX_SOURCE_PARTS = 10;
-    /** Each area in the screen's words (wording.md §3.8 for the layouts). */
+    /** Each area's name, by its key (wording.md §3.8 for the layouts; wordsOf() says it). */
     private const AREA_WORDS = [
-        'header' => 'ヘッダー', 'footer' => 'フッター', 'top' => 'トップページ',
-        'post' => 'レイアウト（記事）', 'posts' => 'レイアウト（記事一覧）', 'page' => 'レイアウト（ページ）', 'front' => 'レイアウト（トップ）',
+        'header' => 'import-theme.area.header', 'footer' => 'import-theme.area.footer', 'top' => 'import-theme.area.top',
+        'post' => 'import-theme.area.post', 'posts' => 'import-theme.area.posts', 'page' => 'import-theme.area.page', 'front' => 'import-theme.area.front',
     ];
     /** A part's pictures listed at most (all are counted). */
     private const IMAGES_LISTED = 50;
     /** The PHP a pattern may print as its words: a translation call that prints, or one echoed. */
     private const PRINTS = ['esc_html_e', 'esc_attr_e', '_e', '_ex'];
     private const RETURNS = ['__', 'esc_html__', 'esc_attr__', '_x', 'esc_html_x', 'esc_attr_x'];
-    /** Why a part is not made. */
+    /** Why a part is not made, by its key. */
     private const REFUSED = [
-        'too-big' => 'パーツやパターンを展開すると大きすぎるため、インポートできません（展開して約 4 MB・200 個まで）。',
-        'too-big-file' => 'パーツやパターンを展開すると大きすぎるため、インポートできません（展開して約 4 MB・200 個まで）。',
-        'too-many' => '部品が多すぎるため、インポートできません（このサーバーで 1 つのパーツに作成できる部品の数を超えています）。',
-        'too-long' => '変換すると大きすぎるため、インポートできません（2,000,000 バイトまで）。',
-        'unconvertible' => '変換できませんでした。',
-        'empty' => '変換できる内容がありませんでした（下の「変換できなかった箇所」を確認してください）。',
+        'too-big' => 'import-theme.refused.too-big',
+        'too-big-file' => 'import-theme.refused.too-big',
+        'too-many' => 'import-theme.refused.too-many',
+        'too-long' => 'import-theme.refused.too-long',
+        'unconvertible' => 'import-theme.refused.unconvertible',
+        'empty' => 'import-theme.refused.empty',
     ];
 
     /** @var \Closure(): int */
@@ -128,7 +130,7 @@ final class WpThemeParts
             return $this->fromSources($input);
         }
         if (!class_exists(\DOMDocument::class)) {
-            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、テーマのファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）。')];
+            return [503, self::refusal('import-unavailable', Words::say('import-theme.refused.unavailable'))];
         }
         $limit = self::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
         // A body over the server's post_max_size arrives empty.
@@ -157,7 +159,7 @@ final class WpThemeParts
         } catch (\Throwable $e) {
             // What happened is the log's (it names files and lines), never the answer's.
             error_log('wge: a theme\'s header and footer: ' . get_class($e) . ': ' . $e->getMessage());
-            return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください。')];
+            return [500, self::refusal('import-failed', Words::say('import.refused.failed'))];
         }
     }
 
@@ -189,15 +191,15 @@ final class WpThemeParts
     private static function readFiles(array $files, int $limit): array
     {
         if ($files === [] || !array_is_list($files)) {
-            throw new ImportRefused(422, 'import-invalid', 'ファイルを選択してください。');
+            throw new ImportRefused(422, 'import-invalid', Words::say('import-theme.refused.no-files'));
         }
         if (count($files) > self::MAX_FILES) {
-            throw new ImportRefused(422, 'import-invalid', '一度に選択できるファイルは ' . self::MAX_FILES . ' 個までです。');
+            throw new ImportRefused(422, 'import-invalid', Words::say('import-theme.refused.too-many-files', ['max' => self::MAX_FILES]));
         }
         $out = ['parts' => [], 'templates' => [], 'patterns' => [], 'list' => []];
         foreach ($files as $file) {
             if (!is_array($file) || !is_string($file['name'] ?? null) || !is_string($file['text'] ?? null) || !is_bool($file['edited'] ?? false)) {
-                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+                throw new ImportRefused(400, 'bad-request', Words::say('import-theme.refused.bad-request'));
             }
         }
         // The site editor's first (in the order sent): a theme's file of the same name then comes after
@@ -211,13 +213,13 @@ final class WpThemeParts
             $text = $file['text'];
             $total += strlen($text);
             if (strlen($text) > self::MAX_FILE) {
-                throw new ImportRefused(413, 'import-too-large', "「{$name}」は大きすぎます（1 つのファイルは " . self::megabytes(self::MAX_FILE) . ' まで）。');
+                throw new ImportRefused(413, 'import-too-large', Words::say('import-theme.refused.file-too-large', ['file' => $name, 'limit' => self::megabytes(self::MAX_FILE)]));
             }
             if ($total > $limit) {
                 throw new ImportRefused(413, 'import-too-large', self::tooLarge($limit));
             }
             if (!mb_check_encoding($text, 'UTF-8')) {
-                throw new ImportRefused(422, 'import-invalid', "「{$name}」は UTF-8 のテキストではありません。テーマのフォルダのファイルをそのまま選択してください。");
+                throw new ImportRefused(422, 'import-invalid', Words::say('import-theme.refused.file-encoding', ['file' => $name]));
             }
             $text = (string) preg_replace('/^\xEF\xBB\xBF/', '', $text);
             $lower = strtolower(basename(str_replace('\\', '/', $name)));
@@ -225,31 +227,32 @@ final class WpThemeParts
                 $slug = substr($lower, 0, -5);
                 $what = in_array($folder, self::TEMPLATE_FOLDERS, true) ? 'template' : ($folder === null || in_array($folder, self::PART_FOLDERS, true) ? 'part' : null);
                 $set = $what === 'template' ? 'templates' : 'parts';
-                $words = $what === 'template' ? 'テンプレート' : 'パーツ';
                 if ($what === null || ($edited && $folder === null)) {
-                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'parts・templates フォルダのほかの .html は読み込みません。'];
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => Words::say('import-theme.file.other-html')];
                 } elseif (preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/D', $slug) !== 1) {
-                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => $words . 'の名前は英小文字・数字・ハイフン・アンダースコアにしてください。'];
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => Words::say($what === 'template' ? 'import-theme.file.template-name' : 'import-theme.file.part-name')];
                 } elseif (isset($out[$set][$slug])) {
-                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => $out[$set][$slug]['edited'] ? 'サイトエディターで変更した同じ名前の' . $words . 'を使います。' : '同じ名前の' . $words . 'がすでに選択されています。'];
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => $out[$set][$slug]['edited']
+                        ? Words::say($what === 'template' ? 'import-theme.file.template-edited' : 'import-theme.file.part-edited')
+                        : Words::say($what === 'template' ? 'import-theme.file.template-twice' : 'import-theme.file.part-twice')];
                 } else {
                     $out[$set][$slug] = ['name' => $name, 'markup' => $text, 'php' => [], 'edited' => $edited];
                     $out['list'][] = ['name' => $name, 'kind' => $what, 'slug' => $slug] + ($edited ? ['edited' => true] : []);
                 }
             } elseif ($edited) {
-                $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'parts・templates フォルダのほかの .html は読み込みません。'];
+                $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => Words::say('import-theme.file.other-html')];
             } elseif (str_ends_with($lower, '.php')) {
                 $pattern = self::readPattern($text);
                 if ($pattern === null) {
-                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'WordPress のパターンのファイルではありません（先頭のコメントに Slug がありません）。'];
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => Words::say('import-theme.file.not-a-pattern')];
                 } elseif (isset($out['patterns'][$pattern['slug']])) {
-                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => '同じ名前（Slug）のパターンがすでに選択されています。'];
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => Words::say('import-theme.file.pattern-twice')];
                 } else {
                     $out['patterns'][$pattern['slug']] = ['name' => $name, 'markup' => $pattern['markup'], 'php' => $pattern['php']];
                     $out['list'][] = ['name' => $name, 'kind' => 'pattern', 'slug' => $pattern['slug'], 'title' => $pattern['title']];
                 }
             } else {
-                $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'パーツ（.html）とパターン（.php）のほかは読み込みません。'];
+                $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => Words::say('import-theme.file.not-read')];
             }
         }
         return $out;
@@ -270,12 +273,12 @@ final class WpThemeParts
         if ($sent === null) {
             return [null, 0];
         }
-        $bad = static fn (): ImportRefused => new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+        $bad = static fn (): ImportRefused => new ImportRefused(400, 'bad-request', Words::say('import-theme.refused.bad-request'));
         if (!is_array($sent) || !is_array($sent['site'] ?? null) || !is_array($sent['posts'] ?? null) || !array_is_list($sent['posts'])) {
             throw $bad();
         }
         if (count($sent['posts']) > self::MAX_NAVIGATIONS) {
-            throw new ImportRefused(422, 'import-invalid', 'エクスポートファイルのナビゲーションは、一度に ' . self::MAX_NAVIGATIONS . ' 個まで送れます。');
+            throw new ImportRefused(422, 'import-invalid', Words::say('import-theme.refused.too-many-navigations', ['max' => self::MAX_NAVIGATIONS]));
         }
         $addresses = [];
         foreach (['blog', 'link', 'site'] as $key) {
@@ -295,10 +298,10 @@ final class WpThemeParts
             }
             $id = $p['id'];
             if (strlen($p['text']) > self::MAX_FILE) {
-                throw new ImportRefused(413, 'import-too-large', "エクスポートファイルのナビゲーション（番号 {$id}）は大きすぎます（1 つ " . self::megabytes(self::MAX_FILE) . ' まで）。');
+                throw new ImportRefused(413, 'import-too-large', Words::say('import-theme.refused.navigation-too-large', ['id' => $id, 'limit' => self::megabytes(self::MAX_FILE)]));
             }
             if (!mb_check_encoding($p['text'], 'UTF-8') || !mb_check_encoding($p['title'], 'UTF-8')) {
-                throw new ImportRefused(422, 'import-invalid', "エクスポートファイルのナビゲーション（番号 {$id}）は UTF-8 のテキストではありません。");
+                throw new ImportRefused(422, 'import-invalid', Words::say('import-theme.refused.navigation-encoding', ['id' => $id]));
             }
             $bytes += strlen($p['text']);
             $posts[$id] = ['id' => $id, 'title' => $p['title'], 'date' => $p['date'], 'markup' => str_replace(["\r\n", "\r"], "\n", $p['text'])];
@@ -413,7 +416,7 @@ final class WpThemeParts
             if (is_array($said) && array_key_exists($kind, $said)) {
                 $name = $said[$kind];
                 if ($name !== null && (!is_string($name) || !isset($byName[self::fileName($name)]))) {
-                    throw new ImportRefused(422, 'import-invalid', self::AREA_WORDS[$kind] . 'にするファイルは、選択したテンプレート（templates フォルダの .html）から選んでください。');
+                    throw new ImportRefused(422, 'import-invalid', Words::say('import-theme.refused.not-a-template', ['area' => self::wordsOf($kind)]));
                 }
                 $out[$kind] = $name === null ? null : $byName[self::fileName($name)];
                 continue;
@@ -441,7 +444,7 @@ final class WpThemeParts
             foreach (array_keys(self::AREAS) as $area) {
                 $name = $said[$area] ?? null;
                 if ($name !== null && (!is_string($name) || !isset($byName[self::fileName($name)]))) {
-                    throw new ImportRefused(422, 'import-invalid', self::AREA_WORDS[$area] . 'にするファイルは、選択したパーツ（.html）から選んでください。');
+                    throw new ImportRefused(422, 'import-invalid', Words::say('import-theme.refused.not-a-part', ['area' => self::wordsOf($area)]));
                 }
                 $out[$area] = $name === null ? null : $byName[self::fileName($name)];
             }
@@ -565,16 +568,16 @@ final class WpThemeParts
                 error_log('wge: a theme\'s ' . $area . ' was not converted: ' . get_class($e) . ': ' . $e->getMessage());
                 [$made, $reason] = [null, 'unconvertible'];
             }
-            $part += ['notes' => $made['notes'] ?? [], 'images' => array_slice($made['images'] ?? [], 0, self::IMAGES_LISTED), 'imageCount' => count($made['images'] ?? [])];
+            $part += ['notes' => WpContent::said($made['notes'] ?? []), 'images' => array_slice($made['images'] ?? [], 0, self::IMAGES_LISTED), 'imageCount' => count($made['images'] ?? [])];
             if ($made === null || $reason !== null) {
-                $parts[] = $part + ['action' => 'refused', 'reason' => $reason, 'message' => self::REFUSED[$reason] ?? self::REFUSED['unconvertible']];
+                $parts[] = $part + ['action' => 'refused', 'reason' => $reason, 'message' => self::whyNot($reason)];
                 continue;
             }
             $source = $made['source'];
             // The names read aloud, the pictures and the slots held as a classic theme's (the review of #200, L-1).
             $other = $this->componentsOutside($source, false, true);
             if ($other !== []) {
-                $parts[] = $part + ['action' => 'refused', 'reason' => 'unexpected', 'message' => self::unexpected($other, self::AREA_WORDS[$area])];
+                $parts[] = $part + ['action' => 'refused', 'reason' => 'unexpected', 'message' => self::unexpected($other, self::wordsOf($area))];
                 continue;
             }
             $action = match (true) {
@@ -623,18 +626,18 @@ final class WpThemeParts
         $for = $this->api->forImport();
         $skip = array_values(array_filter([$assign['header'], $assign['footer']], 'is_string'));
         $sidebars = [];
-        $made = function (\Closure $convert, string $words) {
+        $made = function (\Closure $convert, string $what) {
             try {
                 $out = $convert();
                 return [$out, null];
             } catch (ContentTooBig $e) {
                 return [null, $e->reason];
             } catch (\Throwable $e) {
-                error_log('wge: a theme\'s ' . $words . ' was not converted: ' . get_class($e) . ': ' . $e->getMessage());
+                error_log('wge: a theme\'s ' . $what . ' was not converted: ' . get_class($e) . ': ' . $e->getMessage());
                 return [null, 'unconvertible'];
             }
         };
-        $info = static fn (?array $out, string $file): array => ['file' => $file, 'notes' => $out['notes'] ?? [], 'images' => array_slice($out['images'] ?? [], 0, self::IMAGES_LISTED), 'imageCount' => count($out['images'] ?? [])];
+        $info = static fn (?array $out, string $file): array => ['file' => $file, 'notes' => WpContent::said($out['notes'] ?? []), 'images' => array_slice($out['images'] ?? [], 0, self::IMAGES_LISTED), 'imageCount' => count($out['images'] ?? [])];
         foreach (array_keys(self::TEMPLATE_ORDER) as $kind) {
             $id = self::LAYOUT_AREAS[$kind];
             $slug = $assign[$kind] ?? null;
@@ -644,10 +647,10 @@ final class WpThemeParts
             }
             $file = $files['templates'][$slug]['name'];
             if ($this->api->layoutKind($id) === null) {
-                $parts[] = ['id' => $id, 'area' => $kind, 'file' => $file, 'now' => $this->partState($id), 'action' => 'refused', 'reason' => 'no-layout', 'message' => 'このサイトでは、' . self::AREA_WORDS[$kind] . 'を作成できません。'];
+                $parts[] = ['id' => $id, 'area' => $kind, 'file' => $file, 'now' => $this->partState($id), 'action' => 'refused', 'reason' => 'no-layout', 'message' => Words::say('import-theme.refused.no-layout', ['area' => self::wordsOf($kind)])];
                 continue;
             }
-            [$out, $reason] = $made(fn (): array => $content->template($files['templates'][$slug]['markup'], $kind, $theme + ['self' => 'template:' . $slug, 'skip' => $skip]), self::AREA_WORDS[$kind]);
+            [$out, $reason] = $made(fn (): array => $content->template($files['templates'][$slug]['markup'], $kind, $theme + ['self' => 'template:' . $slug, 'skip' => $skip]), 'layout of ' . $kind);
             $more = $info($out, $file);
             if ($out !== null && $reason === null && $out['source'] === null) {
                 $reason = $out['plain'] ? 'plain' : (($out['deep'] ?? false) ? 'deep' : 'template-missing');
@@ -664,21 +667,22 @@ final class WpThemeParts
         $n = 0;
         foreach ($sidebars as $name => $partSlug) {
             $id = Site::PART_PREFIX . $name;
+            // The part's name to show, which is the site's own (not in the words of who imports).
             // (Numbered: a name of the theme's in the name to show could be longer than a part's name may be.)
             $label = ++$n === 1 ? 'サイドバー' : 'サイドバー ' . $n;
             // The parts people make an import may make at once, as a classic theme's (MAX_SOURCE_PARTS):
             // past them, refused, and the layouts that use them with them.
             if ($n > self::MAX_SOURCE_PARTS) {
-                $parts[] = ['id' => $id, 'area' => 'part', 'name' => $name, 'label' => $label, 'file' => $files['parts'][$partSlug]['name'], 'now' => $this->partState($id), 'action' => 'refused', 'reason' => 'too-many-parts', 'message' => '一度に作成できるサイドバーの共通パーツは ' . self::MAX_SOURCE_PARTS . ' 個までです。'];
+                $parts[] = ['id' => $id, 'area' => 'part', 'name' => $name, 'label' => $label, 'file' => $files['parts'][$partSlug]['name'], 'now' => $this->partState($id), 'action' => 'refused', 'reason' => 'too-many-parts', 'message' => Words::say('import-theme.refused.too-many-parts', ['max' => self::MAX_SOURCE_PARTS])];
                 continue;
             }
-            [$out, $reason] = $made(fn (): array => $content->sidebar($files['parts'][$partSlug]['markup'], $theme + ['self' => 'part:' . $partSlug]), '共通パーツ「' . $label . '」');
+            [$out, $reason] = $made(fn (): array => $content->sidebar($files['parts'][$partSlug]['markup'], $theme + ['self' => 'part:' . $partSlug]), 'sidebar ' . $n);
             $more = ['name' => $name, 'label' => $label] + $info($out, $files['parts'][$partSlug]['name']);
             if ($out !== null && $reason === null && $out['empty']) {
                 $reason = 'empty';
             }
             if ($reason !== null) {
-                $parts[] = ['id' => $id, 'area' => 'part'] + $more + ['now' => $this->partState($id), 'action' => 'refused', 'reason' => $reason, 'message' => self::REFUSED[$reason] ?? self::REFUSED['unconvertible']];
+                $parts[] = ['id' => $id, 'area' => 'part'] + $more + ['now' => $this->partState($id), 'action' => 'refused', 'reason' => $reason, 'message' => self::whyNot($reason)];
                 continue;
             }
             $this->planOne('part', $id, $out['source'], $more, $for, $parts, $writes, true);
@@ -686,17 +690,22 @@ final class WpThemeParts
         $this->refuseLayoutsOfRefusedParts($parts, $writes);
     }
 
+    /** Why a part is not made, in the screen's words. */
+    private static function whyNot(string $reason): string
+    {
+        return Words::say(self::REFUSED[$reason] ?? self::REFUSED['unconvertible']);
+    }
+
     /** Why a template makes no layout, in the screen's words. */
     private static function notMade(string $reason, string $kind, ?string $missing): string
     {
-        $words = self::AREA_WORDS[$kind];
+        $area = ['area' => self::wordsOf($kind)];
+        $list = $missing === 'PostList';
         return match ($reason) {
-            'plain' => 'テンプレートは本文だけのため、' . $words . 'は作成しません（今の決まった見た目と同じです）。',
-            'deep' => 'テンプレートのグループなどの入れ子が深すぎるため、' . ($missing === 'PostList' ? '記事の一覧' : '本文') . 'の場所を読めませんでした。' . $words . 'は作成しません。',
-            'template-missing' => $missing === 'PostList'
-                ? 'テンプレートに記事の一覧（クエリーループのブロック）が無いため、' . $words . 'は作成しません。'
-                : 'テンプレートに本文（投稿コンテンツのブロック）が無いため、' . $words . 'は作成しません。',
-            default => self::REFUSED[$reason] ?? self::REFUSED['unconvertible'],
+            'plain' => Words::say('import-theme.refused.plain', $area),
+            'deep' => Words::say($list ? 'import-theme.refused.list-deep' : 'import-theme.refused.content-deep', $area),
+            'template-missing' => Words::say($list ? 'import-theme.refused.no-list' : 'import-theme.refused.no-content', $area),
+            default => self::whyNot($reason),
         };
     }
 
@@ -723,7 +732,7 @@ final class WpThemeParts
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
         } catch (\Throwable $e) {
             error_log('wge: a classic theme\'s header, footer and top page: ' . get_class($e) . ': ' . $e->getMessage());
-            return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください。')];
+            return [500, self::refusal('import-failed', Words::say('import.refused.failed'))];
         }
     }
 
@@ -742,7 +751,7 @@ final class WpThemeParts
         if ($refused !== null) {
             throw new ImportRefused(409, 'import-site', $refused);
         }
-        $bad = static fn () => new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+        $bad = static fn () => new ImportRefused(400, 'bad-request', Words::say('import-theme.refused.bad-request'));
         if ($sources === [] || array_is_list($sources) || array_diff(array_keys($sources), [...array_keys(self::SOURCE_AREAS), 'parts']) !== []) {
             throw $bad();
         }
@@ -768,7 +777,7 @@ final class WpThemeParts
             $total += strlen($p['source']);
         }
         if ($total > $limit) {
-            throw new ImportRefused(413, 'import-too-large', '変換したヘッダー・フッター・トップページ・レイアウト・サイドバーが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。');
+            throw new ImportRefused(413, 'import-too-large', Words::say('import-theme.refused.sources-too-large', ['limit' => self::megabytes($limit)]));
         }
         $parts = [];
         $writes = [];
@@ -845,7 +854,7 @@ final class WpThemeParts
                 unset($writes[$p['id']], $p['confirm']);
                 $p['action'] = 'refused';
                 $p['reason'] = 'part-refused';
-                $p['message'] = '共通パーツ（ソースでの名前：' . implode('・', $named) . '）を作成できないため、' . self::AREA_WORDS[$p['area']] . 'も作成できません。';
+                $p['message'] = Words::say('import-theme.refused.part-refused', ['names' => self::listed($named), 'area' => self::wordsOf($p['area'])]);
             }
         }
         unset($p);
@@ -854,7 +863,13 @@ final class WpThemeParts
     /** An area, or a part people make (area "part") with its name to show, in the screen's words. */
     private static function wordsOf(string $area, mixed $label = null): string
     {
-        return $area === 'part' ? '共通パーツ「' . (is_string($label) ? $label : '') . '」' : self::AREA_WORDS[$area];
+        return $area === 'part' ? Words::say('import-theme.area.part', ['label' => is_string($label) ? $label : '']) : Words::say(self::AREA_WORDS[$area]);
+    }
+
+    /** Names one after another, in the screen's words. */
+    private static function listed(array $names): string
+    {
+        return implode(Words::say('import-theme.found.separator'), $names);
     }
 
     /** Why a classic theme's source is not written: [reason, the screen's words], or null. */
@@ -863,15 +878,15 @@ final class WpThemeParts
         $words = self::wordsOf($area, $label);
         // (Neither the parts nor the top page can be deleted: none is in the bin.)
         if ($area === 'top' && !$for['site']) {
-            return ['no-top', 'このサイトにはトップページがありません（ブログだけのサイトのため）。'];
+            return ['no-top', Words::say('import-theme.refused.no-top')];
         }
         // A layout only where the site takes it (its own parts; a post's and a list's with its blog).
         if (isset(self::LAYOUT_AREAS[$area]) && $this->api->layoutKind($id) === null) {
-            return ['no-layout', 'このサイトでは、' . $words . 'を作成できません。'];
+            return ['no-layout', Words::say('import-theme.refused.no-layout', ['area' => $words])];
         }
         if ($area === 'part') {
             if (!Api::partLabelValid($label)) {
-                return ['invalid-label', '共通パーツの表示名は、1 行で 40 文字までにしてください。書字方向を変える文字・表示されない文字・「」は使えません。'];
+                return ['invalid-label', Words::say('import-theme.refused.part-label')];
             }
             $why = $this->api->userPartRefusal($id);
             if ($why !== null) {
@@ -882,7 +897,7 @@ final class WpThemeParts
         if ($problem !== null) {
             // The editor's words for it speak of what is typed in the editor: the code alone here.
             $said = $problem[1];
-            return ['invalid', 'このサイトでは、変換した' . $words . 'を下書きとして保存できません（エラーコード: ' . (string) ($said['code'] ?? $said['reason'] ?? 'invalid') . '）。'];
+            return ['invalid', Words::say('import-theme.refused.not-a-draft', ['area' => $words, 'code' => (string) ($said['code'] ?? $said['reason'] ?? 'invalid')])];
         }
         // A source sent converted (a classic theme's, made in the browser) holds only what that conversion
         // writes; one converted here (a block theme's, $ours) is held by the converter's tests instead, but
@@ -898,7 +913,7 @@ final class WpThemeParts
     /** Why a source holding what componentsOutside found is not written, in the screen's words. */
     private static function unexpected(array $other, string $words): string
     {
-        return 'WordPress のテーマの変換が作らない部品（' . implode('・', $other) . '）があるため、' . $words . 'はインポートできません。';
+        return Words::say('import-theme.refused.unexpected', ['names' => self::listed($other), 'area' => $words]);
     }
 
     /**
@@ -907,7 +922,7 @@ final class WpThemeParts
      * review of E3b, information): a slot (a page fills none of these), a picture other than the
      * placeholder (WpContent::PLACEHOLDER, this site's), a name read aloud (aria-label) with words that
      * turn or hide those around them (Plugins::wordsProblem). $marksOnly: those three alone, whatever the
-     * components (a block theme's source, converted here: the review of #200, L-1).
+     * components (a block theme's source, converted here: the review of #200, L-1). In the screen's words.
      *
      * @return list<string>
      */
@@ -920,24 +935,24 @@ final class WpThemeParts
             $n = array_pop($stack);
             if (!in_array($n->type, ['document', 'text', 'comment'], true)) {
                 if (!$marksOnly && !in_array($n->type, $allowed, true)) {
-                    $out[$n->type] = true;
+                    $out[$n->type] = $n->type;
                 }
                 if (array_key_exists('slot', $n->props)) {
-                    $out[$n->type . ' の slot'] = true;
+                    $out[$n->type . ' slot'] = Words::say('import-theme.found.slot', ['part' => $n->type]);
                 }
                 if ($n->type === 'Image' && ($n->props['src'] ?? null) !== WpContent::PLACEHOLDER) {
-                    $out['仮の写真でない Image'] = true;
+                    $out['Image src'] = Words::say('import-theme.found.image');
                 }
                 $named = $n->props['aria-label'] ?? null;
                 if (is_string($named) && $named !== '' && Plugins::wordsProblem($named) !== null) {
-                    $out[$n->type . ' の aria-label'] = true;
+                    $out[$n->type . ' aria-label'] = Words::say('import-theme.found.aria-label', ['part' => $n->type]);
                 }
             }
             foreach ($n->children ?? [] as $kid) {
                 $stack[] = $kid;
             }
         }
-        return array_slice(array_keys($out), 0, 5);
+        return array_slice(array_values($out), 0, 5);
     }
 
     /** The parts a source (one that parses) names (<Part name>), each once. @return list<string> */
@@ -969,19 +984,19 @@ final class WpThemeParts
         $expected = $input['expected'] ?? null;
         $confirmed = $input['confirm'] ?? [];
         if (!is_array($expected) || !is_array($confirmed)) {
-            throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+            throw new ImportRefused(400, 'bad-request', Words::say('import-theme.refused.bad-request'));
         }
         foreach ($plan['writes'] as $id => $w) {
             if (array_key_exists($id, $expected) && $expected[$id] !== null && !is_int($expected[$id])) {
-                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+                throw new ImportRefused(400, 'bad-request', Words::say('import-theme.refused.bad-request'));
             }
-            $words = $w['words'] ?? self::AREA_WORDS[$w['area']];
+            $words = $w['words'] ?? self::wordsOf($w['area']);
             // A part the check had nothing to write for (the same as its draft), changed since: as below.
             if (!array_key_exists($id, $expected)) {
                 throw new ImportRefused(409, 'import-busy', self::busy($words));
             }
             if ($w['confirm'] && !in_array($id, $confirmed, true)) {
-                throw new ImportRefused(409, 'import-confirm', $words . 'には、すでに内容があります。置き換えるときは「今の下書きを置き換える」を選択してください。何も作成していません。');
+                throw new ImportRefused(409, 'import-confirm', Words::say('import-theme.refused.confirm', ['area' => $words]));
             }
         }
         $report = $plan['report'];
@@ -995,7 +1010,7 @@ final class WpThemeParts
                 // Read again under the lock: another screen may have saved the part since the check.
                 $now = $this->partState($id);
                 if ($now['revision'] !== $expected[$id] || $now['revision'] !== $w['revision']) {
-                    throw new ImportRefused(409, 'import-busy', self::busy($w['words'] ?? self::AREA_WORDS[$w['area']]));
+                    throw new ImportRefused(409, 'import-busy', self::busy($w['words'] ?? self::wordsOf($w['area'])));
                 }
                 $state = (new PageStore($this->db, $id, $this->now))->importDraft($w['source']);
                 // A part people make: its name to show (as loadPart gives it), in the same transaction.
@@ -1047,10 +1062,10 @@ final class WpThemeParts
     private static function refusedFor(array $for): ?string
     {
         if ($for['edition']) {
-            return 'エディションのあるサイトには、まだインポートできません。';
+            return Words::say('import.refused.edition');
         }
         if (!$for['site'] && !$for['blog']) {
-            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ホームページ・ブログ）を決めてからインポートしてください。';
+            return Words::say('import.refused.no-site-kind');
         }
         return null;
     }
@@ -1095,7 +1110,7 @@ final class WpThemeParts
     {
         $folder = self::folderOf($name);
         $name = self::line(basename(str_replace('\\', '/', $name)));
-        $name = $name === '' ? '（名前なし）' : $name;
+        $name = $name === '' ? Words::say('import.file.no-name') : $name;
         return mb_substr(($folder === null ? '' : $folder . '/') . $name, 0, 200);
     }
 
@@ -1118,12 +1133,12 @@ final class WpThemeParts
 
     private static function tooLarge(int $limit): string
     {
-        return 'ファイルが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。ヘッダーとフッター、その中で使われているパーツとパターンだけを選択してください。';
+        return Words::say('import-theme.refused.too-large', ['limit' => self::megabytes($limit)]);
     }
 
     private static function busy(string $words): string
     {
-        return '事前チェックのあとで、ほかの画面で' . $words . 'が変更されました。もう一度事前チェックしてください。何も作成していません。';
+        return Words::say('import-theme.refused.busy', ['area' => $words]);
     }
 
     private static function refusal(string $reason, string $message): array

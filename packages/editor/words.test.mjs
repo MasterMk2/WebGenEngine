@@ -89,6 +89,7 @@ const MOVED = {
     'Words.php',
     'standalone-entry.php',
     'trusted-front.php',
+    'Wxr.php',
   ],
 };
 const NOT_YET = {};

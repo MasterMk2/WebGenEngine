@@ -10,6 +10,7 @@ import {
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 /** A word as the Japanese table has it (words/ja/<group>.json). */
 const japanese = (key) => JSON.parse(read(`./words/ja/${key.split('.')[0]}.json`))[key];
+const english = (key) => JSON.parse(read(`./words/en/${key.split('.')[0]}.json`))[key];
 
 // A report in the server's shape (WpImport.php, wp-import.md §5), made up.
 const note = (kind, detail = '', near = '') => ({ kind, message: `${kind} の説明`, detail, near });
@@ -254,12 +255,14 @@ test('the screen says what the server says (third review, L3): インポート�
   assert.doesNotMatch(big, /書き出/);
   assert.ok(big.endsWith('大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。'), big);
   // When this PHP cannot read an export (or a theme's files), the screen says the server's own refusal.
-  const refusal = (file) => read(`../server/${file}`).match(/refusal\('import-unavailable', '([^']+)'\)/)[1];
+  const tables = (lang) => ({ ...JSON.parse(read(`../server/words/${lang}/import.json`)), ...JSON.parse(read(`../server/words/${lang}/import-theme.json`)) });
+  const refusal = (file, lang) => tables(lang)[read(`../server/${file}`).match(/refusal\('import-unavailable', Words::say\('([^']+)'\)\)/)[1]];
   for (const [screen, key, server] of [['./import.mjs', 'import.status.no-reader', 'WpImport.php'], ['./theme-parts.mjs', 'theme-parts.unavailable', 'WpThemeParts.php']]) {
-    const said = refusal(server);
+    const said = refusal(server, 'ja');
     assert.doesNotMatch(said.split('（詳細:')[0], /XML|DOM|HTML/, server);
     assert.ok(read(screen).includes(`words('${key}')`), `${screen} says ${key}`);
     assert.equal(japanese(key), said, `${screen} says ${said}`);
+    assert.equal(english(key), refusal(server, 'en'), `${screen} says it in English too`);
   }
   // The note of a frame not taken in is named apart from an embed made a link, in words.
   assert.doesNotMatch(KIND_LABELS.iframe, /iframe/i);
