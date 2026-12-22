@@ -196,6 +196,26 @@
 | 項目名と値の組 | Label-and-value pairs | カードの `meta` |
 | 詳細設定（項目の） | Advanced | |
 
+### 3.x 段 4a で使った言葉（案。2026-12-22）
+
+「WordPress からインポート」の画面とブロックテーマの取り込みの表（`import`・`theme-parts`・`wp-theme`・`wp-export`）で使った。WordPress の画面の名前は、英語の WordPress の表記にする（Tools → Export、All content、Site Editor、Additional CSS）。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| WordPress からインポート | Import from WordPress | 画面の題名 |
+| 事前チェック | Preview check | まだ何も作らない確認 |
+| 下書きとしてインポート | Import as drafts | ボタン |
+| 仮の写真 | Placeholder photo | |
+| 移行用プラグイン | Migration plugin | 名前は WebGenEngine Exporter |
+| 試験提供 | Beta | |
+| 共通パーツ | Shared part | |
+| インポート前の下書き | Draft before import | 「履歴」（History）の行 |
+| 近い候補 | Closest match | フォント |
+| 端末のフォント | System font | |
+| 余白の段階（WordPress の） | Spacing size | |
+| この内容を反映 | Apply this content | 「保存」（Save）までサイトは変わらない |
+| インポートできなかった項目 | Items that could not be imported | |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること

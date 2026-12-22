@@ -16,6 +16,9 @@
 // What is refused: a zip whose container is wrong (an unknown format, a name not on the list, a file
 // the manifest does not list or lists otherwise, a file that must be there and is not) is refused
 // whole. A JSON file that is wrong inside is refused alone and listed with why; the rest is read.
+// Why is in words (words/ja|en/wp-export.json), but for the place in a file, which is as it is named there.
+
+import { words } from './words.mjs';
 
 /** The version of the export's format this reads (manifest.json's "format"). */
 export const FORMAT = 1;
@@ -216,7 +219,8 @@ export function fileKind(name) {
 }
 
 const refuse = (code, why) => ({ ok: false, code, why });
-const AGAIN = '移行用プラグインでもう一度エクスポートし、作成された zip を選択してください。';
+// A zip that another export would put right: what to do said after why.
+const refuseAgain = (code, why) => refuse(code, [why, words('wp-export.again')].join(words('common.sentence.separator')));
 
 /**
  * Before anything is taken out of the zip: its entries as its central directory says them
@@ -224,9 +228,9 @@ const AGAIN = '移行用プラグインでもう一度エクスポートし、�
  * (the names of the files, without the folders) or { ok: false, code, why }.
  */
 export function checkEntries(entries, zipBytes = 0) {
-  if (!Array.isArray(entries)) return refuse('not-zip', `zip の形式ではありません。${AGAIN}`);
-  if (!(Number.isFinite(zipBytes) && zipBytes <= LIMITS.zipBytes)) return refuse('zip-too-large', 'zip が大きすぎます（1 GB まで）。');
-  if (entries.length > LIMITS.entries) return refuse('too-many-files', `zip の中のファイルが多すぎます（${LIMITS.entries} 個まで）。`);
+  if (!Array.isArray(entries)) return refuseAgain('not-zip', words('wp-export.zip.format'));
+  if (!(Number.isFinite(zipBytes) && zipBytes <= LIMITS.zipBytes)) return refuse('zip-too-large', words('wp-export.zip.too-large'));
+  if (entries.length > LIMITS.entries) return refuse('too-many-files', words('wp-export.zip.too-many', { max: LIMITS.entries }));
   const seen = new Set();
   const files = [];
   let total = 0;
@@ -236,40 +240,40 @@ export function checkEntries(entries, zipBytes = 0) {
   for (const e of entries) {
     const name = isObject(e) && typeof e.name === 'string' ? e.name : '';
     const shown = shownName(name);
-    if (seen.has(name)) return refuse('duplicate', `zip の中に同じ名前のファイル（${shown}）が 2 つあります。${AGAIN}`);
+    if (seen.has(name)) return refuseAgain('duplicate', words('wp-export.zip.duplicate', { file: shown }));
     seen.add(name);
     // A folder's entry holds nothing (a stored or deflated empty entry: 0 bytes, at most 2 packed).
     if (FOLDERS.includes(name)) {
       if (e.size !== 0 || (e.compressedSize !== undefined && !(Number.isInteger(e.compressedSize) && e.compressedSize >= 0 && e.compressedSize <= 2))) {
-        return refuse('not-zip', `zip の形式ではありません。${AGAIN}`);
+        return refuseAgain('not-zip', words('wp-export.zip.format'));
       }
       continue;
     }
     const kind = fileKind(name);
-    if (kind === null) return refuse('name', `zip の中に、移行用プラグインが作成しない名前のファイル（${shown}）があります。${AGAIN}`);
-    if (e.encrypted === true) return refuse('encrypted', `zip の中のファイル（${shown}）が暗号化されています。${AGAIN}`);
-    if (e.method !== undefined && e.method !== 0 && e.method !== 8) return refuse('method', `zip の中のファイル（${shown}）が読めない形式で圧縮されています。${AGAIN}`);
+    if (kind === null) return refuseAgain('name', words('wp-export.zip.unknown', { file: shown }));
+    if (e.encrypted === true) return refuseAgain('encrypted', words('wp-export.zip.encrypted', { file: shown }));
+    if (e.method !== undefined && e.method !== 0 && e.method !== 8) return refuseAgain('method', words('wp-export.zip.method', { file: shown }));
     const size = e.size;
-    if (!(Number.isInteger(size) && size >= 0)) return refuse('not-zip', `zip の形式ではありません。${AGAIN}`);
-    if (size > LIMITS.bytes[kind.kind === 'page' ? 'page' : kind.kind]) return refuse('too-large', `zip の中のファイル（${shown}）が大きすぎます。`);
+    if (!(Number.isInteger(size) && size >= 0)) return refuseAgain('not-zip', words('wp-export.zip.format'));
+    if (size > LIMITS.bytes[kind.kind === 'page' ? 'page' : kind.kind]) return refuse('too-large', words('wp-export.zip.file-too-large', { file: shown }));
     if (e.compressedSize !== undefined) {
       const packed = e.compressedSize;
-      if (!(Number.isInteger(packed) && packed >= 0)) return refuse('not-zip', `zip の形式ではありません。${AGAIN}`);
-      if (size > LIMITS.ratioFrom && size > packed * LIMITS.ratio) return refuse('ratio', `zip の中のファイル（${shown}）は、展開すると大きくなりすぎます。`);
+      if (!(Number.isInteger(packed) && packed >= 0)) return refuseAgain('not-zip', words('wp-export.zip.format'));
+      if (size > LIMITS.ratioFrom && size > packed * LIMITS.ratio) return refuse('ratio', words('wp-export.zip.ratio', { file: shown }));
     }
     total += size;
-    if (total > LIMITS.totalBytes) return refuse('total', 'zip を展開すると大きくなりすぎます（2 GB まで）。');
-    if (kind.kind === 'wxr' && kind.number > LIMITS.wxrFiles) return refuse('name', `zip の中に、移行用プラグインが作成しない名前のファイル（${shown}）があります。${AGAIN}`);
+    if (total > LIMITS.totalBytes) return refuse('total', words('wp-export.zip.total'));
+    if (kind.kind === 'wxr' && kind.number > LIMITS.wxrFiles) return refuseAgain('name', words('wp-export.zip.unknown', { file: shown }));
     if (kind.kind === 'wxr') {
       wxrTotal += size;
-      if (++wxrCount > LIMITS.wxrCount) return refuse('wxr-many', `WordPress のエクスポートファイルが多すぎます（${LIMITS.wxrCount} 個まで）。記事の多いサイトは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。`);
-      if (wxrTotal > LIMITS.wxrTotalBytes) return refuse('wxr-total', `WordPress のエクスポートファイルが、合わせて大きすぎます（${MB(LIMITS.wxrTotalBytes)} まで）。記事の多いサイトは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。`);
+      if (++wxrCount > LIMITS.wxrCount) return refuse('wxr-many', words('wp-export.zip.wxr-many', { max: LIMITS.wxrCount }));
+      if (wxrTotal > LIMITS.wxrTotalBytes) return refuse('wxr-total', words('wp-export.zip.wxr-total', { limit: MB(LIMITS.wxrTotalBytes) }));
     }
     files.push(name);
   }
   // All that comes out, against the zip itself (each file of 1 MB or less has no ratio of its own).
   if (zipBytes > 0 && total > LIMITS.ratioTotalFrom && total > zipBytes * LIMITS.ratioTotal) {
-    return refuse('ratio-total', `zip を展開すると、zip の大きさに比べて大きくなりすぎます（${LIMITS.ratioTotal} 倍まで）。${AGAIN}`);
+    return refuseAgain('ratio-total', words('wp-export.zip.ratio-total', { max: LIMITS.ratioTotal }));
   }
   return { ok: true, files };
 }
@@ -291,19 +295,19 @@ function shapeProblem(root, limits) {
   let count = 0;
   while (stack.length > 0) {
     const [v, depth] = stack.pop();
-    if (++count > limits.values) return { code: 'too-many', what: '項目が多すぎます' };
-    if (depth > limits.depth) return { code: 'too-deep', what: '入れ子が深すぎます' };
+    if (++count > limits.values) return { code: 'too-many', what: words('wp-export.detail.too-many') };
+    if (depth > limits.depth) return { code: 'too-deep', what: words('wp-export.detail.too-deep') };
     if (typeof v === 'string') {
-      if (v.length > limits.string) return { code: 'too-long', what: '長すぎる値があります' };
+      if (v.length > limits.string) return { code: 'too-long', what: words('wp-export.detail.too-long') };
     } else if (typeof v === 'number') {
-      if (!Number.isFinite(v)) return { code: 'value', what: '読めない値があります' };
+      if (!Number.isFinite(v)) return { code: 'value', what: words('wp-export.detail.unreadable') };
     } else if (Array.isArray(v)) {
-      if (v.length > limits.array) return { code: 'too-many', what: '項目が多すぎます' };
+      if (v.length > limits.array) return { code: 'too-many', what: words('wp-export.detail.too-many') };
       for (const x of v) stack.push([x, depth + 1]);
     } else if (isObject(v)) {
       for (const k of Object.keys(v)) {
-        if (FORBIDDEN.has(k)) return { code: 'forbidden-key', what: '使えない項目名があります' };
-        if (k.length > 1000) return { code: 'too-long', what: '長すぎる項目名があります' };
+        if (FORBIDDEN.has(k)) return { code: 'forbidden-key', what: words('wp-export.detail.forbidden-key') };
+        if (k.length > 1000) return { code: 'too-long', what: words('wp-export.detail.long-key') };
         stack.push([v[k], depth + 1]);
       }
     }
@@ -314,12 +318,12 @@ function shapeProblem(root, limits) {
 /** A JSON file's bytes parsed, bounded by limits: { ok: true, value } or { ok: false, code, what }. */
 function parseJson(bytes, limits) {
   const text = utf8(bytes);
-  if (text === null) return { ok: false, code: 'encoding', what: '文字コードが UTF-8 ではありません' };
+  if (text === null) return { ok: false, code: 'encoding', what: words('wp-export.detail.encoding') };
   let value;
   try {
     value = JSON.parse(text);
   } catch {
-    return { ok: false, code: 'json', what: 'JSON の形式ではありません' };
+    return { ok: false, code: 'json', what: words('wp-export.detail.not-json') };
   }
   if (limits !== null) {
     const problem = shapeProblem(value, limits);
@@ -445,18 +449,18 @@ function checkManifest(m) {
  * not know is refused before anything else of it is looked at.
  */
 export function readManifest(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.length > LIMITS.bytes.manifest) return refuse('manifest', `目録（manifest.json）が大きすぎます。${AGAIN}`);
+  if (!(bytes instanceof Uint8Array) || bytes.length > LIMITS.bytes.manifest) return refuseAgain('manifest', words('wp-export.manifest.too-large'));
   const parsed = parseJson(bytes, LIMITS.shape.manifest);
-  if (!parsed.ok) return refuse('manifest', `目録（manifest.json）を読めません（詳細: ${parsed.what}）。${AGAIN}`);
+  if (!parsed.ok) return refuseAgain('manifest', words('wp-export.manifest.unread', { detail: parsed.what }));
   const m = parsed.value;
-  if (!isObject(m) || !Number.isInteger(m.format)) return refuse('manifest', `目録（manifest.json）を読めません（詳細: format）。${AGAIN}`);
-  if (m.format > FORMAT) return refuse('format-new', `この zip は新しい形式（版 ${m.format}）で作成されています。WebGenEngine を更新してから選択してください。`);
-  if (m.format !== FORMAT) return refuse('format', `この zip の形式（版 ${m.format}）は読めません。${AGAIN}`);
+  if (!isObject(m) || !Number.isInteger(m.format)) return refuseAgain('manifest', words('wp-export.manifest.unread', { detail: 'format' }));
+  if (m.format > FORMAT) return refuse('format-new', words('wp-export.manifest.newer', { version: m.format }));
+  if (m.format !== FORMAT) return refuseAgain('format', words('wp-export.manifest.other', { version: m.format }));
   try {
     checkManifest(m);
   } catch (e) {
     if (!(e instanceof Wrong)) throw e;
-    return refuse('manifest', `目録（manifest.json）の内容が正しくありません（詳細: ${e.where}）。${AGAIN}`);
+    return refuseAgain('manifest', words('wp-export.manifest.wrong', { detail: e.where }));
   }
   return { ok: true, manifest: m };
 }
@@ -531,7 +535,7 @@ function checkNode(n, where, depth) {
       if (!markOk(m.mark)) wrong(`${where}.marks[${i}].mark`);
     });
   });
-  if (depth > L.depth) wrong(`${where}（深さ）`);
+  if (depth > L.depth) wrong(words('wp-export.detail.depth', { where }));
   let index = -1;
   for (const k of kids) {
     // A child's key is its parent's and its own place among the parent's elements, in order.
@@ -572,10 +576,10 @@ export function pageProblem(box, expect = null) {
     let marks = 0;
     while (stack.length > 0) {
       const [n, where, depth] = stack.pop();
-      if (++count > L.elements) wrong('（要素の数）');
+      if (++count > L.elements) wrong(words('wp-export.detail.elements'));
       const kids = checkNode(n, where, depth);
       marks += Array.isArray(n.marks) ? n.marks.length : 0;
-      if (marks > L.marksPage) wrong('（印の数）');
+      if (marks > L.marksPage) wrong(words('wp-export.detail.marks'));
       for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], `${where}.kids[${i}]`, depth + 1]);
     }
   } catch (e) {
@@ -701,7 +705,7 @@ const CHECKS = {
         let p = parent;
         let steps = 0;
         while (p !== 0) {
-          if (!items.has(p) || ++steps > items.size || p === id) wrong(`${at}.items（${id} の parent）`);
+          if (!items.has(p) || ++steps > items.size || p === id) wrong(words('wp-export.detail.parent', { where: `${at}.items`, id }));
           p = items.get(p);
         }
       }
@@ -833,20 +837,20 @@ const CHECKS = {
 export function readFile(name, bytes, ctx = { wxrFiles: LIMITS.wxrFiles }) {
   const kind = fileKind(name);
   const shown = shownName(name);
-  if (kind === null || kind.kind === 'wxr' || kind.kind === 'manifest') return refuse('name', `${shown} は読めるファイルではありません。`);
+  if (kind === null || kind.kind === 'wxr' || kind.kind === 'manifest') return refuse('name', words('wp-export.file.unknown', { file: shown }));
   const k = kind.kind;
-  if (!(bytes instanceof Uint8Array) || bytes.length > LIMITS.bytes[k]) return refuse('too-large', `${shown} が大きすぎます。`);
+  if (!(bytes instanceof Uint8Array) || bytes.length > LIMITS.bytes[k]) return refuse('too-large', words('wp-export.file.too-large', { file: shown }));
   const parsed = parseJson(bytes, k === 'page' ? null : LIMITS.shape[k]);
-  if (!parsed.ok) return refuse(parsed.code, `${shown} を読めません（詳細: ${parsed.what}）。`);
+  if (!parsed.ok) return refuse(parsed.code, words('wp-export.file.unread', { file: shown, detail: parsed.what }));
   if (k === 'page') {
     const where = pageProblem(parsed.value, kind);
-    return where === null ? { ok: true, value: parsed.value } : refuse('page', `${shown} の内容が正しくありません（詳細: ${where}）。`);
+    return where === null ? { ok: true, value: parsed.value } : refuse('page', words('wp-export.file.wrong', { file: shown, detail: where }));
   }
   try {
     CHECKS[k](parsed.value, ctx);
   } catch (e) {
     if (!(e instanceof Wrong)) throw e;
-    return refuse('content', `${shown} の内容が正しくありません（詳細: ${e.where}）。`);
+    return refuse('content', words('wp-export.file.wrong', { file: shown, detail: e.where }));
   }
   return { ok: true, value: parsed.value };
 }
@@ -868,14 +872,14 @@ const REQUIRED = ['content/links.json', 'site/site.json', 'site/menus.json', 'si
  * read (by their bytes), for the screen's progress (classic-theme-import.md §3.8, B15).
  */
 export function checkExport(files, { entries = null, zipBytes = 0, onProgress = null } = {}) {
-  if (!(files instanceof Map)) return refuse('not-zip', `zip の形式ではありません。${AGAIN}`);
+  if (!(files instanceof Map)) return refuseAgain('not-zip', words('wp-export.zip.format'));
   const listed = checkEntries(entries ?? [...files].map(([name, bytes]) => ({ name, size: bytes?.length ?? -1 })), zipBytes);
   if (!listed.ok) return listed;
   for (const name of files.keys()) {
     if (FOLDERS.includes(name)) continue;
-    if (!listed.files.includes(name)) return refuse('unlisted', `zip の中のファイル（${shownName(name)}）が一覧にありません。${AGAIN}`);
+    if (!listed.files.includes(name)) return refuseAgain('unlisted', words('wp-export.zip.not-listed', { file: shownName(name) }));
   }
-  if (!files.has('manifest.json')) return refuse('no-manifest', `目録（manifest.json）がありません。WebGenEngine の移行用プラグインで作成した zip を選択してください。`);
+  if (!files.has('manifest.json')) return refuse('no-manifest', words('wp-export.manifest.missing'));
   const read = readManifest(files.get('manifest.json'));
   if (!read.ok) return read;
   const { manifest } = read;
@@ -893,32 +897,32 @@ export function checkExport(files, { entries = null, zipBytes = 0, onProgress = 
   const byPath = new Map(manifest.files.map((f) => [f.path, f]));
   for (const name of listed.files) {
     if (name === 'manifest.json') continue;
-    if (!byPath.has(name)) return refuse('unlisted', `zip の中のファイル（${shownName(name)}）が目録にありません。${AGAIN}`);
+    if (!byPath.has(name)) return refuseAgain('unlisted', words('wp-export.manifest.not-listed', { file: shownName(name) }));
   }
   for (const f of manifest.files) {
     const bytes = files.get(f.path);
     const shown = shownName(f.path);
-    if (bytes === undefined) return refuse('missing', `目録にあるファイル（${shown}）が zip の中にありません。${AGAIN}`);
-    if (bytes.length !== f.size) return refuse('size', `${shown} の大きさが目録と一致しません。zip が壊れている可能性があります。${AGAIN}`);
-    if (sha256(bytes) !== f.sha256) return refuse('sha256', `${shown} の内容が目録と一致しません。zip が壊れている可能性があります。${AGAIN}`);
+    if (bytes === undefined) return refuseAgain('missing', words('wp-export.manifest.no-file', { file: shown }));
+    if (bytes.length !== f.size) return refuseAgain('size', words('wp-export.manifest.size', { file: shown }));
+    if (sha256(bytes) !== f.sha256) return refuseAgain('sha256', words('wp-export.manifest.hash', { file: shown }));
     step(bytes);
   }
 
   // The files that are always there: the WXR files numbered from 001 with no gap, and the site's.
   const wxr = listed.files.filter((n) => fileKind(n).kind === 'wxr').sort();
-  if (wxr.length === 0) return refuse('required', `zip の中に WordPress のエクスポートファイル（content/wxr-001.xml）がありません。${AGAIN}`);
-  if (wxr.some((n, i) => fileKind(n).number !== i + 1)) return refuse('required', `WordPress のエクスポートファイルの番号が飛んでいます（content/wxr-001.xml から順に必要です）。${AGAIN}`);
+  if (wxr.length === 0) return refuseAgain('required', words('wp-export.zip.no-wxr'));
+  if (wxr.some((n, i) => fileKind(n).number !== i + 1)) return refuseAgain('required', words('wp-export.zip.wxr-gap'));
   for (const name of REQUIRED) {
-    if (!files.has(name)) return refuse('required', `zip の中に ${name} がありません。${AGAIN}`);
+    if (!files.has(name)) return refuseAgain('required', words('wp-export.zip.no-file', { file: name }));
   }
   // A page is there when, and only when, the manifest says it was measured.
   for (const p of manifest.measured) {
-    if (p.ok !== files.has(`pages/${p.page}-${p.width}.json`)) return refuse('measured', `測ったページの一覧（measured）と zip の中のファイルが一致しません。${AGAIN}`);
+    if (p.ok !== files.has(`pages/${p.page}-${p.width}.json`)) return refuseAgain('measured', words('wp-export.zip.measured'));
   }
   for (const name of listed.files) {
     const kind = fileKind(name);
     if (kind.kind === 'page' && !manifest.measured.some((p) => p.page === kind.page && p.width === kind.width)) {
-      return refuse('measured', `測ったページの一覧（measured）と zip の中のファイルが一致しません。${AGAIN}`);
+      return refuseAgain('measured', words('wp-export.zip.measured'));
     }
   }
 
