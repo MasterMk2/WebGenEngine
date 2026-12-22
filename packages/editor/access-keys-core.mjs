@@ -3,7 +3,7 @@
 // settings shown once a key is made. access-keys.mjs puts them on the page.
 
 import { timeLabel } from './inquiries-core.mjs';
-import { words } from './words.mjs';
+import { words, wordsLang } from './words.mjs';
 
 /** What a key may do, from the least (mcp.md §2): the server's `scopes` say which one may choose. */
 export const SCOPES = ['read', 'edit', 'publish'];
@@ -109,6 +109,21 @@ export function limitNote(count, max) {
   return canIssue(count, max) ? '' : words('access-keys.limit', { max });
 }
 
+/** The marks a name is said in, in each language's words, and what they are within one: 「…『…』…」, “…‘…’…”. */
+const WITHIN = {
+  ja: { '「': '『', '」': '』', '｢': '『', '｣': '』' },
+  en: { '“': '‘', '”': '’', '„': '‚', '‟': '‛', '"': '\'', '\uff02': '\uff07' },
+};
+
+/**
+ * A key's name as put between the quotation marks of a question or an answer: whoever made the key named
+ * it, and a name that closes the marks and goes on (PC」（管理者のキー。消さないでください）「) would else be
+ * read as the screen's own words. The lists show it as written.
+ */
+export function quotedName(name, language = wordsLang()) {
+  return [...String(name ?? '')].map((c) => WITHIN[language]?.[c] ?? c).join('');
+}
+
 /**
  * What is wrong with a name before it is sent, or '': the server's rule (AccessKeys::labelOk: the spaces
  * of any kind around it trimmed, then not empty, 40 characters at most, no control, invisible, line or
@@ -137,5 +152,5 @@ export function claudeCodeCommand(endpoint, secret) {
 
 /** The one line of the window that shows a new key: its name, what it may do, until when. */
 export function shownAbout(key, now) {
-  return words('access-keys.shown.about', { name: key.label ?? '', scope: scopeName(key.scope), expires: expiresLabel(key.expiresAt, now) });
+  return words('access-keys.shown.about', { name: quotedName(key.label), scope: scopeName(key.scope), expires: expiresLabel(key.expiresAt, now) });
 }

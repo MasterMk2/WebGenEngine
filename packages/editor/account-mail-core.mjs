@@ -20,12 +20,12 @@ const NOT_READY = {
   'smtp-no-socket': 'account-mail.ready.no-sock',
 };
 
-/** Why a notice was not sent (mail.md §15.3, §16.4). */
+/** Why a notice was not sent (mail.md §15.3, §16.4), by the server's own names of the reasons (Mail::send, Smtp, Notices::send). */
 const NOT_SENT = {
   limit: 'account-mail.why.limit',
   'not-tried': 'account-mail.why.not-tried',
   'not-ready': 'account-mail.why.not-ready',
-  'mail-fail': 'account-mail.why.mail-fail',
+  'mail-failed': 'account-mail.why.mail-fail',
   error: 'account-mail.why.error',
   'smtp-connect': 'account-mail.why.smtp-conn',
   'smtp-no-starttls': 'account-mail.why.smtp-tls0',

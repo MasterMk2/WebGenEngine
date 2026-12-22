@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja" data-words-groups="account account-mail reauth">
+<html lang="ja" data-words-groups="account account-mail access-keys reauth">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -27,7 +27,7 @@
   <p class="posts-status" id="users-status" role="status" aria-live="polite"></p>
   <section id="users" aria-labelledby="users-title">
     <ul class="post-list" id="user-list"></ul>
-    <p class="posts-hint" data-words="account.users.hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされ、登録したパスキーも削除されます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます（登録したパスキーも削除されます）。心当たりのないパスキーがあるユーザーは、その行の「パスキーを削除」で、2 段階認証を残したままパスキーだけを削除できます。</p>
+    <p class="posts-hint" data-words="account.users.hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされ、登録したパスキーと、AI エージェント用のアクセスキーも削除されます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます（登録したパスキーとアクセスキーも削除されます）。心当たりのないパスキーがあるユーザーは、その行の「パスキーを削除」で、2 段階認証を残したままパスキーを削除できます（アクセスキーも削除されます）。心当たりのないアクセスキーは、その行の「アクセスキーの一覧」で 1 つずつ削除できます。自分のアクセスキーは「アカウント」の画面で削除します。</p>
   </section>
   <section class="new-post account-section" id="mail-admin" aria-labelledby="mail-admin-title" hidden>
     <h2 id="mail-admin-title" data-words="account-mail.admin-title">メールの送信（管理者のみ）</h2>
