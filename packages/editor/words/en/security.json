@@ -133,7 +133,7 @@
   "security.files.at": " (checked at {when})",
   "security.files.made": " This WebGenEngine build was created on {date}.",
   "security.files.after": " Until resolved, scheduled checks and alert emails will repeat the previous result.",
-  "security.files.large": "Too many findings to save the check result.{after}",
+  "security.files.large": " Too many findings to save the check result.{after}",
   "security.files.unkept": " However, the check result could not be saved.{after} Ask a server administrator to check free disk space and write permissions on the data folder.",
   "security.files.late": " However, the scheduled (cron) check did not finish within the 3-minute limit at {when}. Remaining files were not checked. Ask a server administrator whether large numbers of files or oversized files are present.",
   "security.files.ok": {

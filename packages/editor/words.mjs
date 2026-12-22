@@ -109,8 +109,8 @@ export const wordsLang = () => lang;
 /** The locale dates and numbers are written in, for toLocaleString (§2.3). */
 export const wordsLocale = () => (lang === 'en' ? 'en-US' : 'ja-JP');
 
-/** $text as a whole sentence: with the full stop of the screen's language when it has none. */
-export const endSentence = (text) => (lang === 'en' ? (/[.!?]$/.test(text) ? text : `${text}.`) : String(text).replace(/。?$/, '。'));
+/** $text as a whole sentence: with the full stop of the screen's language when it has none (the server's Japanese keeps its own, admin-english.md §5). */
+export const endSentence = (text) => (lang === 'en' ? (/[.!?。！？]$/.test(text) ? text : `${text}.`) : String(text).replace(/。?$/, '。'));
 
 function lookup(key, count) {
   for (const language of lang === 'ja' ? ['ja'] : [lang, 'ja']) {

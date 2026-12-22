@@ -402,6 +402,7 @@ test('a word: filled once, its form for a number, Japanese where English lacks i
   assert.equal(ja.wordsLocale(), 'ja-JP');
   assert.equal(en.endSentence('Done'), 'Done.');
   assert.equal(en.endSentence('Done.'), 'Done.');
+  assert.equal(en.endSentence('お試しください。'), 'お試しください。', 'the server\'s Japanese with its own full stop: no second one');
   assert.equal(ja.endSentence('終わり'), '終わり。');
   assert.equal(ja.endSentence('終わり。'), '終わり。');
 });

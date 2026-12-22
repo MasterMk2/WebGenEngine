@@ -79,7 +79,7 @@
   "updates.st.rolled": "An error occurred in the new version, so it was rolled back to the previous version.",
   "updates.st.applying": "The new version, {latest}, is installed at the next cron run (within 5 minutes).",
   "updates.st.avail": "A new version, {latest}, is available{checked}.",
-  "updates.st.fail-rev": "You rolled back from version {latest} to the previous version, so {latest} is not installed automatically. To update again, click “Update to {latest} now”.",
+  "updates.st.fail-rev": "Version {latest} was rolled back to the previous version, so it is not installed automatically. To update again, click “Update to {latest} now”.",
   "updates.st.fail": "Could not update to the new version, {latest} ({why}). To try again, click “Update to {latest} now”.",
   "updates.st.stale": "Could not check for new versions for 7 days or more.",
   "updates.st.current": "It is the latest version{checked}.",
