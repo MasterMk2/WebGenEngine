@@ -15,6 +15,9 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+// The words of its answers, in the language of the request (admin-english.md §30, §31).
+require_once __DIR__ . '/Words.php';
+
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
 
@@ -42,7 +45,6 @@ final class PluginFiles
         // Each message runs those of its form, ten actions at most; this keeps the rest small too.
         'addedRules' => 40,
     ];
-    /** The words of a refusal the screen shows as they are (each ends with "。", wording.md §3.6). */
     /**
      * The export's record in the plugin's folder of the zip (nocode-plugins.md §4.4, §4.9): what each part
      * and type was when exported, by its hash, for the taking into the site to tell what changed since.
@@ -50,14 +52,18 @@ final class PluginFiles
      */
     public const EXPORTED = 'manifest.json';
 
+    /**
+     * The words of a refusal the screen shows as they are (each ends with "。", wording.md §3.6): each its
+     * words' key (words/<language>/plugin-files.json), said with Words::say.
+     */
     public const MESSAGES = [
-        'scripts' => 'スクリプトを含むプラグインは、画面からインポートできません。サーバー管理者がサーバーに置きます。',
+        'scripts' => 'plugin-files.refused.scripts',
         // Nor styles (plugins.md §12.1): they change every page's look.
-        'styles' => 'スタイル（CSS）を含むプラグインは、画面からインポートできません。サーバー管理者がサーバーに置きます。',
-        'reserved-id' => 'サーバー管理者が置いたプラグインか、WebGenEngine に同梱のプラグインと同じ id のため、インポートできません。',
-        'manifest' => 'zip に plugin.json がありません。プラグインのフォルダ（plugin.json のあるフォルダ）ごと圧縮した zip を選択してください。',
-        'on' => '有効なプラグインは削除できません。先に「無効にする」を押してください。',
-        'storage' => 'プラグインのフォルダに書き込めませんでした。サーバー管理者に、データのフォルダの plugins-added を確認するよう依頼してください。',
+        'styles' => 'plugin-files.refused.styles',
+        'reserved-id' => 'plugin-files.refused.reserved-id',
+        'manifest' => 'plugin-files.refused.manifest',
+        'on' => 'plugin-files.refused.on',
+        'storage' => 'plugin-files.refused.storage',
     ];
 
     public function __construct(
@@ -227,7 +233,7 @@ final class PluginFiles
     {
         $id = $input['id'] ?? null;
         if (!is_string($id) || preg_match('/^' . Plugins::ID . '$/D', $id) !== 1 || isset(Plugins::BUNDLED[$id])) {
-            return [422, ['ok' => false, 'reason' => 'invalid', 'problem' => ['key' => 'id', 'message' => '英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください（WebGenEngine に同梱のプラグインの id は使えません）']]];
+            return [422, ['ok' => false, 'reason' => 'invalid', 'problem' => ['key' => 'id', 'message' => Words::say('plugin-files.export.id')]]];
         }
         $wanted = ['parts' => $input['parts'] ?? [], 'types' => $input['types'] ?? []];
         foreach ($wanted as $list) {
@@ -236,7 +242,7 @@ final class PluginFiles
             }
         }
         if ($wanted['parts'] === [] && $wanted['types'] === []) {
-            return [422, ['ok' => false, 'reason' => 'invalid', 'problem' => ['key' => 'parts', 'message' => 'エクスポートする共通パーツかデータの種類を 1 つ以上選んでください']]];
+            return [422, ['ok' => false, 'reason' => 'invalid', 'problem' => ['key' => 'parts', 'message' => Words::say('plugin-files.export.nothing')]]];
         }
         $ours = array_column($this->api->userPartsForExport(), null, 'name');
         $parts = [];
@@ -244,12 +250,12 @@ final class PluginFiles
         foreach ($wanted['parts'] as $name) {
             $part = $ours[$name] ?? null;
             if ($part === null || $part['source'] === null) {
-                return [422, ['ok' => false, 'reason' => 'part', 'part' => $name, 'message' => $part === null ? "共通パーツ「{$name}」がありません。" : "共通パーツ「{$part['label']}」はまだ公開していません。公開してからエクスポートしてください。"]];
+                return [422, ['ok' => false, 'reason' => 'part', 'part' => $name, 'message' => $part === null ? Words::say('plugin-files.export.no-part', ['part' => $name]) : Words::say('plugin-files.export.unpublished', ['part' => $part['label']])]];
             }
             try {
                 $doc = $this->format->parse((string) $part['source']);
             } catch (SourceError) {
-                return [422, ['ok' => false, 'reason' => 'part', 'part' => $name, 'message' => "共通パーツ「{$part['label']}」の公開中の内容を読み込めません。"]];
+                return [422, ['ok' => false, 'reason' => 'part', 'part' => $name, 'message' => Words::say('plugin-files.export.unread', ['part' => $part['label']])]];
             }
             // The slots are those the published definition marks, in its order, named as the site names them.
             $labels = array_column($part['slots'], 'label', 'name');
@@ -268,7 +274,7 @@ final class PluginFiles
             }
         }
         if (count($types) !== count($wanted['types'])) {
-            return [422, ['ok' => false, 'reason' => 'invalid', 'problem' => ['key' => 'types', 'message' => 'サイトのデータの種類（types.json）に無いものがあります']]];
+            return [422, ['ok' => false, 'reason' => 'invalid', 'problem' => ['key' => 'types', 'message' => Words::say('plugin-files.export.no-type')]]];
         }
         $version = $input['pluginVersion'] ?? '1.0.0';
         $description = $input['description'] ?? '';
@@ -365,28 +371,29 @@ final class PluginFiles
         return $bytes === false ? null : $bytes;
     }
 
-    /** The zip's README.txt, for whoever opens it (in Japanese; the files are named as written). */
+    /**
+     * The zip's README.txt, in the language of whoever takes it out (admin-english.md §31): nothing reads it
+     * again, and the plugin's own files are the same bytes in every language.
+     */
     private static function readme(array $m): string
     {
         $lines = [
-            "WebGenEngine のプラグイン「{$m['name']}」（id: {$m['id']}、バージョン {$m['pluginVersion']}）",
+            Words::say('plugin-files.readme.title', ['name' => $m['name'], 'id' => $m['id'], 'version' => $m['pluginVersion']]),
             '',
-            'このプラグインに入っているもの:',
+            Words::say('plugin-files.readme.contents'),
         ];
         foreach ($m['parts'] ?? [] as $p) {
-            $lines[] = "- 共通パーツ「{$p['label']}」（{$p['file']}）";
+            $lines[] = Words::say('plugin-files.readme.part', ['label' => $p['label'], 'file' => $p['file']]);
         }
         foreach ($m['types'] ?? [] as $t) {
-            $lines[] = "- データの種類「{$t['label']}」";
+            $lines[] = Words::say('plugin-files.readme.type', ['label' => $t['label']]);
         }
         return implode("\n", [
             ...$lines,
             '',
-            '別のサイトで使うには: WebGenEngine の「ページ一覧」→「プラグイン」→「プラグインをインポート」で、',
-            'この zip をそのまま選択します。必要な権限を確認してから有効にしてください。',
+            Words::say('plugin-files.readme.use'),
             '',
-            'ファイルの構成（開発者向け）: plugin.json がプラグインの宣言、*.wge が共通パーツの定義（ページと同じソース）、',
-            'media/ が共通パーツの使う画像です。スクリプトは含みません。',
+            Words::say('plugin-files.readme.files'),
             '',
         ]);
     }
@@ -410,7 +417,7 @@ final class PluginFiles
         ['id' => $id, 'text' => $text, 'manifest' => $manifest, 'parts' => $parts, 'displays' => $displays, 'files' => $files, 'write' => $write, 'ignored' => $ignored] = $c;
         $by = $this->plugins->reservedBy($id);
         if ($by !== null) {
-            return [[409, ['ok' => false, 'reason' => 'reserved-id', 'by' => $by, 'message' => self::MESSAGES['reserved-id']]], null];
+            return [[409, ['ok' => false, 'reason' => 'reserved-id', 'by' => $by, 'message' => Words::say(self::MESSAGES['reserved-id'])]], null];
         }
         return $this->planOf($bytes, $id, $text, $manifest, $parts, $files, $write, $ignored, $displays);
     }
@@ -459,19 +466,19 @@ final class PluginFiles
                 $files = $within;
             }
         }
-        $refuse = static fn (int $status, string $reason, array $more = []): array => [[$status, ['ok' => false, 'reason' => $reason] + $more + (isset(self::MESSAGES[$reason]) ? ['message' => self::MESSAGES[$reason]] : [])], null];
+        $refuse = static fn (int $status, string $reason, array $more = []): array => [[$status, ['ok' => false, 'reason' => $reason] + $more + (isset(self::MESSAGES[$reason]) ? ['message' => Words::say(self::MESSAGES[$reason])] : [])], null];
         if (!isset($files['plugin.json'])) {
             return $refuse(422, 'manifest');
         }
         $invalid = static fn (string $key, string $message): array => [[422, ['ok' => false, 'reason' => 'invalid', 'problem' => ['key' => $key, 'message' => $message]]], null];
         if ($files['plugin.json']['usize'] > Plugins::MAX_MANIFEST) {
-            return $invalid('plugin.json', '64 KB までにしてください');
+            return $invalid('plugin.json', Words::say('plugins.file.size', ['size' => '64 KB']));
         }
         $text = Zip::extract($bytes, $files['plugin.json']);
         $raw = json_decode($text, true);
         $id = is_array($raw) && is_string($raw['id'] ?? null) && preg_match('/^' . Plugins::ID . '$/D', $raw['id']) === 1 ? $raw['id'] : null;
         if ($id === null && is_array($raw) && !array_key_exists('scripts', $raw) && !array_key_exists('styles', $raw) && !array_key_exists('adminUi', $raw)) {
-            return $invalid('id', '英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください');
+            return $invalid('id', Words::say('plugins.manifest.name'));
         }
         // Scripts and styles never come in this way (the reader refuses them too, Plugins::decode). Rules where they are read.
         [$manifest, $problem] = Plugins::decode((string) $id, $text, true, $this->plugins->readsRules());
@@ -560,20 +567,20 @@ final class PluginFiles
         [$count, $all, $allDefinitions] = $this->addedNow($id);
         $tooLarge = static fn (string $what, int $limit, string $message): array => [[413, ['ok' => false, 'reason' => 'too-large', 'what' => $what, 'limit' => $limit, 'message' => $message]], null];
         if ($definitions > $limits['definitions']) {
-            return $tooLarge('definitions', $limits['definitions'], ($displays === [] ? '共通パーツの定義' : '共通パーツと表示の形の定義') . 'が合わせて大きすぎるため、インポートできません（' . self::megabytes($limits['definitions']) . ' までです）。');
+            return $tooLarge('definitions', $limits['definitions'], Words::say($displays === [] ? 'plugin-files.limit.definitions' : 'plugin-files.limit.definitions-displays', ['limit' => self::megabytes($limits['definitions'])]));
         }
         if ($size > $limits['plugin']) {
-            return $tooLarge('plugin', $limits['plugin'], 'プラグインのファイルが合わせて大きすぎるため、インポートできません（' . self::megabytes($limits['plugin']) . ' までです）。');
+            return $tooLarge('plugin', $limits['plugin'], Words::say('plugin-files.limit.plugin', ['limit' => self::megabytes($limits['plugin'])]));
         }
         if ($before === null && ($count >= $limits['addedCount'] || $this->plugins->count() >= Plugins::MAX_PLUGINS)) {
-            return [[409, ['ok' => false, 'reason' => 'too-many', 'limit' => $limits['addedCount'], 'message' => '画面からインポートできるプラグインの数の上限（' . $limits['addedCount'] . ' 個）に達しています。使わないプラグインを削除してから、もう一度選択してください。']], null];
+            return [[409, ['ok' => false, 'reason' => 'too-many', 'limit' => $limits['addedCount'], 'message' => Words::say('plugin-files.limit.count', ['max' => $limits['addedCount']])]], null];
         }
         if ($all + $size > $limits['addedBytes'] || $allDefinitions + $definitions > $limits['addedDefinitions']) {
-            return $tooLarge('added', $all + $size > $limits['addedBytes'] ? $limits['addedBytes'] : $limits['addedDefinitions'], 'インポートしたプラグインが合わせて大きすぎるため、インポートできません。使わないプラグインを削除してから、もう一度選択してください。');
+            return $tooLarge('added', $all + $size > $limits['addedBytes'] ? $limits['addedBytes'] : $limits['addedDefinitions'], Words::say('plugin-files.limit.added'));
         }
         $ruleCount = count($manifest['rules'] ?? []);
         if ($ruleCount > 0 && $this->plugins->addedRuleCount($id) + $ruleCount > $limits['addedRules']) {
-            return [[409, ['ok' => false, 'reason' => 'too-many', 'what' => 'rules', 'limit' => $limits['addedRules'], 'message' => '画面からインポートしたプラグインのルールが、合わせて上限（' . $limits['addedRules'] . ' 個）を超えるため、インポートできません。使わないプラグインを削除してから、もう一度選択してください。']], null];
+            return [[409, ['ok' => false, 'reason' => 'too-many', 'what' => 'rules', 'limit' => $limits['addedRules'], 'message' => Words::say('plugin-files.limit.rules', ['max' => $limits['addedRules']])]], null];
         }
         // What becomes of it, tried with resolve() as it would be read (the one place the order of the
         // names is decided; the review of 2026-12-11, high). New here: off, any approval of its id
@@ -603,8 +610,8 @@ final class PluginFiles
         $stopped = array_values(array_filter($stopped, static fn (array $s): bool => $s['id'] !== $id || $after === 'clash'));
         if ($stopped !== []) {
             $s = $stopped[0];
-            $message = $s['id'] === $id ? "この版を入れると、このプラグインの名前がほかのものと重なって止まります（{$s['problem']['message']}）" : "この版を入れると、先に有効なプラグイン「{$s['name']}」が止まります（{$s['problem']['message']}）";
-            return [[409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $s['problem']['key'], 'message' => $message], 'message' => $message . '。名前を変えた版を選択してください。']], null];
+            $message = $s['id'] === $id ? Words::say('plugin-files.clash.self', ['problem' => $s['problem']['message']]) : Words::say('plugin-files.clash.other', ['plugin' => $s['name'], 'problem' => $s['problem']['message']]);
+            return [[409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $s['problem']['key'], 'message' => $message], 'message' => Words::say('plugin-files.clash.refused', ['problem' => $message])]], null];
         }
         $names = array_column($now['list'], 'name', 'id');
         $offToo = array_map(static fn (string $one): array => ['id' => $one, 'name' => (string) ($names[$one] ?? $one)], $others);
@@ -613,12 +620,14 @@ final class PluginFiles
         $servedAfter = array_keys(array_filter($tried['parts'], static fn (array $p): bool => $p['plugin'] === $id));
         $gone = $wasOn ? array_values(array_diff($servedBefore, $servedAfter)) : [];
         // Turned on later as the newest approval: what would keep it off (said, as enable() refuses it).
-        $clashes = $after === 'on' ? [] : $this->plugins->clashesFor($id, $candidate);
+        $clashing = fn (): array => $after === 'on' ? [] : $this->plugins->clashesFor($id, $candidate);
+        $clashes = $clashing();
         $approved = $approvals[$id] ?? null;
         // Its rules (nocode-plugins.md §5.9) as the list will say them (the data types by name), and what
         // this site's forms make of them now (a form not published, a field not there, a copy refused).
         $rules = isset($manifest['rules']) ? (array_column($tried['list'], null, 'id')[$id]['rules'] ?? $manifest['rules']) : null;
-        $ruleNotes = $rules === null ? [] : $this->ruleNotes($manifest, $tried['data']);
+        $noting = fn (): array => $rules === null ? [] : $this->ruleNotes($manifest, $tried['data']);
+        $ruleNotes = $noting();
         // An update of one with rules an admin turned off (A9; the review of #216, 中-1): what becomes of
         // them is said, and its new rules come in off (install()); each line of a rule that will be off says so.
         $ruleOffs = $before === null ? null : $this->ruleOffsOf($id, $before['manifest'], $manifest);
@@ -654,9 +663,11 @@ final class PluginFiles
         ] + ($rules === null ? [] : ['ruleNotes' => $ruleNotes]) + ($ruleOffs === null ? [] : ['ruleOffs' => $ruleOffs]);
         // What it was judged by: what this site's forms make of its rules too (they change apart from it),
         // and its rules turned off (an admin may turn one meanwhile). Without rules, and without any turned
-        // off, the fingerprint is as before.
-        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops'], $offToo]
-            + ($rules === null ? [] : [9 => $ruleNotes]) + ($ruleOffs === null ? [] : [10 => $ruleOffs]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        // off, the fingerprint is as before. Its sentences in Japanese whatever the language of the request,
+        // so that a check asked in one language and its adding in another agree (admin-english.md §31).
+        [$clashesAsJudged, $notesAsJudged] = Words::now()->lang() === 'ja' ? [$clashes, $ruleNotes] : self::inJapanese(static fn (): array => [$clashing(), $noting()]);
+        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashesAsJudged, $plan['stops'], $offToo]
+            + ($rules === null ? [] : [9 => $notesAsJudged]) + ($ruleOffs === null ? [] : [10 => $ruleOffs]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         $plan['parts'] = $parts;
         $plan['displays'] = $displays;
         $plan['text'] = $text;
@@ -679,9 +690,20 @@ final class PluginFiles
         return ['external' => array_slice($hosts, 0, 30), 'externalOthers' => count($all) - min(count($hosts), 30)];
     }
 
+    /** What $say comes to with its words in Japanese, whatever the language of now: for what is compared, never shown. */
+    private static function inJapanese(\Closure $say): array
+    {
+        $before = Words::speak(Words::in('ja'));
+        try {
+            return $say();
+        } finally {
+            Words::speak($before);
+        }
+    }
+
     private static function megabytes(int $bytes): string
     {
-        return $bytes >= 1_048_576 ? rtrim(rtrim(number_format($bytes / 1_048_576, 1), '0'), '.') . ' MB' : number_format($bytes) . ' バイト';
+        return $bytes >= 1_048_576 ? rtrim(rtrim(number_format($bytes / 1_048_576, 1), '0'), '.') . ' MB' : Words::say('plugin-files.limit.bytes', ['size' => number_format($bytes)]);
     }
 
     /**
@@ -783,7 +805,7 @@ final class PluginFiles
     private function ruleNotes(array $manifest, ?Data $data): array
     {
         if ($this->forms === null) {
-            return ['このサイトでは公開サイトのフォームを受け付けていないため、ルールは実行されません。'];
+            return [Words::say('plugin-files.rules.no-forms')];
         }
         $types = $data?->forEditor() ?? [];
         $have = array_column($types, 'id');
@@ -796,7 +818,7 @@ final class PluginFiles
         $out = [];
         foreach (FormRules::pluginRefs($manifest['rules'], $fields, $types) as $i => $problems) {
             foreach ($problems as $p) {
-                $out[] = "ルール「{$manifest['rules'][$i]['label']}」：{$p['message']}。";
+                $out[] = Words::say('plugin-files.rules.note', ['label' => $manifest['rules'][$i]['label'], 'problem' => $p['message']]);
             }
         }
         // A condition that reads an e-mail address or a telephone number field: never copied, yet read
@@ -807,8 +829,7 @@ final class PluginFiles
                 foreach ($fields[$rule['on']['form']] ?? [] as $f) {
                     if ($f['name'] === $c['field'] && in_array($f['type'], FormRules::PRIVATE, true) && !isset($said[$f['name']])) {
                         $said[$f['name']] = true;
-                        $what = $f['type'] === 'email' ? 'メールアドレス' : '電話番号';
-                        $out[] = "ルール「{$rule['label']}」：条件で、{$what}の欄「{$f['label']}」の内容を読みます（データにはコピーしません）。";
+                        $out[] = Words::say($f['type'] === 'email' ? 'plugin-files.rules.reads-email' : 'plugin-files.rules.reads-phone', ['label' => $rule['label'], 'field' => $f['label']]);
                     }
                 }
             }
@@ -831,7 +852,7 @@ final class PluginFiles
         $added = (string) $this->plugins->addedDir();
         $target = $added . '/' . $plan['id'];
         if (is_link($target) || (file_exists($target) && !is_dir($target))) {
-            return [409, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
+            return [409, ['ok' => false, 'reason' => 'storage', 'message' => Words::say(self::MESSAGES['storage'])]];
         }
         $temp = $added . '/.new-' . bin2hex(random_bytes(8));
         $marked = [];
@@ -890,7 +911,7 @@ final class PluginFiles
                 }
             }
             error_log('wge: a plugin was not added: ' . $e->getMessage());
-            return [500, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
+            return [500, ['ok' => false, 'reason' => 'storage', 'message' => Words::say(self::MESSAGES['storage'])]];
         }
         if ($old !== null) {
             self::removeTree($old);
@@ -928,14 +949,14 @@ final class PluginFiles
             }
             foreach ($this->plugins->resolve()['list'] as $row) {
                 if ($row['id'] === $id && $row['state'] === 'on') {
-                    return [409, ['ok' => false, 'reason' => 'on', 'message' => self::MESSAGES['on']]];
+                    return [409, ['ok' => false, 'reason' => 'on', 'message' => Words::say(self::MESSAGES['on'])]];
                 }
             }
             $added = (string) $this->plugins->addedDir();
             $target = $added . '/' . $id;
             $old = $added . '/.old-' . bin2hex(random_bytes(8));
             if (is_link($target) || !is_dir($target) || !@rename($target, $old)) {
-                return [500, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
+                return [500, ['ok' => false, 'reason' => 'storage', 'message' => Words::say(self::MESSAGES['storage'])]];
             }
             self::removeTree($old);
             $this->plugins->forget($id);
@@ -957,7 +978,7 @@ final class PluginFiles
     private function locked(\Closure $change): array
     {
         $added = (string) $this->plugins->addedDir();
-        $cannot = [500, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
+        $cannot = [500, ['ok' => false, 'reason' => 'storage', 'message' => Words::say(self::MESSAGES['storage'])]];
         if (is_link($added) || (file_exists($added) && !is_dir($added)) || (!is_dir($added) && !@mkdir($added, 0775, true))) {
             return $cannot;
         }

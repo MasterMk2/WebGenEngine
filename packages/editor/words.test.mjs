@@ -68,6 +68,9 @@ const MOVED = {
   // One a line, by stage 5's parts (admin-english.md §30).
   server: [
     'Accounts.php',
+    'PluginAdopt.php',
+    'PluginFiles.php',
+    'PluginUi.php',
     'Words.php',
   ],
 };
