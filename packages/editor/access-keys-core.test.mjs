@@ -134,6 +134,25 @@ test('the words: the same keys in English, and the English command\'s words are 
   }
 });
 
+// mcp.md §3.2, §6.1: an admin's screen of the users: how many keys each has, and each other person's listed
+// under their row, one deleted at a time. The page itself is walked in a browser (mcp.md §10.4).
+test('the users\' screen lists someone\'s keys and deletes one, having asked who one is, never the key itself', () => {
+  const html = readFileSync(new URL('./users.html', import.meta.url), 'utf8');
+  assert.match(html, /<html lang="ja" data-words-groups="[^"]*\baccess-keys\b[^"]*">/);
+  const js = readFileSync(new URL('./users.mjs', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(js, /send\(`\/users\/\$\{user\.name\}\/access-keys`/);
+  assert.match(js, /weighty\(`\/users\/\$\{user\.name\}\/access-keys\/\$\{encodeURIComponent\(key\.id\)\}\/delete`/);
+  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|\.hint\b|hintText|\.secret\b|\/account\/access-keys/);
+  for (const language of ['ja', 'en']) {
+    const table = JSON.parse(readFileSync(new URL(`./words/${language}/account.json`, import.meta.url), 'utf8'));
+    // What is asked before one is deleted says whose, which, and what it does.
+    const ask = table['account.users.access-keys-ask'];
+    assert.ok(ask.includes('{user}') && ask.includes('{name}'));
+    assert.match(ask, /\n.*AI (?:エージェント|agents)/);
+    assert.match(table['account.users.hint'], /アクセスキー|access key/);
+  }
+});
+
 // #395 moved the list of users to a screen of its own; the account's went on calling what was there, and
 // adding or deleting one's passkey ended in a ReferenceError.
 test("the account's page calls nothing of the users' screen's", () => {

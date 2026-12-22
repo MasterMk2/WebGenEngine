@@ -1,6 +1,8 @@
 // Dedicated admin screen for managing users and viewing mail delivery & users' notification
-// addresses (separated from account.html; docs/design/admin-ia-redesign.md).
+// addresses (separated from account.html; docs/design/admin-ia-redesign.md). Each person's access keys
+// for AI agents are listed under their row, and deleted from there one at a time (docs/design/mcp.md §3.2).
 
+import { keyMeta, sortKeys } from './access-keys-core.mjs';
 import { lastLine, personLine, viaLine } from './account-mail-core.mjs';
 import { weighty } from './reauth.mjs';
 import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
@@ -73,6 +75,88 @@ async function loadMailAdmin() {
   }));
 }
 
+/** What a person's row says of them: whether they can sign in, the second step, how many passkeys and access keys. */
+function factsOf(user) {
+  const facts = [words(WHO[user.name === me.name ? 'self' : user.disabled ? 'off' : 'on'])];
+  if (user.external) facts.push(user.display ? words('account.users.external-named', { display: user.display }) : words('account.users.external'));
+  else {
+    facts.push(user.secondFactor ? words('account.users.sf-on') : words('account.users.sf-off'));
+    if (user.passkeys) facts.push(words('account.users.passkeys', { count: user.passkeys }));
+  }
+  if (user.accessKeys) facts.push(words('account.users.access-keys', { count: user.accessKeys }));
+  return facts.join(words('account.users.separator'));
+}
+
+/**
+ * Someone's access keys for AI agents, under their row (mcp.md §3.2): read when it is first opened, and
+ * deleted one at a time, having confirmed who one is. The server tells nothing of a key itself, not
+ * even its first characters. $changed: called when how many there are was learnt anew.
+ */
+function accessKeysOf(user, changed) {
+  const box = Object.assign(document.createElement('details'), { className: 'user-keys' });
+  const summary = Object.assign(document.createElement('summary'), { textContent: words('account.users.access-keys-list') });
+  summary.setAttribute('aria-label', words('account.users.access-keys-list-of', { name: user.name }));
+  const list = document.createElement('ul');
+  const line = Object.assign(document.createElement('p'), { className: 'posts-status' });
+  line.setAttribute('role', 'status');
+  const say = (text, kind = '') => {
+    line.textContent = text;
+    line.className = `posts-status ${kind}`;
+  };
+  let read = false;
+
+  async function load(retry = load) {
+    const res = await send(`/users/${user.name}/access-keys`, undefined, retry);
+    if (!res.ok) {
+      say(said(res, words('access-keys.load-failed')), 'error');
+      return false;
+    }
+    read = true;
+    const now = Date.now();
+    list.replaceChildren(...sortKeys(res.keys).map((key) => row(key, now)));
+    user.accessKeys = res.keys.length;
+    changed();
+    return true;
+  }
+
+  function row(key, now) {
+    const li = document.createElement('li');
+    const head = Object.assign(document.createElement('span'), { className: 'access-key-head' });
+    head.append(
+      Object.assign(document.createElement('span'), { className: 'post-title', textContent: key.label }),
+      Object.assign(document.createElement('span'), { className: 'post-meta', textContent: keyMeta(key, now) }),
+    );
+    const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: words('access-keys.delete') });
+    remove.setAttribute('aria-label', words('account.users.access-keys-delete-of', { user: user.name, name: key.label }));
+    remove.addEventListener('click', async () => {
+      if (!window.confirm(words('account.users.access-keys-ask', { user: user.name, name: key.label }))) return;
+      const at = [...list.querySelectorAll('button')].indexOf(remove);
+      remove.disabled = true;
+      const res = await weighty(`/users/${user.name}/access-keys/${encodeURIComponent(key.id)}/delete`, {});
+      remove.disabled = false;
+      say(res.ok ? words('account.users.access-keys-deleted', { user: user.name, name: key.label }) : said(res, words('access-keys.delete-failed')), res.ok ? 'ok' : 'error');
+      // Gone already (its owner deleted it, or its end came): the list as it is now.
+      if ((res.ok || res.reason === 'no-key') && await load()) {
+        const left = [...list.querySelectorAll('button')];
+        (left[Math.min(at, left.length - 1)] ?? summary).focus();
+      } else remove.focus();
+    });
+    li.append(head, remove);
+    return li;
+  }
+
+  async function open() {
+    say(words('account.users.access-keys-loading'));
+    if (await load(open)) say(user.accessKeys === 0 ? words('account.users.access-keys-none') : '');
+  }
+  // Read once; one that could not be read is asked for again the next time it is opened.
+  box.addEventListener('toggle', () => {
+    if (box.open && !read) open();
+  });
+  box.append(summary, list, line);
+  return box;
+}
+
 function userRow(user) {
   const li = document.createElement('li');
   const self = user.name === me.name;
@@ -81,13 +165,10 @@ function userRow(user) {
   name.textContent = user.name;
   const state = document.createElement('span');
   state.className = 'post-meta';
-  const facts = [words(WHO[self ? 'self' : user.disabled ? 'off' : 'on'])];
-  if (user.external) facts.push(user.display ? words('account.users.external-named', { display: user.display }) : words('account.users.external'));
-  else {
-    facts.push(user.secondFactor ? words('account.users.sf-on') : words('account.users.sf-off'));
-    if (user.passkeys) facts.push(words('account.users.passkeys', { count: user.passkeys }));
-  }
-  state.textContent = facts.join(words('account.users.separator'));
+  const showFacts = () => {
+    state.textContent = factsOf(user);
+  };
+  showFacts();
   const head = document.createElement('span');
   head.className = 'post-side';
   head.append(name, state);
@@ -118,7 +199,8 @@ function userRow(user) {
       if (res.ok) password.value = '';
       const done = res.passkeysRemoved ? words('account.users.reset-done-passkeys', { name: user.name, count: res.passkeysRemoved }) : words('account.users.reset-done', { name: user.name });
       status('users-status', res.ok ? done : said(res, words('account.users.reset-failed')), res.ok ? 'ok' : 'error');
-      if (res.ok && res.passkeysRemoved) await listUsers();
+      // Their passkeys and access keys went with the old password: the rows as they are now.
+      if (res.ok && (res.passkeysRemoved || user.accessKeys)) await listUsers();
     });
     side.append(password, reset);
     if (user.passkeys) {
@@ -168,6 +250,8 @@ function userRow(user) {
     side.append(toggle);
   }
   li.append(head, side);
+  // One's own are on the account's screen, where they are made.
+  if (!self && user.accessKeys) li.append(accessKeysOf(user, showFacts));
   return li;
 }
 

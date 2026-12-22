@@ -156,7 +156,7 @@
   "account.look.saved": "Saved in this browser.",
   "account.look.not-kept": "This browser cannot save the setting, so it goes back when you leave this screen.",
   "account.users.title": "Users",
-  "account.users.hint": "Administrator: edit, publish, manage users. Editor: edit, publish. Writer: edit only (editors and administrators publish, unpublish and delete). Role changes take effect at once. Resetting a user's password or disabling them signs them out and deletes their registered passkeys. A user who lost both their phone and their backup codes can set it up again at their next sign-in once an administrator selects “Turn off two-step verification” on their row (their registered passkeys are deleted too). For a user with a passkey they do not recognize, “Delete passkeys” on their row deletes only the passkeys and keeps two-step verification.",
+  "account.users.hint": "Administrator: edit, publish, manage users. Editor: edit, publish. Writer: edit only (editors and administrators publish, unpublish and delete). Role changes take effect at once. Resetting a user's password or disabling them signs them out and deletes their registered passkeys and their access keys for AI agents. A user who lost both their phone and their backup codes can set it up again at their next sign-in once an administrator selects “Turn off two-step verification” on their row (their registered passkeys and access keys are deleted too). For a user with a passkey they do not recognize, “Delete passkeys” on their row deletes the passkeys and keeps two-step verification (their access keys are deleted too). An access key they do not recognize can be deleted by itself under “Access keys” on their row. Delete your own access keys on the Account screen.",
   "account.users.add-title": "Add user",
   "account.users.role": "Role",
   "account.users.initial": "Initial password",
@@ -193,6 +193,17 @@
     "one": "Deleted the passkey of {name} ({count}).",
     "other": "Deleted the passkeys of {name} ({count})."
   },
+  "account.users.access-keys": {
+    "one": "{count} access key",
+    "other": "{count} access keys"
+  },
+  "account.users.access-keys-list": "Access keys",
+  "account.users.access-keys-list-of": "Access keys of {name}",
+  "account.users.access-keys-loading": "Loading…",
+  "account.users.access-keys-none": "No access keys in use.",
+  "account.users.access-keys-delete-of": "Delete the access key “{name}” of {user}",
+  "account.users.access-keys-ask": "Delete the access key “{name}” of {user}?\nAI agents set up with this key will no longer be able to connect.",
+  "account.users.access-keys-deleted": "Deleted the access key “{name}” of {user}.",
   "account.users.sf-off-ask": "Turn off two-step verification for {name}?\nUse this when they lost both their phone and their backup codes. They are signed out and set it up again at their next sign-in. Their registered passkeys are deleted too.",
   "account.users.sf-off-done": "Turned off two-step verification for {name}. Tell them to sign in and set it up again.",
   "account.users.enable": "Enable account",

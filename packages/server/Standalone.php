@@ -276,6 +276,10 @@ final class Standalone
         ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
         // An admin takes someone's passkeys off, the second step staying (passkey.md §2.8).
         ['POST', '#^/api/users/' . Accounts::NAME . '/passkeys$#D', 'admin'],
+        // Someone's access keys, seen and deleted one by one by an admin (mcp.md §3.2): none is made for
+        // another. The admins' ways are never a key's (AccessKeys::lets), and no tool asks these (MCP_WAYS).
+        ['GET', '#^/api/users/' . Accounts::NAME . '/access-keys$#D', 'admin'],
+        ['POST', '#^/api/users/' . Accounts::NAME . '/access-keys/[0-9a-f]{16}/delete$#D', 'admin'],
         // WebGenEngine's own updates (Updates.php, updates.md §9): seen and looked for by admins;
         // switching to a version and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/updates$#D', 'admin'],
@@ -377,13 +381,15 @@ final class Standalone
         // One's access keys (mcp.md §3.1): none of that id of one's own (another's is never said to be
         // there), too many, a name that cannot be one; and a key whose scope a tool's way is beyond (§4.3).
         'no-key' => 'auth.no-key',
+        // An admin's own key asked for by the way for others' (§3.2).
+        'key-self' => 'auth.key-self',
         'too-many-keys' => 'auth.too-many-keys',
         'invalid-label' => 'auth.invalid-label',
         'key-scope' => 'auth.key-scope',
     ];
     /** The values the words of MESSAGES put in (AccessKeys::MAX and MAX_LABEL written out: the table of words is read without AccessKeys.php). */
     private const MESSAGE_VALUES = ['passphrase-short' => ['min' => self::MIN_PASSPHRASE], 'too-many-keys' => ['max' => 20], 'invalid-label' => ['length' => 40]];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403, 'external-account' => 409, 'not-external' => 409, 'provider' => 502, 'no-key' => 404, 'too-many-keys' => 409, 'invalid-label' => 400];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403, 'external-account' => 409, 'not-external' => 409, 'provider' => 502, 'no-key' => 404, 'key-self' => 409, 'too-many-keys' => 409, 'invalid-label' => 400];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
@@ -1114,7 +1120,41 @@ final class Standalone
         }
         // The record's line says which key, of what scope, for how long (never the key: the review's low 3).
         $this->auditMore = ['key' => $made['key']['id'], 'scope' => $made['key']['scope'], 'days' => $input['days']];
+        // Its owner is told by e-mail, as of a passkey added: whoever held the session may have made it
+        // (mail.md §14.1). Never the key; sent once the answer is out, and never throws.
+        $this->notices?->accessKeyIssued($name, $made['key'], $this->accounts->isExternal($name));
         return self::json(200, $made);
+    }
+
+    /**
+     * Someone's access keys, by an admin (mcp.md §3.2): GET lists them (their names, scopes and times:
+     * never a key, its hash or its first characters), …/{id}/delete takes one away, which is no key from
+     * the next request. Deleting is weighty as taking someone's passkeys off is: who one is is confirmed
+     * again within ten minutes (§10.6). One's own are deleted on the account's screen, where they are made.
+     */
+    private function keysOf(string $name, ?string $id, array $account, #[\SensitiveParameter] string $token): array
+    {
+        if ($this->accessKeys === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        if ($id !== null && $name === $account['name']) {
+            return $this->failed('key-self', 409);
+        }
+        if ($id !== null && !$this->accounts->identityConfirmed($token)) {
+            return $this->failed('reauth', 403);
+        }
+        if (!in_array($name, array_column($this->accounts->users(), 'name'), true)) {
+            return $this->failed('no-user', 404);
+        }
+        if ($id === null) {
+            return self::json(200, ['ok' => true, 'keys' => $this->accessKeys->listForAdmin($name)]);
+        }
+        if (!$this->accessKeys->delete($name, $id)) {
+            return $this->failed('no-key', 404);
+        }
+        // Whose key and which, in the words its making was recorded with ("key"), to find both lines by.
+        $this->auditMore = ['user' => $name, 'key' => $id];
+        return self::json(200, ['ok' => true]);
     }
 
     private function answer(string $method, string $target, #[\SensitiveParameter] string $body, array $headers, #[\SensitiveParameter] ?string $token, ?array $account): array
@@ -1263,6 +1303,9 @@ final class Standalone
         }
         if (preg_match('#^/api/users/(' . Accounts::NAME . ')/second-factor$#D', $target, $m) === 1) {
             return $this->resetFor($m[1], $body, $account, (string) $token);
+        }
+        if (preg_match('#^/api/users/(' . Accounts::NAME . ')/access-keys(?:/([0-9a-f]{16})/delete)?$#D', $target, $m) === 1) {
+            return $this->keysOf($m[1], $m[2] ?? null, $account, (string) $token);
         }
         if ($target === '/api/users' || str_starts_with($target, '/api/users/')) {
             return $this->manage($method, $target, $body, $account, (string) $token);
@@ -1995,8 +2038,12 @@ final class Standalone
     {
         if ($method === 'GET') {
             // How many passkeys each has, for those who have any (passkey.md §2.8): the others' rows are as they were.
+            // And how many access keys (mcp.md §3.2), the same.
             $counts = $this->passkeys?->counts() ?? [];
-            return self::json(200, ['ok' => true, 'users' => array_map(static fn (array $u): array => $u + (isset($counts[$u['name']]) ? ['passkeys' => $counts[$u['name']]] : []), $this->accounts->users())]);
+            $keys = $this->accessKeys?->counts() ?? [];
+            return self::json(200, ['ok' => true, 'users' => array_map(static fn (array $u): array => $u
+                + (isset($counts[$u['name']]) ? ['passkeys' => $counts[$u['name']]] : [])
+                + (isset($keys[$u['name']]) ? ['accessKeys' => $keys[$u['name']]] : []), $this->accounts->users())]);
         }
         $input = self::input($body);
         if ($input === null) {

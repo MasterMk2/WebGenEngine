@@ -10,7 +10,8 @@
 // Outbox it is sent once the answer is out (mail.md §22): only the code to confirm an address is
 // sent at once, since whether it went is the answer. One person, one message (no one sees
 // another's address). What a notice says is fixed text, the site's name, a page's title made one
-// line, names and times: never a page's contents, a note or a reason, a password, a code, a session.
+// line, names and times: never a page's contents, a note or a reason, a password, a code, a session,
+// an access key.
 
 declare(strict_types=1);
 
@@ -74,6 +75,8 @@ final class Notices
     /** Kinds of a notice about one's own account (toOwner): letters, digits and hyphens. */
     private const KIND = '/^[a-z][a-z0-9-]{0,31}$/D';
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
+    /** What an access key may do (AccessKeys::SCOPES), in the account's screen's words (access-keys.scope.* of the editor's table). */
+    private const KEY_SCOPES = ['read' => '読み取りのみ', 'edit' => '下書きの編集まで', 'publish' => '公開まで'];
 
     /**
      * Why a change is refused, in the editor's words, each ending as the mail part's own sentences do
@@ -316,10 +319,11 @@ final class Notices
      * A notice to the person themselves that something of their account changed (the sign-in notices
      * turned off; for a passkey added, say, kind "passkey-added"): to the address they confirmed, with
      * what to do if it was not them and the way to the account page. $subject and $lines are fixed
-     * words of the caller's (nothing someone typed). Counted as "changed" is (5 an hour a person, never
-     * held back by the site's hour). Call it once the change is committed: it never throws. It is
-     * sent once the answer is out (mail.md §22): answers "queued", or "none" (no address confirmed,
-     * or no such person). Without an Outbox, sent at once: "sent", "failed", "limit" or "not-tried".
+     * words of the caller's (nothing someone typed; but an access key's name: accessKeyIssued()).
+     * Counted as "changed" is (5 an hour a person, never held back by the site's hour). Call it once
+     * the change is committed: it never throws. It is sent once the answer is out (mail.md §22):
+     * answers "queued", or "none" (no address confirmed, or no such person). Without an Outbox, sent
+     * at once: "sent", "failed", "limit" or "not-tried".
      *
      * @param list<string> $lines
      */
@@ -350,6 +354,28 @@ final class Notices
             error_log('wge: a notice could not be sent');
             return 'failed';
         }
+    }
+
+    /**
+     * A notice to the person themselves that an access key was made for an AI agent with their account
+     * (mcp.md §3.1; kind "access-key-issued", by toOwner()): a key passes no password and no second
+     * step, so one made by whoever held the session must not go unseen. Its name (what the person tells
+     * it by, in the brackets and with who named it, as a page's title: mail.md §14.1), what it may do
+     * and its end; never the key, its first characters, its id nor its hash. $external: another
+     * provider's account, which has no password here to change.
+     *
+     * @param array{label: string, scope: string, expiresAt: int} $key as AccessKeys::issue() gives it (more is not read)
+     */
+    public function accessKeyIssued(string $name, array $key, bool $external = false): string
+    {
+        return $this->toOwner($name, 'access-key-issued', 'アクセスキーが発行されました', [
+            'AI エージェントの接続（MCP）に使うアクセスキーが、このアカウントで発行されました。アクセスキーを持つ人は、ログインせずに、下の「できること」の範囲で、このアカウントとしてページや記事を操作できます。',
+            '心当たりのないアクセスキーは、編集画面の「アカウント」の「AI エージェントの接続（MCP）」で削除してください。' . ($external ? '' : 'パスワードを変更すると、アクセスキーはすべて削除されます。'),
+            '',
+            '名前：「' . self::oneLine($key['label']) . '」（発行した人が付けた名前です）',
+            'できること：' . (self::KEY_SCOPES[$key['scope']] ?? $key['scope']),
+            '有効期限：' . $this->time($key['expiresAt']),
+        ]);
     }
 
     // ------------------------------------------------------------ the security status (security-status.md §13)
