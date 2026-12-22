@@ -2,7 +2,7 @@
 // docs/design/theme-import.md §13): which of an export's posts is the theme's, read as untrusted input,
 // and laid over the theme's theme.json as WordPress lays them; and how they are handed from
 // 「WordPress からインポート」 to 「色・スタイル」, where they are converted as a chosen theme.json is
-// (wp-theme-core.mjs), put into the draft and saved. DOM-free.
+// (wp-theme-core.mjs), put into the draft and saved. DOM-free; the words are wp-theme.json's.
 //
 // WordPress's ways, read in its own source (7.2, the local image; not run): the theme's post is the
 // newest published one whose wp_theme term is the theme's folder name (WP_Theme_JSON_Resolver::
@@ -14,6 +14,7 @@
 // (get_settings_values_by_slug). A style variation chosen in the site editor becomes the user's
 // (block-editor.js: setUserConfig(variation)), its presets the "theme" origin's.
 
+import { words } from './words.mjs';
 import { LIMITS, mergeStyle, readFile, shapeProblem, shortName } from './wp-theme-core.mjs';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -28,9 +29,10 @@ const PRESETS = [
   ['dimensions', 'aspectRatios'], ['color', 'palette'], ['color', 'gradients'], ['color', 'duotone'], ['typography', 'fontSizes'], ['typography', 'fontFamilies'],
   ['typography', 'textShadowPresets'], ['spacing', 'spacingSizes'], ['shadow', 'presets'], ['border', 'radiusSizes'], ['dimensions', 'dimensionSizes'],
 ];
-const ORIGIN_WORDS = { default: 'WordPress の既定', blocks: 'ブロックの既定' };
-// An origin's words: the table's own only (an origin "toString" is no function's words; the review of #210, information 1).
-const originWords = (o) => (Object.hasOwn(ORIGIN_WORDS, o) ? ORIGIN_WORDS[o] : undefined);
+const ORIGIN_WORDS = { default: (key) => words('wp-theme.origin.default', { key }), blocks: (key) => words('wp-theme.origin.blocks', { key }) };
+// The words of an origin's value ($key: where it is): the table's own only (an origin "toString" is no
+// function's words; the review of #210, information 1); any other origin's, as unknown.
+const originWords = (o, key) => (Object.hasOwn(ORIGIN_WORDS, o) ? ORIGIN_WORDS[o](key) : words('wp-theme.origin.unknown', { key }));
 
 const get = (root, path) => path.reduce((v, k) => (isObject(v) ? v[k] : undefined), root);
 function set(root, path, value) {
@@ -83,33 +85,45 @@ export function globalStylesOf(items, { folder = '', siteTheme = '' } = {}) {
 
 /** What was found of the site editor's colours and styles, one line for the import screen (found: globalStylesOf's). */
 export function globalStylesWords(found, hasTheme) {
-  const named = (t) => (t === '' ? '名前の無いテーマ' : `「${shortName(t)}」`);
-  const large = found.tooLarge > 0 ? `大きすぎる ${found.tooLarge} 個（1 MB まで）は使いません。` : '';
+  const large = found.tooLarge > 0 ? [words('wp-theme.site.large', { count: found.tooLarge })] : [];
+  const line = (sentence) => [sentence, ...large].join(words('common.sentence.separator'));
   if (found.item !== null) {
-    return `サイトエディターで変更した色・スタイル（テーマ${named(found.theme)}）を、${hasTheme ? 'テーマの theme.json より先に使います' : '使います'}。${large}`;
+    const theme = found.theme === '' ? words('wp-theme.site.theme-unnamed') : words('wp-theme.site.theme-named', { name: shortName(found.theme) });
+    return line(hasTheme ? words('wp-theme.site.first', { theme }) : words('wp-theme.site.used', { theme }));
   }
   if (found.themes.length > 1) {
-    return `サイトエディターで変更した色・スタイルが ${found.themes.length} 個のテーマ（${found.themes.slice(0, 3).map(named).join('・')}${found.themes.length > 3 ? ' など' : ''}）にあり、どれがこのテーマのものか分からないため、使いません。テーマのフォルダは、WordPress の wp-content/themes の中の名前のまま選択してください。${large}`;
+    const some = {
+      count: found.themes.length,
+      themes: found.themes.slice(0, 3).map((t) => (t === '' ? words('wp-theme.site.themes-unnamed') : words('wp-theme.site.theme-named', { name: shortName(t) }))).join(words('wp-theme.list.separator')),
+    };
+    return line(found.themes.length > 3 ? words('wp-theme.site.many-more', some) : words('wp-theme.site.many', some));
   }
-  return `エクスポートファイルに、サイトエディターで変更した色・スタイルはありませんでした。${large}`;
+  return line(words('wp-theme.site.none'));
 }
 
 // ------------------------------------------------------------ reading and laying
 
+// The styles of a wrong shape (wp-theme-core's shapeProblem), in words.
+const SHAPE_WORDS = {
+  'too-many': words('wp-theme.site.too-many'),
+  'too-deep': words('wp-theme.site.too-deep'),
+  'too-long': words('wp-theme.site.too-long'),
+  'forbidden-key': words('wp-theme.site.forbidden-key'),
+};
+
 /** A post's content read as the site editor's styles: { data } or { why }. Untrusted: the theme files' limits (wp-theme-core's). */
 export function readUserStyles(text) {
-  const subject = 'サイトエディターで変更した色・スタイル';
   let data;
   try {
     data = JSON.parse(String(text ?? ''));
   } catch {
-    return { why: `${subject}は JSON の形式ではないため、使いません。` };
+    return { why: words('wp-theme.site.not-json') };
   }
-  if (!isObject(data)) return { why: `${subject}は WordPress のテーマの形式ではないため、使いません。` };
+  if (!isObject(data)) return { why: words('wp-theme.site.not-theme') };
   const problem = shapeProblem(data);
-  if (problem !== null) return { why: `${subject}${problem}使いません。` };
+  if (problem !== null) return { why: SHAPE_WORDS[problem] };
   // WordPress uses none without it ("the content was not escaped and is not safe").
-  if (data.isGlobalStylesUserThemeJSON !== true) return { why: `${subject}は、WordPress が使わない内容（設定名: isGlobalStylesUserThemeJSON が無い）のため、使いません。` };
+  if (data.isGlobalStylesUserThemeJSON !== true) return { why: words('wp-theme.site.not-marked') };
   return { data };
 }
 
@@ -161,7 +175,7 @@ export function layerUserStyles(base, user) {
         continue;
       }
       if (!isObject(v)) {
-        tell(`読めない設定（設定名: ${name}）`, '一覧でない値のため、使いません', [at]);
+        tell(words('wp-theme.what.unread-setting', { key: name }), words('wp-theme.why.not-list'), [at]);
         continue;
       }
       let list = Array.isArray(v.theme) ? v.theme : theirs;
@@ -169,9 +183,9 @@ export function layerUserStyles(base, user) {
       lists.push([at, list]);
       for (const [o, x] of Object.entries(v)) {
         if ((o === 'theme' || o === 'custom') && Array.isArray(x)) continue;
-        const words = originWords(o) ?? (ORIGINS.includes(o) ? null : '知らない由来');
-        if (words !== null) tell(`${words}の値（設定名: ${name}.${shortName(o)}）`, 'テーマの見た目ではないため、使いません', [[...at, o]]);
-        else tell(`読めない設定（設定名: ${name}.${o}）`, '一覧でない値のため、使いません', [[...at, o]]);
+        // The theme's or the user's own list, but no list; else one of another origin.
+        if (o === 'theme' || o === 'custom') tell(words('wp-theme.what.unread-setting', { key: `${name}.${o}` }), words('wp-theme.why.not-list'), [[...at, o]]);
+        else tell(originWords(o, `${name}.${shortName(o)}`), words('wp-theme.why.not-look'), [[...at, o]]);
       }
     }
     // The spacing scale, kept by origin too: the theme's, then the user's "theme", then "custom" (or one not by origin).
@@ -181,7 +195,7 @@ export function layerUserStyles(base, user) {
       for (const o of ['theme', 'custom']) if (isObject(scale[o])) Object.assign(flat, scale[o]);
       for (const o of Object.keys(scale)) {
         if (o === 'theme' || o === 'custom') continue;
-        tell(`${originWords(o) ?? '知らない由来'}の値（設定名: settings.spacing.spacingScale.${shortName(o)}）`, 'テーマの見た目ではないため、使いません', [['settings', 'spacing', 'spacingScale', o]]);
+        tell(originWords(o, `settings.spacing.spacingScale.${shortName(o)}`), words('wp-theme.why.not-look'), [['settings', 'spacing', 'spacingScale', o]]);
       }
       set(settings, ['spacing', 'spacingScale'], flat);
     }
@@ -189,7 +203,7 @@ export function layerUserStyles(base, user) {
   }
   const data = mergeStyle(baseData, layer);
   for (const [at, list] of lists) {
-    if (list.length > LIMITS.array) tell(`多すぎる一覧（設定名: ${at.slice(1).join('.')}）`, `${LIMITS.array} 個を超えた分は使いません`, [at]);
+    if (list.length > LIMITS.array) tell(words('wp-theme.what.long-list', { key: at.slice(1).join('.') }), words('wp-theme.why.long-list', { max: LIMITS.array }), [at]);
     set(data, at, list.slice(0, LIMITS.array));
   }
   return { data, report };
@@ -243,7 +257,7 @@ export function readHandedBlock(handed) {
   if (handed?.theme) {
     const one = readFile(handed.theme.name, handed.theme.text);
     if (one.why) refused.push(one.why);
-    else if (one.kind === 'block-style') refused.push(`${one.name} は、一部のブロックだけのスタイルです。`);
+    else if (one.kind === 'block-style') refused.push(words('wp-theme.file.block-style', { name: one.name }));
     else base = one.data;
   }
   let user = null;

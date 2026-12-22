@@ -1,108 +1,112 @@
 // What the screen 「WordPress からインポート」 says of an export's check and of an import (docs/design/
 // wp-import.md §7), without the DOM: the summary's lines, each page's places to fix grouped by kind,
 // the pictures, the old and new addresses, what was not taken in. The server's report is the source;
-// these only put it in words (the notes' sentences are the server's own).
+// these only put it in words (words/ja|en/import.json; the notes' sentences are the server's own).
+
+import { words } from './words.mjs';
 
 /** What each kind of note is called in a page's list (short; the server's sentence follows it). */
 export const KIND_LABELS = {
-  shortcode: 'ショートコード',
-  html: 'カスタム HTML',
-  code: 'コード',
-  'list-complex': '入れ子のリスト',
-  'table-complex': '結合セルのある表',
-  dl: '定義リスト',
-  dynamic: '自動で作られるブロック',
-  'plugin-block': 'プラグインのブロック',
-  reusable: '再利用ブロック',
-  'reusable-missing': '再利用ブロック（中身なし）',
-  nextpage: '改ページ',
-  embed: '埋め込み',
-  iframe: '埋め込み（インポートしていない）',
-  media: '音声・動画',
-  file: 'ファイル',
-  'old-link': '旧サイトへのリンク',
-  'old-file': '旧サイトのファイル',
-  'unsafe-link': '使えないリンク',
-  script: 'スクリプトなど',
-  form: 'フォーム',
-  deep: '深い入れ子',
-  heading1: '見出し 1',
-  cover: 'カバー',
-  invalid: '変換できなかった部品',
-  more: 'ほかの修正箇所',
-  'title-empty': 'タイトルなし',
-  'title-long': '長いタイトル',
-  'description-long': '長い説明文',
-  'yoast-variables': 'Yoast SEO の変数',
-  'yoast-title': 'Yoast SEO のタイトル',
-  'yoast-title-variables': 'Yoast SEO のタイトル（変数）',
-  'ssp-variables': 'SEO SIMPLE PACK のスニペットタグ',
-  'ssp-title': 'SEO SIMPLE PACK のタイトル',
-  'ssp-title-variables': 'SEO SIMPLE PACK のタイトル（スニペットタグ）',
-  'aioseo-title': 'All in One SEO のタイトル',
-  'seo-other': '使わなかった説明文',
-  'seo-title-other': '使わなかった検索結果のタイトル',
-  'seo-title-long': '長い検索結果のタイトル',
-  'seo-noindex': '検索エンジンに表示しない',
-  'date-missing': '日付なし',
-  'was-private': '非公開',
-  'was-protected': 'パスワード保護',
-  'was-future': '予約投稿',
-  'page-builder': 'ページビルダー',
-  'path-changed': 'アドレスの変更',
-  'path-taken': 'アドレスの重複',
-  'front-page': 'トップページ',
-  'became-top': 'トップページ',
-  'terms-kept': 'カテゴリー・タグ（付けていない）',
-  'terms-cut': 'カテゴリー・タグ（多い分）',
-  'unread-block': 'ブロックの区切り（読めない所）',
+  shortcode: words('import.kind.shortcode'),
+  html: words('import.kind.custom-html'),
+  code: words('import.kind.code'),
+  'list-complex': words('import.kind.list-complex'),
+  'table-complex': words('import.kind.table-complex'),
+  dl: words('import.kind.dl'),
+  dynamic: words('import.kind.dynamic'),
+  'plugin-block': words('import.kind.plugin-block'),
+  reusable: words('import.kind.reusable'),
+  'reusable-missing': words('import.kind.reusable-missing'),
+  nextpage: words('import.kind.nextpage'),
+  embed: words('import.kind.embed'),
+  iframe: words('import.kind.iframe'),
+  media: words('import.kind.media'),
+  file: words('import.kind.file'),
+  'old-link': words('import.kind.old-link'),
+  'old-file': words('import.kind.old-file'),
+  'unsafe-link': words('import.kind.unsafe-link'),
+  script: words('import.kind.script'),
+  form: words('import.kind.form'),
+  deep: words('import.kind.deep'),
+  heading1: words('import.kind.heading1'),
+  cover: words('import.kind.cover'),
+  invalid: words('import.kind.invalid'),
+  more: words('import.kind.more'),
+  'title-empty': words('import.kind.title-empty'),
+  'title-long': words('import.kind.title-long'),
+  'description-long': words('import.kind.description-long'),
+  'yoast-variables': words('import.kind.yoast-variables'),
+  'yoast-title': words('import.kind.yoast-title'),
+  'yoast-title-variables': words('import.kind.yoast-title-variables'),
+  'ssp-variables': words('import.kind.ssp-variables'),
+  'ssp-title': words('import.kind.ssp-title'),
+  'ssp-title-variables': words('import.kind.ssp-title-variables'),
+  'aioseo-title': words('import.kind.aioseo-title'),
+  'seo-other': words('import.kind.seo-other'),
+  'seo-title-other': words('import.kind.seo-title-other'),
+  'seo-title-long': words('import.kind.seo-title-long'),
+  'seo-noindex': words('import.kind.seo-noindex'),
+  'date-missing': words('import.kind.date-missing'),
+  'was-private': words('import.kind.was-private'),
+  'was-protected': words('import.kind.was-protected'),
+  'was-future': words('import.kind.was-future'),
+  'page-builder': words('import.kind.page-builder'),
+  'path-changed': words('import.kind.path-changed'),
+  'path-taken': words('import.kind.path-taken'),
+  'front-page': words('import.kind.front-page'),
+  'became-top': words('import.kind.became-top'),
+  'terms-kept': words('import.kind.terms-kept'),
+  'terms-cut': words('import.kind.terms-cut'),
+  'unread-block': words('import.kind.unread-block'),
   // A theme's header and footer (theme-import.md §11).
-  'theme-logo': 'ロゴ',
-  'theme-tagline': 'キャッチフレーズ',
-  'theme-no-name': 'サイト名',
-  'theme-nav': 'メニュー',
-  'theme-nav-many': 'メニュー（多い分）',
-  'theme-nav-link': 'メニューの項目',
-  'theme-nav-empty': 'メニュー（項目なし）',
-  'theme-nav-none': 'メニュー（ページなし）',
-  'theme-submenu': 'サブメニュー',
-  'theme-nav-post': 'メニュー（ナビゲーション）',
-  'theme-nav-ref': 'メニュー（ナビゲーションなし）',
-  'theme-nav-unmatched': 'メニュー（項目が対応しない）',
-  'theme-link': 'リンク',
-  'theme-social': 'ソーシャルアイコン',
-  'theme-color': '背景色',
-  'theme-part-missing': 'パーツ（ファイルなし）',
-  'theme-pattern-missing': 'パターン（ファイルなし）',
-  'theme-php': 'PHP の処理',
+  'theme-logo': words('import.kind.theme-logo'),
+  'theme-tagline': words('import.kind.theme-tagline'),
+  'theme-no-name': words('import.kind.theme-no-name'),
+  'theme-nav': words('import.kind.theme-nav'),
+  'theme-nav-many': words('import.kind.theme-nav-many'),
+  'theme-nav-link': words('import.kind.theme-nav-link'),
+  'theme-nav-empty': words('import.kind.theme-nav-empty'),
+  'theme-nav-none': words('import.kind.theme-nav-none'),
+  'theme-submenu': words('import.kind.theme-submenu'),
+  'theme-nav-post': words('import.kind.theme-nav-post'),
+  'theme-nav-ref': words('import.kind.theme-nav-ref'),
+  'theme-nav-unmatched': words('import.kind.theme-nav-unmatched'),
+  'theme-link': words('import.kind.theme-link'),
+  'theme-social': words('import.kind.theme-social'),
+  'theme-color': words('import.kind.theme-color'),
+  'theme-part-missing': words('import.kind.theme-part-missing'),
+  'theme-pattern-missing': words('import.kind.theme-pattern-missing'),
+  'theme-php': words('import.kind.theme-php'),
   // A theme's templates made layouts (theme-import.md §12).
-  'theme-template-twice': 'レイアウトの部品（2 つ目から）',
-  'theme-template-kind': 'レイアウトに置けないブロック',
-  'theme-page-title': 'ページのタイトル',
-  'theme-post-template': '記事の一覧の表示',
-  'theme-title-added': '記事のタイトル',
-  'theme-sidebar': 'サイドバー',
-  'theme-header-footer': 'ヘッダー・フッター（テンプレートの中）',
-  'theme-media': '音声・動画（テーマのファイル）',
+  'theme-template-twice': words('import.kind.theme-template-twice'),
+  'theme-template-kind': words('import.kind.theme-template-kind'),
+  'theme-page-title': words('import.kind.theme-page-title'),
+  'theme-post-template': words('import.kind.theme-post-template'),
+  'theme-title-added': words('import.kind.theme-title-added'),
+  'theme-sidebar': words('import.kind.theme-sidebar'),
+  'theme-header-footer': words('import.kind.theme-header-footer'),
+  'theme-media': words('import.kind.theme-media'),
   // Contact Form 7's forms put in the pages (WpContent::FORM_MESSAGES; wp-plugin-data.md §2.10, D2c).
-  'cf7-inline': 'Contact Form 7（文の途中）',
-  'cf7-missing': 'Contact Form 7（見つからないフォーム）',
-  'cf7-limit': 'Contact Form 7（6 つ目から）',
-  'cf7-twice': 'Contact Form 7（同じフォームの 2 回目）',
-  'cf7-old': 'Contact Form 7（古い形式）',
-  'cf7-in-part': 'Contact Form 7（共通パーツの中）',
-  'cf7-moved': 'Contact Form 7（置いた位置）',
-  'cf7-total': 'Contact Form 7（多い分）',
+  'cf7-inline': words('import.kind.cf7-inline'),
+  'cf7-missing': words('import.kind.cf7-missing'),
+  'cf7-limit': words('import.kind.cf7-limit'),
+  'cf7-twice': words('import.kind.cf7-twice'),
+  'cf7-old': words('import.kind.cf7-old'),
+  'cf7-in-part': words('import.kind.cf7-in-part'),
+  'cf7-moved': words('import.kind.cf7-moved'),
+  'cf7-total': words('import.kind.cf7-total'),
   // ACF's values in a table at the end of a post's or a page's draft (ImportData::MESSAGES; wp-plugin-data.md §9.11, D3c).
-  'acf-table': 'カスタムフィールドの表',
-  'acf-value': 'カスタムフィールドの値',
-  'acf-table-left': 'カスタムフィールドの表（追加していない）',
-  'acf-lines': 'カスタムフィールドの表（行が多い）',
+  'acf-table': words('import.kind.acf-table'),
+  'acf-value': words('import.kind.acf-value'),
+  'acf-table-left': words('import.kind.acf-table-left'),
+  'acf-lines': words('import.kind.acf-lines'),
 };
 
 // What each becomes here: WordPress's 固定ページ is a page of the site (ページ), as the list says it.
-const TYPE_WORDS = { post: '記事', page: 'ページ' };
-const STATUS_WORDS = { publish: '公開', draft: '下書き', pending: '承認待ち', private: '非公開', future: '予約' };
+const TYPE_WORDS = { post: words('import.type.post'), page: words('import.type.page') };
+const STATUS_WORDS = {
+  publish: words('import.status.publish'), draft: words('import.status.draft'), pending: words('import.status.pending'), private: words('import.status.private'), future: words('import.status.future'),
+};
 
 /** 「記事」「ページ」. */
 export const typeWord = (type) => TYPE_WORDS[type] ?? type;
@@ -114,16 +118,16 @@ export const statusWord = (status) => STATUS_WORDS[status] ?? status;
 export function sizeLabel(bytes) {
   if (bytes >= 1024 * 1024) return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} バイト`;
+  return words('import.size.bytes', { count: bytes });
 }
 
 /** Why a chosen file is not sent (too big, empty), or null. `limit` is the server's limits.bytes. */
 export function fileProblem(file, limit) {
-  if (!file) return 'ファイルを選択してください。';
-  if (file.size === 0) return 'ファイルが空です。WordPress でもう一度エクスポートしてください。';
+  if (!file) return words('import.file.none');
+  if (file.size === 0) return words('import.file.empty');
   if (Number.isFinite(limit) && file.size > limit) {
     // As the server says it (WpImport's tooLarge); the kinds are named as WordPress's export screen names them.
-    return `ファイルが大きすぎます（${sizeLabel(file.size)}。画面からは ${sizeLabel(limit)} まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けてエクスポートしてください。大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。`;
+    return words('import.file.too-large', { size: sizeLabel(file.size), limit: sizeLabel(limit) });
   }
   return null;
 }
@@ -135,30 +139,28 @@ export function fileProblem(file, limit) {
 export function summaryLines(report, done) {
   const c = report.counts;
   const lines = [];
-  const made = [];
   // As counted: a report too large lists some pages, or none (WpImport's fitReport). One kept before
   // 2026-12-11 has no counts by kind: its list, as it was.
   const madeOf = (kind, n) => n ?? report.items.filter((i) => i.action === 'create' && i.kind === kind).length;
   const posts = madeOf('post', c.createPosts);
   const pages = madeOf('page', c.createPages);
-  if (posts > 0) made.push(`記事 ${posts} 件`);
-  if (pages > 0) made.push(`ページ ${pages} 件`);
-  lines.push(made.length === 0
-    ? (done ? '作成したものはありません。' : '作成するものはありません。')
-    : `${made.join('と')}を下書きで${done ? '作成しました' : '作成します'}（公開はしません）。`);
-  if (c.exists > 0) lines.push(`前にインポート済みのもの ${c.exists} 件は${done ? '作成していません' : '作成しません'}。`);
-  if (c.skip > 0) lines.push(`インポートできないもの ${c.skip} 件があります（理由は下の一覧）。`);
-  if (c.images > 0) lines.push(`画像 ${c.images} 枚は仮の写真${done ? 'にしました' : 'で入ります'}。仮の写真のままでは公開できないので、ページごとに差し替えてください。`);
-  if (c.notes > 0) lines.push(`修正が必要な箇所が ${c.notes} か所あります。`);
+  const some = { posts: words('import.summary.posts', { count: posts }), pages: words('import.summary.pages', { count: pages }) };
+  const what = posts > 0 && pages > 0 ? words('import.summary.both', some) : posts > 0 ? some.posts : some.pages;
+  if (posts > 0 || pages > 0) lines.push(words(done ? 'import.summary.made.done' : 'import.summary.made.check', { what }));
+  else lines.push(words(done ? 'import.summary.none.done' : 'import.summary.none.check'));
+  if (c.exists > 0) lines.push(words(done ? 'import.summary.exists.done' : 'import.summary.exists.check', { count: c.exists }));
+  if (c.skip > 0) lines.push(words('import.summary.skip', { count: c.skip }));
+  if (c.images > 0) lines.push(words(done ? 'import.summary.images.done' : 'import.summary.images.check', { count: c.images }));
+  if (c.notes > 0) lines.push(words('import.summary.notes', { count: c.notes }));
   // The pages made with a page builder, by their count (wp-import.md §4.4): not to be lost among each page's notes.
   const built = builtPages(report);
-  if (built > 0) lines.push(`ページビルダーで作られたページが ${built} 件あります。ビルダーの配置・部品・見た目は変換できないため、本文に残っていた文と画像だけを${done ? 'インポートしました' : 'インポートします'}（一覧の「ページビルダー」）。`);
+  if (built > 0) lines.push(words(done ? 'import.summary.built.done' : 'import.summary.built.check', { count: built }));
   if (report.listsDropped) {
     // Still too large without its pages: the lists of names went too (their numbers stay, termLines).
-    lines.push('報告が大きいため、ページの一覧と、インポートしなかったもの（フォーム・カスタムフィールドなど）の一覧は省きました。');
+    lines.push(words('import.summary.lists-dropped'));
   } else {
-    if (report.trimmed) lines.push('報告が大きいため、ページごとの修正が必要な箇所と画像、カテゴリーとタグの名前は、一部だけを表示しています（件数はすべて数えています）。');
-    if (report.itemsTrimmed) lines.push(report.items.length > 0 ? '報告が大きいため、下の一覧には一部のページだけを表示しています。' : '報告が大きいため、ページの一覧は省きました。');
+    if (report.trimmed) lines.push(words('import.summary.trimmed'));
+    if (report.itemsTrimmed) lines.push(words(report.items.length > 0 ? 'import.summary.items-trimmed' : 'import.summary.items-dropped'));
   }
   return lines;
 }
@@ -170,11 +172,11 @@ export const hasWork = (report) => report.counts.create > 0;
 export function checkListLabel(report) {
   const c = report.counts;
   const not = c.exists + c.skip;
-  return `作成するものの一覧（${c.create} 件）${not > 0 ? `・作成しないもの（${not} 件）` : ''}`;
+  return not > 0 ? words('import.check.list-not', { count: c.create, not }) : words('import.check.list', { count: c.create });
 }
 
 /** What the list of the pages made says when it lists none: none made, or a report too large to list them. */
-export const noPagesWords = (report) => (report.counts.create > 0 ? '報告が大きいため、ページの一覧は省きました。' : '作成したページはありません。');
+export const noPagesWords = (report) => words(report.counts.create > 0 ? 'import.summary.items-dropped' : 'import.summary.no-pages');
 
 /**
  * A page's notes grouped by kind, in the order they first come: its label, how many, the server's
@@ -193,9 +195,8 @@ export function groupNotes(notes, max = 3) {
 
 /** One note's detail and place, as a line. */
 export function detailLine(note) {
-  const where = note.near ? `見出し「${note.near}」の下` : '';
-  if (note.detail && where) return `${note.detail}（${where}）`;
-  return note.detail || where;
+  if (!note.near) return note.detail || '';
+  return note.detail ? words('import.note.detail-where', { detail: note.detail, heading: note.near }) : words('import.note.where', { heading: note.near });
 }
 
 /** The pages made (or to be made), with what to fix on each first and those with nothing after. */
@@ -217,10 +218,10 @@ export const editorHref = (item) => `index.html#p=${encodeURIComponent(item.id)}
 /** A page's line under its title: kind, WordPress's status, who wrote it, the new address. */
 export function itemMeta(item) {
   const parts = [typeWord(item.type)];
-  if (item.status) parts.push(`WordPress では${statusWord(item.status)}`);
-  if (item.author) parts.push(`作成者：${item.author}`);
+  if (item.status) parts.push(words('import.item.status', { status: statusWord(item.status) }));
+  if (item.author) parts.push(words('import.item.author', { author: item.author }));
   if (item.address) parts.push(item.address);
-  return parts.join('・');
+  return parts.join(words('import.item.separator'));
 }
 
 /** The old and new addresses of what was (or will be) at a new address, the changed ones first. */
@@ -246,34 +247,41 @@ export function imageRows(report) {
   for (const i of report.items) {
     for (const img of i.images ?? []) {
       // (A picture of ACF's: the field's name, wp-plugin-data.md §9.11 の 9.)
-      const where = img.where === 'featured' ? 'アイキャッチ' : img.where === 'acf' ? `カスタムフィールド「${img.near ?? ''}」` : (img.near ? `見出し「${img.near}」の下` : '本文');
+      const where = img.where === 'featured' ? words('import.image.featured') : img.where === 'acf' ? words('import.image.field', { field: img.near ?? '' })
+        : img.near ? words('import.note.where', { heading: img.near }) : words('import.image.content');
       rows.push({ page: i.title, id: i.id, url: img.url, alt: img.alt, where });
     }
     const more = imagesOf(i) - (i.images?.length ?? 0);
-    if (more > 0) rows.push({ page: i.title, id: i.id, url: `ほか ${more} 枚（一覧は 1 ページ 50 枚まで）`, alt: '', where: '' });
+    if (more > 0) rows.push({ page: i.title, id: i.id, url: words('import.image.more', { count: more }), alt: '', where: '' });
   }
   return rows;
 }
 
+/** Names in a row, as the screen's language puts them (「、」). */
+const listed = (names) => names.join(words('common.list.separator'));
+/** A name and how many of it (「price（2 件）」). */
+const counted = (what, count) => words('import.others.counted', { what, count });
+
 /** What the export has that was not taken in, one line each. */
 export function othersLines(others) {
   const lines = [];
-  if (others.comments > 0) lines.push(`コメント ${others.comments} 件（WebGenEngine にはまだコメントの機能がありません）`);
-  if (others.forms?.length > 0) lines.push(`Contact Form 7 のフォーム ${others.forms.length} 個（${others.forms.join('、')}）。お問い合わせフォームの部品で作成してください`);
-  if (others.menus > 0) lines.push(`メニューの項目 ${others.menus} 個。ヘッダーのメニューで作成してください`);
-  if (others.customFields?.length > 0) lines.push(`カスタムフィールド：${others.customFields.map((f) => `${f.key}（${f.count} 件）`).join('、')}`);
-  if (others.types?.length > 0) lines.push(`ほかの投稿タイプ：${others.types.map((t) => `${t.type}（${t.count} 件）`).join('、')}`);
-  if (others.theme > 0) lines.push(`テーマ・設定のデータ ${others.theme} 件`);
+  if (others.comments > 0) lines.push(words('import.others.comments', { count: others.comments }));
+  if (others.forms?.length > 0) lines.push(words('import.others.forms', { count: others.forms.length, names: listed(others.forms) }));
+  if (others.menus > 0) lines.push(words('import.others.menus', { count: others.menus }));
+  if (others.customFields?.length > 0) lines.push(words('import.others.fields', { list: listed(others.customFields.map((f) => counted(f.key, f.count))) }));
+  if (others.types?.length > 0) lines.push(words('import.others.types', { list: listed(others.types.map((t) => counted(t.type, t.count))) }));
+  if (others.theme > 0) lines.push(words('import.others.theme', { count: others.theme }));
   const statuses = Object.entries(others.statuses ?? {}).filter(([, n]) => n > 0);
-  if (statuses.length > 0) lines.push(`WordPress のゴミ箱などにあるもの ${statuses.reduce((s, [, n]) => s + n, 0)} 件`);
+  if (statuses.length > 0) lines.push(words('import.others.statuses', { count: statuses.reduce((s, [, n]) => s + n, 0) }));
   return lines;
 }
 
 /** Why a category or tag was not made (Taxonomy's reasons). */
-const TERM_REASONS = { 'too-many': 'カテゴリー・タグはそれぞれ 2,000 個まで', 'too-many-at-once': '1 回のインポートで作成するのは、それぞれ 500 個まで', 'invalid-name': '名前が空' };
+const TERM_REASONS = { 'too-many': words('import.term-reason.too-many'), 'too-many-at-once': words('import.term-reason.too-many-at-once'), 'invalid-name': words('import.term-reason.invalid') };
 
 /** Names, 30 at most, then how many more (of total, when the report lists only some). */
-const someNames = (names, total = names.length) => total > Math.min(30, names.length) ? `${names.slice(0, 30).join('、')} ほか ${total - Math.min(30, names.length)} 個` : names.join('、');
+const someNames = (names, total = names.length) => total > Math.min(30, names.length) ? andMore(listed(names.slice(0, 30)), total - Math.min(30, names.length)) : listed(names);
+const andMore = (names, count) => words('import.term.names-more', { names, count });
 
 /**
  * The file's categories and tags and what the import does with them (wp-import.md §8): made or
@@ -289,29 +297,33 @@ export function termLines(terms, done = true) {
   const catCount = r?.category?.count ?? cats.length;
   const tagCount = r?.tag?.count ?? tags.length;
   if (catCount === 0 && tagCount === 0 && !r?.default) return [];
-  if (r && !r.usable) return ['このサイトでは、カテゴリーとタグを付けられません。'];
+  if (r && !r.usable) return [words('import.term.unusable')];
   const given = r && r.posts > 0;
-  const counted = (label, names, total, n) => {
+  const line = (all, names, total, n) => {
     if (total === 0) return [];
-    const how = given ? `（${done ? '作成' : '新しく作成'} ${n.made} 個・既存 ${n.found} 個）` : '';
-    return [`${label} ${total} 個${how}${names.length > 0 ? `：${someNames(names, total)}` : ''}`];
+    const what = given ? words(done ? 'import.term.split.done' : 'import.term.split.check', { what: all, made: n.made, found: n.found }) : all;
+    return [names.length > 0 ? words('import.term.named', { what, names: someNames(names, total) }) : what];
   };
-  const lines = [...counted('カテゴリー', cats, catCount, r?.category), ...counted('タグ', tags, tagCount, r?.tag)];
-  if ((catCount > 0 && cats.length === 0) || (tagCount > 0 && tags.length === 0)) lines.push('報告が大きいため、カテゴリーとタグの名前の一覧は省きました。');
+  const lines = [
+    ...line(words('import.term.categories', { count: catCount }), cats, catCount, r?.category),
+    ...line(words('import.term.tags', { count: tagCount }), tags, tagCount, r?.tag),
+  ];
+  if ((catCount > 0 && cats.length === 0) || (tagCount > 0 && tags.length === 0)) lines.push(words('import.term.names-dropped'));
   if (!r) return lines;
-  if (given) lines.push(`記事 ${r.posts} 件に${done ? '付けました' : '付けます'}。`);
-  else if (catCount > 0 || tagCount > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
-  if (given && r.unused > 0) lines.push(`記事に使われていないカテゴリー・タグ ${r.unused} 個は、作成${done ? 'していません' : 'しません'}。`);
-  if (given && r.deepCut > 0) lines.push(`階層が 10 段を超える ${r.deepCut} 個は、一番上の階層に作成${done ? 'しました' : 'します'}。`);
-  if (r.default) lines.push(`WordPress の既定のカテゴリー「未分類」は作成${done ? 'していません' : 'しません'}。`);
-  if (given && r.shortened > 0) lines.push(`名前が 80 文字を超える ${r.shortened} 個は、80 文字で切り${done ? 'ました' : 'ます'}。`);
-  if (given && r.cut > 0) lines.push(`カテゴリー 20 個・タグ 50 個を超える記事 ${r.cut} 件は、多い分を付け${done ? 'ていません' : 'ません'}。`);
+  if (given) lines.push(words(done ? 'import.term.given.done' : 'import.term.given.check', { count: r.posts }));
+  else if (catCount > 0 || tagCount > 0) lines.push(words(done ? 'import.term.no-posts.done' : 'import.term.no-posts.check'));
+  if (given && r.unused > 0) lines.push(words(done ? 'import.term.unused.done' : 'import.term.unused.check', { count: r.unused }));
+  if (given && r.deepCut > 0) lines.push(words(done ? 'import.term.deep.done' : 'import.term.deep.check', { count: r.deepCut }));
+  if (r.default) lines.push(words(done ? 'import.term.default.done' : 'import.term.default.check'));
+  if (given && r.shortened > 0) lines.push(words(done ? 'import.term.shortened.done' : 'import.term.shortened.check', { count: r.shortened }));
+  if (given && r.cut > 0) lines.push(words(done ? 'import.term.cut.done' : 'import.term.cut.check', { count: r.cut }));
   if (r.skippedCount > 0) {
-    const named = r.skipped.map((s) => `${s.name}（${TERM_REASONS[s.reason] ?? s.reason}）`);
-    lines.push(`作成${done ? 'できなかった' : 'できない'}もの ${r.skippedCount} 個：${someNames(named)}${r.skippedCount > named.length ? ` ほか ${r.skippedCount - named.length} 個` : ''}`);
+    const named = r.skipped.map((s) => words('import.term.skipped.item', { term: s.name, reason: TERM_REASONS[s.reason] ?? s.reason }));
+    const names = r.skippedCount > named.length ? andMore(someNames(named), r.skippedCount - named.length) : someNames(named);
+    lines.push(words(done ? 'import.term.skipped.done' : 'import.term.skipped.check', { count: r.skippedCount, names }));
   }
-  if (r.rebuilt === true) lines.push(`公開中の記事 ${r.published} 件のページと、カテゴリー・タグの一覧のページを更新しました。`);
-  if (r.rebuilt === false) lines.push('公開中のページへの反映に失敗しました。カテゴリーとタグを付けた公開中の記事を開いて、もう一度公開してください。');
+  if (r.rebuilt === true) lines.push(words('import.term.rebuilt', { count: r.published }));
+  if (r.rebuilt === false) lines.push(words('import.term.rebuild-failed'));
   return lines;
 }
 
@@ -323,31 +335,31 @@ export function termLines(terms, done = true) {
 export function redirectLines(r, done) {
   if (!r) return [];
   const lines = [];
-  if (r.made > 0) lines.push(`旧アドレスからの転送を ${r.made} 件${done ? '作成しました' : '作成します'}。転送先を公開すると、転送が始まります。`);
-  if (r.kept > 0) lines.push(`旧アドレスからの転送 ${r.kept} 件は、前のインポートで作成済みです。`);
-  if (r.pageOnly > 0) lines.push(`転送のうち ${r.pageOnly} 件は、日本語などを含むアドレスのためサーバーの設定に書けず、案内ページだけで転送します。`);
-  if (r.none > 0) lines.push(`「?」を含むアドレス（?p=12 など）と、別のサイトのアドレス ${r.none} 件は、転送できません。`);
-  if (r.full > 0) lines.push(`転送は 10,000 件までのため、${r.full} 件は作成${done ? 'できませんでした' : 'できません'}。`);
+  if (r.made > 0) lines.push(words(done ? 'import.redirect.made.done' : 'import.redirect.made.check', { count: r.made }));
+  if (r.kept > 0) lines.push(words('import.redirect.kept', { count: r.kept }));
+  if (r.pageOnly > 0) lines.push(words('import.redirect.page-only', { count: r.pageOnly }));
+  if (r.none > 0) lines.push(words('import.redirect.none', { count: r.none }));
+  if (r.full > 0) lines.push(words(done ? 'import.redirect.full.done' : 'import.redirect.full.check', { count: r.full }));
   return lines;
 }
 
 /** The note above the old and new addresses: whether the import sends the old ones on. */
 export function addressHint(report) {
-  if (!report.redirects) return '同じドメインで WebGenEngine に切り替えるとき、アドレスが変わるページは旧アドレスからの転送をサーバーで設定してください。';
-  return 'アドレスが変わるものは、旧アドレスからの転送を作成しました。転送先を公開すると、旧アドレスを開いた人を新しいアドレスへ移動させます。';
+  if (!report.redirects) return words('import.address.hint-server');
+  return words('import.address.hint-made');
 }
 
 /** What to do next after an import, from its report. */
 export function nextSteps(report) {
   // A report too large to list the pages made (noPagesWords) sends to the list of posts and pages.
   const unlisted = report.counts.create > 0 && madeItems(report).length === 0;
-  const steps = [unlisted ? '作成した記事・ページを一覧の画面から開き、修正が必要な箇所を確認してから公開してください。' : '下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
-  if (report.counts.images > 0) steps.push('仮の写真は、選択して設定欄の「画像を選択…」か「メディアから選択…」で差し替えます。旧サイトの画像を先に「メディア」の画面でまとめてアップロードしておくと、「メディアから選択…」で選べます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
+  const steps = [words(unlisted ? 'import.next.unlisted' : 'import.next.listed')];
+  if (report.counts.images > 0) steps.push(words('import.next.images'));
   if (report.redirects) {
-    if (report.redirects.made + report.redirects.kept > 0) steps.push('旧アドレスからの転送は、転送先を公開すると始まります。「アドレスの転送」の画面で確認・削除できます。');
-  } else if (addressRows(report).some((r) => !r.same)) steps.push('アドレスが変わったページは、旧アドレスからの転送をサーバーで設定してください（「アドレスの対応表」）。');
-  if (report.others?.menus > 0) steps.push('メニューはインポートしていません。ヘッダーのメニューを作成してください。');
-  if (builtPages(report) > 0) steps.push('ページビルダーで作られたページは、元のページと比べて、エディタで部品を追加してください。');
+    if (report.redirects.made + report.redirects.kept > 0) steps.push(words('import.next.redirects'));
+  } else if (addressRows(report).some((r) => !r.same)) steps.push(words('import.next.addresses'));
+  if (report.others?.menus > 0) steps.push(words('import.next.menus'));
+  if (builtPages(report) > 0) steps.push(words('import.next.builder'));
   return steps;
 }
 
@@ -358,18 +370,24 @@ const builtPages = (report) => Number(report?.noteKinds?.['page-builder'] ?? 0);
 export function runLabel(run, now = new Date()) {
   const d = new Date(run.at);
   const pad = (n) => String(n).padStart(2, '0');
-  const day = d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
-  const who = run.by === '#command-line' ? 'コマンドライン' : run.by;
-  return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}　${run.file}（${who}・作成 ${run.created} 件${run.already > 0 ? `・インポート済み ${run.already} 件` : ''}）`;
+  const date = { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() };
+  const values = {
+    day: d.getFullYear() === now.getFullYear() ? words('import.run.day', date) : words('import.run.day-year', date),
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+    file: run.file,
+    who: run.by === '#command-line' ? words('import.run.command-line') : run.by,
+    created: run.created,
+  };
+  return run.already > 0 ? words('import.run.label-already', { ...values, already: run.already }) : words('import.run.label', values);
 }
 
 /** The words for the server's refusal of a check or an import. */
 export function refusalWords(res) {
   if (typeof res?.message === 'string' && res.message !== '') return res.message;
-  if (res?.reason === 'forbidden') return 'この画面は管理者だけが利用できます。';
-  if (res?.reason === 'network') return 'サーバーに接続できませんでした。接続を確認して、もう一度試してください。ファイルは選択したままです。';
-  if (res?.reason === 'blocked') return 'サーバーに拒否されました。サーバーの防御機能（WAF）が止めたか、ファイルが大きすぎた可能性があります。';
-  return 'インポートできませんでした。もう一度試してください。';
+  if (res?.reason === 'forbidden') return words('import.refused.forbidden');
+  if (res?.reason === 'network') return words('import.refused.network');
+  if (res?.reason === 'blocked') return words('import.refused.blocked');
+  return words('import.refused.failed');
 }
 
 // An import's mark, as the server makes it (WpImport.php, ImportSteps::ID): 16 random bytes as hex.
@@ -417,15 +435,12 @@ export async function inSteps(call, body, onStep = () => {}) {
 const stoppedHere = (res) => res?.reason === 'blocked' && Number.isInteger(res.status) && res.status >= 500;
 
 function stopped(body) {
-  const message = body?.dryRun === true
-    ? 'サーバーの時間の上限などで、事前チェックが途中で止まりました。何も作成していません。もう一度試してください。'
-    : 'サーバーの時間の上限などで、インポートが途中で止まりました。最後の書き込みの途中で止まったときは、作成されていることがあります。記事・ページの一覧か、この画面を開き直して「過去のインポート」で確かめてから、もう一度試してください。';
-  return { ok: false, reason: 'stopped', message };
+  return { ok: false, reason: 'stopped', message: words(body?.dryRun === true ? 'import.stopped.check' : 'import.stopped.import') };
 }
 
 /** How far an import in steps is: the pages converted of those to make (「4 / 12 件」), or '' when not said. */
 export function stepWords(step) {
   const { done, total } = step ?? {};
   if (!Number.isInteger(done) || !Number.isInteger(total) || total <= 0) return '';
-  return `${Math.min(Math.max(done, 0), total)} / ${total} 件`;
+  return words('import.steps', { done: Math.min(Math.max(done, 0), total), total });
 }

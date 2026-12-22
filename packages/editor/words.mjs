@@ -13,6 +13,11 @@
 // navigation) and those the page names in <html data-words-groups="…">. Japanese and the screen's
 // language are read side by side. In node (tests), every group of WGE_LANG (else Japanese), from
 // WGE_WORDS_DIR where a test gives tables of its own.
+//
+// In a Worker of the editor (classic-worker.mjs), the tables as one only, in the language its page named
+// it by: new Worker(…, { type: 'module', name: wordsLang() }). A Worker has no cookie to read, and the
+// browser's languages may not be the one chosen; so one of any other name is not read at all, and its
+// page does the work itself (§27).
 
 /** The languages WGE has words in (§3.3): anything else is "auto". */
 export const LANGS = ['ja', 'en'];
@@ -48,11 +53,13 @@ export function cookieLang(cookie) {
 }
 
 const inBrowser = typeof document !== 'undefined';
+const inWorker = !inBrowser && typeof WorkerGlobalScope !== 'undefined';
 const env = globalThis.process?.env ?? {};
 const browserLangs = () => (navigator.languages?.length ? navigator.languages : [navigator.language]);
-const lang = inBrowser ? cookieLang(document.cookie) ?? fromBrowser(browserLangs()) : langOf(env.WGE_LANG) ?? 'ja';
+const lang = inBrowser ? cookieLang(document.cookie) ?? fromBrowser(browserLangs()) : inWorker ? langOf(self.name) : langOf(env.WGE_LANG) ?? 'ja';
+if (lang === null) throw new Error('words: a Worker is to be named by the language of its page (wordsLang())');
 // Where the editor is tried (serve.mjs, php -S): a word missing is said in the console.
-const trying = inBrowser && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const trying = (inBrowser || inWorker) && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 
 /**
  * The tables as one, in an object of no prototype: a table's "__proto__" or "toString" is a key like
@@ -68,7 +75,7 @@ function merged(read) {
 }
 
 async function readTables(language) {
-  if (!inBrowser) {
+  if (!inBrowser && !inWorker) {
     const { readdirSync, readFileSync } = await import('node:fs');
     const { pathToFileURL } = await import('node:url');
     const dir = env.WGE_WORDS_DIR ? pathToFileURL(`${env.WGE_WORDS_DIR}/${language}/`) : new URL(`./words/${language}/`, import.meta.url);
@@ -76,6 +83,7 @@ async function readTables(language) {
   }
   const all = await readAll(language);
   if (all !== null) return merged([all]);
+  if (inWorker) throw new Error(`words: words/${language}.json cannot be read in a Worker`);
   const named = (document.documentElement.dataset.wordsGroups ?? '').split(/\s+/).filter((g) => GROUP.test(g));
   const read = await Promise.all([...new Set([...ALWAYS, ...named])].map(async (g) => {
     try {

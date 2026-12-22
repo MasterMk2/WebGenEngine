@@ -44,7 +44,7 @@ const MOVED = {
     'align-core.mjs', 'data-core.mjs', 'data.html', 'data.mjs', 'design-core.mjs', 'design.html', 'design.mjs', 'edition-menu.mjs', 'editor.mjs',
     'edition-core.mjs', 'edition-page.mjs', 'editions-core.mjs', 'editions.html', 'editions.mjs',
     'entries.mjs', 'external-core.mjs', 'external.mjs', 'featured-core.mjs', 'featured-panel.mjs',
-    'forms-core.mjs', 'home-core.mjs', 'home.html', 'home.mjs', 'http-store.mjs', 'index.html',
+    'forms-core.mjs', 'home-core.mjs', 'home.html', 'home.mjs', 'http-store.mjs', 'import-core.mjs', 'import.html', 'import.mjs', 'index.html',
     'inquiries-core.mjs', 'inquiries.html', 'inquiries.mjs', 'insert-core.mjs', 'insert-menu.mjs',
     'keys-core.mjs', 'layout-core.mjs', 'link-core.mjs', 'list-shared.mjs', 'lists-core.mjs', 'login.html', 'login.mjs',
     'media-library-core.mjs', 'media-library.mjs', 'media-page.mjs', 'media.html', 'nav-core.mjs',
@@ -63,6 +63,7 @@ const MOVED = {
     'find-core.mjs', 'find-open.mjs', 'plugin-export-core.mjs', 'plugin-export.mjs', 'plugins-core.mjs', 'plugins.html', 'plugins.mjs',
     'publish-batch-core.mjs', 'publish-batch.mjs', 'starter.mjs', 'first-ping.mjs', 'home-inbox-core.mjs', 'home-inbox.mjs',
     'preview-share-core.mjs', 'preview-share.mjs', 'year-check-core.mjs', 'year-check.mjs',
+    'theme-import.mjs', 'theme-parts-core.mjs', 'theme-parts.mjs', 'wp-export-core.mjs', 'wp-global-styles-core.mjs', 'wp-theme-core.mjs',
   ],
   server: ['Accounts.php', 'Words.php'],
 };

@@ -795,6 +795,40 @@
   - 英語（`WGE_LANG=en`）：同じ呼び出しで、サーバーの文と利用者の値を除き、日本語の字・二重空白・未解決の鍵・未解決の差し込みが無いこと
 - 実ブラウザの通しは §29。確かめていないこと：英語を母語にする人の見直し
 
+## 27. 段 4a：WordPress からのインポートとブロックテーマの取り込み
+
+- 移したファイル（9）と鍵（705）：
+  - `import.html`・`import.mjs`・`import-core.mjs`（259 鍵：`words/<言語>/import.json`）
+  - `theme-parts.mjs`・`theme-parts-core.mjs` と、`import.html` のテーマの節（98 鍵：`theme-parts.json`）
+  - `theme-import.mjs`・`wp-theme-core.mjs`・`wp-global-styles-core.mjs`（303 鍵：`wp-theme.json`）
+  - `wp-export-core.mjs`（45 鍵：`wp-export.json`）
+- 表の読み方：
+  - `import.html` の `data-words-groups` に 4 つと `palette`、段 4b の `classic`・`acf`・`cf7` を書いた。`theme.html` には `wp-theme` を足した（「色・スタイル」の画面が `theme-import.mjs` を使うため）。読む画面がこの 2 つだけなので `ALWAYS` には足していない
+  - `wp-theme`・`wp-export` は、`wp-export-core.mjs` の項目名の文字列（`theme.name`・`site.url` など）と鍵が紛れない名前にした
+- 決めたこと（推奨で決定。推奨は担当が書いた）：
+  1. **`shapeProblem`（`wp-theme-core.mjs`）は文の後半でなく符号を返す**（`too-many`・`too-deep`・`too-long`・`forbidden-key`）。主語を前につないで文にしていたので、英語では組み立てられない。呼ぶ側が 1 文まるごとの鍵を選ぶ
+  2. **色・長さの読めない理由（`problem`）は句点の無い句のまま**。「名前：理由」の形で並べるため。英語も大文字で始めてピリオドを付けない
+  3. **「もう一度エクスポート…」は `wp-export.again` の 1 つにし**、理由の文の後に `common.sentence.separator` でつなぐ
+  4. **`KIND_LABELS` は 1 行に 1 種類の形を保つ**。`packages/server/test-theme-parts.php` が正規表現で種類の名前を読む
+  5. **データは表に入れない**：端末のフォントの日本語の名前（`DEVICE_FONTS`。`\u` で書いた）と、フォントの候補の名前と説明（`fonts.json`）。候補の名前（「ゴシック」など）は英語の画面でも日本語で出る
+  6. **WordPress の画面の名前は、英語の WordPress の表記**（Tools → Export、All content、Site Editor、Additional CSS）。使った言葉は `wording-en.md`
+- `import-core.test.mjs` は、`theme-parts.mjs` の中の日本語を直接見ていた 3 か所を、日本語の表の値と「画面がその鍵を呼ぶこと」の両方を見る形に直した（見る中身は同じ）
+- **Worker（`classic-worker.mjs`）が段 2b から起動に失敗していた**：
+  - 起きていたこと：`document` が無いと `words.mjs` は node とみなして `node:fs` を読みに行く。Worker にも `document` が無いので「Failed to fetch dynamically imported module: node:fs」で止まる。段 2b で、Worker が読むモジュール（`palette-core.mjs`）が `words.mjs` を読むようになってから。移行用プラグインの zip の変換はページ側のやり直しに落ちて結果は出るが、変換は画面と同じスレッドで行われる（B15 で Worker に分けた意味が無くなっていた）。node の試験では見えなかった
+  - 直し方：`WorkerGlobalScope` があれば Worker とみなし、まとめた表（`words/<言語>.json`）だけを `fetch` で読む。言語は、ページが付けた Worker の名前（`self.name`）が `ja`・`en` に完全に一致するときだけ受ける。ほかの名前と、表を読めないときは例外にし、今までどおりページ側がやり直す（言語を推測しない。Worker は Cookie を読めず、ブラウザの言語は選んだ言語と違うことがある）
+  - 名前を付けるだけでは足りない：表を待つ間（最上位の await）にページが送った要求が失われ、返事が来ないまま止まる。先に `message` を聞き始め、仕事のモジュールは後から読む。`classic-import.mjs`・`classic-worker.mjs`・`no-window-message.test.mjs` の側は段 4b（§28）
+  - 直す前に落ちた試験：`words-load.test.mjs` の Worker の 3 件（まとめた表だけを読むこと、ほかの名前は読まないこと、表が読めなければ読まないこと）
+- 残ること：
+  - サーバーが返す移行の報告の文（`WpImport.php`・`WpContent.php`・`WpThemeParts.php`）は段 5。英語の画面でも日本語で出る
+  - 「色・スタイル」の画面の題名と保存の説明（`edition-page.mjs`）は段 3c（§25）の範囲。段 3c と合わせると英語になる（下の「合わせた形」で見た）
+  - 本物の WordPress の書き出しと本物のサーバーでの、ブラウザの通し（1280px・375px）、英語を母語にする人の見直し
+- 確かめたこと：
+  - `packages/editor` の node の試験：1,500 件すべて通過（失敗 0。`plugin-host-screen.test.mjs` の 4 件は別に回した）
+  - 日本語の文が main と同じこと。(1) 5 つの core の関数を同じ入力で main と呼び比べた（約 21 万回。違いは、試験が新しい側だけの上限の値を書き換えた 1 回の見かけのものだけ）。(2) 答えを作った API を相手に、2 つの画面を 51 の状態まで Chromium で動かして main と比べた（7,155 行。違い 0）。705 鍵のうち 686 鍵の文がこのどちらかで実際に出た。残り 19 鍵は main の原文との照合だけ
+  - 英語（`WGE_LANG=en`、画面は英語のブラウザ）：この段の文に、日本語の字・二重空白・未解決の鍵・残った `{name}` が無いこと（フォントの候補の名前を除く）
+  - Chromium の Worker で、main の起動の失敗、直した後に `ja`・`en` の名前で動くこと、名前なし・`fr` でページ側に落ちることを見た（下の「合わせた形」で）
+  - 合わせた形（段 4a と、段 3b〜3d を取り込んだ段 4b の、2026-12-22 の時点の先端を手元で合わせた写し）：node の試験 1,500 件（`plugin-host-screen.test.mjs` を除く）が通り、`classic-worker.mjs` が Worker で動き、上の 51 の状態の日本語が main と同じで、英語の画面に残る日本語はフォントの候補の名前だけ。合わせるときに手で直すのは `theme.html` の `data-words-groups`（`editions` と `wp-theme` の両方）、`words.test.mjs` の `MOVED`、設計書と用語表の末尾
+
 ## 28. 段 4b：従来型テーマの変換・ACF・Contact Form 7 の取り込み（2026-12-22）
 
 移行用プラグインの zip を受ける部分（`import.html` に `import()` で読まれる `classic-*`・`acf-*`・`cf7-*`）。`import.html` と `import*`・`theme-*`・`wp-*` は段 4a（§27）。`import.html` の `data-words-groups` に `classic acf cf7` を足すのと、`words.mjs` が Worker の中で表を読むようにするのは 4a。4b だけでも画面は日英とも動く（表は 1 本にまとめた `words/<言語>.json` で読まれ、Worker は `failed` と答えて主スレッドの道になる）が、まとめた表が読めないときの予備と、Worker の道は、4a と合わさってから働く。

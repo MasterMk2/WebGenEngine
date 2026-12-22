@@ -1,0 +1,133 @@
+{
+  "theme-parts.heading": "Theme’s header, footer and layouts",
+  "theme-parts.lead": "Choose the folder of a WordPress block theme to convert its header and footer (the parts folder) and its layouts for posts, the posts list, pages and the top page (the templates folder) into drafts. If you changed templates, parts, colors or styles in the Site Editor, or if you want menus made just as in WordPress’s navigation (menus), also choose a WordPress export file (.xml). Nothing is published. You check and save the theme’s colors and styles (theme.json) in “Colors & style”.",
+  "theme-parts.folder": "Theme folder",
+  "theme-parts.files": "Or choose files (.html files in the parts folder, .php files in the patterns folder; you can choose several)",
+  "theme-parts.files-hint": "When you choose them, a preview check shows how they convert (no drafts are created yet).",
+  "theme-parts.wxr": "WordPress export file (optional, .xml)",
+  "theme-parts.wxr-hint": "Templates, parts, colors and styles changed in the Site Editor, and the navigation (menus), are used before the theme’s files. The file is read in this screen; only the templates, parts and navigation are sent to the server.",
+  "theme-parts.colors.heading": "Colors and styles",
+  "theme-parts.colors.open": "Apply in “Colors & style”",
+  "theme-parts.check-heading": "Preview check",
+  "theme-parts.preview.heading": "Preview",
+  "theme-parts.preview.page": "Page to show",
+  "theme-parts.preview.front": "Top page",
+  "theme-parts.preview.single": "Post",
+  "theme-parts.preview.list": "Posts list",
+  "theme-parts.preview.pages": "Page",
+  "theme-parts.preview.note": "Shows the converted header and footer in this site’s colors and style. It is only for checking the look; nothing in the preview can be used.",
+  "theme-parts.preview.frame": "Preview of the converted content",
+  "theme-parts.result-hint": "Open each one in the editor, check it, and publish it if it is right. Publishing the header or footer changes every page of the site. Publishing a layout changes the pages of its kind (posts, the posts list, pages or the top page).",
+  "theme-parts.area.header": "Header",
+  "theme-parts.area.footer": "Footer",
+  "theme-parts.area.post": "Layout (Post)",
+  "theme-parts.area.posts": "Layout (Posts list)",
+  "theme-parts.area.page": "Layout (Page)",
+  "theme-parts.area.front": "Layout (Top page)",
+  "theme-parts.area.shared": "Shared part “{label}”",
+  "theme-parts.edited.none": "The export file has no templates or parts changed in the Site Editor.",
+  "theme-parts.edited.used": {
+    "one": "{count} template or part changed in the Site Editor will be used before the theme’s files.",
+    "other": "{count} templates and parts changed in the Site Editor will be used before the theme’s files."
+  },
+  "theme-parts.edited.used-theme": {
+    "one": "{count} template or part changed in the Site Editor (theme “{theme}”) will be used before the theme’s files.",
+    "other": "{count} templates and parts changed in the Site Editor (theme “{theme}”) will be used before the theme’s files."
+  },
+  "theme-parts.edited.others": {
+    "one": "{count} that belongs to another theme will not be used.",
+    "other": "{count} that belong to other themes will not be used."
+  },
+  "theme-parts.navigation.used": {
+    "one": "{count} navigation menu will be used for the menus in the header, footer and elsewhere, in the same order as in WordPress.",
+    "other": "{count} navigation menus will be used for the menus in the header, footer and elsewhere, in the same order as in WordPress."
+  },
+  "theme-parts.lang.en": "English",
+  "theme-parts.problem.too-many": "You can choose up to {max} files at a time. Choose only the header and footer, and the parts and patterns used in them.",
+  "theme-parts.problem.too-large": "“{file}” is too large (up to {limit} per file).",
+  "theme-parts.problem.total": "The files are too large (up to {limit} in total). Choose only the header and footer, and the parts and patterns used in them.",
+  "theme-parts.problem.no-part": "Choose the header and footer in the parts folder (.html files such as header.html and footer.html). Drafts cannot be created from patterns (.php) alone.",
+  "theme-parts.now.none": "{part} now: none yet.",
+  "theme-parts.now.untouched": "{part} now: as it was created (nothing has been entered).",
+  "theme-parts.now.draft": "{part} now: a draft (not published).",
+  "theme-parts.now.published": "{part} now: published.",
+  "theme-parts.now.changed": "{part} now: published (with unpublished changes).",
+  "theme-parts.action.none-template": "{part}: no template is chosen for it, so it will not change.",
+  "theme-parts.action.none-file": "{part}: no file is chosen for it, so it will not change.",
+  "theme-parts.action.create": "{part}: a draft will be created (not published).",
+  "theme-parts.action.same": "{part}: the content is the same as the current draft, so it will not change.",
+  "theme-parts.action.replace-untouched": "{part}: the current draft (as it was created) will be replaced with this content.",
+  "theme-parts.action.replace": "{part}: the current draft will be replaced. The draft from before is kept in “History” in the editor as “Draft before import”.",
+  "theme-parts.action.replace-live": "{part}: the current draft will be replaced. The draft from before is kept in “History” in the editor as “Draft before import”. The published version does not change until you publish.",
+  "theme-parts.action.refused": "{part}: cannot be imported.",
+  "theme-parts.nothing.to-write": "There is no header or footer to create or change.",
+  "theme-parts.nothing.to-write-layouts": "There is no header, footer or layout to create or change.",
+  "theme-parts.confirm": "To replace {parts}, select “Replace the current draft”.",
+  "theme-parts.names.pair-separator": " and ",
+  "theme-parts.names.separator": ", ",
+  "theme-parts.read.parts": {
+    "one": "{count} part",
+    "other": "{count} parts"
+  },
+  "theme-parts.read.templates": {
+    "one": "{count} template",
+    "other": "{count} templates"
+  },
+  "theme-parts.read.patterns": {
+    "one": "{count} pattern",
+    "other": "{count} patterns"
+  },
+  "theme-parts.read.separator": ", ",
+  "theme-parts.read.done": "Read {what}.",
+  "theme-parts.read.edited": {
+    "one": "{count} of them was changed in the Site Editor.",
+    "other": "{count} of them were changed in the Site Editor."
+  },
+  "theme-parts.read.ignored": {
+    "one": "{count} file was not read (see the list below).",
+    "other": "{count} files were not read (see the list below)."
+  },
+  "theme-parts.summary.create": "Drafts to create: {parts}.",
+  "theme-parts.summary.replace": "Drafts to replace: {parts}.",
+  "theme-parts.summary.not-published": "Nothing will be published.",
+  "theme-parts.summary.nothing": "There is no header or footer to create or change.",
+  "theme-parts.summary.nothing-layouts": "There is no header, footer or layout to create or change.",
+  "theme-parts.summary.images": {
+    "one": "{count} image becomes a placeholder photo. A page with a placeholder photo cannot be published, so replace it in the editor.",
+    "other": "{count} images become placeholder photos. A page with placeholder photos cannot be published, so replace them in the editor."
+  },
+  "theme-parts.summary.langs": "Headers and footers in other languages are not converted: {langs} (only those in the main language are created).",
+  "theme-parts.ignored.line": "{file}: {reason}",
+  "theme-parts.not-made.no-template": "No template is chosen.",
+  "theme-parts.not-made.other": "Not created.",
+  "theme-parts.done.nothing": "The header and footer were not changed.",
+  "theme-parts.done.nothing-layouts": "The header, footer and layouts were not changed.",
+  "theme-parts.done.created": "{part}: the draft was created.",
+  "theme-parts.done.replaced": "{part}: the draft was replaced.",
+  "theme-parts.unavailable": "Cannot import, because PHP on this server cannot read theme files. Contact your server administrator (details: the PHP extension DOM).",
+  "theme-parts.colors.from-folder": "The theme.json in the theme folder will be used.",
+  "theme-parts.colors.none-in-folder": "There is no theme.json in the theme folder.",
+  "theme-parts.colors.how": "In “Colors & style”, check what changes and how readable it is, apply it, then click “Save” to change the site’s colors and styles.",
+  "theme-parts.colors.no-hand-over": "This browser does not allow temporary storage, so the values could not be passed to “Colors & style”. In “Colors & style”, choose the theme.json under “Import WordPress theme”.",
+  "theme-parts.colors.too-large": "The theme.json in the theme folder is too large, so it will not be used (up to 1 MB).",
+  "theme-parts.colors.unread": "Could not read the theme.json in the theme folder.",
+  "theme-parts.problem.no-folders": "The theme folder has no parts, templates or patterns folder. Choose the folder of a WordPress theme (a folder in wp-content/themes).",
+  "theme-parts.wxr-too-large": "The export file is too large to read in this screen (up to 100 MB).",
+  "theme-parts.wxr-unread": "Could not read it as a WordPress export file. Choose the .xml file you exported from WordPress with “Tools → Export”.",
+  "theme-parts.checking": "Converting and running the preview check…",
+  "theme-parts.ignored.list": "Files not read ({count})",
+  "theme-parts.part.sidebar": "File: {file} (a part used in a layout’s sidebar)",
+  "theme-parts.part.keep": "Do not change: {part}",
+  "theme-parts.part.from-template": "Template for {part}",
+  "theme-parts.part.from-file": "File for {part}",
+  "theme-parts.part.replace": "Replace the current draft: {part}",
+  "theme-parts.part.placeholder-line": {
+    "one": "{label} ({count} image): replace it with a real image before you publish.",
+    "other": "{label} ({count} images): replace them with real images before you publish."
+  },
+  "theme-parts.part.unconverted": "Could not be converted ({count})",
+  "theme-parts.preview.body": "The page’s content",
+  "theme-parts.preview.layout-note": "Shows the converted header, layout and footer in this site’s colors and style. The dotted frames are filled with each page’s own content (its content, date, list of posts and so on). Nothing in the preview can be used.",
+  "theme-parts.preview.failed": "Could not show the preview. Import as drafts, then check them in the editor.",
+  "theme-parts.open": "Open in the editor: {part}"
+}
