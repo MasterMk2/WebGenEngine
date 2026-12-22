@@ -5,6 +5,11 @@
 // the code (Html) goes in as it is (§3.2). A word the language lacks is the Japanese one; one Japanese
 // lacks too is its key (§2.4). The language of a request (forRequest) only picks the words: it is
 // never a right, and it names a file only once it is one WGE has (§3.3).
+// The code far from a request (Data, Plugins, the import) says its words with say(), in the language the
+// entry set for the request (speak()): only for what is answered at once. What is kept (a report, a
+// problem in the database, a mail waiting) is kept as keep() makes it, a key and what fills it, and
+// read() says it in the language of whoever reads it (§5, §30); and what goes on the published site is
+// never said here (§4.6).
 
 declare(strict_types=1);
 
@@ -33,6 +38,9 @@ final class Words
     /** @var array<string, array<string, mixed>> the tables read, by "<folder>|<language>|<group>" */
     private static array $read = [];
 
+    /** The words the request (or the command) under way is answered in: speak(). Null: Japanese. */
+    private static ?self $now = null;
+
     /** The language: one WGE has, whatever was given (the review of #284, information 4). */
     private readonly string $lang;
 
@@ -49,14 +57,14 @@ final class Words
 
     /**
      * The first of the languages an Accept-Language header prefers that WGE has, else English. No
-     * header at all (a tool, a test, cron) is Japanese, as every answer was before (admin-english.md §4.3).
+     * header at all (a tool, a test, cron), or one that names no language ("*": what Node's fetch sends
+     * when it is told nothing, as an app in front may), is Japanese, as every answer was before
+     * (admin-english.md §4.3).
      */
     public static function fromBrowser(string $accept): string
     {
-        if (trim($accept) === '') {
-            return 'ja';
-        }
         $ranked = [];
+        $named = false;
         foreach (explode(',', $accept) as $i => $part) {
             $bits = explode(';', trim($part));
             $q = 1.0;
@@ -66,12 +74,13 @@ final class Words
                 }
             }
             $base = strtolower(explode('-', trim($bits[0]))[0]);
+            $named = $named || !in_array($base, ['', '*'], true);
             if ($q > 0 && self::langOf($base) !== null) {
                 $ranked[] = [$q, -$i, $base];
             }
         }
         rsort($ranked);
-        return $ranked[0][2] ?? 'en';
+        return $ranked[0][2] ?? ($named ? 'en' : 'ja');
     }
 
     /** The cookie's language in a Cookie header, or null. */
@@ -100,10 +109,61 @@ final class Words
         return new self($lang, $dir);
     }
 
+    /** forRequest() from PHP's $_SERVER, which every way of running PHP fills (getallheaders() is not always there). */
+    public static function forServer(array $server): self
+    {
+        $headers = [self::HEADER => 'HTTP_X_WGE_LANG', 'cookie' => 'HTTP_COOKIE', 'accept-language' => 'HTTP_ACCEPT_LANGUAGE'];
+        return self::forRequest(array_filter(array_map(static fn (string $name): mixed => $server[$name] ?? null, $headers), is_string(...)));
+    }
+
     /** The words in $lang (one WGE has, else Japanese): for a mail to someone, or cron's. */
     public static function in(?string $lang, string $dir = __DIR__ . '/words'): self
     {
         return new self(self::langOf($lang) ?? 'ja', $dir);
+    }
+
+    /** Answers in $words from here on; those of before come back, to be put back in a finally. */
+    public static function speak(?self $words): ?self
+    {
+        $before = self::$now;
+        self::$now = $words;
+        return $before;
+    }
+
+    /** The words of now: the request's, Japanese where no entry set any. */
+    public static function now(): self
+    {
+        return self::$now ??= new self('ja');
+    }
+
+    /** One word in the language of now, for what is answered at once; never for what is kept (keep()). */
+    public static function say(string $key, array $values = []): string
+    {
+        return self::now()->t($key, $values);
+    }
+
+    /**
+     * One word as it is kept (in the database, a file), for read() to say later: its key and what fills
+     * it. A value may be a word kept itself.
+     *
+     * @param array<string, string|int|array{word: string, with: array<string, mixed>}> $values
+     * @return array{word: string, with: array<string, mixed>}
+     */
+    public static function keep(string $key, array $values = []): array
+    {
+        return ['word' => $key, 'with' => $values];
+    }
+
+    /** What keep() kept, in this language; a string kept before there was keep(), as it is (Japanese). */
+    public function read(mixed $kept): string
+    {
+        if (is_string($kept) || is_int($kept)) {
+            return (string) $kept;
+        }
+        if (!is_array($kept) || !is_string($kept['word'] ?? null) || !is_array($kept['with'] ?? null)) {
+            return '';
+        }
+        return $this->t($kept['word'], array_map(fn (mixed $v): string|int => is_int($v) ? $v : $this->read($v), $kept['with']));
     }
 
     public function lang(): string

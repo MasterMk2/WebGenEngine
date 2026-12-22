@@ -802,7 +802,12 @@ final class Standalone
         // Its header, else its cookie, else the browser's, each only when it is ja or en: it picks
         // the words of "message" and nothing else (admin-english.md §3.3, §4.3).
         $this->words = Words::forRequest($headers);
-        $reply = $this->respond($method, $target, $body, $headers);
+        $before = Words::speak($this->words);
+        try {
+            $reply = $this->respond($method, $target, $body, $headers);
+        } finally {
+            Words::speak($before);
+        }
         // The editor's code (EditorFiles): as the entry answers it before reading anything, with the
         // policy without the theme's fonts (standalone.md §7.2).
         if (($reply[1]['Cache-Control'] ?? null) === EditorFiles::CACHE) {
@@ -1065,6 +1070,8 @@ final class Standalone
         $lang = $this->accounts->langOf($account['name']);
         $headers = ['host' => $host, 'x-wge-request' => '1', 'content-type' => 'application/json'] + ($lang === 'auto' ? [] : [Words::HEADER => $lang]);
         $this->words = Words::forRequest($headers);
+        // (Named in $headers where they chose one: Api says its words in it. handle() puts back what was.)
+        Words::speak($this->words);
         // Each request on its own, as respond() begins one: a tool may make two (create_page, unpublish_page).
         $this->actor = null;
         $this->auditMore = null;

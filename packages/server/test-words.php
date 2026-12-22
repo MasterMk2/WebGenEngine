@@ -93,6 +93,7 @@ check(Words::fromBrowser('en-US,en;q=0.9,ja;q=0.8') === 'en' && Words::fromBrows
 check(Words::fromBrowser('fr-FR,fr;q=0.9,ja;q=0.5') === 'ja' && Words::fromBrowser('de,ja;q=0.1,en;q=0.2') === 'en', 'the languages WGE has, by their weight');
 check(Words::fromBrowser('fr,de') === 'en' && Words::fromBrowser('ja;q=0') === 'en', 'none WGE has (or refused with q=0): English');
 check(Words::fromBrowser('') === 'ja', 'no Accept-Language at all: Japanese, as before (a tool, a test, cron)');
+check(array_map(Words::fromBrowser(...), ['*', ' * ', '*;q=0.5', ',', 'fr,*;q=0.5', '*,en;q=0.1']) === ['ja', 'ja', 'ja', 'ja', 'en', 'en'], 'any language ("*", what Node\'s fetch sends when it is told nothing) names none: Japanese, as with no header');
 check(Words::cookieLang('a=1; wge_lang=en; b=2') === 'en' && Words::cookieLang('wge_lang=../x') === null && Words::cookieLang('xwge_lang=en') === null && Words::cookieLang('') === null, 'the cookie\'s language, only one WGE has');
 
 $of = static fn (array $headers): string => Words::forRequest($headers, $tables)->lang();
@@ -109,6 +110,25 @@ $real = new Words('en');
 $jaReal = new Words('ja');
 check($jaReal->t('auth.login-failed') === 'ユーザー名かパスワードが違います。' && $real->t('auth.login-failed') !== 'auth.login-failed' && $real->t('auth.login-failed') !== $jaReal->t('auth.login-failed'), 'the server\'s own tables are read beside this file');
 check($jaReal->t('auth.passphrase-short', ['min' => 16]) === 'セットアップ用パスフレーズが短すぎます（16 文字以上）。サーバー管理者がファイルを書き直してください。', 'a word with a value from the code');
+
+// ------------------------------------------------- part 4b: the words of now, and words kept (§30)
+
+check(Words::now()->lang() === 'ja' && Words::say('auth.login-failed') === $jaReal->t('auth.login-failed'), 'no entry set a language: Japanese');
+$before = Words::speak($real);
+check($before instanceof Words && $before->lang() === 'ja' && Words::say('auth.login-failed') === $real->t('auth.login-failed') && Words::say('auth.passphrase-short', ['min' => 16]) === $real->t('auth.passphrase-short', ['min' => 16]), 'the language set, and the one before given back');
+check(Words::speak($before) === $real && Words::now()->lang() === 'ja', 'put back');
+Words::speak(null);
+check(Words::now()->lang() === 'ja', 'none: Japanese again');
+$server = static fn (array $of): string => Words::forServer($of)->lang();
+check($server(['HTTP_X_WGE_LANG' => 'en', 'HTTP_COOKIE' => 'wge_lang=ja']) === 'en' && $server(['HTTP_COOKIE' => 'wge_lang=en', 'HTTP_ACCEPT_LANGUAGE' => 'ja']) === 'en' && $server(['HTTP_ACCEPT_LANGUAGE' => 'en-GB']) === 'en' && $server([]) === 'ja' && $server(['HTTP_COOKIE' => ['wge_lang=en']]) === 'ja', 'from $_SERVER, as from the headers');
+$kept = json_decode(json_encode(Words::keep('auth.passphrase-short', ['min' => 16])), true);
+check($jaReal->read($kept) === $jaReal->t('auth.passphrase-short', ['min' => 16]) && $real->read($kept) === $real->t('auth.passphrase-short', ['min' => 16]), 'a word kept is said in the language of whoever reads it');
+$inner = json_decode(json_encode(Words::keep('auth.passphrase-short', ['min' => Words::keep('auth.external-label')])), true);
+check($real->read($inner) === $real->t('auth.passphrase-short', ['min' => $real->t('auth.external-label')]), 'a word kept in a word kept');
+check($real->read('前に残した文') === '前に残した文' && $real->read(7) === '7', 'a string kept before there was keep(): as it is');
+check($real->read(null) === '' && $real->read(['word' => 7, 'with' => []]) === '' && $real->read(['word' => 'auth.x']) === '' && $real->read(['a']) === '', 'what keep() did not make: nothing');
+check($real->read(['word' => '../../secret.x', 'with' => []]) === '../../secret.x', 'a key that is a path reads no file');
+check($real->read(Words::keep('auth.passphrase-short', ['min' => '{min}<b>'])) === $real->t('auth.passphrase-short', ['min' => '{min}<b>']), 'a value\'s own braces are not read');
 
 // ------------------------------------------------- part 5: the editor's tables of a language as one (§2.7)
 

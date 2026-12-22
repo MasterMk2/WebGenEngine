@@ -16,6 +16,7 @@ use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Words;
 
 // ------------------------------------------------- part 18c: the plugins' styles (plugins.md §12)
 
@@ -67,7 +68,7 @@ file_put_contents($psDir . '/plugins/cafe/card.css', $psCard);
 file_put_contents($psDir . '/plugins/cafe/plugin.json', json_encode(['version' => 1, 'id' => 'cafe', 'name' => '合成の喫茶の色', 'permissions' => ['styles'], 'styles' => [['file' => 'card.css']]], JSON_UNESCAPED_UNICODE));
 [$psWritten] = Plugins::checkStyles($psCard);
 $row = $psRow()['cafe'] ?? [];
-check(($row['state'] ?? null) === 'off' && ($row['styles'] ?? null) === ['card.css'] && ($row['permissions'] ?? null) === [['id' => 'styles', 'label' => Plugins::RIGHTS['styles']]], 'styles: listed off, its stylesheet named, with the right in WGE\'s words: ' . json_encode($row, JSON_UNESCAPED_UNICODE));
+check(($row['state'] ?? null) === 'off' && ($row['styles'] ?? null) === ['card.css'] && ($row['permissions'] ?? null) === [['id' => 'styles', 'label' => Words::say(Plugins::RIGHTS['styles'])]], 'styles: listed off, its stylesheet named, with the right in WGE\'s words: ' . json_encode($row, JSON_UNESCAPED_UNICODE));
 check(!isset($ps('GET', '/api/pages')[1]['pluginStyles']), 'styles: none in the preview while it is off');
 check($ps('POST', '/api/plugins/cafe/enable', ['permissions' => ['styles']], 'editor')[0] === 403, 'styles: an editor turns none on');
 check($ps('POST', '/api/plugins/cafe/enable', ['permissions' => []])[0] === 409, 'styles: not without its right');

@@ -26,6 +26,9 @@ COPY packages/server/SiteFiles.php packages/server/
 COPY packages/server/EditionVisibility.php packages/server/StoppedPages.php packages/server/PrivateView.php packages/server/
 # Each edition in its own folder: the page put at the site's top (editions.md §14).
 COPY packages/server/TopPage.php packages/server/
+# The server's words in each language, and their tables (docs/design/admin-english.md).
+COPY packages/server/Words.php packages/server/
+COPY packages/server/words packages/server/words
 # The uploaded files listed to be chosen again (docs/design/media.md).
 COPY packages/server/Media.php packages/server/
 # A blog's categories and tags (docs/design/taxonomy.md).

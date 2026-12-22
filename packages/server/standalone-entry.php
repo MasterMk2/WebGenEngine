@@ -338,6 +338,13 @@ if (!$cli && $origins !== null && $base !== null && !($home === null && defined(
     }
 }
 
+// The language of what is answered (admin-english.md §4.3, §30): the request's, before anything is read
+// that may say something is wrong (the plugins, the data types); a command's is WGE_LANG (ja or en, §4.5).
+require_once __DIR__ . '/Words.php';
+\WebGenEngine\Server\Words::speak($cli
+    ? \WebGenEngine\Server\Words::in((string) getenv('WGE_LANG'))
+    : \WebGenEngine\Server\Words::forServer($_SERVER));
+
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';

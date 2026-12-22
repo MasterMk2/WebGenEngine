@@ -32,6 +32,7 @@ use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\SvcAuth;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -1552,10 +1553,10 @@ check(Plugins::check('stalls', $withRules(['permissions' => ['rule-entries'], 'r
 check(Plugins::check('stalls', $withRules(['permissions' => ['rule-entries', 'rule-mail'], 'rules' => [$notifyRule, $entryRule]])) === null && Plugins::check('stalls', $withRules(['permissions' => ['rule-mail', 'rule-entries'], 'rules' => [$bothRule]])) === null, 'plugin.json: both, in two rules or in one, the rights in any order');
 check(Plugins::check('stalls', $withRules(['permissions' => ['parts', 'data-types', 'rule-mail'], 'types' => [$stallType], 'parts' => [$okPart]])) === null, 'plugin.json: rules beside types and parts, each with its right');
 check(Plugins::check('stalls', $withRules(['rules' => array_map(static fn (int $i): array => array_merge($notifyRule, ['id' => "tell-{$i}"]), range(1, 10))])) === null, 'plugin.json: ten rules');
-check(array_keys(array_intersect_key(Plugins::RIGHTS, ['rule-mail' => 1, 'rule-entries' => 1])) === ['rule-mail', 'rule-entries'] && str_contains(Plugins::RIGHTS['rule-mail'], '宛先はプラグインでは決められません') && str_contains(Plugins::RIGHTS['rule-entries'], 'メールアドレスと電話番号の入力形式の欄はコピーしません'), 'the two rights of rules, in WGE\'s words');
+check(array_keys(array_intersect_key(Plugins::RIGHTS, ['rule-mail' => 1, 'rule-entries' => 1])) === ['rule-mail', 'rule-entries'] && str_contains(Words::say(Plugins::RIGHTS['rule-mail']), '宛先はプラグインでは決められません') && str_contains(Words::say(Plugins::RIGHTS['rule-entries']), 'メールアドレスと電話番号の入力形式の欄はコピーしません'), 'the two rights of rules, in WGE\'s words');
 // The review of ⑤b (低-4, 低-3): the right says what the rules screen says (an address typed in a line of words
 // is copied), and that the drafts' limits are shared, the plugins' rules taking half at most.
-check(str_contains(Plugins::RIGHTS['rule-entries'], 'ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます') && str_contains(Plugins::RIGHTS['rule-entries'], 'プラグインのルールが使えるのはそれぞれの半分まで'), 'rule-entries says an address in a line of words is copied, and the shared limits');
+check(str_contains(Words::say(Plugins::RIGHTS['rule-entries']), 'ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます') && str_contains(Words::say(Plugins::RIGHTS['rule-entries']), 'プラグインのルールが使えるのはそれぞれの半分まで'), 'rule-entries says an address in a line of words is copied, and the shared limits');
 // The review of ⑤b (低-1, PoC B): words a plugin shows before it is approved (its name, a rule's label, subject
 // and a condition's value) take no character that hides or turns what is shown (bidi controls, C1, the line
 // and paragraph separators), nor only what cannot be seen.
@@ -1769,7 +1770,7 @@ $withDisplays = static fn (array $change): array => array_merge($displaysManifes
 $withDisplay = static fn (array $change): array => array_merge($displaysManifest, ['displays' => [array_merge($okDisplay, $change)]]);
 check(Plugins::check('stalls', $displaysManifest) === null, 'plugin.json: displays alone, with their right');
 check(Plugins::check('stalls', $withDisplays(['permissions' => ['displays', 'data-types'], 'types' => [$stallType]])) === null && Plugins::check('stalls', $withDisplay(['fields' => []])) === null, 'plugin.json: displays and types, with both rights; a display with no slot ([] or {})');
-check(Plugins::RIGHTS['displays'] === 'データ一覧の表示の形を追加します。表示の形はこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトを含まず、ほかのサイトの画像や埋め込みも表示しません。表示の形が使う画像は、サイトの画像に追加されます。ほかのサイトへリンクすることがあります。ページのデータ一覧で選んだときだけ使われます', 'the right is said in WGE\'s words (display-templates.md §4)');
+check(Words::say(Plugins::RIGHTS['displays']) === 'データ一覧の表示の形を追加します。表示の形はこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトを含まず、ほかのサイトの画像や埋め込みも表示しません。表示の形が使う画像は、サイトの画像に追加されます。ほかのサイトへリンクすることがあります。ページのデータ一覧で選んだときだけ使われます', 'the right is said in WGE\'s words (display-templates.md §4)');
 $badDisplays = [
     'displays as an object' => [$withDisplays(['displays' => ['a' => $okDisplay]]), 'displays'],
     'no displays in the list' => [$withDisplays(['displays' => []]), 'displays'],
@@ -1869,7 +1870,12 @@ check(($body['plugins'] ?? null) === true && $typeIds() === ['event'], 'ping say
 $byId = array_column($body['plugins'] ?? [], null, 'id');
 check($status === 200 && array_column($body['plugins'], 'id') === ['Bad_Name', 'broken', 'dup', 'empty', 'stalls'], 'the list has every folder in the order of their names, without hidden ones and files: ' . json_encode(array_column($body['plugins'] ?? [], 'id')));
 check(($byId['stalls']['state'] ?? null) === 'off' && $byId['stalls']['name'] === '合成の出展' && $byId['stalls']['version'] === '1.0.0' && $byId['stalls']['types'] === [['id' => 'stall', 'label' => '出展']], 'a plugin is off until an admin turns it on');
-check(($byId['stalls']['permissions'] ?? null) === [['id' => 'data-types', 'label' => Plugins::RIGHTS['data-types']]], 'its rights are shown in the words of WGE');
+check(($byId['stalls']['permissions'] ?? null) === [['id' => 'data-types', 'label' => Words::say(Plugins::RIGHTS['data-types'])]], 'its rights are shown in the words of WGE');
+// In the language the editor names (x-wge-lang, admin-english.md §30), for that request only.
+[, $english] = $pl->handle('GET', '/api/plugins', '', ['x-wge-lang' => 'en']);
+$label = array_column($english['plugins'] ?? [], null, 'id')['stalls']['permissions'][0]['label'] ?? '';
+check($label === Words::in('en')->t('plugins.right.data-types') && $label !== Words::in('ja')->t('plugins.right.data-types') && preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $label) === 0, 'its rights in English for an English editor: ' . $label);
+check(Words::now()->lang() === 'ja' && $pl->handle('GET', '/api/plugins', '', ['x-wge-lang' => 'fr'])[1] === $body, 'the next request is not in English; a language WGE lacks is passed over');
 check(($byId['broken']['state'] ?? null) === 'broken' && $byId['broken']['problem']['key'] === 'plugin.json' && ($byId['empty']['problem']['message'] ?? '') === 'plugin.json がありません' && ($byId['Bad_Name']['problem']['key'] ?? null) === 'id', 'one that cannot be read is listed with why: ' . json_encode([$byId['broken'] ?? null, $byId['Bad_Name'] ?? null], JSON_UNESCAPED_UNICODE));
 
 [$status] = $pl->handle('POST', '/api/plugins/stalls/enable', json_encode(['permissions' => ['data-types']]), ['content-type' => 'application/json']);
@@ -4672,8 +4678,8 @@ check(Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['vie
 check((Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script']))[0] ?? null) === 'permissions' && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script-all-pages']))[0] ?? null) === 'permissions'
     && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'nav']], ['viewer-script', 'viewer-script-all-pages']))[0] ?? null) === 'permissions' && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'everywhere']], ['viewer-script']))[0] ?? null) === 'scripts[0].on',
     'without the right for all pages, without viewer-script, the right without a script on all pages, or a kind of page WGE does not know: refused');
-check(str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'すべてのページ') && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], '入力中の内容') && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'カスタム HTML タグ')
-    && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'フォームを送信したあとのページは除きます'), 'its words: all pages but the forms\' answers, what is typed in a form, the tag manager\'s own tags stopped');
+check(str_contains(Words::say(Plugins::RIGHTS['viewer-script-all-pages']), 'すべてのページ') && str_contains(Words::say(Plugins::RIGHTS['viewer-script-all-pages']), '入力中の内容') && str_contains(Words::say(Plugins::RIGHTS['viewer-script-all-pages']), 'カスタム HTML タグ')
+    && str_contains(Words::say(Plugins::RIGHTS['viewer-script-all-pages']), 'フォームを送信したあとのページは除きます'), 'its words: all pages but the forms\' answers, what is typed in a form, the tag manager\'s own tags stopped');
 
 // A site with its blog; its header without a menu (so nav's scripts go nowhere); a page three folders down,
 // an English one, the page for addresses not found; eleven posts in a category (the contents' and the
@@ -5686,8 +5692,8 @@ foreach (['Security notes', 'サイト設定メモ', 'ホームの地図', 'Post
 }
 check(array_values($auPadded) === array_fill(0, count($auSpelled), 'adminUi.label') && array_values($auTaken) === [null, null, null, null], 'a WGE screen\'s name written another way that reads the same: refused; another name: taken: ' . json_encode([array_filter($auPadded, static fn ($p) => $p === null), array_filter($auTaken)], JSON_UNESCAPED_UNICODE));
 // The rights in WGE's words, said before it is approved (§2.4).
-check(str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'サイトの外へ送れます') && str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'フォームのルールがコピーした訪問者の内容')
-    && str_contains(Plugins::RIGHTS['admin-ui-drafts'] ?? '', '下書き') && str_contains(Plugins::RIGHTS['admin-ui-publish'] ?? '', '編集者も開けます') && str_contains(Plugins::RIGHTS['admin-ui-edit'] ?? '', '書き手も開けます'), 'the four rights in WGE\'s words');
+check(str_contains(Words::say(Plugins::RIGHTS['admin-ui']), 'サイトの外へ送れます') && str_contains(Words::say(Plugins::RIGHTS['admin-ui']), 'フォームのルールがコピーした訪問者の内容')
+    && str_contains(Words::say(Plugins::RIGHTS['admin-ui-drafts']), '下書き') && str_contains(Words::say(Plugins::RIGHTS['admin-ui-publish']), '編集者も開けます') && str_contains(Words::say(Plugins::RIGHTS['admin-ui-edit']), '書き手も開けます'), 'the four rights in WGE\'s words');
 // Never added from the screen (§4.1): the reader refuses it, as scripts.
 [$auNone, $auWhy] = Plugins::decode('g', (string) json_encode($au($auUi, ['data-types', 'admin-ui'])), true);
 check($auNone === null && ($auWhy[0] ?? null) === 'adminUi', 'a plugin added from the screen with a screen: refused by the reader: ' . json_encode($auWhy, JSON_UNESCAPED_UNICODE));
