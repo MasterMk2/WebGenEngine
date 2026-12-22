@@ -2709,7 +2709,8 @@ function wgi_page()
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.7 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif; }
 header { display: flex; gap: 12px; align-items: baseline; padding: 10px 20px; background: #fff; border-bottom: 1px solid var(--line); }
 header span { color: var(--muted); }
-.lang-switch { display: flex; gap: 4px 12px; margin-left: auto; }
+/* It takes none of the bar's height, which stays the same in the steps without it. */
+.lang-switch { display: flex; gap: 4px 12px; margin: -4px 0 -4px auto; }
 .lang-switch button[aria-pressed="true"] { color: var(--fg); font-weight: 600; text-decoration: none; }
 main { max-width: 720px; margin: 0 auto; padding: 20px 20px 48px; }
 .steps { display: flex; flex-wrap: wrap; gap: 4px 18px; list-style: none; padding: 0; margin: 0 0 14px; font-size: 14px; color: var(--muted); counter-reset: step; }
@@ -2772,6 +2773,7 @@ summary { cursor: pointer; color: var(--accent); }
 .footer { margin-top: 12px; text-align: right; }
 @media (max-width: 480px) {
   header { padding: 10px 14px; }
+  .lang-switch { margin: -10px 0 -10px auto; }
   main { padding: 12px 12px 40px; }
   section { padding: 16px; }
   .checks .fix { margin-left: 0; }
