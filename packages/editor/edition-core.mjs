@@ -2,7 +2,9 @@
 // and the editor's own address kept to that edition. Without editions, ping says nothing of them
 // and none of this shows.
 
-export const STATE_WORDS = { live: '公開中', preparing: '準備中', past: '過去' };
+import { words } from './words.mjs';
+
+export const STATE_WORDS = { live: words('nav.edition.live'), preparing: words('nav.edition.preparing'), past: words('nav.edition.past') };
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // Editions::FOLDER: an edition's own folder at the site's root (editions.md §14.2).
 export const FOLDER = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -46,31 +48,28 @@ export const siteItself = (edition, ping) => edition === null || (edition.state 
  * its own (standaloneOf), where one being prepared is seen nowhere until it is made live.
  */
 export function editionLine(edition, standalone = false) {
-  const name = `${edition.label}（${STATE_WORDS[edition.state]}）`;
+  const { label, folder } = edition;
+  const name = words('edition.name-state', { label, state: STATE_WORDS[edition.state] });
   // Shown other than its state's own (editions.md §8.6): where publishing puts a page then.
   const v = edition.visibility ?? null;
   // The live one in its own folder, stopped (§14.14): its folder is not served; the top may still send on.
-  if (edition.state === 'live' && v === 'private' && typeof edition.folder === 'string') {
-    return `${edition.label}（公開中・停止中）を編集しています。公開すると非公開の保管場所に置かれ、サイトの ${edition.folder}/ には表示されません。`;
-  }
+  if (edition.state === 'live' && v === 'private' && typeof folder === 'string') return words('edition.line.live-stopped-folder', { label, folder });
   if (edition.state !== 'past' && v === 'private') {
-    return edition.state === 'live'
-      ? `${edition.label}（公開中・停止中）を編集しています。公開すると非公開の保管場所に置かれ、サイトには「公開を停止しています」のページが表示されたままです。`
-      : `${name}を編集しています。公開すると非公開の保管場所に置かれ、「関係者に見せる」からだけ見られます。`;
+    return edition.state === 'live' ? words('edition.line.live-stopped', { label }) : words('edition.line.private', { edition: name });
   }
-  if (edition.state === 'live' && v === 'noindex') return `${name}を編集しています。公開するとサイトに表示されます（検索エンジンには表示されません）。`;
+  if (edition.state === 'live' && v === 'noindex') return words('edition.line.live-noindex', { edition: name });
   // On its own there is no preview site (standalone-editions.md §2.2, 2026-12-17): published, a page waits for the switch.
-  if (edition.state === 'preparing' && standalone) return `${name}を編集しています。公開したページは、公開を切り替えるとサイトに表示されます（それまでは各ページの編集画面のプレビューで確認します）。`;
-  if (edition.state === 'preparing' && v === 'public') return `${name}を編集しています。公開すると確認用サイトに表示されます（検索エンジンにも表示されます）。`;
-  if (edition.state === 'preparing') return `${name}を編集しています。公開すると確認用サイトに表示されます（検索エンジンには表示されません）。`;
+  if (edition.state === 'preparing' && standalone) return words('edition.line.preparing-alone', { edition: name });
+  if (edition.state === 'preparing' && v === 'public') return words('edition.line.preparing-public', { edition: name });
+  if (edition.state === 'preparing') return words('edition.line.preparing', { edition: name });
   // A past one in its own folder is edited as the live one (§14.3): publishing puts a page there.
-  if (edition.state === 'past' && typeof edition.folder === 'string') {
-    if (v === 'private') return `${name}を編集しています。過去のエディションですが編集できます。公開すると非公開の保管場所に置かれ、「関係者に見せる」からだけ見られます。`;
-    const where = edition.url ? ` ${edition.url}` : `サイトの ${edition.folder}/`;
-    return `${name}を編集しています。過去のエディションですが編集できます。公開すると${where} に表示されます${v === 'noindex' ? '（検索エンジンには表示されません）' : ''}。`;
+  if (edition.state === 'past' && typeof folder === 'string') {
+    if (v === 'private') return words('edition.line.past-private', { edition: name });
+    if (edition.url) return words(v === 'noindex' ? 'edition.line.past-url-noindex' : 'edition.line.past-url', { edition: name, url: edition.url });
+    return words(v === 'noindex' ? 'edition.line.past-folder-noindex' : 'edition.line.past-folder', { edition: name, folder });
   }
-  if (edition.state === 'past') return `${name}です。閲覧のみで、編集はできません。`;
-  return `${name}を編集しています。`;
+  if (edition.state === 'past') return words('edition.line.past', { edition: name });
+  return words('edition.line.live', { edition: name });
 }
 
 /**

@@ -9,6 +9,9 @@ import { LANG_WORDS, siteZone, today } from './posts-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
 import { weighty } from './reauth.mjs';
 import { updatesPanel } from './updates-ui.mjs';
+import { applyWords, words } from './words.mjs';
+
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 let thisYear = null;
@@ -33,7 +36,7 @@ if (ping.ok === true) showAccount(ping.account);
 const panel = await cronPanel($('cron'), { heading: 'h2' });
 if (panel.first.ok !== true) {
   $('cron').replaceChildren();
-  status('page-status', panel.first.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。' : said(panel.first, 'このサーバーでは、この画面で cron とバックアップを管理できません。'), 'error');
+  status('page-status', panel.first.reason === 'forbidden' ? words('operations.err.forbidden') : said(panel.first, words('operations.err.unavail')), 'error');
   await new Promise(() => {});
 }
 thisYear = new Date(panel.first.now).getFullYear();
@@ -52,7 +55,7 @@ if (ping.site === true) {
   $('find-years').addEventListener('click', async () => {
     const ui = await import('./year-check.mjs').catch(() => null);
     if (ui === null) {
-      status('checks-status', '画面を読み込めませんでした。開き直してください。', 'error');
+      status('checks-status', words('operations.checks.load-err'), 'error');
       return;
     }
     ui.openYears({ call, said, langNames: LANG_WORDS, edition: editionOf(ping), today: today(new Date(), siteZone(ping)) });
@@ -63,42 +66,46 @@ async function showLimits(res) {
   const got = res ?? (await call('/limits'));
   if (!got.ok) return got;
   $('limits-lines').replaceChildren(...limitsLines(got.record).map((line) => Object.assign(document.createElement('li'), { textContent: line })));
-  $('limits-hint').textContent = 'PHP の設定を変えたあとは、測り直してください。cron などコマンドラインの PHP は、サーバー管理者が php index.php --measure-limits で測ります。';
+  $('limits-hint').textContent = words('operations.lim.hint');
   $('limits').hidden = false;
   return got;
 }
 
 $('limits-measure').addEventListener('click', async () => {
   $('limits-measure').disabled = true;
-  status('limits-status', '測っています…');
+  status('limits-status', words('operations.lim.measuring'));
   const res = await call('/limits/measure', {});
   $('limits-measure').disabled = false;
   if (!res.ok) {
     if (signedOut(res)) offerSignIn();
-    status('limits-status', said(res, '測り直せませんでした。もう一度押してください。'), 'error');
+    status('limits-status', said(res, words('operations.lim.fail')), 'error');
     return;
   }
   await showLimits(res);
-  status('limits-status', '測り直しました。', 'ok');
+  status('limits-status', words('operations.lim.done'), 'ok');
 });
 
 async function listBackups() {
   const res = await call('/backups');
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(listBackups);
-    status('backups-status', said(res, 'バックアップ一覧を読み込めませんでした。'), 'error');
+    status('backups-status', said(res, words('operations.bk.load-err')), 'error');
     return;
   }
   const list = $('backup-list');
   list.replaceChildren(...(res.backups.length > 0 ? res.backups.map(backupRow) : [emptyRow(res.daily)]));
-  $('usage').textContent = `${res.backups.length} 個・${sizeLabel(res.usage.bytes)}・${res.usage.files} ファイル（画像はすべてのバックアップで共有）`;
+  $('usage').textContent = words('operations.usage', {
+    backups: words('operations.usage.cnt', { count: res.backups.length }),
+    size: sizeLabel(res.usage.bytes),
+    files: words('operations.usage.files', { count: res.usage.files }),
+  });
   $('backups-hint').textContent = backupsHint(res.daily);
 }
 
 function emptyRow(daily) {
   const li = document.createElement('li');
   li.className = 'empty';
-  li.textContent = daily ? 'まだバックアップはありません。cron が動いていれば、毎日 1 回自動でバックアップします。すぐにバックアップするときは「今すぐバックアップ」を押してください。' : 'まだバックアップはありません。';
+  li.textContent = words(daily ? 'operations.bk.none-daily' : 'operations.bk.none');
   return li;
 }
 
@@ -117,21 +124,23 @@ function backupRow(b) {
   side.className = 'post-side';
   const meta = document.createElement('span');
   meta.className = 'post-meta';
-  if (b.broken) meta.textContent = '途中で停止したバックアップ（復元できません。1 日後に削除されます）';
-  else if (!b.complete) meta.textContent = `画像をコピー中（次の cron で完了します）・ページ ${b.pages}`;
-  else meta.textContent = `ページ ${b.pages}（公開 ${b.published}）・画像 ${b.media}・${sizeLabel(b.bytes)}・${backupFolderWords(b)}`;
+  if (b.broken) meta.textContent = words('operations.bk.broken');
+  else if (!b.complete) meta.textContent = words('operations.bk.copying', { pages: b.pages });
+  else meta.textContent = words('operations.bk.meta', { pages: b.pages, published: b.published, media: b.media, size: sizeLabel(b.bytes), folder: backupFolderWords(b) });
   side.append(meta);
   if (b.complete) {
+    const labelWhen = localLabel(b.local, thisYear);
+    const labelKind = KIND_WORDS[b.kind] ?? b.kind;
     const restore = document.createElement('button');
     restore.type = 'button';
     restore.className = 'danger';
-    restore.textContent = 'この時点に復元';
-    restore.setAttribute('aria-label', `${localLabel(b.local, thisYear)}（${KIND_WORDS[b.kind] ?? b.kind}）の時点に復元`);
+    restore.textContent = words('operations.bk.restore');
+    restore.setAttribute('aria-label', words('operations.bk.rest-label', { when: labelWhen, kind: labelKind }));
     restore.addEventListener('click', () => askRestore(b, restore));
     const download = document.createElement('button');
     download.type = 'button';
-    download.textContent = 'ダウンロード';
-    download.setAttribute('aria-label', `${localLabel(b.local, thisYear)}（${KIND_WORDS[b.kind] ?? b.kind}）のバックアップをダウンロード`);
+    download.textContent = words('operations.bk.download');
+    download.setAttribute('aria-label', words('operations.bk.dl-label', { when: labelWhen, kind: labelKind }));
     download.addEventListener('click', () => downloadBackup(b, download));
     side.append(download, restore);
   }
@@ -143,12 +152,12 @@ function backupRow(b) {
 // the server asks), then the zip opened with it, which the browser saves as a file.
 async function downloadBackup(backup, button) {
   button.disabled = true;
-  status('backups-status', 'ダウンロードを準備しています…');
+  status('backups-status', words('operations.bk.dl-prep'));
   const res = await weighty(`/backups/${backup.id}/download`, {});
   button.disabled = false;
   if (!res.ok || typeof res.ticket !== 'string') {
     if (signedOut(res)) offerSignIn();
-    status('backups-status', downloadWords(res.reason) ?? said(res, 'ダウンロードできませんでした。もう一度押してください。'), 'error');
+    status('backups-status', downloadWords(res.reason) ?? said(res, words('operations.bk.dl-fail')), 'error');
     return;
   }
   location.assign(`../api/backups/download/${encodeURIComponent(res.ticket)}`);
@@ -159,16 +168,16 @@ async function downloadBackup(backup, button) {
 
 $('take').addEventListener('click', async () => {
   $('take').disabled = true;
-  status('backups-status', 'バックアップしています…');
+  status('backups-status', words('operations.bk.taking'));
   const res = await call('/backups', {});
   $('take').disabled = false;
   if (!res.ok) {
     if (signedOut(res)) offerSignIn();
-    status('backups-status', backupRefusal(res.reason) ?? said(res, 'バックアップできませんでした。もう一度押してください。'), 'error');
+    status('backups-status', backupRefusal(res.reason) ?? said(res, words('operations.bk.take-fail')), 'error');
     return;
   }
   await listBackups();
-  status('backups-status', res.backup.complete ? 'バックアップしました。' : 'バックアップしました。画像のコピーは次の cron で完了します（それまでは復元できません）。', 'ok');
+  status('backups-status', words(res.backup.complete ? 'operations.bk.took' : 'operations.bk.took-copy'), 'ok');
 });
 
 // Asked in a window of its own: what happens, that it cannot be undone, and what stays as it is.
@@ -185,26 +194,26 @@ function askRestore(backup, from) {
   const lines = Object.assign(document.createElement('ul'), { id: 'restore-lines', className: 'restore-lines' });
   lines.append(...q.lines.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
   const buttons = Object.assign(document.createElement('div'), { className: 'signin-buttons' });
-  const yes = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: '復元' });
-  const no = Object.assign(document.createElement('button'), { type: 'button', textContent: 'キャンセル' });
+  const yes = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: words('operations.rst.yes') });
+  const no = Object.assign(document.createElement('button'), { type: 'button', textContent: words('common.cancel') });
   no.addEventListener('click', () => d.close());
   yes.addEventListener('click', async () => {
     yes.disabled = true;
     no.disabled = true;
-    yes.textContent = '復元しています…';
+    yes.textContent = words('operations.rst.running');
     const res = await call(`/backups/${backup.id}/restore`, {});
     d.close();
     await listBackups();
     if (!res.ok) {
       if (signedOut(res)) offerSignIn();
-      status('backups-status', backupRefusal(res.reason) ?? said(res, '復元できませんでした。'), 'error');
+      status('backups-status', backupRefusal(res.reason) ?? said(res, words('operations.rst.fail')), 'error');
       return;
     }
-    const notes = [`${localLabel(backup.local, thisYear)} の時点に復元し、公開中のページを更新しました。復元前の状態は「復元前」のバックアップに保存しています。`];
-    if (res.beforeComplete === false) notes.push('ただし「復元前」のバックアップは画像をコピー中のため、次の cron が完了するまで復元できません。');
-    if (res.droppedSchedules?.length > 0) notes.push(`時刻を過ぎた予約（${res.droppedSchedules.length} 件）は復元していません。`);
-    if (res.unwritten?.length > 0) notes.push(`次のページは、同じ場所に WebGenEngine 以外で置かれたファイルがあるため公開できませんでした：${res.unwritten.map((u) => u.path).join('、')}。アドレスを変更して公開し直してください。`);
-    status('backups-status', notes.join(''), res.unwritten?.length > 0 ? 'error' : 'ok');
+    const notes = [words('operations.rst.done', { when: localLabel(backup.local, thisYear) })];
+    if (res.beforeComplete === false) notes.push(words('operations.rst.bef-copy'));
+    if (res.droppedSchedules?.length > 0) notes.push(words('operations.rst.dropped', { count: res.droppedSchedules.length }));
+    if (res.unwritten?.length > 0) notes.push(words('operations.rst.unwritten', { paths: res.unwritten.map((u) => u.path).join(words('common.list.separator')) }));
+    status('backups-status', notes.join(words('common.sentence.separator')), res.unwritten?.length > 0 ? 'error' : 'ok');
   });
   buttons.append(yes, no);
   form.append(title, lines, buttons);

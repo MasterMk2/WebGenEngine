@@ -22,9 +22,9 @@ export const LANG_COOKIE = 'wge_lang';
  * The groups any screen may show (session.mjs, reauth.mjs, passkey.mjs, external.mjs, admin-nav.mjs),
  * and those of the modules many screens import (posts-core.mjs: pages; parts-core.mjs and parts-ui.mjs:
  * parts; patterns.mjs: patterns; data-core.mjs: data; editor-aux; terms; design; layout; seo;
- * theme-ui; forms; inquiry; rules; types; security), whose words some of them make as they are read (admin-english.md §17, §18, §19, §20, §21, §22, §23).
+ * theme-ui; forms; inquiry; rules; types; security; operations; updates; edition-core.mjs: edition), whose words some of them make as they are read (admin-english.md §17, §18, §19, §20, §21, §22, §23, §24, §25).
  */
-const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav', 'pages', 'parts', 'patterns', 'data', 'editor-aux', 'terms', 'design', 'layout', 'seo', 'theme-ui', 'forms', 'inquiry', 'rules', 'types', 'security'];
+const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav', 'pages', 'parts', 'patterns', 'data', 'editor-aux', 'terms', 'design', 'layout', 'seo', 'theme-ui', 'forms', 'inquiry', 'rules', 'types', 'security', 'operations', 'updates', 'edition'];
 /** A group's name, a file's: no path in it. */
 const GROUP = /^[a-z0-9-]+$/;
 const PLACE = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
@@ -109,8 +109,8 @@ export const wordsLang = () => lang;
 /** The locale dates and numbers are written in, for toLocaleString (§2.3). */
 export const wordsLocale = () => (lang === 'en' ? 'en-US' : 'ja-JP');
 
-/** $text as a whole sentence: with the full stop of the screen's language when it has none. */
-export const endSentence = (text) => (lang === 'en' ? (/[.!?]$/.test(text) ? text : `${text}.`) : String(text).replace(/。?$/, '。'));
+/** $text as a whole sentence: with the full stop of the screen's language when it has none (the server's Japanese keeps its own, admin-english.md §5). */
+export const endSentence = (text) => (lang === 'en' ? (/[.!?。！？]$/.test(text) ? text : `${text}.`) : String(text).replace(/。?$/, '。'));
 
 function lookup(key, count) {
   for (const language of lang === 'ja' ? ['ja'] : [lang, 'ja']) {

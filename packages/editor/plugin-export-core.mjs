@@ -3,6 +3,7 @@
 // made. Kept apart from the window (plugin-export.mjs) so that it is tested.
 
 import { nameFromWords } from './forms-core.mjs';
+import { words } from './words.mjs';
 
 /** The ids of plugins that come with WebGenEngine (Plugins::BUNDLED): never one of a plugin taken out. */
 export const BUNDLED_IDS = new Set(['collection-filter', 'nav-menu']);
@@ -21,8 +22,8 @@ export function pluginIdFor(name, taken = new Set()) {
  * not as published goes as published (GET /api/plugin-files changed; the review of #233, information 3).
  */
 export function partNote(p) {
-  if (!p?.published) return '（まだ公開していません。公開するとエクスポートできます）';
-  return p.changed === true ? '（公開していない変更があります）' : '';
+  if (!p?.published) return words('plugin-export.part.unpublished');
+  return p.changed === true ? words('plugin-export.part.changed') : '';
 }
 
 /**
@@ -36,10 +37,10 @@ export function exportWarnings(info, parts, types) {
   for (const p of info?.parts ?? []) {
     if (!parts.includes(p.name)) continue;
     if (p.published && p.changed === true) {
-      out.push(`共通パーツ「${p.label}」には、公開していない変更があります。エクスポートされるのは公開中の内容です。変更も含めるときは、先に共通パーツを公開してからエクスポートしてください。`);
+      out.push(words('plugin-export.warn.changed', { label: p.label }));
     }
     for (const type of p.types ?? []) {
-      if (labelOf.has(type) && !types.includes(type)) out.push(`共通パーツ「${p.label}」には、データの種類「${labelOf.get(type)}」の一覧があります。一緒にエクスポートしないと、インポートしたサイトに同じデータの種類が無い場合、一覧は空になります。`);
+      if (labelOf.has(type) && !types.includes(type)) out.push(words('plugin-export.warn.type', { label: p.label, type: labelOf.get(type) }));
     }
   }
   return out;
@@ -50,9 +51,9 @@ export function exportRefusalWords(res) {
   if (res?.reason === 'part' || res?.reason === 'storage') return res.message ?? null;
   if (res?.reason === 'invalid') {
     const key = res.problem?.key;
-    const field = { id: 'ソースでの名前', name: 'プラグインの名前', description: '説明', pluginVersion: 'バージョン', parts: '共通パーツ', types: 'データの種類' }[key];
-    return field ? `${field}: ${res.problem.message}。` : `エクスポートできません（${key}）: ${res.problem?.message ?? ''}。`;
+    const field = { id: words('plugin-export.field.id'), name: words('plugin-export.field.plugin-name'), description: words('plugin-export.field.description'), pluginVersion: words('plugin-export.field.version'), parts: words('plugin-export.field.parts'), types: words('plugin-export.field.types') }[key];
+    return field ? words('plugin-export.refusal.field', { field, message: res.problem.message }) : words('plugin-export.refusal.other', { key, message: res.problem?.message ?? '' });
   }
-  if (res?.reason === 'too-large') return 'zip ファイルが大きすぎるため、エクスポートできませんでした。共通パーツが使う画像を減らしてください。';
+  if (res?.reason === 'too-large') return words('plugin-export.refusal.too-large');
   return null;
 }

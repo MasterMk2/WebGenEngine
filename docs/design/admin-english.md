@@ -712,3 +712,108 @@
   - `node --test packages/editor/words.test.mjs`（18/18 通過）
   - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
   - `WGE_LANG=en` で `home-core.mjs`・`account-mail-core.mjs`・`security-core.mjs` の代表 40 値を調べ、段 3a 範囲の文言に日本語・二重空白・未解決の鍵が無いことを確かめた
+
+## 24. 段 3b：バックアップと定期実行・更新（2026-12-22）
+
+- 移したファイル（6）：
+  - バックアップと定期実行・日時を指定して公開：`operations.html`・`operations.mjs`・`operations-ui.mjs`・`operations-core.mjs`（172 鍵：`words/<言語>/operations.json`）
+  - 更新：`updates-core.mjs`・`updates-ui.mjs`（111 鍵：`words/<言語>/updates.json`）
+- 決めたこと：
+  - `words.mjs` の `ALWAYS` に `'operations'` と `'updates'` を足した。`cronPanel` はセットアップとアカウントの画面、予約の部品はエディタとデータの画面、`ago`・`localLabel`・`rewriteWords` はセキュリティの状態からも読まれるため。これで §14 の 12 に書いた「セットアップの最後の定期実行の欄は英語の画面でも日本語」は無くなった
+  - 日時は §2.3 のとおり `Intl` を使わず、曜日と月の名前を表に置いた（`Thu, Dec 3, 10:00`、ほかの年は `Thu, Dec 3, 2026, 10:00`）。PHP の上限の「測った日時」だけは、もともと `toLocaleString` なので `wordsLocale()` で書く
+  - 文は 1 つの文を 1 つの鍵にし、文と文は `common.sentence.separator`（日本語は空、英語は空白）、並びは `common.list.separator` でつなぐ。文の途中だけの鍵は、括弧の補足（`updates.checked.ago`・`operations.lim.ext-yes` など）に限る
+  - サーバーが返す符号（断った理由、行った人、方針）から鍵を引く所は、`operations-core.mjs` の `wordOf(鍵の表, 符号)` を通す。表が自分で持つ名前だけを見るので、`constructor` のような利用者名でも壊れない
+  - 前のバージョンに戻す確認のボタンを赤くするかは、ボタンの文字「戻す」との比較ではなく、`rollbackQuestion` が返す `danger: true` で決める（文字で比べると英語で効かない）
+  - 予約の「開くボタン」（`operations.sched.open`：Schedule）と「窓の見出し」（`operations.sched.dialog-title`：Schedule publishing）は、日本語が同じでも鍵を分けた
+  - `.title` の鍵は画面の名前の `operations.page.title` だけにした（§23 と同じ理由）。確かめる窓の見出しは `operations.rq.heading`。ナビと同じ言葉の所は `nav.item.operations` を使う
+  - `security-core.mjs` の 1 行だけを直した。更新の項目の文のあとに `rewriteWords` の文を続ける所で、英語では間の空白が抜けるため `common.sentence.separator` でつないだ（日本語は同じ）
+- 残ること：
+  - サーバーが作って返す文（`said()` で出す断りの文、ダウンロードの時間の注記 `timeLimit.note`、定期実行の前回の問題 `lastRun.errors`）は、段 5 まで日本語のまま
+- 確かめたこと：
+  - `node --test packages/editor/*.test.mjs`（1493/1493 通過、`plugin-host-screen.test.mjs` は別に回して 4/4 通過）。`operations-core.test.mjs`・`updates-core.test.mjs`・`security-core.test.mjs` は変えていない
+  - 日本語の文が変わっていないこと：移す前と後の `operations-core`・`updates-core`・`security-core` に同じ 1152 通りの入力を渡し、結果がすべて一致した。`operations.html` と予約・定期実行の部品も、簡易の DOM と偽の API で 9 場面 79 段を動かし、画面の文・属性・送った要求がすべて一致した
+  - `WGE_LANG=en` で同じ入力と場面を動かし、日本語・二重空白・未解決の鍵・埋まらない `{name}` が無いこと（理由や回数の無い、サーバーが返さない形の入力は除く）
+  - `packages/server/test.php`（PHP 8.3）：2448 通過・0 失敗
+- 実ブラウザの通しは §29。確かめていないこと：英語を母語にする人の見直し
+
+## 25. 段 3c：エディション（年ごとのサイト）の画面（2026-12-22）
+
+### 25.1 移したもの
+
+- 移したファイル（5、すべて `words.test.mjs` の `MOVED` に入れた）：
+  - `edition-core.mjs`・`edition-page.mjs`（27 鍵：`words/<言語>/edition.json`）
+  - `editions-core.mjs`・`editions.html`・`editions.mjs`（648 鍵：`words/<言語>/editions.json`）
+- `words.mjs` の `ALWAYS` に `edition` を足した（`edition-core.mjs` は `session.mjs`・`admin-nav.mjs` を通してほとんどの画面から読まれ、`STATE_WORDS` を先頭で組み立てるため）
+- `editions` は大きいので `ALWAYS` に入れず、`editions-core.mjs` を読む 4 画面の `data-words-groups` に足した：`editions.html`（`editions settings`）・`settings.html`・`theme.html`・`types.html`
+- `admin-nav.mjs`：メニューの「エディション」を出すかを決める所で `editions-core.mjs` を `import()` していたのをやめ、同じ `serverRoot` を `edition-core.mjs` から読む（`editions` の表が無い画面で `editions-core.mjs` の先頭の定数が鍵のまま作られるのを避ける。動きは同じ）
+- `edition-page.mjs`：`theme.html`・`types.html` が共に使う `ask()` の要求に `x-wge-lang` を付けた（§4.3）
+- 日本語の文は移す前と 1 字も変えていない（例外は §25.2 の 5）
+
+### 25.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **表を `edition` と `editions` の 2 つに分ける**：どの画面でも要る分（27 鍵）だけを `ALWAYS` に入れる。`packages/server/words/<言語>/editions.json`（サーバーの文、`editions.first-label` の 1 鍵）とは置き場所も照合も別で、同じ名前の鍵は作っていない。
+2. **すでにある言葉は使い回す**：状態は `nav.edition.*`、設定の欄の名前とボタンは `settings.*`、画面へのリンクは `theme-ui.title`・`nav.item.fonts`・`types.heading`・`settings.title`。言い回しが画面ごとにずれない。
+3. **画面の題名は `editions.page-title`・`editions.heading`**：`.title`・`.name` で終わる鍵は増やしていない（`Plugins::SCREEN_NAMES` は変わらない。§23）。
+4. **文の途中で変わる所は、文をまるごと別の鍵にする**：フォルダの間の切り替え（`…-between`）、アドレスの有無、件数の有無など。2 つの文を続ける所だけ `sentences()`（`common.sentence.separator`）、名前を並べる所は `listOf()`、アドレスの括弧は `addressOf()`（いずれも `editions-core.mjs`）。
+5. **サーバーの文に句点を足す所は `endSentence()`**：`${res.message}。` と書いていた所。サーバーの文が「。」で終わるときに「。。」になっていたのが「。」1 つになる。終わらない文では前と同じ。
+
+### 25.3 残ること
+
+- サーバーの文（`message`・`notes`・`unavailable`・`problems` の理由など）は、サーバー側の段（§5）まで日本語のまま英語の画面に出る
+- `settingsRefusal` は「日本語の字を含む文なら、サーバーの文をそのまま出す」という判定のまま。サーバーの文が英語になると決まりの文に落ちるので、サーバー側の段で見直す
+- 英語を母語にする人の見直し（実ブラウザの通しは §29）
+
+### 25.4 確かめたこと
+
+- `node --test packages/editor/*.test.mjs`：1497/1497 通過（日本語の期待値は変えていない）
+- 移す前の版との突き合わせ（日本語。すべて一致）：`edition-core.mjs`・`editions-core.mjs` の関数を 117,673 通りの入力で、`editions.html`＋`editions.mjs` を小さな DOM の代用品で 1,363 場面（一覧、各パネル、送信中・成功・断り・応答なし）、`edition-page.mjs` を 16 場面
+- 同じ入力の英語（`WGE_LANG=en`）：日本語の字・二重空白・未解決の鍵・埋まっていない差し込みが無い
+- 画面が送信中などに短く出す 28 の値は、この通しでは出ていない。鍵と差し込みの名前が呼び出しとそろうことだけを、ソースの上で（4 つの `.mjs` の 782 か所）確かめた
+
+## 26. 段 3d：プラグイン・スターター
+
+- 移したファイルと鍵の数（あわせて 254 鍵）：
+  - プラグインの画面：`plugins.html`・`plugins.mjs`・`plugins-core.mjs`（178 鍵：`words/<言語>/plugins.json`）。`data-words-groups` は `plugin-ui plugins source`（`source-core.mjs` を動的に読むため。§18 の終わりの注）
+  - プラグインとしてエクスポート：`plugin-export.mjs`・`plugin-export-core.mjs`（27 鍵：`words/<言語>/plugin-export.json`）。開くのは「パーツ・レイアウト」の画面なので、`parts.html` の `data-words-groups` に足した
+  - テンプレートからサイトを作成：`starter.mjs` と、`starter-core.mjs` の画面の言葉（48 鍵：`words/<言語>/starter.json`）。`pages.html` の `data-words-groups` に足した
+  - 小さな残り：`publish-batch.mjs` の時間帯の括弧（1 鍵：`posts.batch.zone`）
+  - `setup.*`・`users.*`・`find-*` に、移していない日本語は無かった。日本語の残りが 0 で `MOVED` に無かった `find-core.mjs`・`find-open.mjs`・`publish-batch-core.mjs`・`first-ping.mjs`・`home-inbox*`・`preview-share*`・`year-check*` も `MOVED` に足した（これから日本語を直に書くと試験が落ちる）
+- 決めたこと（推奨で決定）：
+  1. **`starter-core.mjs` は `MOVED` に入れない**：作るサイトの見本の文（ページの題・メニュー・本文）は画面の言葉ではないので残る（§12。`patterns.mjs`・`posts-core.mjs` と同じ扱い）。画面の言葉だけを表へ移し、業種の名前は呼ばれたときに引く（`kindWords()`）。このファイルはエディタからも読まれ、そこには `starter` の表が無いことがあるため
+  2. **見本の問い合わせフォームの欄名は `starter-core.mjs` が持つ**：段 2c で `FORM_TEMPLATES` の欄名が画面の言語になったため、英語の画面から作ると、日本語のページに英語の欄名が入っていた。サイトの中身は画面の言語に依らないので、日本語の欄名に戻した。日英で作るものが同じこと、日本語の欄名がメニューのフォームと同じことを `starter-core.test.mjs` で確かめる
+  3. **スターターの結果は符号で持つ**（`made`・`replaced`・`kept`・`failed`）：表示の文（「作成しました」）で比べて数えていたので、英語で数が 0 になるのを避けた。行の CSS のクラスも符号にした（このクラスを指す CSS は無い）
+  4. **権限とルールの説明は弱めない**：`plugins.rules.privacy`（ルールがコピーした内容がだれに見え、どこに残るか）、`plugins.check.rules-run`（承認し直さずに動くこと）、`plugins.note.same-origin` などは、日本語の条件と結果を省かずに訳した
+  5. **1 つの文を鍵で継がない**：ルールの行・インポートの確認の行は、文ごとの鍵に値を差し込む形にした（語順が違うため）。プラグインが書いた名前などは、これまでどおり値として分けて渡し、画面では `<bdi>` に入れて `textContent` で書く
+- 残ること：
+  - **権限の説明（`Plugins::RIGHTS`）はサーバーの文なので、英語の画面でも日本語のまま**。プラグインの問題・名前の重なり・インポートの断りの文も同じ。管理者が承認の前に読む文なので、サーバー側の段で先に移すとよい
+  - 同梱のプラグイン（`packages/plugins/*/plugin.json`）の英語の名前と説明は足していない。英語の文では “Menu toggle” (nav-menu) のように id を添えた
+  - `plugins.adopted.parts-draft` は「ページ一覧」の「共通パーツ」を案内するが、共通パーツの一覧は「パーツ・レイアウト」の画面に移っている。`plugins.change.copied` の「ページ一覧の「作成した共通パーツ」」も同じ。日本語を変えない段なので、英語も同じ案内のままにした
+  - サイト名が空のまま英語の画面のエディタで開いたトップページ（題が “Home” になる）は、スターターからは「手付かず」と見分けられず、置き換えずに残す
+- 確かめたこと：
+  - `node --test packages/editor/*.test.mjs`（1499/1499 通過。`plugin-host-screen.test.mjs` を含む）、`packages/server/test.php`（PHP 8.3 で 2448 件通過）
+  - 日本語：3 つの core の試験の呼び出し 1185 回と、分岐を並べた 658 件の出力が、移す前と同じ（色分けのための区切りの位置だけが違い、つないだ文は同じ）。画面のファイルの文は、移す前の文字列が表にあることを突き合わせた
+  - 英語（`WGE_LANG=en`）：同じ呼び出しで、サーバーの文と利用者の値を除き、日本語の字・二重空白・未解決の鍵・未解決の差し込みが無いこと
+- 実ブラウザの通しは §29。確かめていないこと：英語を母語にする人の見直し
+
+## 29. 実ブラウザの通し（2026-12-22、段 0〜3d）
+
+開発用サーバー（PHP 8.3、ブログとサイトつき、英語のサイト名）で、管理画面 25 枚を Playwright の一時プロファイルで開き、画面の文・`aria-label`・`title`・`placeholder` をすべて拾った（折りたたみは開いてから）。
+
+- **英語（1280px・375px）**：未解決の鍵・埋まっていない `{name}`・スクリプトのエラーは無い。横にはみ出す画面も無い
+- **英語の画面に残っている日本語**：
+  - インポートの画面と「色・スタイル」のテーマの取り込みの欄（段 4）
+  - フォントの名前と説明、プラグインの権限の説明（サーバーの文。段 5）
+  - 同梱のプラグインの名前と説明、スターターが作るページの題、開いて作られたトップページの題（サイトの中身）
+- **日本語（1280px）**：main の版と並べて同じ通しをし、文の違いは無かった（試験用のデータの差だけ）
+- 開いた直後の画面だけを見た。ボタンを押したあとの窓・断りの文は、段ごとの試験（DOM の代用品）で見たもの
+
+### 29.1 独立のレビュー（段 3b〜3d、2026-12-22）
+
+7 つの表（1211 鍵）を日英で読み比べ、読み込みの順・符号化・差し込みを見た。高・中は無し。直したもの：
+
+- `endSentence()`：英語の画面で、サーバーの日本語の文が「。」で終わると「。.」になっていた。終わっていればそのままにする
+- `security.files.large`：前の文との間の空白が無かった（前から）
+- `editions.folders.go-heading`：見出しと選択肢がどちらも “Move to the folder” で、案内の文がどちらを指すか紛れた。見出しを “Moving to the folder” にした
+- `editions.settings.wrong`（entries はデータの英語なので values に）、`updates.st.fail-rev`（戻したのが別の管理者のこともある）、`plugins.adopt.*`（コロンのあとに主語の無い文が続いていた）
+
+残したもの（害は小さい）：役割名の大文字・小文字、括弧の二重、URL と address・引用符の表記の混在。用語の見直し（§10 の 5）でそろえる

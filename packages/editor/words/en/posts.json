@@ -155,6 +155,7 @@
   "posts.batch.now": "Publish now",
   "posts.batch.later": "Schedule",
   "posts.batch.at-label": "Publish date and time",
+  "posts.batch.zone": "({zone})",
   "posts.batch.at-missing": "Enter a date and time.",
   "posts.batch.go": "Publish {count}",
   "posts.batch.go-later": "Schedule {count}",
