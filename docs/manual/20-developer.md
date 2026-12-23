@@ -296,7 +296,7 @@ python -B -P tools/build-manual-pdf.py
 
 | 道具 | 使い方 |
 |---|---|
-| `tools/diagnose.php` | レンタルサーバーが WGE の要件を満たすかを調べる 1 ファイルの診断。ファイルの中の `ACCESS_KEY` を 16 文字以上の文字列に書き換えてから、公開フォルダに置いてブラウザで開きます。手順はファイルの冒頭にあります。終わったら画面の「後片付け」で削除します |
+| `tools/diagnose.php` | レンタルサーバーが WGE の要件を満たすかを調べる 1 ファイルの診断。ファイルの中の `ACCESS_KEY` を 16 文字以上の文字列に書き換えてから、公開フォルダに置いてブラウザで開きます。手順はファイルの冒頭にあります。画面は日本語と英語で、右上で切り替えられます。終わったら画面の「後片付け」で削除します |
 | `tools/new-plugin.php`・`check-plugin.php`・`plugin-dev.php`・`schemas/` | プラグインのひな形・確認・開発用サーバー・JSON Schema。[22-plugin-development.md](22-plugin-development.md) |
 | `tools/wp-export-fixture.mjs` | 移行用プラグインの見本のエクスポート（`packages/source/fixtures/wp-export/`）の一覧を作り直す |
 

@@ -312,10 +312,10 @@ foreach ($shortTags as $ini) {
 }
 
 // ------------------------------------------------- U: the notices, case by case
-/** wgi_notices of the build for each [rows, limited]: run by the installer's code under the CLI (it stops there, its functions declared). */
-$notices = static function (array $cases) use ($release, $tmp): array {
+/** wgi_notices of the build for each [rows, limited], answered in $lang: run by the installer's code under the CLI (it stops there, its functions declared). */
+$notices = static function (array $cases, string $lang = 'ja') use ($release, $tmp): array {
     file_put_contents("{$tmp}/cases.json", json_encode($cases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
-    $code = 'register_shutdown_function(static function () { $out = []; foreach (json_decode(file_get_contents(' . var_export("{$tmp}/cases.json", true) . '), true) as $c) { $out[] = wgi_notices($c[0], $c[1]); } echo "\n@@", json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR); }); include ' . var_export("{$tmp}/release.php", true) . ';';
+    $code = '$_SERVER["HTTP_X_WGE_LANG"] = "' . $lang . '"; register_shutdown_function(static function () { $out = []; foreach (json_decode(file_get_contents(' . var_export("{$tmp}/cases.json", true) . '), true) as $c) { $out[] = wgi_notices($c[0], $c[1]); } echo "\n@@", json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR); }); include ' . var_export("{$tmp}/release.php", true) . ';';
     $run = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     $out = stream_get_contents($pipes[1]);
     stream_get_contents($pipes[2]);
@@ -323,24 +323,26 @@ $notices = static function (array $cases) use ($release, $tmp): array {
     $got = json_decode(substr($out, (int) strrpos($out, "\n@@") + 3), true);
     return is_array($got) ? $got : [];
 };
-$row = static fn (string $group, string $item, string $status, string $value = ''): array => ['group' => $group, 'item' => $item, 'status' => $status, 'value' => $value, 'note' => '', 'sensitive' => ''];
-$ok = [$row('拡張', 'dom', 'ok'), $row('拡張', 'xmlreader', 'ok'), $row('拡張', 'openssl', 'ok'), $row('外部通信', 'HTTPS（PHP のストリーム）', 'ok'), $row('外部通信', 'HTTPS（curl）', 'ok')];
+// A row as wge_add makes it: told apart by its ids (groupId, itemId); its group and item are words, which change with the language.
+$groupWords = ['ext' => '拡張', 'ini' => 'PHP の設定', 'out' => '外部通信', 'files' => 'ファイル', 'failed' => '診断の失敗'];
+$row = static fn (string $group, string $item, string $status, string $value = ''): array => ['groupId' => $group, 'itemId' => $item, 'group' => $groupWords[$group], 'item' => $item, 'status' => $status, 'value' => $value, 'note' => '', 'sensitive' => ''];
+$ok = [$row('ext', 'dom', 'ok'), $row('ext', 'xmlreader', 'ok'), $row('ext', 'openssl', 'ok'), $row('out', 'streams', 'ok'), $row('out', 'curl', 'ok')];
 $long = str_repeat('あ', 500);
 $cases = [
-    'all well' => [array_merge($ok, [$row('PHP の設定', 'set_time_limit で延ばせるか', 'ok')]), true],
-    'no dom, no xmlreader' => [[$row('拡張', 'dom', 'ng'), $row('拡張', 'xmlreader', 'ng')], false],
-    'no dom' => [[$row('拡張', 'dom', 'ng'), $row('拡張', 'xmlreader', 'ok')], false],
-    'no openssl' => [[$row('拡張', 'openssl', 'warn', '無効')], false],
-    'curl fails' => [[$row('外部通信', 'HTTPS（PHP のストリーム）', 'ok'), $row('外部通信', 'HTTPS（curl）', 'warn', '接続できない（timeout）')], false],
-    'curl through, streams not' => [[$row('外部通信', 'HTTPS（PHP のストリーム）', 'warn', '接続できない'), $row('外部通信', 'HTTPS（curl）', 'ok')], false],
-    'no curl, streams fail' => [[$row('外部通信', 'HTTPS（PHP のストリーム）', 'warn', '接続できない（HTTP/1.1 403）'), $row('外部通信', 'HTTPS（curl）', 'info', 'curl が使えない')], false],
-    'no curl, streams through' => [[$row('外部通信', 'HTTPS（PHP のストリーム）', 'ok'), $row('外部通信', 'HTTPS（curl）', 'info', 'curl が使えない')], false],
-    'low memory and time' => [[$row('PHP の設定', 'memory_limit', 'warn', '64M'), $row('PHP の設定', 'max_execution_time', 'warn', '20 秒')], false],
-    'not extended, no limit' => [[$row('PHP の設定', 'set_time_limit で延ばせるか', 'warn', 'set_time_limit が無効')], false],
-    'not extended, a limit' => [[$row('PHP の設定', 'set_time_limit で延ばせるか', 'warn', 'set_time_limit が無効')], true],
-    'of no matter' => [[$row('拡張', 'zip', 'warn'), $row('拡張', 'phar', 'warn'), $row('拡張', 'アーカイブの展開', 'warn'), $row('拡張', 'fileinfo', 'warn'), $row('拡張', 'sodium', 'warn'), $row('PHP の設定', 'file_uploads', 'ng', '無効'), $row('PHP の設定', 'post_max_size', 'warn'), $row('PHP の設定', 'memory_limit を実行中に上げられるか', 'warn'), $row('拡張', 'intl', 'info')], true],
-    'unknown' => [[$row('ファイル', 'something', 'warn', "a\n  b"), $row('ファイル', 'else', 'info', 'x'), $row('診断の失敗', 'wge_check_ini', 'warn', 'Error')], false],
-    'long' => [[$row('外部通信', 'HTTPS（curl）', 'warn', $long)], false],
+    'all well' => [array_merge($ok, [$row('ini', 'extend-time', 'ok')]), true],
+    'no dom, no xmlreader' => [[$row('ext', 'dom', 'ng'), $row('ext', 'xmlreader', 'ng')], false],
+    'no dom' => [[$row('ext', 'dom', 'ng'), $row('ext', 'xmlreader', 'ok')], false],
+    'no openssl' => [[$row('ext', 'openssl', 'warn', '無効')], false],
+    'curl fails' => [[$row('out', 'streams', 'ok'), $row('out', 'curl', 'warn', '接続できない（timeout）')], false],
+    'curl through, streams not' => [[$row('out', 'streams', 'warn', '接続できない'), $row('out', 'curl', 'ok')], false],
+    'no curl, streams fail' => [[$row('out', 'streams', 'warn', '接続できない（HTTP/1.1 403）'), $row('out', 'curl', 'info', 'curl が使えない')], false],
+    'no curl, streams through' => [[$row('out', 'streams', 'ok'), $row('out', 'curl', 'info', 'curl が使えない')], false],
+    'low memory and time' => [[$row('ini', 'memory_limit', 'warn', '64M'), $row('ini', 'max_execution_time', 'warn', '20 秒')], false],
+    'not extended, no limit' => [[$row('ini', 'extend-time', 'warn', 'set_time_limit が無効')], false],
+    'not extended, a limit' => [[$row('ini', 'extend-time', 'warn', 'set_time_limit が無効')], true],
+    'of no matter' => [[$row('ext', 'zip', 'warn'), $row('ext', 'phar', 'warn'), $row('ext', 'fileinfo', 'warn'), $row('ext', 'sodium', 'warn'), $row('ini', 'file_uploads', 'ng', '無効'), $row('ini', 'post_max_size', 'warn'), $row('ini', 'raise-memory', 'warn'), $row('ext', 'intl', 'info')], true],
+    'unknown' => [[$row('files', 'something', 'warn', "a\n  b"), $row('files', 'else', 'info', 'x'), $row('failed', 'wge_check_ini', 'warn', 'Error')], false],
+    'long' => [[$row('out', 'curl', 'warn', $long)], false],
 ];
 $got = array_combine(array_keys($cases), array_pad($notices(array_values($cases)), count($cases), null));
 $ids = static fn (?array $n): array => array_map(static fn (array $x): string => (string) ($x['id'] ?? ''), $n ?? []);
@@ -367,6 +369,14 @@ $words = array_filter($all, static function (array $n): bool {
         && preg_match('/[A-Za-z]/', (string) preg_replace('/WordPress|PHP|FTP|SMTP|128M/', '', $plain)) === 0;
 });
 check(count($all) > 10 && count($words) === count($all), 'U: every notice a warning, ending in 。, in the words of wording.md (English names in （詳細: …） or （設定名: …） alone): ' . json_encode(array_values(array_diff_key($all, $words)), JSON_UNESCAPED_UNICODE));
+
+// In English: the same notices of the same rows (nothing is told apart by its words), each in English.
+$english = array_combine(array_keys($cases), array_pad($notices(array_values($cases), 'en'), count($cases), null));
+check(array_map($ids, $english) === array_map($ids, $got), 'U: the same notices in English: ' . json_encode(array_map($ids, $english)));
+$ja = '/[\x{3040}-\x{30ff}\x{3400}-\x{9fff}\x{ff01}-\x{ff60}]/u';
+$left = array_filter(array_merge(...array_values(array_diff_key($english, ['long' => 0, 'unknown' => 0, 'curl fails' => 0, 'no curl, streams fail' => 0, 'low memory and time' => 0]))), static fn (array $n): bool => preg_match($ja, $n['title'] . $n['fix']) === 1 || !str_ends_with($n['fix'], '.'));
+check($left === [], 'U: no Japanese in them, each ending in a full stop: ' . json_encode(array_values($left), JSON_UNESCAPED_UNICODE));
+check(str_contains((string) ($english['no dom, no xmlreader'][0]['fix'] ?? ''), '(details: PHP extension xmlreader, dom).') && str_contains((string) ($english['curl fails'][0]['fix'] ?? ''), '(details: curl: '), 'U: the details in English: ' . json_encode($english['no dom, no xmlreader'], JSON_UNESCAPED_UNICODE));
 
 // ------------------------------------------------- R: the call out follows no redirect
 // diagnose.php's check run on a copy whose fixed address is a port here over TLS, its certificate by

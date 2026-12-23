@@ -53,10 +53,10 @@ case "${1:-}" in
     sleep 1
     status=0
     php -r '
-      $ask = function ($url, $post) {
-        $http = array("ignore_errors" => true);
+      $ask = function ($url, $post, $lang = "") {
+        $http = array("ignore_errors" => true, "header" => $lang === "" ? "" : "Accept-Language: " . $lang);
         if ($post !== null) {
-          $http += array("method" => "POST", "header" => "Content-Type: application/json\r\nX-WGE-Request: 1", "content" => $post);
+          $http = array("method" => "POST", "header" => "Content-Type: application/json\r\nX-WGE-Request: 1", "content" => $post) + $http;
         }
         $body = (string) @file_get_contents($url, false, stream_context_create(array("http" => $http)));
         return array($body, implode("\n", isset($http_response_header) ? $http_response_header : array()));
@@ -64,7 +64,11 @@ case "${1:-}" in
       list($body, $head) = $ask("http://127.0.0.1:8099/wge-install.php", null);
       list($built, $builtHead) = $ask("http://127.0.0.1:8098/wge-install.php", null);
       list($check, $checkHead) = $ask("http://127.0.0.1:8098/wge-install.php", "{\"do\":\"diagnose\"}");
+      list($english) = $ask("http://127.0.0.1:8099/wge-install.php", null, "en-US,en;q=0.9,ja;q=0.5");
+      list($englishBuilt) = $ask("http://127.0.0.1:8098/wge-install.php", null, "en-US,en;q=0.9,ja;q=0.5");
       $checks = array(
+        "in Japanese where nothing says a language, in English where the browser does" => strpos($body, "<html lang=\"ja\">") !== false && strpos($body, "PHP のバージョンを切り替えてください") !== false
+          && strpos($english, "<html lang=\"en\">") !== false && strpos($english, "needs PHP 8.3 or later.") !== false && preg_match("/[\x{3040}-\x{30ff}\x{3400}-\x{9fff}]/u", $english) === 0 && $englishBuilt === $english,
         "the template: the page asking for PHP 8.3" => strpos($body, "PHP 8.3") !== false && strpos($body, "WGE_") === false && stripos($head, "Cache-Control: no-store, private") !== false,
         "as built: the same page, nothing of the code" => $built === $body && preg_match("/<\\?php|\\bwg[ei]_|WGE_|__halt_compiler/i", $built) === 0 && strpos($builtHead, " 200 ") !== false && stripos($builtHead, "Cache-Control: no-store, private") !== false,
         "as built: the same page for the check" => $check === $body && strpos($checkHead, " 200 ") !== false,
