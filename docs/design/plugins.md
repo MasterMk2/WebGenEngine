@@ -366,6 +366,8 @@
 
 ### 9.3 一覧の答え（`GET /api/plugins`）に足したもの
 
+- 2026-12-23：`bundled` が `true` の行の `name`・`description` は、`plugin.json` の文でなく、WGE の言葉の表から読む人の言語で出す（admin-english.md §38）。`plugin.json` は変えていない
+
 | 項目 | 付くとき | 意味 |
 |---|---|---|
 | `from: "wge"` | WGE のフォルダ（`packages/plugins`）から読んだ | 運営者が写していない |

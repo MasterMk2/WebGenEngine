@@ -218,6 +218,15 @@ final class Plugins
             'menu.js' => 'c35a0ea1080852a062f6674ad8b8ed9e6a73a0f177f31f64dd2ac1c7d7e2508c',
         ],
     ];
+    /**
+     * What the screens call each of them and say it does, as the keys of WGE's words (admin-english.md §38):
+     * in the reader's language, for the bytes above alone. Their plugin.json is not changed for it: a copy
+     * the operator put in plugins/ would be WGE's own no more, and held.
+     */
+    private const BUNDLED_WORDS = [
+        'collection-filter' => ['plugins.bundled.filter-name', 'plugins.bundled.filter-about'],
+        'nav-menu' => ['plugins.bundled.menu-name', 'plugins.bundled.menu-about'],
+    ];
 
     /** @var list<array<string, mixed>> the plugins as read, by id (read()) */
     private array $found;
@@ -2090,10 +2099,12 @@ final class Plugins
                 $list[$p['id']] = ['id' => $p['id'], 'name' => $p['id'], 'state' => 'broken', 'problem' => $p['problem']] + $marks;
                 continue;
             }
+            // WGE's own in the reader's language; any other's, and one with a byte changed, as its plugin.json says.
+            [$name, $about] = $p['bundled'] === true ? array_map(Words::say(...), self::BUNDLED_WORDS[$p['id']]) : [$m['name'], $m['description'] ?? ''];
             $row = [
                 'id' => $p['id'],
-                'name' => $m['name'],
-                'description' => $m['description'] ?? '',
+                'name' => $name,
+                'description' => $about,
                 'version' => $m['pluginVersion'] ?? '',
                 'permissions' => self::rights($m['permissions']),
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $m['types'] ?? []),

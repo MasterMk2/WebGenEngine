@@ -244,6 +244,7 @@
 | テンプレートからサイトを作成 | Create site from a template | |
 | 業種 | Type of business | |
 | メニューの開閉（同梱のプラグイン） | Menu toggle | |
+| 一覧の絞り込み（同梱のプラグイン） | List filter | |
 
 ### 3.x 段 3c で使った言葉（案。2026-12-22）
 

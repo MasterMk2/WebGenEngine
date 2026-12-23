@@ -2920,8 +2920,8 @@ $bdOpen = static function (bool $apart) use ($bd, $bdDb, $bdAccounts, $bdSite, $
     return [$plugins, $api, $sa];
 };
 $bdJar = null;
-$bdReq = static function (Standalone $sa, string $method, string $target, ?array $body = null) use (&$bdJar, $json, $host): array {
-    $h = ['host' => $host] + ($method === 'POST' ? $json : []) + ($bdJar !== null ? ['cookie' => 'wge-session=' . $bdJar] : []);
+$bdReq = static function (Standalone $sa, string $method, string $target, ?array $body = null, string $lang = '') use (&$bdJar, $json, $host): array {
+    $h = ['host' => $host] + ($method === 'POST' ? $json : []) + ($bdJar !== null ? ['cookie' => 'wge-session=' . $bdJar . ($lang === '' ? '' : '; wge_lang=' . $lang)] : []);
     [$status, $replyHeaders, $out] = $sa->handle($method, $target, $body === null ? '' : json_encode($body), $h);
     if (preg_match('/^wge-session=([^;]+)/', $replyHeaders['Set-Cookie'] ?? '', $m) === 1) {
         $bdJar = $m[1];
@@ -2938,6 +2938,20 @@ $bdReq($sa, 'POST', '/api/login', ['name' => 'admin', 'password' => $pw['admin']
 $rows = $byId($body['plugins'] ?? []);
 check(($ping['plugins'] ?? null) === true && array_keys($rows) === ['collection-filter', 'nav-menu', 'ticker'], 'WGE\'s own are listed beside the operator\'s, by id, without being copied: ' . json_encode(array_keys($rows)));
 check(($rows['nav-menu']['from'] ?? null) === 'wge' && ($rows['nav-menu']['bundled'] ?? null) === true && !isset($rows['nav-menu']['sameOrigin']) && !isset($rows['ticker']['bundled']) && !isset($rows['ticker']['from']) && ($rows['ticker']['sameOrigin'] ?? null) === true, 'each says where it is from; another\'s plugin with scripts says it cannot run on this origin: ' . json_encode($rows));
+// Their names and what they do, in the reader's language (admin-english.md §38); the operator's as its plugin.json says.
+$bdNames = static fn (array $rows): array => array_map(static fn (array $r): array => [$r['name'], $r['description']], $rows);
+$bdWords = static fn (string $lang, string $of): array => [Words::in($lang)->t("plugins.bundled.{$of}-name"), Words::in($lang)->t("plugins.bundled.{$of}-about")];
+foreach (['ja', 'en'] as $lang) {
+    [, $body] = $bdReq($sa, 'GET', '/api/plugins', null, $lang);
+    check($bdNames($byId($body['plugins'] ?? [])) === ['collection-filter' => $bdWords($lang, 'filter'), 'nav-menu' => $bdWords($lang, 'menu'), 'ticker' => ['合成の流れる文字', '']], "WGE's own are named and described in the reader's language ({$lang}), another's as written: " . json_encode($body['plugins'] ?? null, JSON_UNESCAPED_UNICODE));
+}
+check($bdNames($rows)['nav-menu'] === $bdWords('ja', 'menu') && Words::now()->lang() === 'ja', 'in Japanese where no language was said, and for that request only');
+foreach (['collection-filter' => 'filter', 'nav-menu' => 'menu'] as $id => $of) {
+    check($bdWords('ja', $of)[0] === json_decode((string) file_get_contents("{$packages}/plugins/{$id}/plugin.json"), true)['name'], "{$id}: its name in Japanese is its plugin.json's");
+}
+check(array_keys((new ReflectionClassConstant(Plugins::class, 'BUNDLED_WORDS'))->getValue()) === array_keys(Plugins::BUNDLED), 'each that comes with WGE has its words');
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/nav-menu/enable', $enable, 'en');
+check($status === 200 && $byId($body['plugins'])['nav-menu']['name'] === 'Menu toggle' && $bdReq($sa, 'POST', '/api/plugins/nav-menu/disable', [])[0] === 200, 'the list after turning one on too');
 [$status, $body] = $bdReq($sa, 'POST', '/api/plugins/nav-menu/enable', $enable);
 $menuJs = (string) file_get_contents($packages . '/plugins/nav-menu/menu.js');
 check($status === 200 && $byId($body['plugins'])['nav-menu']['state'] === 'on' && @file_get_contents($bdSite . '/_wge/plugins/nav-menu/menu.js') === $menuJs, 'on the editor\'s origin, WGE\'s own (its bytes) is turned on, and its script is written as WGE ships it (the owner\'s decision of 2026-12-09)');
@@ -2963,6 +2977,7 @@ $copyPlugin($packages . '/plugins/collection-filter', $bd . '/data/plugins/colle
 [$plugins, , $sa] = $bdOpen(false);
 $row = $byId($plugins->resolve()['list'])['collection-filter'];
 check(!isset($row['from']) && $row['bundled'] === true && $row['state'] === 'on' && $plugins->isBundled('collection-filter'), 'the operator\'s copy of the same bytes is used, and counts as WGE\'s own');
+check($byId($bdReq($sa, 'GET', '/api/plugins', null, 'en')[1]['plugins'])['collection-filter']['name'] === 'List filter', 'and is named in the reader\'s language');
 // One byte changed: the operator's copy still wins, and is not WGE's own: turned on before, it writes nothing now.
 file_put_contents($bd . '/data/plugins/collection-filter/filter.js', (string) file_get_contents($bd . '/data/plugins/collection-filter/filter.js') . ' ');
 [$plugins, $api, $sa] = $bdOpen(false);
@@ -2980,6 +2995,8 @@ file_put_contents($bd . '/data/plugins/collection-filter/plugin.json', str_repla
 [$plugins, , $sa] = $bdOpen(false);
 [$status] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/enable', $enable);
 check(!$plugins->isBundled('collection-filter') && $status === 409, 'a plugin.json of other bytes: not WGE\'s own, refused');
+$row = $byId($bdReq($sa, 'GET', '/api/plugins', null, 'en')[1]['plugins'])['collection-filter'];
+check($row['name'] === '一覧の絞り込み ' && str_starts_with($row['description'], '「データの一覧」で'), 'and never named by WGE\'s words: what it says itself, whatever the language: ' . json_encode($row, JSON_UNESCAPED_UNICODE));
 // Apart, the changed copy is any plugin of the operator's: it is turned on, as before.
 [$plugins, , $sa] = $bdOpen(true);
 [$status, $body] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/enable', $enable);
@@ -3606,6 +3623,19 @@ $g1['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_
 $g4 = $pzSite('g', null, $g1['db']);
 $pzFree = $pzSmall('pa', ['foo' => 'A の foo'], ['pluginVersion' => '3']);
 [, $checked] = $g4['req']('POST', '/api/plugin-files/check', ['zip' => $pzFree]);
+// The fingerprint has those turned off with it by their ids, never their names (WGE's own are named in the
+// reader's language, admin-english.md §38.3); one that is turned off with it no more is another check.
+$pzNamed = (string) file_get_contents("{$g1['added']}/pb/plugin.json");
+file_put_contents("{$g1['added']}/pb/plugin.json", str_replace('小物 pb', 'ほかの名前', $pzNamed));
+$g4['plugins']->reread();
+[, $pzAgain] = $g4['req']('POST', '/api/plugin-files/check', ['zip' => $pzFree]);
+check(($pzAgain['offToo'] ?? null) === [['id' => 'pb', 'name' => 'ほかの名前']] && is_string($checked['plan'] ?? null) && $pzAgain['plan'] === $checked['plan'], 'pb of another name: said by it, the same fingerprint: ' . json_encode([$checked['offToo'] ?? null, $pzAgain['offToo'] ?? $pzAgain], JSON_UNESCAPED_UNICODE));
+file_put_contents("{$g1['added']}/pb/plugin.json", $pzNamed);
+$g4['plugins']->reread();
+$g4['plugins']->forget('pb');
+[$status, $reply] = $g4['req']('POST', '/api/plugin-files/import', ['zip' => $pzFree, 'plan' => $checked['plan'] ?? '']);
+check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && ($reply['offToo'] ?? null) === [], 'pb turned off with it no more since the check: refused, with the check as it is now: ' . json_encode([$status, $reply['reason'] ?? null, $reply['offToo'] ?? null]));
+$g1['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('pb', '[\"parts\"]', 9999999999999)");
 [$status] = $g4['req']('POST', '/api/plugin-files/import', ['zip' => $pzFree, 'plan' => $checked['plan'] ?? '']);
 $pzS = $pzStateOf($g4);
 check(array_column($checked['offToo'] ?? [], 'id') === ['pb'] && $status === 200 && ($pzS['pa'] ?? null) === 'on' && ($pzS['pb'] ?? null) === 'off' && $g1['plugins']->approvedFor('pb') === null,
@@ -3865,8 +3895,15 @@ check(count($adTaken) === 1 && ($adTaken[0]['plugin'] ?? null) === 'hand' && ($a
 mkdir($adDir . '/plugins/owner', 0775, true);
 file_put_contents($adDir . '/plugins/owner/plugin.json', json_encode(['version' => 1, 'id' => 'owner', 'name' => '持ち主', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '持ち物', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE));
 check($ad('POST', '/api/plugins/owner/enable', ['permissions' => ['data-types']])[0] === 200, 'a plugin with the type "owned", on');
-[$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip(['x/plugin.json' => json_encode(['version' => 1, 'id' => 'x', 'name' => 'x', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '奪う', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE)])]);
+$adX = $adZip(['x/plugin.json' => json_encode(['version' => 1, 'id' => 'x', 'name' => 'x', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '奪う', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE)]);
+[$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adX]);
 check($status === 200 && (array_column($body['types'] ?? [], null, 'id')['owned']['state'] ?? null) === 'refused' && (array_column($body['types'] ?? [], null, 'id')['owned']['plugin']['id'] ?? null) === 'owner', 'a type a plugin that is on has: refused, naming it: ' . json_encode($body['types'] ?? $body, JSON_UNESCAPED_UNICODE));
+// Its name said, and not in the fingerprint (admin-english.md §38.3).
+$adNamed = (string) file_get_contents($adDir . '/plugins/owner/plugin.json');
+file_put_contents($adDir . '/plugins/owner/plugin.json', str_replace('持ち主', 'ほかの名前', $adNamed));
+[, , $adAgain] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adX]);
+check(($adAgain['types'][0]['plugin'] ?? null) === ['id' => 'owner', 'name' => 'ほかの名前'] && is_string($body['plan'] ?? null) && $adAgain['plan'] === $body['plan'], 'the plugin that has it of another name: said by it, the same fingerprint: ' . json_encode($adAgain['types'] ?? $adAgain, JSON_UNESCAPED_UNICODE));
+file_put_contents($adDir . '/plugins/owner/plugin.json', $adNamed);
 // A version of the types kept before a plugin was turned on, with a type of the same id: not put back
 // (it would turn the plugin off), as a save is not (site-settings.md §6.2.1).
 [, , $adTypes] = $ad('GET', '/api/types');
