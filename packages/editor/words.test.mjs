@@ -527,6 +527,20 @@ test('applyWords puts words into text, the parts and the attributes people read,
   assert.deepEqual(asked, ['[data-words]', '[data-words-parts]', '[data-words-title]', '[data-words-placeholder]', '[data-words-aria-label]', '[data-words-alt]']);
 });
 
+test('the plugins that come with WGE: the screens name them as the server does, and what they do names the settings as the editor does (admin-english.md §38)', () => {
+  const [server, editor] = [SIDES.server, SIDES.editor].map(({ tables }) => Object.fromEntries(Object.entries(tablesOf(tables)).map(([lang, files]) => [lang, flat(files)])));
+  // A value's name up to what it adds in ( ): "Tabs (one group at a time)".
+  const label = (lang, key) => editor[lang][`editor-parts.${key}`].replace(/ ?[（(].*$/, '');
+  for (const [lang, q] of [['ja', (s) => `「${s}」`], ['en', (s) => `“${s}”`]]) {
+    const say = (key) => server[lang][`plugins.bundled.${key}`];
+    for (const key of ['editor-parts.value.menu', 'starter.next.menu']) assert.ok(editor[lang][key].includes(q(say('menu-name'))), `${lang}: ${key} names it ${say('menu-name')}`);
+    assert.ok(editor[lang]['editor.collection.note'].includes(q(say('filter-name'))), `${lang}: editor.collection.note names it ${say('filter-name')}`);
+    for (const key of ['attr.collection.switch', 'value.filter', 'value.tabs']) assert.ok(say('filter-about').includes(q(label(lang, key))), `${lang}: filter-about says ${label(lang, key)}`);
+    for (const key of ['attr.nav.narrow', 'value.menu']) assert.ok(say('menu-about').includes(q(label(lang, key))), `${lang}: menu-about says ${label(lang, key)}`);
+    assert.ok(say('filter-about').toLowerCase().includes(label(lang, 'name.collection').toLowerCase()), `${lang}: filter-about says ${label(lang, 'name.collection')}`);
+  }
+});
+
 test('a word in parts: its text as strings, each {name} as the element given; the table never makes one', async () => {
   const en = await wordsWith('en', DEMO);
   const link = { element: 'a' };

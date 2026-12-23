@@ -666,9 +666,10 @@ final class PluginFiles
         // What it was judged by: what this site's forms make of its rules too (they change apart from it),
         // and its rules turned off (an admin may turn one meanwhile). Without rules, and without any turned
         // off, the fingerprint is as before. Its sentences in Japanese whatever the language of the request,
-        // so that a check asked in one language and its adding in another agree (admin-english.md §31).
+        // so that a check asked in one language and its adding in another agree (admin-english.md §31); those
+        // turned off with it by their ids, as WGE's own are named in the reader's language (§38).
         [$clashesAsJudged, $notesAsJudged, $stopsAsJudged] = Words::now()->lang() === 'ja' ? [$clashes, $ruleNotes, $stops] : self::inJapanese(static fn (): array => [$clashing(), $noting(), $stopping()]);
-        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashesAsJudged, $stopsAsJudged, $offToo]
+        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashesAsJudged, $stopsAsJudged, $others]
             + ($rules === null ? [] : [9 => $notesAsJudged]) + ($ruleOffs === null ? [] : [10 => $ruleOffs]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         $plan['parts'] = $parts;
         $plan['displays'] = $displays;

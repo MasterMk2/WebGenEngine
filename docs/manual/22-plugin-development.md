@@ -138,6 +138,8 @@ WGE のプラグインは、サイトに追加するもの（データの種類�
 
 管理者に表示される権限の説明の文は、`packages/server/Plugins.php` の `RIGHTS` にあります。
 
+`name` と `description` は、管理画面を英語で使っている人にも、書いたとおりに表示されます（WGE に同梱の 2 つだけは、WGE が日本語と英語の文を持っています）。
+
 例：WGE に同梱の「メニューの開閉」（`packages/plugins/nav-menu/plugin.json`）
 
 ```json

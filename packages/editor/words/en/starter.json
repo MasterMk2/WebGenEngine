@@ -52,5 +52,5 @@
   "starter.next.header": "Open the header, check the site name and the menu, then publish it. The header and footer are not shown on any page until you publish them.",
   "starter.next.footer": "Check and publish the footer in the same way.",
   "starter.next.pages": "On each page, rewrite the placeholder text and replace the photos and the map, then publish it. A page cannot be published while it has placeholder photos or a map with no location.",
-  "starter.next.menu": "To let people open and close the menu on phones, an administrator enables the plugin “Menu toggle” (nav-menu). While it is disabled, the menu items are shown one below another."
+  "starter.next.menu": "To let people open and close the menu on phones, an administrator enables the plugin “Menu toggle”. While it is disabled, the menu items are shown one below another."
 }
