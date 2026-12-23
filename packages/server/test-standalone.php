@@ -3623,6 +3623,19 @@ $g1['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_
 $g4 = $pzSite('g', null, $g1['db']);
 $pzFree = $pzSmall('pa', ['foo' => 'A の foo'], ['pluginVersion' => '3']);
 [, $checked] = $g4['req']('POST', '/api/plugin-files/check', ['zip' => $pzFree]);
+// The fingerprint has those turned off with it by their ids, never their names (WGE's own are named in the
+// reader's language, admin-english.md §38.3); one that is turned off with it no more is another check.
+$pzNamed = (string) file_get_contents("{$g1['added']}/pb/plugin.json");
+file_put_contents("{$g1['added']}/pb/plugin.json", str_replace('小物 pb', 'ほかの名前', $pzNamed));
+$g4['plugins']->reread();
+[, $pzAgain] = $g4['req']('POST', '/api/plugin-files/check', ['zip' => $pzFree]);
+check(($pzAgain['offToo'] ?? null) === [['id' => 'pb', 'name' => 'ほかの名前']] && is_string($checked['plan'] ?? null) && $pzAgain['plan'] === $checked['plan'], 'pb of another name: said by it, the same fingerprint: ' . json_encode([$checked['offToo'] ?? null, $pzAgain['offToo'] ?? $pzAgain], JSON_UNESCAPED_UNICODE));
+file_put_contents("{$g1['added']}/pb/plugin.json", $pzNamed);
+$g4['plugins']->reread();
+$g4['plugins']->forget('pb');
+[$status, $reply] = $g4['req']('POST', '/api/plugin-files/import', ['zip' => $pzFree, 'plan' => $checked['plan'] ?? '']);
+check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && ($reply['offToo'] ?? null) === [], 'pb turned off with it no more since the check: refused, with the check as it is now: ' . json_encode([$status, $reply['reason'] ?? null, $reply['offToo'] ?? null]));
+$g1['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('pb', '[\"parts\"]', 9999999999999)");
 [$status] = $g4['req']('POST', '/api/plugin-files/import', ['zip' => $pzFree, 'plan' => $checked['plan'] ?? '']);
 $pzS = $pzStateOf($g4);
 check(array_column($checked['offToo'] ?? [], 'id') === ['pb'] && $status === 200 && ($pzS['pa'] ?? null) === 'on' && ($pzS['pb'] ?? null) === 'off' && $g1['plugins']->approvedFor('pb') === null,
@@ -3882,8 +3895,15 @@ check(count($adTaken) === 1 && ($adTaken[0]['plugin'] ?? null) === 'hand' && ($a
 mkdir($adDir . '/plugins/owner', 0775, true);
 file_put_contents($adDir . '/plugins/owner/plugin.json', json_encode(['version' => 1, 'id' => 'owner', 'name' => '持ち主', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '持ち物', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE));
 check($ad('POST', '/api/plugins/owner/enable', ['permissions' => ['data-types']])[0] === 200, 'a plugin with the type "owned", on');
-[$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip(['x/plugin.json' => json_encode(['version' => 1, 'id' => 'x', 'name' => 'x', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '奪う', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE)])]);
+$adX = $adZip(['x/plugin.json' => json_encode(['version' => 1, 'id' => 'x', 'name' => 'x', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '奪う', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE)]);
+[$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adX]);
 check($status === 200 && (array_column($body['types'] ?? [], null, 'id')['owned']['state'] ?? null) === 'refused' && (array_column($body['types'] ?? [], null, 'id')['owned']['plugin']['id'] ?? null) === 'owner', 'a type a plugin that is on has: refused, naming it: ' . json_encode($body['types'] ?? $body, JSON_UNESCAPED_UNICODE));
+// Its name said, and not in the fingerprint (admin-english.md §38.3).
+$adNamed = (string) file_get_contents($adDir . '/plugins/owner/plugin.json');
+file_put_contents($adDir . '/plugins/owner/plugin.json', str_replace('持ち主', 'ほかの名前', $adNamed));
+[, , $adAgain] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adX]);
+check(($adAgain['types'][0]['plugin'] ?? null) === ['id' => 'owner', 'name' => 'ほかの名前'] && is_string($body['plan'] ?? null) && $adAgain['plan'] === $body['plan'], 'the plugin that has it of another name: said by it, the same fingerprint: ' . json_encode($adAgain['types'] ?? $adAgain, JSON_UNESCAPED_UNICODE));
+file_put_contents($adDir . '/plugins/owner/plugin.json', $adNamed);
 // A version of the types kept before a plugin was turned on, with a type of the same id: not put back
 // (it would turn the plugin off), as a save is not (site-settings.md §6.2.1).
 [, , $adTypes] = $ad('GET', '/api/types');

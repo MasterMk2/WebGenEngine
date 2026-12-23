@@ -207,7 +207,9 @@ final class PluginAdopt
             }
         }
         $judged = ['plugin' => ['id' => $c['id'], 'name' => (string) $c['manifest']['name'], 'version' => (string) ($c['manifest']['pluginVersion'] ?? '')], 'exported' => $exported !== null, 'parts' => $parts, 'types' => $types, 'rules' => $rules, 'refs' => $refs];
-        $judged['plan'] = hash('sha256', json_encode([hash('sha256', $c['text']), $c['write'], $judged, $by], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        // A plugin that has a name already by its id there: one of WGE's own is named in the reader's language (admin-english.md §38.3).
+        $byId = static fn (array $rows): array => array_map(static fn (array $r): array => isset($r['plugin']) ? array_replace($r, ['plugin' => $r['plugin']['id']]) : $r, $rows);
+        $judged['plan'] = hash('sha256', json_encode([hash('sha256', $c['text']), $c['write'], array_replace($judged, ['parts' => $byId($parts), 'types' => $byId($types)]), $by], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         // What the writing starts from (not shown): the site's declaration and its hash, the zip's types and rules as written, the site's rules.
         $judged['declaration'] = $declaration;
         $judged['typesHash'] = $siteTypes['hash'] ?? null;
