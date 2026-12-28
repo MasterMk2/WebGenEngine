@@ -35,6 +35,9 @@ final class EditionSwitch
     private const COPY_PATH = '#^[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)*$#D';
     /** The files and folders of the root not WGE's that the look lists (rootOther), at most. */
     public const ROOT_OTHER_MAX = 200;
+    /** The files put by hand that a look reads for what they point to (outside), at most, and the bytes of one. */
+    public const HAND_READ_MAX = 2000;
+    public const HAND_READ_BYTES = 4 * 1024 * 1024;
     /**
      * Where a step may be made to fail (WGE_TEST_SWITCH_FAIL), for the tests only; the rename of a public
      * folder's own, rename-* (edition-rename.md §4.2).
@@ -240,8 +243,7 @@ final class EditionSwitch
             }
         }
 
-        // What the past edition's pages point to outside what it wrote, and what to copy there.
-        $outside = $this->outside($aLedger, $this->editions->siteUrlOf($from), array_merge(['blog'], $firsts), $a['siteDir']);
+        // What to copy to the past edition's folder.
         $copy = [];
         foreach ($lists['copy'] as $path) {
             $path = trim($path, '/');
@@ -252,6 +254,8 @@ final class EditionSwitch
                 $copy[] = $path;
             }
         }
+        // What the past edition's pages point to outside what it wrote, and which links break as chosen.
+        [$outside, $broken, $unread] = $this->outside($aLedger, $this->editions->siteUrlOf($from), $firsts, self::outermost(array_merge($copy, $retire)), $a['siteDir']);
 
         // The blog's posts: the live one's go with the live site; the prepared one's are chosen one by one.
         $aPosts = $a['api']->postIds();
@@ -301,6 +305,8 @@ final class EditionSwitch
             'archive' => $archiveOk ? ['path' => $archive, 'url' => $this->editions->siteUrlOf(Editions::placed($from, 'past', $archive))] : null,
             'problems' => $problems,
             'outside' => $outside,
+            'broken' => $broken,
+            'unread' => $unread,
             'copy' => $copy,
             'retire' => $retire,
             'stubs' => ['count' => count($stubPaths), 'sample' => array_slice($stubPaths, 0, 20)],
@@ -317,7 +323,7 @@ final class EditionSwitch
             $report['visibility'] = $seen;
         }
         // Everything at the root that may be named to copy or retire, pointed to or not (§9).
-        [$report['rootOther'], $report['rootOtherTruncated']] = $this->rootOther($aLedger, array_merge(Editions::ARCHIVE_RESERVED, $firsts, $archiveOk ? [explode('/', $archive)[0]] : []), array_column($outside, 'path'));
+        [$report['rootOther'], $report['rootOtherTruncated']] = $this->rootOther($aLedger, array_merge(Editions::ARCHIVE_RESERVED, $firsts, $archiveOk ? [explode('/', $archive)[0]] : []), self::linkedPaths($outside));
         return [200, ['report' => $report, 'from' => $from, 'to' => $to, 'archive' => $archive, 'a' => $a, 'b' => $b, 'copy' => $copy, 'retire' => $retire, 'retired' => $retired, 'stubPaths' => $stubPaths, 'moved' => $aPosts, 'kept' => array_values(array_intersect($keep, $bPosts)), 'dropped' => $dropped]];
     }
 
@@ -1148,8 +1154,6 @@ final class EditionSwitch
             $retire[] = $path;
         }
         $retire = self::outermost($retire);
-        // Its blog goes with it into the folder: what it points to there is not outside.
-        $outside = $this->outside($aLedger, $this->editions->siteUrlOf($live), array_merge(['blog'], $firsts));
         $copy = [];
         foreach ($lists['copy'] as $path) {
             $path = trim($path, '/');
@@ -1160,6 +1164,8 @@ final class EditionSwitch
                 $copy[] = $path;
             }
         }
+        // Its blog goes with it into the folder: what it points to there is not outside.
+        [$outside, $broken, $unread] = $this->outside($aLedger, $this->editions->siteUrlOf($live), $firsts, self::outermost(array_merge($copy, $retire)));
         $retired = [];
         foreach ($retire as $item) {
             array_push($retired, ...$this->filesUnder($item));
@@ -1196,11 +1202,13 @@ final class EditionSwitch
             'top' => ['url' => $rootUrl, 'target' => $live['id']],
             'stubs' => ['count' => count($stubPaths), 'sample' => array_map(static fn (string $p): array => ['path' => $p, 'to' => ($own ?? $folder . '/') . Site::addressOf($p)], array_slice($stubPaths, 0, 20))],
             'outside' => $outside,
+            'broken' => $broken,
+            'unread' => $unread,
             'copy' => $copy,
             'retire' => $retire,
             'notes' => $notes,
         ];
-        [$report['rootOther'], $report['rootOtherTruncated']] = $this->rootOther($aLedger, array_merge(Editions::ARCHIVE_RESERVED, $firsts, $folderOk ? [$folder] : []), array_column($outside, 'path'));
+        [$report['rootOther'], $report['rootOtherTruncated']] = $this->rootOther($aLedger, array_merge(Editions::ARCHIVE_RESERVED, $firsts, $folderOk ? [$folder] : []), self::linkedPaths($outside));
         return [200, ['report' => $report, 'live' => $live, 'a' => $a, 'folder' => $folder, 'copy' => $copy, 'retire' => $retire, 'retired' => $retired, 'stubPaths' => $stubPaths, 'blogPaths' => $blogPaths, 'checked' => $checked, 'name' => ($checked['siteName'] ?? '') !== '' ? $checked['siteName'] : $live['label'], 'rootUrl' => $rootUrl]];
     }
 
@@ -3666,17 +3674,34 @@ final class EditionSwitch
     /**
      * What the live edition's pages point to, at the root, outside what it wrote (editions.md §9):
      * written in its folder, they would point there. The blog and other past editions stay at the
-     * root (Site::withOuter); pictures go with it.
+     * root (Site::withOuter); pictures go with it. A page or a style sheet put by hand that they
+     * point to is read too, for the files it needs (its style sheets, scripts, pictures, the pages it
+     * links), and so on from those; what a script puts together is not found.
      *
-     * @param list<string> $outer
-     * @return list<array{path: string, exists: bool, pages: list<string>}>
+     * Each says the files that point to it (at most 5), whether the live one's pages lead to it
+     * ("linked": false for what only a thing chosen in $taken needs), and whether it may be named to
+     * copy ("copyable").
+     *
+     * The second is what breaks as chosen: a file that is there and is not in $taken, pointed to from
+     * the folder, by a page of the live one's or by a file of $taken. The third is how many files put
+     * by hand were not read (too many, or too big).
+     *
+     * @param array<string, string> $ledger the live one's
+     * @param list<string> $firsts the first folders of the past ones
+     * @param list<string> $taken what is copied or retired, none in another
+     * @return array{0: list<array{path: string, exists: bool, pages: list<string>, linked: bool, copyable: bool}>, 1: array{count: int, items: list<array{path: string, pages: list<string>, copyable: bool}>}, 2: int}
      */
-    private function outside(array $ledger, ?string $siteUrl, array $outer, ?string $dir = null): array
+    private function outside(array $ledger, ?string $siteUrl, array $firsts, array $taken, ?string $dir = null): array
     {
         // Its pages where it is written: the root, or its data while it is private (§5.1).
         $dir ??= $this->siteDir;
-        $found = [];
+        // Not what is WGE's: written in the folder too, or left at the root for every edition.
+        $ours = fn (string $path): bool => isset($ledger[$path]) || in_array(explode('/', $path)[0], [...Editions::ARCHIVE_RESERVED, ...$firsts], true)
+            || isset($ledger[rtrim($path, '/') . '/index.html']) || $this->isStubAt($path);
+        // The files that point to a path, by path.
+        $from = [];
         foreach (array_keys($ledger) as $page) {
+            $page = (string) $page;
             if (!str_ends_with($page, '.html') || !is_file($dir . '/' . $page)) {
                 continue;
             }
@@ -3685,33 +3710,144 @@ final class EditionSwitch
             foreach ($m as [, $attr, $ref]) {
                 $ref = html_entity_decode($ref, ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 if ($siteUrl !== null && str_starts_with($ref, $siteUrl)) {
-                    $path = substr($ref, strlen($siteUrl));
-                } elseif ($attr === 'content' || $ref === '' || preg_match('#^(?:[a-z][a-z0-9+.-]*:|//|\#|/)#i', $ref) === 1) {
-                    // Other sites, places in the page, and addresses from the root (they stay the root's).
+                    $path = self::pointed('', substr($ref, strlen($siteUrl)));
+                } elseif ($attr === 'content' || self::elsewhere($ref)) {
                     continue;
                 } else {
-                    $path = self::resolve(dirname($page) === '.' ? '' : dirname($page), $ref);
-                    if ($path === null) {
-                        continue;
-                    }
+                    $path = self::pointed($page, $ref);
                 }
-                $path = (string) preg_replace('/[?#].*$/s', '', $path);
-                if ($path === '' || str_ends_with($path, '/')) {
-                    $path .= 'index.html';
-                }
-                $first = explode('/', $path)[0];
-                if (isset($ledger[$path]) || $first === 'media' || $first === '_wge' || in_array($first, $outer, true) || isset($ledger[rtrim($path, '/') . '/index.html']) || $this->isStubAt($path)) {
-                    continue;
-                }
-                if (!in_array($page, $found[$path] ?? [], true)) {
-                    $found[$path][] = $page;
+                if ($path !== null && !$ours($path)) {
+                    $from[$path][$page] = true;
                 }
             }
         }
-        ksort($found);
+
+        // The files put by hand among them, and what those point to, on and on; each is read once.
+        $read = [];
+        $unread = 0;
+        $points = function (string $file) use (&$read, &$unread, $ours): array {
+            // A name not in UTF-8 cannot be said in the answer.
+            if (!self::isHandText($file) || preg_match('//u', $file) !== 1) {
+                return [];
+            }
+            if (!isset($read[$file])) {
+                $refs = count($read) < self::HAND_READ_MAX ? $this->handRefs($file) : null;
+                $unread += $refs === null ? 1 : 0;
+                $read[$file] = array_values(array_filter(array_unique($refs ?? []), fn (string $p): bool => $p !== $file && !$ours($p) && file_exists($this->siteDir . '/' . $p)));
+            }
+            return $read[$file];
+        };
+        $follow = static function (array $queue) use (&$from, $points): void {
+            for ($i = 0; $i < count($queue); $i++) {
+                foreach ($points($queue[$i]) as $path) {
+                    if (!isset($from[$path])) {
+                        $queue[] = $path;
+                    }
+                    $from[$path][$queue[$i]] = true;
+                }
+            }
+        };
+        $follow(array_map('strval', array_keys($from)));
+        $linked = $from;
+        // What is chosen, whether they lead to it or not.
+        foreach ($taken as $item) {
+            $follow($this->filesUnder($item));
+        }
+
+        ksort($from, SORT_STRING);
         $out = [];
-        foreach ($found as $path => $pages) {
-            $out[] = ['path' => (string) $path, 'exists' => file_exists($this->siteDir . '/' . $path), 'pages' => array_slice($pages, 0, 5)];
+        $broken = [];
+        foreach ($from as $path => $files) {
+            $path = (string) $path;
+            $files = array_map('strval', array_keys($files));
+            $exists = file_exists($this->siteDir . '/' . $path);
+            $copyable = $exists && $this->copyProblem($path, $ledger, $firsts) === null;
+            $out[] = ['path' => $path, 'exists' => $exists, 'pages' => array_slice($files, 0, 5), 'linked' => isset($linked[$path]), 'copyable' => $copyable];
+            if ($exists && !self::under($path, $taken)) {
+                $there = array_values(array_filter($files, static fn (string $f): bool => isset($ledger[$f]) || self::under($f, $taken)));
+                if ($there !== []) {
+                    $broken[] = ['path' => $path, 'pages' => array_slice($there, 0, 5), 'copyable' => $copyable];
+                }
+            }
+        }
+        return [$out, ['count' => count($broken), 'items' => array_slice($broken, 0, 20)], $unread];
+    }
+
+    /** Of what outside lists, the paths the live one's pages lead to. @return list<string> */
+    private static function linkedPaths(array $outside): array
+    {
+        return array_column(array_filter($outside, static fn (array $o): bool => $o['linked']), 'path');
+    }
+
+    /** Whether an address in a page is of another site, a place in the page, or from the root (they stay the root's). */
+    private static function elsewhere(string $ref): bool
+    {
+        return $ref === '' || preg_match('#^(?:[a-z][a-z0-9+.-]*:|//|\#|\?|/)#i', $ref) === 1;
+    }
+
+    /** The path from the site's root that $ref in the file $file points to (a folder's: its index.html); null out of the site. */
+    private static function pointed(string $file, string $ref): ?string
+    {
+        // As the server reads it: a name not in ASCII is written %E5%9C%B0… in an address.
+        $ref = rawurldecode((string) preg_replace('/[?#].*$/s', '', $ref));
+        $path = self::resolve(str_contains($file, '/') ? dirname($file) : '', $ref);
+        if ($path === null || str_contains($path, "\0") || preg_match('//u', $path) !== 1) {
+            return null;
+        }
+        return $path === '' || str_ends_with($path, '/') ? $path . 'index.html' : $path;
+    }
+
+    /** Whether the file at $path is one handRefs reads: a page or a style sheet. */
+    private static function isHandText(string $path): bool
+    {
+        return preg_match('/\.(?:html?|css)$/Di', $path) === 1;
+    }
+
+    /**
+     * What a page or a style sheet put by hand at $file points to in the site, by its address there:
+     * href, src, poster and srcset, url() and @import. Not in comments, nor in what its scripts say.
+     * None where it is a link or not there; null where it is too big to be read.
+     *
+     * @return list<string>|null
+     */
+    private function handRefs(string $file): ?array
+    {
+        $full = $this->siteDir . '/' . $file;
+        if (!$this->linkFree($file) || !is_file($full)) {
+            return [];
+        }
+        if ((int) filesize($full) > self::HAND_READ_BYTES) {
+            return null;
+        }
+        $text = (string) file_get_contents($full);
+        $refs = [];
+        if (preg_match('/\.css$/Di', $file) !== 1) {
+            $text = preg_replace(['#<!--.*?-->#s', '#(<script\b[^>]*>).*?</script\s*>#is'], ['', '$1'], $text) ?? $text;
+            preg_match_all('#\s(href|src|poster|srcset)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))#i', $text, $m, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+            foreach ($m as $one) {
+                $value = trim(html_entity_decode($one[2] ?? $one[3] ?? $one[4] ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                if (strtolower($one[1]) !== 'srcset') {
+                    $refs[] = $value;
+                    continue;
+                }
+                preg_match_all('#(?:^|,)\s*([^\s,]\S*)#', $value, $each);
+                foreach ($each[1] as $candidate) {
+                    $refs[] = rtrim($candidate, ',');
+                }
+            }
+            $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+        $text = preg_replace('#/\*.*?\*/#s', '', $text) ?? $text;
+        preg_match_all('#(?:\burl\(\s*|@import\s*(?=["\']))(?:"([^"]*)"|\'([^\']*)\'|([^)"\'\s]+))#i', $text, $m, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+        foreach ($m as $one) {
+            $refs[] = trim($one[1] ?? $one[2] ?? $one[3] ?? '');
+        }
+        $out = [];
+        foreach ($refs as $ref) {
+            $path = self::elsewhere($ref) ? null : self::pointed($file, $ref);
+            if ($path !== null) {
+                $out[] = $path;
+            }
         }
         return $out;
     }
@@ -3726,7 +3862,7 @@ final class EditionSwitch
      *
      * @param array<string, string> $ledger the live one's
      * @param list<string> $skip first folders left out
-     * @param list<string> $pointed the paths outside lists
+     * @param list<string> $pointed the paths of outside its pages lead to
      * @return array{0: list<array{path: string, kind: string, referenced: bool}>, 1: bool}
      */
     private function rootOther(array $ledger, array $skip, array $pointed): array

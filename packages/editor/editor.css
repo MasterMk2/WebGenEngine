@@ -1143,6 +1143,12 @@ button.edition-switch::after { content: "▾"; flex: none; color: var(--muted); 
 .switch-look.loading { opacity: 0.6; }
 .switch-problems { padding: 8px 12px; border-left: 4px solid var(--danger); background: var(--panel); color: var(--danger); }
 .switch-problems ul { margin: 4px 0 0; padding-left: 1.2em; }
+.switch-broken { display: grid; gap: 4px; padding: 8px 12px; border-left: 4px solid var(--warn); background: var(--warn-soft); min-width: 0; }
+.switch-broken p, .switch-broken ul { margin: 0; }
+.switch-broken ul { padding-left: 1.2em; }
+.switch-broken strong { margin-right: 8px; overflow-wrap: anywhere; }
+.switch-broken .switch-note + .switch-note { margin-left: 8px; }
+.edition-list .edition-panel .switch-broken li, .last-switch .switch-broken li { display: list-item; }
 .switch-part { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
 /* Lists inside a panel of the list of editions are not rows of it. */
 .edition-list .edition-panel li, .last-switch li { display: block; padding: 0; border-top: 0; }

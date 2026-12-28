@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionAbout, editionIn, editionPageHref, fileRows, manageRefusal, pendingWords, planLines, postsToChoose, problemWords,
+  answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionAbout, editionIn, editionPageHref, fileRows, filesChosen, firstChoice, manageRefusal, pendingWords, planLines, postsToChoose, problemWords,
   readEditions, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings, serverRoot, settingsBody,
   settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
   OWN_VISIBILITY, leftWords, noPreviewWords, placeWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects,
@@ -301,6 +301,40 @@ test('the files the server did not write: one row a path, a path in a folder und
   ]);
   assert.deepEqual(rows[1].inside, [{ path: 'docs/a.pdf', pages: ['index.html'] }]);
   assert.deepEqual(rows[3].pages, ['access.html'], 'the pages that point to a thing of the root');
+});
+
+test('the files linked are chosen to copy at first, until the reader chooses', () => {
+  const p = readPreview({
+    ...look,
+    outside: [
+      ...look.outside,
+      { path: 'docs/style.css', exists: true, pages: ['docs/a.html'], linked: true, copyable: true },
+      { path: 'zoo.css', exists: true, pages: ['check.html'], linked: false, copyable: true },
+      { path: '会場.png', exists: true, pages: ['img/map.html'], linked: true, copyable: false },
+    ],
+    rootOther: [...look.rootOther, { path: 'zoo.css', kind: 'file', referenced: false }],
+  });
+  const rows = Object.fromEntries(fileRows(p).map((r) => [r.path, r]));
+  assert.deepEqual(Object.fromEntries(Object.entries(rows).map(([path, r]) => [path, firstChoice(r)])), {
+    'check.html': 'none', docs: 'copy', 'gone.pdf': 'none', 'img/map.png': 'copy', 'zoo.css': 'none', '会場.png': 'none',
+  }, 'not one gone, one no page leads to, nor one that may not be named');
+  assert.deepEqual(rows['zoo.css'].pages, ['check.html'], 'what needs it is said all the same');
+  assert.deepEqual(filesChosen(p, {}), { docs: 'copy', 'img/map.png': 'copy' });
+  assert.deepEqual(filesChosen(p, { docs: 'none', 'check.html': 'retire' }), { docs: 'none', 'img/map.png': 'copy', 'check.html': 'retire' }, 'the reader\'s own choices come first');
+  assert.deepEqual(filesChosen(null, { docs: 'copy' }), { docs: 'copy' }, 'before a look: only those');
+  assert.deepEqual(switchBody({ archivePath: '2026', files: filesChosen(p, { docs: 'none' }) }).copy, ['img/map.png']);
+});
+
+test('the links that break as chosen, as the look says them', () => {
+  const said = { count: 21, items: [{ path: 'map/viewer.html', pages: ['index.html', 3], copyable: true }, { path: '会場.png', pages: ['css/a.css'], copyable: false }, 'odd', null] };
+  for (const p of [readPreview({ ...look, broken: said, unread: 2 }), readFoldersLook({ ok: true, ready: true, outside: [], broken: said, unread: 2 })]) {
+    assert.deepEqual(p.broken, { count: 21, items: [{ path: 'map/viewer.html', pages: ['index.html'], copyable: true }, { path: '会場.png', pages: ['css/a.css'], copyable: false }] });
+    assert.equal(p.unread, 2);
+  }
+  // A server before these says neither: nothing breaks as far as it says, and what it lists is linked.
+  const before = readPreview(look);
+  assert.deepEqual([before.broken, before.unread], [{ count: 0, items: [] }, 0]);
+  assert.deepEqual(before.outside[0], { path: 'img/map.png', exists: true, pages: ['access.html'], linked: true, copyable: true });
 });
 
 test('the posts to choose, and the body of the look and of the switch', () => {

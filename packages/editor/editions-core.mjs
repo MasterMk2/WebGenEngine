@@ -811,7 +811,7 @@ export function readPreview(data) {
     to: named(o.to),
     archive,
     problems: readProblems(o.problems),
-    outside: Array.isArray(o.outside) ? o.outside.filter((x) => x && typeof x.path === 'string').map((x) => ({ path: x.path, exists: x.exists !== false, pages: strings(x.pages) })) : [],
+    ...linksOf(o),
     rootOther: Array.isArray(o.rootOther) ? o.rootOther.filter((x) => x && typeof x.path === 'string').map((x) => ({ path: x.path, kind: x.kind === 'dir' ? 'dir' : 'file', referenced: x.referenced === true })) : [],
     rootOtherTruncated: o.rootOtherTruncated === true,
     copy: strings(o.copy),
@@ -826,14 +826,34 @@ export function readPreview(data) {
 }
 
 /**
+ * What the live pages point to that the server did not write, as its look says (§9): each path with the
+ * files that point to it, whether the live pages lead to it ("linked": false for what only a thing
+ * chosen needs), whether it may be named to copy; what breaks as chosen now ("broken"); and how many
+ * files put by hand were not read. A server before these said none of them: all linked, all to copy.
+ */
+function linksOf(o) {
+  const broken = o.broken !== null && typeof o.broken === 'object' ? o.broken : {};
+  return {
+    outside: (Array.isArray(o.outside) ? o.outside : []).filter((x) => x && typeof x.path === 'string')
+      .map((x) => ({ path: x.path, exists: x.exists !== false, pages: strings(x.pages), linked: x.linked !== false, copyable: x.copyable !== false })),
+    broken: {
+      count: count(broken.count),
+      items: (Array.isArray(broken.items) ? broken.items : []).filter((x) => x && typeof x.path === 'string').map((x) => ({ path: x.path, pages: strings(x.pages), copyable: x.copyable !== false })),
+    },
+    unread: count(o.unread),
+  };
+}
+
+/**
  * The rows of the files and folders the server did not write, one row a path, in the order of their
  * paths: every one at the root that may be copied or taken off (rootOther), and every path the live
  * pages point to (outside). A path in a folder listed is said under that folder's row (copying or
- * taking off the folder takes it too); one only a page names may not be at the root ("exists").
+ * taking off the folder takes it too); one only a page names may not be at the root ("exists"), or
+ * may not be named to copy ("copyable").
  */
 export function fileRows(preview) {
   const rows = new Map();
-  for (const r of preview.rootOther) rows.set(r.path, { path: r.path, kind: r.kind, exists: true, referenced: r.referenced, pages: [], inside: [] });
+  for (const r of preview.rootOther) rows.set(r.path, { path: r.path, kind: r.kind, exists: true, copyable: true, referenced: r.referenced, pages: [], inside: [] });
   const dirs = [...rows.values()].filter((r) => r.kind === 'dir');
   for (const o of preview.outside) {
     const same = rows.get(o.path);
@@ -846,9 +866,21 @@ export function fileRows(preview) {
       dir.inside.push({ path: o.path, pages: o.pages });
       continue;
     }
-    rows.set(o.path, { path: o.path, kind: null, exists: o.exists, referenced: true, pages: o.pages, inside: [] });
+    rows.set(o.path, { path: o.path, kind: null, exists: o.exists, copyable: o.copyable, referenced: o.linked, pages: o.pages, inside: [] });
   }
   return [...rows.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/**
+ * What is chosen for a row before the reader chooses: copied where the live pages lead to it (their
+ * links break without it), left at the root where they do not.
+ */
+export const firstChoice = (row) => (row.exists && row.copyable && row.referenced ? 'copy' : 'none');
+
+/** What is chosen for each path: the reader's own choices ($files), else the first ones of the look's rows. */
+export function filesChosen(preview, files) {
+  const first = preview === null ? [] : fileRows(preview).filter((r) => firstChoice(r) !== 'none').map((r) => [r.path, firstChoice(r)]);
+  return { ...Object.fromEntries(first), ...files };
 }
 
 /** The prepared edition's posts to choose for: those not deleted there (a deleted one goes as dropped, never asked). */
@@ -907,7 +939,7 @@ export function readFoldersLook(data) {
       count: count(stubs.count),
       sample: (Array.isArray(stubs.sample) ? stubs.sample : []).filter((s) => s && typeof s.path === 'string' && typeof s.to === 'string').slice(0, 20).map((s) => ({ path: s.path, to: s.to })),
     },
-    outside: Array.isArray(o.outside) ? o.outside.filter((x) => x && typeof x.path === 'string').map((x) => ({ path: x.path, exists: x.exists !== false, pages: strings(x.pages) })) : [],
+    ...linksOf(o),
     rootOther: Array.isArray(o.rootOther) ? o.rootOther.filter((x) => x && typeof x.path === 'string').map((x) => ({ path: x.path, kind: x.kind === 'dir' ? 'dir' : 'file', referenced: x.referenced === true })) : [],
     rootOtherTruncated: o.rootOtherTruncated === true,
     copy: strings(o.copy),
