@@ -610,10 +610,10 @@
   "editions.private.revoke-note": "People who opened it through “Show to your team” before can no longer see it. To see it again, they open it from the portal again.",
   "editions.files.past-copy": "Copy to the past edition’s folder",
   "editions.files.past-retire": "Move to the past edition’s folder",
-  "editions.files.past-hint": "These are items at the top of the site that were not placed by WebGenEngine (images, maps, pages and so on), and items the current pages link to. If you do not copy linked items to the past edition’s folder, the links on the past edition’s pages will be broken. “Move to the past edition’s folder” copies the item there, then takes it off the top of the site (undoing the switch puts it back).",
+  "editions.files.past-hint": "These are items at the top of the site that were not placed by WebGenEngine (images, maps, pages and so on), and items the current pages link to. Linked items, and the images and design files they use, are set to “Copy to the past edition’s folder” at first. If you do not copy them, the links on the past edition’s pages will be broken. “Move to the past edition’s folder” copies the item there, then takes it off the top of the site (undoing the switch puts it back).",
   "editions.files.own-copy": "Copy to the folder",
   "editions.files.own-retire": "Move to the folder",
-  "editions.files.own-hint": "These are items at the top of the site that were not placed by WebGenEngine (images, maps, pages and so on), and items the current pages link to. If you do not copy linked items to the folder, the links on the pages moved to the folder will be broken. “Move to the folder” copies the item there, then takes it off the top of the site (undoing this operation puts it back).",
+  "editions.files.own-hint": "These are items at the top of the site that were not placed by WebGenEngine (images, maps, pages and so on), and items the current pages link to. Linked items, and the images and design files they use, are set to “Copy to the folder” at first. If you do not copy them, the links on the pages moved to the folder will be broken. “Move to the folder” copies the item there, then takes it off the top of the site (undoing this operation puts it back).",
   "editions.files.none": "Do not copy",
   "editions.files.dir": "(folder)",
   "editions.files.absent": "(not on the site)",
@@ -621,6 +621,17 @@
   "editions.files.linked-from": "Linked from: {items}",
   "editions.files.linked-inside": "Linked items inside: {items}",
   "editions.files.absent-note": "It cannot be copied because it is not on the site.",
+  "editions.files.unread": {
+    "one": "{count} file placed by hand was not checked for links inside it, because there are too many files or it is too large.",
+    "other": "{count} files placed by hand were not checked for links inside them, because there are too many files or they are too large."
+  },
+  "editions.files.broken": {
+    "one": "If you continue as it is, links to this {count} item will be broken.",
+    "other": "If you continue as it is, links to these {count} items will be broken."
+  },
+  "editions.files.broken-more": "{count} more",
+  "editions.files.broken-cannot": "It cannot be copied on this screen because of its name or location.",
+  "editions.files.broken-how": "To keep the links working, choose “{copy}” or “{retire}” under “Files and folders not placed by WebGenEngine” below. You can also continue as it is.",
   "editions.files.choose": "What to do with {path}",
   "editions.files.leave-out": "Take off this list",
   "editions.files.heading": "Files and folders not placed by WebGenEngine",

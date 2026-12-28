@@ -948,6 +948,11 @@ $stubSample = array_column($r['stubs']['sample'] ?? [], 'to', 'path');
 check(($stubSample['info/b.html'] ?? null) === '2025/info/b.html' && ($stubSample['blog/index.html'] ?? null) === '2025/blog/' && ($stubSample['blog/hello/index.html'] ?? null) === '2025/blog/hello/' && !isset($stubSample['index.html']) && !isset($stubSample['info/a.html']), 'the pages to put, with where each sends: ' . json_encode($stubSample));
 check(in_array('notes.txt', array_column($r['outside'] ?? [], 'path'), true) && !in_array('blog/index.html', array_column($r['outside'] ?? [], 'path'), true), 'what its pages point to at the root is said (not its blog, which goes with it)');
 check(in_array('robots.txt', array_column($r['rootOther'] ?? [], 'path'), true) && ($r['notes'] ?? []) !== [] && str_contains(implode(' ', $r['notes']), '2025/sitemap.xml'), 'the root\'s other files, and the sitemap to send again');
+check(($r['broken'] ?? null) === ['count' => 1, 'items' => [['path' => 'notes.txt', 'pages' => ['index.html'], 'copyable' => true]]] && ($r['unread'] ?? null) === 0, 'the links that break as chosen, which stop nothing: ' . json_encode($r['broken'] ?? null, JSON_UNESCAPED_UNICODE));
+foreach (['copy', 'retire'] as $way) {
+    [, $r] = $look(['folder' => '2025', $way => ['notes.txt']]);
+    check(($r['ready'] ?? null) === true && ($r['broken'] ?? null) === ['count' => 0, 'items' => []], 'none once it goes to the folder too: ' . $way);
+}
 check($snapshot($root) === $rootBefore && $state() === $stateBefore, 'the look changes nothing');
 foreach (['Bad', 'media', 'blog', 'xn--a', '2025/x', '-a'] as $name) {
     [$status, $r] = $look(['folder' => $name]);

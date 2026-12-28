@@ -376,6 +376,59 @@ check(array_column($r['rootOther'] ?? [], 'path') === ['en/old.html', 'img', 'lo
 unlink($root . '/en/old.html');
 unlink($root . '/.htaccess');
 unlink($root . '/古い資料.txt');
+// What a page put by hand that the pages point to needs in its turn, and the links that break as chosen.
+$viewer = (string) file_get_contents($root . '/map/viewer.html');
+$hand = [
+    'map/viewer.html' => "<!doctype html><title>地図</title><!-- <img src=\"../css/commented.png\"> -->\n<LINK rel=stylesheet HREF='../css/hand.css?v=2'>\n<script src=\"../js/hand.js\">document.write('<img src=\"../css/said.png\">');</script>\n<img src=plain.svg srcset=\"../img/one.png 1x, ../img/two.png 2x\" style=\"background:url(&quot;../img/back.png&quot;)\">\n<a href=\"../sheet.html#a\">次</a><a href=\"../info/a.html\">a</a><a href=\"../blog/hello/\">b</a><a href=\"/js/from-root.js\">c</a><a href=\"https://fest.example/js/from-root.js\">d</a><a href=\"../../etc/passwd\">e</a><a href=\"nope.html\">f</a><a href=\"?a=1\">g</a>\n",
+    'map/plain.svg' => '<svg/>', 'img/one.png' => '1', 'img/two.png' => '2', 'img/back.png' => 'b', 'js/hand.js' => '//', 'js/from-root.js' => '//', 'css/commented.png' => 'x', 'css/said.png' => 'x',
+    'css/hand.css' => "/* url(commented.png) */\n@import \"more.css\";\n@import url(\"quoted.css\") screen;\n@import url(bare.css);\nbody { background: url( '../%E4%BC%9A%E5%A0%B4.png' ) }\n",
+    'css/more.css' => ".a { background: url(hand.css) }\n", 'css/quoted.css' => '', 'css/bare.css' => '', '会場.png' => 'x', 'sheet.html' => "<!doctype html><a href=\"map/viewer.html\">戻る</a>\n",
+    'alone.html' => "<!doctype html><link rel=\"stylesheet\" href=\"own/a.css\">\n", 'own/a.css' => ".a { background: url(b.png) }\n", 'own/b.png' => 'x',
+];
+foreach ($hand as $path => $bytes) {
+    @mkdir(dirname($root . '/' . $path), 0775, true);
+    file_put_contents($root . '/' . $path, $bytes);
+}
+$handLook = static function (string $copy, string $retire = '') use ($cli): array {
+    [, $r] = $cli(array_merge(['--edition-switch', 'thanks', '--dry-run', '--archive-path', '2026', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello'], $copy === '' ? [] : ['--copy', $copy], $retire === '' ? [] : ['--retire', $retire]));
+    return $r;
+};
+$r = $handLook('');
+$by = array_column($r['outside'] ?? [], null, 'path');
+$needs = ['css/bare.css', 'css/hand.css', 'css/more.css', 'css/quoted.css', 'img/back.png', 'img/icon.png', 'img/ogp.png', 'img/one.png', 'img/two.png', 'js/hand.js', 'map/plain.svg', 'map/viewer.html', 'sheet.html', '会場.png'];
+check(array_column($r['outside'] ?? [], 'path') === $needs, 'what the page put by hand needs is listed too, and what that needs: not in comments or scripts, from the root, on another site, out of the site, WGE\'s, nor not there: ' . json_encode(array_column($r['outside'] ?? [], 'path'), JSON_UNESCAPED_UNICODE));
+check(($by['css/hand.css']['pages'] ?? null) === ['map/viewer.html', 'css/more.css'] && ($by['css/more.css']['pages'] ?? null) === ['css/hand.css'] && in_array('index.html', $by['map/viewer.html']['pages'] ?? [], true) && in_array('sheet.html', $by['map/viewer.html']['pages'] ?? [], true) && array_unique(array_column($by, 'linked')) === [true], 'each with the files that point to it: ' . json_encode($by, JSON_UNESCAPED_UNICODE));
+check(($by['会場.png']['exists'] ?? null) === true && ($by['会場.png']['copyable'] ?? null) === false && ($by['css/hand.css']['copyable'] ?? null) === true, 'and whether it may be named to copy (a name a path cannot have may not)');
+$other = array_column($r['rootOther'] ?? [], 'referenced', 'path');
+check($other === ['alone.html' => false, 'css' => true, 'img' => true, 'js' => true, 'logo-check.html' => false, 'map' => true, 'own' => false, 'sheet.html' => true], 'the root\'s files say whether the pages lead to them: ' . json_encode($other));
+check(($r['ready'] ?? null) === true && array_column($r['broken']['items'] ?? [], 'path') === ['img/icon.png', 'img/ogp.png', 'map/viewer.html'] && ($r['broken']['count'] ?? null) === 3 && ($r['unread'] ?? null) === 0, 'nothing chosen: what the pages point to breaks, not what only the page left at the root needs; it stops nothing: ' . json_encode($r['broken'] ?? null, JSON_UNESCAPED_UNICODE));
+$r = $handLook('map');
+check(array_column($r['broken']['items'] ?? [], 'pages', 'path') == ['css/hand.css' => ['map/viewer.html'], 'img/back.png' => ['map/viewer.html'], 'img/icon.png' => $by['img/icon.png']['pages'], 'img/ogp.png' => $by['img/ogp.png']['pages'], 'img/one.png' => ['map/viewer.html'], 'img/two.png' => ['map/viewer.html'], 'js/hand.js' => ['map/viewer.html'], 'sheet.html' => ['map/viewer.html']], 'the map copied: what it needs breaks in its folder: ' . json_encode($r['broken'] ?? null, JSON_UNESCAPED_UNICODE));
+$r = $handLook('map,img,js,sheet.html', 'css');
+check(($r['ready'] ?? null) === true && ($r['broken'] ?? null) === ['count' => 1, 'items' => [['path' => '会場.png', 'pages' => ['css/hand.css'], 'copyable' => false]]], 'with all of them (one taken off the root), only what may not be named is left: ' . json_encode($r['broken'] ?? null, JSON_UNESCAPED_UNICODE));
+$r = $handLook('map,img,js,css,sheet.html,alone.html');
+$by = array_column($r['outside'] ?? [], null, 'path');
+check(($by['own/a.css'] ?? null) === ['path' => 'own/a.css', 'exists' => true, 'pages' => ['alone.html'], 'linked' => false, 'copyable' => true] && ($by['own/b.png']['linked'] ?? null) === false && (array_column($r['rootOther'] ?? [], 'referenced', 'path')['own'] ?? null) === false, 'a page no page points to, chosen: what it needs is said, not as linked by the pages');
+check(array_column($r['broken']['items'] ?? [], 'path') === ['own/a.css', '会場.png'], 'and breaks until it is chosen too: ' . json_encode($r['broken'] ?? null, JSON_UNESCAPED_UNICODE));
+// A file whose name is not in UTF-8, in a folder chosen: the look is answered all the same.
+file_put_contents($root . "/own/\x83\x5c.html", '<a href="../logo-check.html">x</a>');
+$r = $handLook('own');
+check(($r['ok'] ?? null) === true && !in_array('logo-check.html', array_column($r['outside'] ?? [], 'path'), true), 'a file whose name cannot be said is not read');
+unlink($root . "/own/\x83\x5c.html");
+file_put_contents($root . '/css/hand.css', $hand['css/hand.css'] . str_repeat(' ', 4 * 1024 * 1024));
+$r = $handLook('');
+check(($r['unread'] ?? null) === 1 && !in_array('css/more.css', array_column($r['outside'] ?? [], 'path'), true) && in_array('css/hand.css', array_column($r['outside'] ?? [], 'path'), true), 'one too big is not read, and it says so');
+unlink($root . '/css/hand.css');
+file_put_contents($tmp . '/elsewhere.css', '@import "more.css";');
+symlink($tmp . '/elsewhere.css', $root . '/css/hand.css');
+$r = $handLook('');
+check(!in_array('css/more.css', array_column($r['outside'] ?? [], 'path'), true) && (array_column($r['outside'] ?? [], 'copyable', 'path')['css/hand.css'] ?? null) === false, 'nor is a link read, nor may it be named');
+unlink($tmp . '/elsewhere.css');
+foreach (array_keys($hand) as $path) {
+    unlink($root . '/' . $path);
+}
+array_map(static fn (string $d): bool => rmdir($root . '/' . $d), ['css', 'js', 'own']);
+file_put_contents($root . '/map/viewer.html', $viewer);
 // More than the limit: the first 200 by path, and it says more were.
 mkdir($root . '/zz-many', 0775);
 for ($i = 0; $i < 205; $i++) {

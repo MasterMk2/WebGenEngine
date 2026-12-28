@@ -30,7 +30,7 @@ import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
 import { STATE_WORDS, keyHeaders } from './edition-core.mjs';
 import {
   addressOf, listOf, sentences,
-  LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, manageRefusal, otherNameKey, pendingWords,
+  LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, filesChosen, firstChoice, manageRefusal, otherNameKey, pendingWords,
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
   serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, undoDetails, undoOutcome,
   leftWords, noPreviewWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects, visibilityOutcome, visibilityRefusal,
@@ -1089,9 +1089,10 @@ const OWN_FOLDER = {
 
 /**
  * The files and folders the server did not write (the look's rootOther and outside), each with its
- * choice: not copied, copied, or copied and taken off the root; and, when there are too many to list,
- * a path typed by hand. $state: { key (the panel's), files (per path), extra (paths typed), ask (the
- * look asked again) }; $into: the words of where they go.
+ * choice: not copied, copied, or copied and taken off the root (copied at first where a page links to
+ * it); and, when there are too many to list, a path typed by hand. $state: { key (the panel's), files
+ * (per path, what is not the first choice), extra (paths typed), ask (the look asked again) }; $into:
+ * the words of where they go.
  */
 function fileSection(p, state, into) {
   const { key, files, extra, ask } = state;
@@ -1101,7 +1102,7 @@ function fileSection(p, state, into) {
     const notes = [];
     if (r.kind === 'dir') notes.push(words('editions.files.dir'));
     if (!r.exists) notes.push(words('editions.files.absent'));
-    if (r.referenced === false) notes.push(words('editions.files.unlinked'));
+    if (r.referenced === false && r.pages.length === 0 && r.inside.length === 0) notes.push(words('editions.files.unlinked'));
     if (r.pages.length > 0) notes.push(words('editions.files.linked-from', { items: listOf(r.pages) }));
     if (r.inside.length > 0) notes.push(words('editions.files.linked-inside', { items: listOf(r.inside.map((x) => x.path)) }));
     const li = h('li', { class: 'switch-item', 'data-path': r.path }, h('span', { class: 'switch-path' }, r.path, notes.map((n) => text('span', 'switch-note', n))));
@@ -1111,7 +1112,11 @@ function fileSection(p, state, into) {
     }
     const choices = [...(typed ? [] : [['none', words('editions.files.none')]]), ['copy', into.copy], ['retire', into.retire]];
     const group = h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': words('editions.files.choose', { path: r.path }) },
-      choices.map(([v, w]) => h('label', {}, h('input', { type: 'radio', name: `file-${key}-${r.path}`, value: v, checked: (files[r.path] ?? 'none') === v, onchange: () => { files[r.path] = v; ask(); } }), ` ${w}`)));
+      choices.map(([v, w]) => h('label', {}, h('input', { type: 'radio', name: `file-${key}-${r.path}`, value: v, checked: (files[r.path] ?? firstChoice(r)) === v, onchange: () => {
+        if (v === firstChoice(r)) delete files[r.path];
+        else files[r.path] = v;
+        ask();
+      } }), ` ${w}`)));
     if (typed) {
       group.append(h('button', { type: 'button', text: words('editions.files.leave-out'), 'data-key': `drop-${r.path}`, onclick: () => {
         extra.splice(extra.indexOf(r.path), 1);
@@ -1124,10 +1129,11 @@ function fileSection(p, state, into) {
   };
   const fileList = h('ul', { class: 'switch-list' });
   for (const r of rows) fileList.append(fileRow(r, false));
-  for (const x of typedRows) fileList.append(fileRow({ path: x, kind: null, exists: true, referenced: null, pages: [], inside: [] }, true));
+  for (const x of typedRows) fileList.append(fileRow({ path: x, kind: null, exists: true, copyable: true, referenced: null, pages: [], inside: [] }, true));
   const section = h('section', { class: 'switch-part' },
     text('h4', '', words('editions.files.heading')),
     text('p', 'posts-hint', into.hint),
+    p.unread > 0 ? text('p', 'posts-hint', words('editions.files.unread', { count: p.unread })) : '',
     rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', words('editions.files.empty')) : fileList);
   if (p.rootOtherTruncated) {
     const typed = field(words('editions.files.more'), h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), words('editions.files.more-hint'));
@@ -1145,6 +1151,19 @@ function fileSection(p, state, into) {
     section.append(h('div', { class: 'switch-add' }, typed.el, add));
   }
   return section;
+}
+
+/** The links that break as chosen now, with where they are; nothing where none does. It stops nothing. */
+function brokenLinks(p, into) {
+  if (p.broken.count === 0) return [];
+  const more = p.broken.count - p.broken.items.length;
+  return [h('div', { class: 'switch-broken', role: 'status' },
+    text('p', '', words('editions.files.broken', { count: p.broken.count })),
+    h('ul', {}, p.broken.items.map((x) => h('li', {}, h('strong', { text: x.path }),
+      text('span', 'switch-note', words('editions.files.linked-from', { items: listOf(x.pages) })),
+      x.copyable ? '' : text('span', 'switch-note', words('editions.files.broken-cannot')))),
+    more > 0 ? text('li', '', words('editions.files.broken-more', { count: more })) : ''),
+    text('p', '', words('editions.files.broken-how', { copy: into.copy, retire: into.retire })))];
 }
 
 /** The look drawn again keeps the focus where it was (a choice just made). */
@@ -1189,7 +1208,7 @@ function switchPanel(e) {
   const look = h('div', { class: 'switch-look' });
   el.append(archive.el, h('p', { class: 'edition-tools' }, again), lookLine, look);
 
-  // What was chosen: per path of the root, per prepared post; paths typed by hand.
+  // What was chosen: per path of the root (where it is not the first choice), per prepared post; paths typed by hand.
   const files = {};
   const posts = {};
   const extra = [];
@@ -1198,7 +1217,7 @@ function switchPanel(e) {
   let asked = 0;
   let timer = null;
   let running = false;
-  const body = () => (between ? folderSwitchBody({ folder: archive.input.value, posts }) : switchBody({ archivePath: archive.input.value, files, posts }));
+  const body = () => (between ? folderSwitchBody({ folder: archive.input.value, posts }) : switchBody({ archivePath: archive.input.value, files: filesChosen(preview, files), posts }));
   const fresh = () => preview !== null && previewedWith === JSON.stringify(body());
 
   // The last part: the new live one's name tag typed, then the switch.
@@ -1251,10 +1270,10 @@ function switchPanel(e) {
       status(lookLine, words('editions.checking'));
       const res = await call(`/editions/${e.id}/switch/preview`, sent, { key: e.key });
       if (n !== asked) return;
-      look.classList.remove('loading');
       const p = readPreview(res);
       if (p === null) {
         preview = null;
+        look.classList.remove('loading');
         look.replaceChildren();
         status(lookLine, res.reason === 'no-answer' ? words('editions.check-no-answer') : manageRefusal(res, words('editions.check-failed')), 'error');
         gate();
@@ -1262,6 +1281,12 @@ function switchPanel(e) {
       }
       preview = p;
       previewedWith = JSON.stringify(sent);
+      // Its rows choose the linked files to copy: looked at again with them, before anything is shown.
+      if (!fresh()) {
+        ask(0);
+        return;
+      }
+      look.classList.remove('loading');
       status(lookLine, '');
       drawLook();
       gate();
@@ -1290,6 +1315,7 @@ function switchPanel(e) {
       parts.push(text('p', 'posts-status ok', words('editions.switch.ready')));
     }
     if (!p.opened) return parts;
+    if (!between) parts.push(...brokenLinks(p, PAST_FOLDER));
 
     if (between) {
       // Where the site's top sends, before and after (§14.6), and the server's notes.
@@ -1405,7 +1431,7 @@ function switchPanel(e) {
 
   ask(0);
   // Leaving with choices made asks first (the posts' choices take a while to make again).
-  return { el, dirty: () => Object.keys(posts).length > 0 || Object.values(files).some((v) => v !== 'none') };
+  return { el, dirty: () => Object.keys(posts).length > 0 || Object.keys(files).length > 0 };
 }
 
 // ------------------------------------------------------------ 取り消し (editions.md §9)
@@ -1504,7 +1530,7 @@ function foldersPanel(e) {
   const look = h('div', { class: 'switch-look' });
   el.append(folder.el, h('p', { class: 'edition-tools' }, again), lookLine, look);
 
-  // What was chosen: per path of the root; paths typed by hand.
+  // What was chosen: per path of the root (where it is not the first choice); paths typed by hand.
   const files = {};
   const extra = [];
   let preview = null;
@@ -1512,7 +1538,7 @@ function foldersPanel(e) {
   let asked = 0;
   let timer = null;
   let running = false;
-  const body = () => foldersBody({ folder: folder.input.value, files });
+  const body = () => foldersBody({ folder: folder.input.value, files: filesChosen(preview, files) });
   const fresh = () => preview !== null && previewedWith === JSON.stringify(body());
 
   // The last part: the live one's name tag typed (the site's top changes), then the move.
@@ -1563,10 +1589,10 @@ function foldersPanel(e) {
       status(lookLine, words('editions.checking'));
       const res = await call('/editions/folders', sent);
       if (n !== asked) return;
-      look.classList.remove('loading');
       const p = res.ok === true ? readFoldersLook(res) : null;
       if (p === null) {
         preview = null;
+        look.classList.remove('loading');
         look.replaceChildren();
         status(lookLine, res.reason === 'no-answer' ? words('editions.check-no-answer') : relayRefusal(res, words('editions.check-failed')), 'error');
         gate();
@@ -1574,6 +1600,12 @@ function foldersPanel(e) {
       }
       preview = p;
       previewedWith = JSON.stringify(sent);
+      // Its rows choose the linked files to copy: looked at again with them, before anything is shown.
+      if (!fresh()) {
+        ask(0);
+        return;
+      }
+      look.classList.remove('loading');
       status(lookLine, '');
       drawLook();
       gate();
@@ -1595,6 +1627,7 @@ function foldersPanel(e) {
       parts.push(text('p', 'posts-status ok', words('editions.folders.ready')));
     }
     if (!p.opened) return parts;
+    parts.push(...brokenLinks(p, OWN_FOLDER));
     if (p.notes.length > 0) {
       parts.push(h('section', { class: 'switch-part' }, text('h4', '', words('editions.folders.after')), h('ul', { class: 'switch-plain' }, p.notes.map((x) => text('li', '', endSentence(x))))));
     }
@@ -1671,7 +1704,7 @@ function foldersPanel(e) {
   }));
 
   ask(0);
-  return { el, dirty: () => Object.values(files).some((v) => v !== 'none') || confirm.input.value.trim() !== '' };
+  return { el, dirty: () => Object.keys(files).length > 0 || confirm.input.value.trim() !== '' };
 }
 
 // ------------------------------------------------------------ トップの転送先 (editions.md §14.6, §14.12)
