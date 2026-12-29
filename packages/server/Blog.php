@@ -33,12 +33,16 @@ final class Blog
         'ja' => [
             'page' => '（%d ページ目）', 'pageOf' => '%d / %d ページ', 'listPages' => '記事の一覧のページ', 'older' => '古い記事', 'newer' => '新しい記事',
             'pager' => '前後の記事', 'prev' => '前の記事', 'next' => '次の記事', 'back' => '記事の一覧へ', 'empty' => 'まだ記事はありません。',
-            'feed' => 'RSS フィード（新しい記事の知らせを受け取る）', 'categories' => 'カテゴリー', 'tags' => 'タグ', 'category' => 'カテゴリー', 'tag' => 'タグ', 'colon' => '：',
+            'feed' => 'RSS フィード（新しい記事の知らせを受け取る）',
+            'feedAbout' => 'これは、新しい記事の知らせを受け取るための RSS フィードです。このページのアドレスを、RSS リーダー（新着記事を読むアプリ）に登録してください。',
+            'categories' => 'カテゴリー', 'tags' => 'タグ', 'category' => 'カテゴリー', 'tag' => 'タグ', 'colon' => '：',
         ],
         'en' => [
             'page' => ' (page %d)', 'pageOf' => 'Page %d of %d', 'listPages' => 'Pages of the posts', 'older' => 'Older posts', 'newer' => 'Newer posts',
             'pager' => 'Previous and next posts', 'prev' => 'Previous post', 'next' => 'Next post', 'back' => 'All posts', 'empty' => 'No posts yet.',
-            'feed' => 'RSS feed (news of new posts)', 'categories' => 'Categories', 'tags' => 'Tags', 'category' => 'Category', 'tag' => 'Tag', 'colon' => ': ',
+            'feed' => 'RSS feed (news of new posts)',
+            'feedAbout' => 'This is an RSS feed, for getting news of new posts. Add the address of this page to an RSS reader (an app that shows new posts).',
+            'categories' => 'Categories', 'tags' => 'Tags', 'category' => 'Category', 'tag' => 'Tag', 'colon' => ': ',
         ],
     ];
     private const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -209,16 +213,62 @@ final class Blog
         return "<div class=\"wge-archive-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"" . self::h($up) . '">' . self::back(self::h($this->title)) . "</a></p>\n  </div>\n</div>\n";
     }
 
-    /** The head of the contents page: for search engines and sharing where the site has an address, and $more. */
-    public function contentsHead(array $more = []): array
+    /**
+     * The head of the contents page: for search engines and sharing where the site has an address, and $more;
+     * and the blog's feed, $up below the blog's folder ("../../" for its pages after the first).
+     */
+    public function contentsHead(array $more = [], string $up = ''): array
     {
-        return ($this->noindex ? ['robots' => 'noindex'] : []) + ($this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title]) + $more;
+        return $this->feedHead($up) + ($this->noindex ? ['robots' => 'noindex'] : []) + ($this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title]) + $more;
     }
 
     /** Whether the blog has its feed (feed.xml): where the site has an address and is for search engines. */
     public function hasFeed(): bool
     {
         return $this->siteUrl !== null && !$this->noindex;
+    }
+
+    /**
+     * For the head of the blog's pages (the lists of posts and each post), $up below the blog's folder: where
+     * its feed is, so that a feed reader given the page's address finds it (blog.md §17). Empty without a feed.
+     *
+     * @return array{feed?: array{title: string, href: string}}
+     */
+    public function feedHead(string $up): array
+    {
+        return $this->hasFeed() && $this->title !== '' ? ['feed' => ['title' => $this->title, 'href' => $up . 'feed.xml']] : [];
+    }
+
+    /** The style.css of the blog's folder: $sheet, the site's, after the feed's own rules where there is a feed (blog.md §17). */
+    public function stylesheet(string $sheet): string
+    {
+        return ($this->hasFeed() ? $this->feedRules() : '') . $sheet;
+    }
+
+    /**
+     * How a browser shows the feed when a person opens it (blog.md §17): without a style of its own it
+     * shows the XML's tags under a warning, which looks broken. No page has these elements, so the rules
+     * change nothing else. What the feed is for is said in the blog's language. XSLT would do more (links
+     * that open), but browsers are taking it away. A phone lays an XML document out as a wide page and
+     * shrinks it, so the letters there are sized by the screen's width.
+     */
+    private function feedRules(): string
+    {
+        $about = self::w($this->lang, 'feedAbout');
+        return <<<CSS
+            /* The blog's feed (feed.xml) as a browser shows it. */
+            rss { display: block; max-width: var(--wge-width-narrow); margin-inline: auto; padding: var(--wge-space-lg) var(--wge-space-md); color: var(--wge-color-text); background: var(--wge-color-background); font-family: var(--wge-font-body); font-size: var(--wge-font-size-md); line-height: 1.7; overflow-wrap: anywhere; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+            rss > channel, rss item { display: block; }
+            rss > channel::before { content: "{$about}"; display: block; margin-block-end: var(--wge-space-lg); padding: var(--wge-space-md); background: var(--wge-color-subtle); border-radius: var(--wge-radius); }
+            rss > channel > title { display: block; font-size: 1.5em; font-weight: 700; line-height: 1.4; }
+            rss > channel > description, rss guid { display: none; }
+            rss item { margin-block-start: var(--wge-space-md); padding-block-start: var(--wge-space-md); border-block-start: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
+            rss item > title { display: block; font-weight: 700; }
+            rss item > description { display: block; }
+            rss link, rss pubDate { display: block; font-size: var(--wge-font-size-sm); }
+            @media (max-device-width: 600px) { rss { font-size: 4.2vw; } }
+
+            CSS;
     }
 
     // ------------------------------------------------------------ a layout's boxes (rendering.md §7.21)
@@ -536,7 +586,10 @@ final class Blog
         }
         $base = rtrim($this->siteUrl, '/') . '/';
         $x = static fn (string $s): string => htmlspecialchars($s, ENT_XML1 | ENT_QUOTES, 'UTF-8');
-        $out = ['<?xml version="1.0" encoding="UTF-8"?>', '<rss version="2.0">', '<channel>', '<title>' . $x($this->title) . '</title>', '<link>' . $x($base) . '</link>', '<description>' . $x($this->title) . '</description>'];
+        // Its look for a person who opens it (feedRules, in the style.css beside it); a feed reader passes it
+        // over. Named by what the rules are, so that a browser never shows it with a style.css kept from before them.
+        $style = 'style.css?v=' . substr(hash('sha256', $this->feedRules()), 0, 16);
+        $out = ['<?xml version="1.0" encoding="UTF-8"?>', '<?xml-stylesheet type="text/css" href="' . $style . '"?>', '<rss version="2.0">', '<channel>', '<title>' . $x($this->title) . '</title>', '<link>' . $x($base) . '</link>', '<description>' . $x($this->title) . '</description>'];
         foreach (array_slice($posts, 0, 50) as $post) {
             $link = $base . $post['id'] . '/';
             $at = new \DateTimeImmutable($post['date'] . ' 00:00:00', new \DateTimeZone($this->timeZone));
