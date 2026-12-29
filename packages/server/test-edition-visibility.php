@@ -384,6 +384,7 @@ $noindexed = static function (string $dir, array $pages): bool {
 };
 check($noindexed($root, ['index.html', 'info/a.html', 'en/index.html', 'blog/index.html', 'blog/hello/index.html']), 'every page, the posts and the blog\'s contents say noindex, nofollow');
 check(!str_contains((string) file_get_contents($root . '/blog/index.html'), 'feed.xml'), 'the blog\'s contents link to no feed');
+check(!str_contains((string) file_get_contents($root . '/blog/hello/index.html'), 'feed.xml') && file_get_contents($root . '/blog/style.css') === file_get_contents($root . '/style.css'), 'nor does a post, and the blog\'s style.css has nothing for one (blog.md §17)');
 check(is_file($root . '/logo-check.html') && is_file($root . '/img/icon.png'), 'the operator\'s files stay');
 check(($editionOf('2026')['visibility'] ?? null) === 'noindex', 'the list says so');
 [$code, $r] = $cli(['--edition-visibility', '2026', '--visibility', 'public']);

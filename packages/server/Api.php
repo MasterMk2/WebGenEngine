@@ -4919,6 +4919,13 @@ final class Api
         return $this->withBlog() ? $this->siteDir . '/blog' : $this->siteDir;
     }
 
+    /** The style.css of $dir: the site's, and in the blog's folder its feed's rules with it (Blog::stylesheet). */
+    private function styleOf(string $dir): string
+    {
+        $sheet = $this->renderer->stylesheet();
+        return $this->blog !== null && $dir === $this->blogDir() ? $this->blogOut()->stylesheet($sheet) : $sheet;
+    }
+
     // ------------------------------------------------------------ the page for addresses not found (site.md §11)
 
     /** Whether $pageId is a site's page for addresses not found (Site::NOT_FOUND), made or not. */
@@ -5847,7 +5854,7 @@ final class Api
             return;
         }
         // One not written whole leaves the file there as it was (writeAtomically notes it).
-        if ($this->writeAtomically($this->siteDir . '/style.css', $this->renderer->stylesheet())) {
+        if ($this->writeAtomically($this->siteDir . '/style.css', $this->styleOf($this->siteDir))) {
             $this->writeAtomically($file, $html);
         }
     }
@@ -5926,7 +5933,7 @@ final class Api
             return;
         }
         // One not written whole leaves the file there as it was (writeAtomically notes it).
-        if ($this->writeAtomically($this->blogDir() . '/style.css', $this->renderer->stylesheet())) {
+        if ($this->writeAtomically($this->blogDir() . '/style.css', $this->styleOf($this->blogDir()))) {
             $this->writeAtomically($file, $html);
         }
     }
@@ -6484,6 +6491,8 @@ final class Api
         $head['type'] = $this->blog !== null ? 'article' : 'website';
         if ($this->blog !== null) {
             $head['siteName'] = $this->blog->title();
+            // A post is one folder below the blog's.
+            $head += $this->blog->feedHead('../');
         }
         // A post's featured picture, else its first (blog.md §15): a site's posts are two folders down, relinked.
         // One that is not a WebP, else the site's (postHead adds it), else its own WebP (media.md §10.2 の 3).
@@ -6722,7 +6731,7 @@ final class Api
                 'site' => $this->writeSite($id, $source()),
                 '@blog' => $this->writeBlog(),
                 '@sitemap' => $this->writeSitemap(),
-                '@style' => $this->writeAtomically($this->siteDir . '/style.css', $this->renderer->stylesheet()),
+                '@style' => $this->writeAtomically($this->siteDir . '/style.css', $this->styleOf($this->siteDir)),
                 '@redirects' => $this->syncRedirects(),
                 default => null,
             };
@@ -6824,7 +6833,7 @@ final class Api
                 $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $pages > 1 ? Blog::pageOf($posts, 1) : $posts, 'term' => null, 'current' => null, 'page' => 1, 'pages' => $pages]]);
                 $files = [
                     'index.html' => $renderer->renderPage($doc, $this->blog->title(), $this->blogLang(), 'style.css', false, Site::titledHead($this->blog->contentsHead($more), $this->blog->title(), $listName), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
-                    'feed.xml' => $this->blog->feed($posts),
+                    'feed.xml' => $this->blogOut()->feed($posts),
                 ];
             } else {
                 // The blog's boxes and links in the site's header and footer filled, as on its other pages.
@@ -6837,7 +6846,7 @@ final class Api
         }
         $dir = $this->blogDir();
         // Each written whole or left as it was (writeAtomically notes the one that is not).
-        $this->writeAtomically($dir . '/style.css', $this->renderer->stylesheet());
+        $this->writeAtomically($dir . '/style.css', $this->styleOf($dir));
         foreach ($files as $name => $content) {
             if ($content === null) {
                 if (is_file($dir . '/' . $name)) {
@@ -7097,12 +7106,12 @@ final class Api
             try {
                 [$header, $footer, $more, $scripts] = $frame($d);
                 if ($t === null) {
-                    $head = $this->blog->contentsHead($more);
+                    $head = $this->blog->contentsHead($more, $up);
                     if (isset($head['url'])) {
                         $head['url'] .= $address;
                     }
                 } else {
-                    $head = ['description' => $t['description']] + ($blogUrl === null ? [] : ['url' => $blogUrl . $address, 'type' => 'website', 'siteName' => $this->blog->title()]) + $more;
+                    $head = ['description' => $t['description']] + ($blogUrl === null ? [] : ['url' => $blogUrl . $address, 'type' => 'website', 'siteName' => $this->blog->title()]) + $this->blog->feedHead($up) + $more;
                 }
                 if ($layout !== null) {
                     $doc = $this->expandIn($this->inLayout($layout, null), $d);

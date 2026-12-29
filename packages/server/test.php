@@ -374,6 +374,23 @@ check(str_contains($contents, 'href="20261123-a1b2/"') && str_contains($contents
 check(!str_contains($contents, 'data-wge-path') && str_contains($contents, 'href="style.css"'), 'the contents page is a plain public page');
 $feed = (string) @file_get_contents($site . '/feed.xml');
 check(str_contains($feed, '<link>https://site.example/blog/20261123-a1b2/</link>') && str_contains($feed, '<title>合成の記事 &lt;b&gt;&amp;&quot;</title>') && str_contains($feed, '+0900'), 'the feed has the post, with its link and date');
+// The feed as a person who opens it sees it, and where the blog's pages say it is (blog.md §17).
+$feedCss = (string) @file_get_contents($site . '/style.css');
+$feedSheet = strstr($feedCss, '/* WebGenEngine stylesheet.');
+$feedRules = substr($feedCss, 0, -strlen((string) $feedSheet));
+check($feedSheet === $renderer->stylesheet() && preg_match('#^/\* The blog\'s feed [^\n]*\*/\nrss \{ display: block;.*\n@media \(max-device-width: 600px\) \{ rss \{ font-size: 4\.2vw; \} \}\n$#Ds', $feedRules) === 1 && str_contains($feedRules, 'content: "これは、新しい記事の知らせを受け取るための RSS フィードです。'), 'the blog\'s style.css has the feed\'s rules before the site\'s, which are as they were');
+check(substr_count($feedRules, '{') === substr_count($feedRules, '}') && array_filter(explode("\n", trim($feedRules)), static fn (string $l): bool => preg_match('#^(?:/\*|rss |@media )#', $l) !== 1) === [], 'every rule of the feed is for its own elements');
+check(str_starts_with($feed, '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<?xml-stylesheet type="text/css" href="style.css?v=' . substr(hash('sha256', $feedRules), 0, 16) . '"?>' . "\n<rss version=\"2.0\">\n"), 'the feed asks for that style.css, named by what its rules are');
+$feedXml = new XMLReader();
+$feedXml->XML($feed);
+$feedNames = [];
+while ($feedXml->read()) {
+    if ($feedXml->nodeType === XMLReader::ELEMENT) {
+        $feedNames[] = $feedXml->name;
+    }
+}
+check($feedNames === ['rss', 'channel', 'title', 'link', 'description', 'item', 'title', 'link', 'guid', 'pubDate'], 'and is an RSS feed with the elements it had: ' . implode(' ', $feedNames));
+check(str_contains($contents, "<link rel=\"canonical\" href=\"https://site.example/blog/\">\n<link rel=\"alternate\" type=\"application/rss+xml\" title=\"合成のお知らせ\" href=\"feed.xml\">\n") && str_contains($page, '<link rel="alternate" type="application/rss+xml" title="合成のお知らせ" href="../feed.xml">'), 'the contents page and the post say in their heads where the feed is');
 
 [$status] = $bpost('/api/pages/20261101-c3d4/load', ['initialSource' => $post, 'meta' => ['title' => '合成の古い記事', 'date' => '2026-11-01']]);
 [$status] = $bpost('/api/pages/20261101-c3d4/publish', ['revision' => 0]);
@@ -943,6 +960,7 @@ check(str_contains($sbPost, 'class="wge-post-head"') && str_contains($sbPost, '<
 $sbContents = $sbr('blog/index.html');
 check(str_contains($sbContents, 'href="20261120-aaaa/"') && str_contains($sbContents, 'src="../media/' . $pic . '"'), "the contents page lists the post, its picture from the site's media/");
 check(str_contains($sbr('blog/feed.xml'), '<link>https://fest.example/blog/20261120-aaaa/</link>') && is_file($sbDir . '/blog/style.css'), 'the feed links the post where it is seen');
+check(str_contains($sbContents, '<link rel="alternate" type="application/rss+xml" title="合成のブログ" href="feed.xml">') && str_contains($sbPost, '<link rel="alternate" type="application/rss+xml" title="合成のブログ" href="../feed.xml">'), 'the site\'s blog\'s pages say where its feed is (blog.md §17)');
 check($sbr('index.html') === 'not written by WGE' && $sbr('css/style.css') === 'not written by WGE' && !is_file($sbDir . '/style.css'), 'files WGE did not write stay, and no page of the site is written yet');
 check($sbr('sitemap.xml') === $sitemapAt(['https://fest.example/blog/' => null, 'https://fest.example/blog/20261120-aaaa/' => $publishedAt($sbDb, '20261120-aaaa')]), 'the sitemap has the blog and its post, which says when it was published: ' . $sbr('sitemap.xml'));
 
@@ -3964,6 +3982,7 @@ check($status === 200 && !array_key_exists('layout', $reply['meta']) && str_cont
 // The list's layout: the contents page and the posts as cards.
 check($ly('/api/pages/part-posts/load', ['initialSource' => "<Section width=\"narrow\">\n  <Stack>\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" />\n    <Text><BlogLink to=\"feed\">RSS</BlogLink></Text>\n  </Stack>\n</Section>\n"])[0] === 200 && $lyPublish('part-posts')[0] === 200, "the list's layout is published");
 $lyIndex = $lyFile('blog/index.html');
+check(str_contains($lyIndex, '<link rel="alternate" type="application/rss+xml" title="合成の便り" href="feed.xml">') && str_contains($lyP1, '<link rel="alternate" type="application/rss+xml" title="合成の便り" href="../feed.xml">'), 'in a layout too, the pages say where the feed is (blog.md §17)');
 check(str_contains($lyIndex, '<h1 class="wge-heading">合成の便り</h1>') && str_contains($lyIndex, '<div class="wge-posts wge-posts-cards wge-posts-columns-3">') && str_contains($lyIndex, '<a href="./p1/">一つ目の記事</a>') && str_contains($lyIndex, '<a class="wge-blog-link wge-blog-link-feed" href="./feed.xml">RSS</a>') && is_file($lyDir . '/blog/feed.xml'),
     "the blog's contents page is written in it, with its feed");
 
@@ -5138,6 +5157,7 @@ $bePost = $beRead('blog/20261101-aaaa/index.html');
 $beCategory = $beRead('blog/category/news/index.html');
 check($beStatus === [200, 200, 200, 200], 'two English posts in a category, published: ' . json_encode($beStatus));
 check(str_contains($beContents, '<html lang="en">') && str_contains($beContents, '<time class="wge-posts-date" datetime="2026-11-20">November 20, 2026</time>') && str_contains($beContents, '<nav class="wge-posts-categories" aria-label="Categories">') && str_contains($beContents, 'RSS feed'), 'the contents page is in English: ' . $beContents);
+check(str_contains($beRead('blog/style.css'), 'content: "This is an RSS feed, for getting news of new posts.') && !str_contains($beRead('blog/style.css'), 'RSS フィード') && str_contains($beRead('blog/feed.xml'), '<?xml-stylesheet type="text/css" href="style.css?v='), 'the feed opened in a browser says what it is in English (blog.md §17)');
 check(str_contains($bePost, '<html lang="en">') && str_contains($bePost, '<a href="../"><span aria-hidden="true">‹&nbsp;</span>Synthetic news</a>') && str_contains($bePost, '<nav class="wge-post-pager" aria-label="Previous and next posts">')
     && str_contains($bePost, '<span class="wge-post-pager-label">Next post<span aria-hidden="true">&nbsp;›</span></span>') && str_contains($bePost, '<span aria-hidden="true">‹&nbsp;</span>All posts</a>') && str_contains($bePost, '<ul class="wge-post-categories" aria-label="Categories">'), 'a post is in English: ' . $bePost);
 check(str_contains($beCategory, '<html lang="en">') && str_contains($beCategory, '<title>Category: News – Synthetic</title>') && str_contains($beCategory, '<meta property="og:title" content="Category: News">'), 'a category\'s page is in English, titled with the site\'s name (rendering.md §5.2): ' . $beCategory);
@@ -5163,7 +5183,7 @@ $hsPost('/api/pages/20261212-aaaa/load', ['initialSource' => "<Text>合成の本
 $hsCss = [(string) @file_get_contents($hsDir . '/style.css'), (string) @file_get_contents($hsDir . '/blog/style.css')];
 $hsVar = "  --wge-font-size-h2: 1.75rem;\n";
 $hsRule = 'h2.wge-heading { font-size: min(var(--wge-font-size-h2, 1.4375rem), max(1.1875rem, 5vw)); }';
-check($hs1 === 200 && $hs2 === 200 && $hsCss[0] === $hsCss[1] && str_contains($hsCss[0], $hsVar) && str_contains($hsCss[0], $hsRule) && !str_contains($hsCss[0], '--wge-font-size-h1:') && !str_contains($hsCss[0], '--wge-font-size-h3:'),
+check($hs1 === 200 && $hs2 === 200 && str_ends_with($hsCss[1], $hsCss[0]) && str_starts_with($hsCss[1], '/* The blog\'s feed ') && !str_contains($hsCss[0], 'rss {') && str_contains($hsCss[0], $hsVar) && str_contains($hsCss[0], $hsRule) && !str_contains($hsCss[0], '--wge-font-size-h1:') && !str_contains($hsCss[0], '--wge-font-size-h3:'),
     'a heading\'s size the theme has is in the site\'s stylesheet and the blog\'s, the others left to base.css');
 // As the version before 2026-12-12 wrote it: no size of the theme's, the heading's size fixed.
 file_put_contents($hsDir . '/style.css', str_replace([$hsVar, $hsRule], ['', 'h2.wge-heading { font-size: clamp(1.1875rem, 5vw, 1.4375rem); }'], $hsCss[0]));

@@ -48,7 +48,7 @@ const fontLinks = (stylesheet) => {
 };
 const fontStylesheetsOk = (v) => (typeof v === 'string' && FONT_STYLESHEET.test(v))
   || (Array.isArray(v) && v.length >= 1 && v.length <= MAX_FONT_STYLESHEETS && v.every((s) => typeof s === 'string' && FONT_STYLESHEET.test(s)));
-const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData', 'documentTitle'];
+const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData', 'documentTitle', 'feed'];
 // Structured data (rendering.md §5.1): a date of schema.org, a day or a time with its offset.
 const ISO_DATE = /^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/;
 const MAX_CRUMBS = 8;
@@ -237,6 +237,11 @@ function alternatesOk(v) {
   return true;
 }
 
+// The feed of the blog the page is of (blog.md §17): {title, href}, href as a link to it (BLOG_HREF).
+function feedOk(v) {
+  return typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 2 && typeof v.title === 'string' && v.title !== '' && typeof v.href === 'string' && BLOG_HREF.test(v.href);
+}
+
 // The description and the page's address for search and sharing (rendering.md §5).
 function headLines(title, head, lang) {
   const has = (k) => Object.prototype.hasOwnProperty.call(head, k) && head[k] !== null && head[k] !== undefined;
@@ -253,7 +258,8 @@ function headLines(title, head, lang) {
                 : k === 'analytics' ? googleTagOk(v, MEASUREMENT_ID, ANALYTICS_SRC)
                   : k === 'tagManager' ? googleTagOk(v, CONTAINER_ID, TAG_MANAGER_SRC)
                     : k === 'structuredData' ? structuredDataOk(v)
-                      : typeof v === 'string';
+                      : k === 'feed' ? feedOk(v)
+                        : typeof v === 'string';
     if (!ok) throw new RenderError('E_HEAD', `head.${k}`, said('source-errors.option.value'));
   }
   // Both would queue Google's start twice in one dataLayer (and count each view twice when the
@@ -264,6 +270,8 @@ function headLines(title, head, lang) {
   // Next to the canonical address, or after the description when the page has no address.
   const alternates = has('alternates') && Array.isArray(head.alternates)
     ? head.alternates.map((a) => `<link rel="alternate" hreflang="${escapeAttr(a.lang)}" href="${escapeAttr(a.href)}">`) : [];
+  // Then the blog's feed, where a feed reader given the page's address looks for it (blog.md §17).
+  if (has('feed')) alternates.push(`<link rel="alternate" type="application/rss+xml" title="${escapeAttr(head.feed.title)}" href="${escapeAttr(head.feed.href)}">`);
   // The site's icon comes last, with or without an address; then Search Console's token (the site's
   // top page only, which the server says).
   const last = [

@@ -47,7 +47,7 @@ final class Renderer
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
     /** One stylesheet, or a list of up to four: the operator's and a design's (design.md §3). */
     private const MAX_FONT_STYLESHEETS = 4;
-    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData', 'documentTitle'];
+    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData', 'documentTitle', 'feed'];
     /** Structured data (rendering.md §5.1): a date of schema.org, a day or a time with its offset. */
     private const ISO_DATE = '/^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/D';
     private const MAX_CRUMBS = 8;
@@ -1491,6 +1491,12 @@ final class Renderer
         return true;
     }
 
+    /** The feed of the blog the page is of (blog.md §17): {title, href}, href as a link to it (BLOG_HREF). */
+    private static function feedOk(mixed $v): bool
+    {
+        return is_array($v) && count($v) === 2 && is_string($v['title'] ?? null) && $v['title'] !== '' && is_string($v['href'] ?? null) && preg_match(self::BLOG_HREF, $v['href']) === 1;
+    }
+
     /** @return list<string> */
     private function headLines(string $title, array $head, string $lang): array
     {
@@ -1513,6 +1519,7 @@ final class Renderer
                 'analytics' => self::googleTagOk($v, self::MEASUREMENT_ID, self::ANALYTICS_SRC),
                 'tagManager' => self::googleTagOk($v, self::CONTAINER_ID, self::TAG_MANAGER_SRC),
                 'structuredData' => self::structuredDataOk($v),
+                'feed' => self::feedOk($v),
                 default => is_string($v),
             };
             if (!$ok) {
@@ -1531,6 +1538,10 @@ final class Renderer
             static fn (array $a): string => '<link rel="alternate" hreflang="' . self::escapeAttr($a['lang']) . '" href="' . self::escapeAttr($a['href']) . '">',
             $has('alternates') ? $head['alternates'] : [],
         );
+        // Then the blog's feed, where a feed reader given the page's address looks for it (blog.md §17).
+        if ($has('feed')) {
+            $alternates[] = '<link rel="alternate" type="application/rss+xml" title="' . self::escapeAttr($head['feed']['title']) . '" href="' . self::escapeAttr($head['feed']['href']) . '">';
+        }
         // The site's icon comes last, with or without an address; then Search Console's token (the
         // site's top page only, which the server says).
         $last = [
