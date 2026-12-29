@@ -21,7 +21,7 @@ test('the operator\'s files a restore leaves: how to put them back by hand, on t
   assert.ok(s.lines.some((l) => l.includes('プラグイン') && l.includes('承認')));
   assert.equal(core.backupFolderWords({ id: '20261212-030000-auto' }), 'フォルダ名 20261212-030000-auto');
   // The restore's question says where the steps are.
-  assert.match(restoreQuestion({ local: '2026-12-01T00:00' }, 2026).lines[2], /戻すには/);
+  assert.match(restoreQuestion({ local: '2026-12-01T00:00' }, 2026).lines[0], /戻すには/);
 });
 
 test('the backups\' hint: taken each day by cron, or on opening this screen while cron has stopped (C17)', () => {
@@ -128,7 +128,10 @@ test('sizes, refusals of a backup and the restore question', () => {
   assert.equal(backupRefusal('other'), null);
   const q = restoreQuestion({ local: '2026-12-01T00:00' }, 2026);
   assert.equal(q.title, '12月1日（火）0:00 の時点に復元しますか？');
-  assert.match(q.lines[0], /取り消せません/);
+  // What it replaces, and how to come back from it: said once, never that it cannot be undone.
+  assert.match(q.impact.affects, /公開中のページ/);
+  assert.match(q.impact.undo, /「復元前」のバックアップ/);
+  assert.ok(![q.impact.affects, q.impact.undo, ...q.lines].some((l) => l.includes('取り消せません')));
 });
 
 // The PHP's limits as measured (installer.md §16.1, 2026-12-13): what the operations screen says.

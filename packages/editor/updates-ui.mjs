@@ -4,6 +4,7 @@
 // with the password (reauth.mjs), and the history. Shown only where the server has the updates (a
 // rental server's kit); elsewhere the section stays hidden.
 
+import { impactNote } from './admin-dom.mjs';
 import { call, offerSignIn, said, signedOut } from './session.mjs';
 import { weighty } from './reauth.mjs';
 import { monthWords } from './operations-core.mjs';
@@ -132,7 +133,7 @@ function ask(q, from, run) {
   const d = document.createElement('dialog');
   d.className = 'signin-dialog restore-dialog';
   d.setAttribute('aria-labelledby', 'update-question-title');
-  d.setAttribute('aria-describedby', 'update-question-lines');
+  d.setAttribute('aria-describedby', q.impact ? 'update-question-impact update-question-lines' : 'update-question-lines');
   const form = document.createElement('form');
   form.method = 'dialog';
   const title = Object.assign(document.createElement('h2'), { id: 'update-question-title', textContent: q.title });
@@ -149,7 +150,7 @@ function ask(q, from, run) {
     from.disabled = false;
   });
   buttons.append(yes, no);
-  form.append(title, lines, buttons);
+  form.append(title, ...(q.impact ? [impactNote(q.impact, 'update-question-impact')] : []), lines, buttons);
   d.append(form);
   d.addEventListener('close', () => {
     d.remove();

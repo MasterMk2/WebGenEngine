@@ -26,7 +26,7 @@
 // where the site's top sends (転送先を変更 chooses it), the switch asks only the new one's folder and
 // the prepared posts, a past one there may be edited, and the last switch is said by what it was.
 
-import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
+import { field, fieldNote, h, impactNote, newId, status, text } from './admin-dom.mjs';
 import { STATE_WORDS, keyHeaders } from './edition-core.mjs';
 import {
   addressOf, listOf, sentences,
@@ -40,7 +40,9 @@ import {
   firstProblems, firstSummary, rowsOf, shownCurrent, PROVISIONAL_NOTE,
   NEW_ID_NOTE, changeLines, redirectNote, renameBody, renameChanges, renameDone, renameOutcome, renameProblems, renameRefusal, renameSiteNote,
   folderRedirectNote, publicFolderOf, publicFolderProblem, readFolderLook, renameProblemLines,
+  listRefusal,
 } from './editions-core.mjs';
+import { enrollNeeded, firstPingOf, goToEnroll, goToLogin, loginNeeded } from './session.mjs';
 import { applyWords, endSentence, words, wordsLang, wordsParts } from './words.mjs';
 
 applyWords();
@@ -238,6 +240,10 @@ const KINDS_OF = {
   remove: 'editions.tool.remove-of', folders: 'editions.tool.folders-of',
 };
 
+// The ones that reach the whole site, or that this screen cannot take back: they look apart from the
+// others (editor.css button.major), and their panel begins with what they reach (impactNote).
+const MAJOR = ['switch', 'folders', 'remove'];
+
 // The buttons of a row: its settings (every one), and for one being prepared, the switch and taking it
 // off (apart, at the end: it takes the edition away). The live one at the site's top, shown, may be
 // moved to its own folder (§14.12).
@@ -252,7 +258,8 @@ function tools(e) {
     const isOpen = open !== null && open.kind === kind && open.id === e.id;
     p.append(h('button', {
       type: 'button',
-      class: kind === 'remove' ? 'danger edition-remove' : null,
+      class: MAJOR.includes(kind) ? `major${kind === 'remove' ? ' edition-remove' : ''}` : null,
+      title: MAJOR.includes(kind) ? words('common.major.title') : null,
       'aria-expanded': String(isOpen),
       'aria-label': words(KINDS_OF[kind], { label: e.label }),
       'data-kind': kind,
@@ -649,6 +656,7 @@ function removePanel(e) {
   const go = h('button', { type: 'submit', class: 'danger', text: words('editions.tool.remove'), disabled: true });
   const done = line();
   const f = h('form', { class: 'edition-form', novalidate: '' },
+    impactNote({ affects: words('editions.impact.remove', { label: e.label }), undo: words('editions.impact.remove-undo') }),
     text('p', '', words('editions.remove.lead')),
     typed.el,
     h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('remove', e) }), done));
@@ -977,12 +985,14 @@ function visibilityPanel(e) {
   }
   const chosen = () => choices.querySelector('input:checked')?.value ?? e.visibility;
   const effects = h('div', { class: 'edition-plan', 'aria-live': 'polite' });
+  // Said only while what is chosen stops what people see now.
+  const impact = impactNote({ affects: words('editions.impact.stop', { label: e.label }), undo: words('editions.impact.stop-undo') });
   const typed = field(words(e.state === 'live' ? 'editions.confirm.live' : 'editions.confirm.label', { label: e.label }), h('input', { autocomplete: 'off', spellcheck: 'false' }));
   typed.el.hidden = true;
   const go = h('button', { type: 'submit', class: 'primary', text: words('editions.visibility.change'), disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
-  const f = h('form', { class: 'edition-form', novalidate: '' }, choices, effects, typed.el,
+  const f = h('form', { class: 'edition-form', novalidate: '' }, choices, impact, effects, typed.el,
     h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: words('common.cancel'), onclick: () => toggle('visibility', e) }), done), why);
 
   // What changing it does, said before it is sent; the button says what it does, and why it waits.
@@ -990,6 +1000,7 @@ function visibilityPanel(e) {
     const to = chosen();
     const lines = visibilityEffects(e, to, view);
     effects.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', words('editions.visibility.effects')), h('ul', {}, lines.map((x) => text('li', '', x)))]));
+    impact.hidden = !stopping(to);
     typed.el.hidden = !stopping(to);
     go.className = stopping(to) ? 'danger' : 'primary';
     go.textContent = stopping(to) ? (e.state === 'live' ? words('editions.visibility.stop') : words('editions.visibility.make-private')) : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? words('editions.visibility.resume') : words('editions.visibility.change');
@@ -1189,6 +1200,7 @@ function switchPanel(e) {
   // (its id at first); the live one stays in its folder as it is, and no post moves.
   const between = Boolean(live.folder);
   const el = panel(words('editions.switch.heading', { label: e.label }));
+  el.append(impactNote({ affects: words('editions.impact.switch', { label: e.label, live: live.label }), undo: words('editions.impact.switch-undo') }));
   el.append(text('p', '', between
     ? words('editions.switch.lead-between', { live: live.label, folder: live.folder, label: e.label })
     : words('editions.switch.lead', { live: live.label })));
@@ -1444,6 +1456,9 @@ function undoPanel() {
   const kind = l.kind ?? null;
   const last = lastSwitchWords(l, labelOf);
   const el = panel(last.panelTitle);
+  el.append(impactNote(kind === 'folders'
+    ? { affects: words('editions.impact.undo-folders', { from }), undo: words('editions.impact.undo-folders-undo') }
+    : { affects: words('editions.impact.undo', { from, to }), undo: words('editions.impact.undo-undo') }));
   el.append(text('p', '', last.intro));
   const lookLine = line();
   const look = h('div', { class: 'switch-look' });
@@ -1517,6 +1532,7 @@ function undoPanel() {
 
 function foldersPanel(e) {
   const el = panel(words('editions.folders.heading', { label: e.label }));
+  el.append(impactNote({ affects: words('editions.impact.folders', { label: e.label }), undo: words('editions.impact.folders-undo') }));
   el.append(text('p', '', words('editions.folders.lead', { label: e.label })));
   const taken = foldersTaken(editions, e.id);
   const folder = field(words('editions.folders.folder'), h('input', { value: e.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
@@ -1712,6 +1728,7 @@ function foldersPanel(e) {
 function topPanel() {
   const top = view.top;
   const el = panel(words('editions.top.heading'));
+  el.append(impactNote({ affects: words('editions.impact.top'), undo: words('editions.impact.top-undo') }));
   el.append(text('p', '', words('editions.top.lead')));
   const name = newId('t');
   const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: words('editions.top.choices') }));
@@ -2036,10 +2053,15 @@ async function load() {
   const res = await call('/editions');
   const list = readList(res);
   if (list === null) {
-    const said = res.reason === 'not-found'
-      ? words('editions.none-by-server')
-      : res.reason === 'no-answer' ? words('editions.unreachable') : words('nav.edition.failed');
-    status($('status'), said, res.reason === 'not-found' ? '' : 'error');
+    // Opened by its address signed out (or the session over): to sign in and back here, as the other
+    // screens. Behind a front its ping never asks for it (session.mjs loginNeeded).
+    if (res.reason === 'unauthenticated' || res.reason === 'enroll') {
+      const ping = await firstPingOf();
+      if (loginNeeded(ping)) await goToLogin();
+      if (enrollNeeded(ping)) await goToEnroll();
+    }
+    const said = listRefusal(res);
+    status($('status'), said.text, said.tone);
     return;
   }
   editions = list.editions;

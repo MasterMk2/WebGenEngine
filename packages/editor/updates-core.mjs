@@ -163,7 +163,7 @@ export function eventWords(h) {
   }
 }
 
-/** The questions before the weighty ones (standalone.md §10.6): { title, lines, yes, danger? }. */
+/** The questions before the weighty ones (standalone.md §10.6): { title, lines, yes, danger?, impact? }. */
 export function applyQuestion(s) {
   return {
     title: words('updates.q.ap-title', { ver: s.latest?.version }),
@@ -183,7 +183,8 @@ export function keepQuestion(s) {
 export function rollbackQuestion(s) {
   return {
     title: words('updates.q.rb-title', { ver: s.previous?.version }),
-    lines: [words('updates.q.rb-l1', { ver: s.previous?.version }), words('updates.q.rb-l2', { ver: s.version })],
+    impact: { affects: words('updates.q.rb-affects', { ver: s.previous?.version }), undo: words('updates.q.rb-undo', { ver: s.version }) },
+    lines: [words('updates.q.rb-l2', { ver: s.version })],
     yes: words('updates.q.rb-yes'),
     danger: true,
   };

@@ -491,6 +491,18 @@ export function manageRefusal(res, fallback = words('editions.refused.failed')) 
   return said;
 }
 
+/**
+ * The list could not be read: what is said of it, { text, tone }. (Signed out, or the second step not
+ * set up, the screen goes there first where people sign in here: editions.mjs load.)
+ */
+export function listRefusal(res) {
+  if (res?.reason === 'not-found') return { text: words('editions.none-by-server'), tone: '' };
+  if (res?.reason === 'no-answer') return { text: words('editions.unreachable'), tone: 'error' };
+  // The server's own refusal: an editor who opened the address (a front's page, or a firewall's, has no wge).
+  if (res?.wge === 1 && res.reason === 'forbidden') return { text: words('editions.admin-only'), tone: 'error' };
+  return { text: words('nav.edition.failed'), tone: 'error' };
+}
+
 // ------------------------------------------------------------ an edition's settings (§4)
 
 /**

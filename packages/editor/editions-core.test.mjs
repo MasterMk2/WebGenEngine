@@ -9,6 +9,7 @@ import {
   analyticsFrom, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, searchProblem, searchValue, tagManagerFrom, verificationFrom,
   editable, folderProblem, foldersBody, foldersDone, foldersOutcome, foldersTaken, folderSwitchBody, inFolders, isTopOf, lastSwitchWords, needsConfirm, readFoldersLook,
   readProblems, readTop, relayRefusal, topLine, topOutcome, topRootUrl, topTargets, undoLines,
+  listRefusal,
 } from './editions-core.mjs';
 
 test('the server\'s own ways are at its root, also from an edition\'s editor', () => {
@@ -1143,4 +1144,44 @@ test('the next one\'s address name may be changed after on a server on its own: 
   assert.deepEqual(refusal({ ok: false, reason: 'edition-id-renamed', message: '「2025」は使っています' }), { field: 'id', text: '「2025」は使っています。' });
   assert.equal(refusal({ ok: false, reason: 'edition-changed', message: 'x' }).field, 'from', 'the one chosen to copy from, renamed meanwhile: said at its field');
   assert.match(refusal({ ok: false, reason: 'edition-changed' }).text, /何も作成していません/);
+});
+
+test('the list that could not be read: why, in words that say what to do', () => {
+  assert.deepEqual(listRefusal({ ok: false, reason: 'not-found' }), { text: 'エディションはまだありません。最初のエディションはサーバー管理者が作成します。', tone: '' });
+  assert.match(listRefusal({ ok: false, reason: 'no-answer' }).text, /接続できません/);
+  // The server's own: one who may not manage the site opened the address.
+  assert.match(listRefusal({ wge: 1, ok: false, reason: 'forbidden' }).text, /管理者だけ/);
+  // A front's page or a firewall's (answerOf's own "forbidden"): not said to be who one is.
+  assert.equal(listRefusal(answerOf(403, null)).text, 'エディションの一覧を読み込めませんでした。');
+  assert.equal(listRefusal(undefined).tone, 'error');
+});
+
+test('opened signed out, the screen goes to sign in before it says anything (as the others do)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const screen = readFileSync(new URL('editions.mjs', import.meta.url), 'utf8');
+  const load = screen.slice(screen.indexOf('async function load()'));
+  const login = load.indexOf('if (loginNeeded(ping)) await goToLogin();');
+  assert.ok(login > 0 && login < load.indexOf('listRefusal(res)'), 'first the sign-in page, then the words');
+  assert.ok(load.indexOf('if (enrollNeeded(ping)) await goToEnroll();') > login);
+  // And signing in comes back here.
+  const { nextPage } = await import('./session.mjs');
+  assert.equal(nextPage(`#next=${encodeURIComponent('editions.html')}`), 'editions.html');
+});
+
+test('a weighty action looks the same on every screen, and its panel begins with what it reaches (wording.md §3.15)', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  // In the pages' HTML: the look and the words that say what pressing it does go together.
+  const buttons = readdirSync(new URL('.', import.meta.url)).filter((f) => f.endsWith('.html')).flatMap((f) => [...read(f).matchAll(/<button[^>]*class="major"[^>]*>/g)].map((m) => m[0]));
+  assert.deepEqual(buttons.map((b) => /id="([^"]+)"/.exec(b)?.[1]).sort(), ['delete-all', 'top-open', 'undo-open', 'update-rollback']);
+  // (The Japanese is in the page itself: applyWords fills the attributes in another language only.)
+  for (const b of buttons) assert.match(b, / title="影響の大きい操作です。[^"]+" data-words-title="common\.major\.title"/, b);
+  // The editions' panels: each of the weighty ones has the note.
+  const screen = read('editions.mjs');
+  for (const name of ['switchPanel', 'foldersPanel', 'removePanel', 'undoPanel', 'topPanel', 'visibilityPanel']) {
+    const from = screen.indexOf(`function ${name}(`);
+    assert.ok(from > 0, name);
+    const next = screen.indexOf('\nfunction ', from + 1);
+    assert.match(screen.slice(from, next === -1 ? undefined : next), /impactNote\(/, name);
+  }
 });

@@ -107,7 +107,8 @@
   "updates.q.kp-l2": "このバージョンを確認済みにし、自動では前のバージョンに戻さなくなります。",
   "updates.q.kp-yes": "使い続ける",
   "updates.q.rb-title": "バージョン {ver} に戻しますか？",
-  "updates.q.rb-l1": "すぐに、前のバージョン {ver} に切り替えます。ページやデータはそのままです。",
+  "updates.q.rb-affects": "WebGenEngine 全体が、すぐに前のバージョン {ver} に切り替わります。ページやデータはそのままです。",
+  "updates.q.rb-undo": "「今すぐ更新」で、バージョン {ver} に更新し直せます。",
   "updates.q.rb-l2": "バージョン {ver} には、自動では更新しなくなります（さらに新しいバージョンには更新します）。",
   "updates.q.rb-yes": "戻す"
 }
