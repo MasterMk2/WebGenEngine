@@ -113,7 +113,8 @@
   "updates.q.kp-l2": "This version is marked as checked, and is no longer rolled back automatically.",
   "updates.q.kp-yes": "Keep using it",
   "updates.q.rb-title": "Roll back to version {ver}?",
-  "updates.q.rb-l1": "Switches to the previous version, {ver}, right away. Pages and data stay as they are.",
+  "updates.q.rb-affects": "All of WebGenEngine switches to the previous version, {ver}, right away. Pages and data stay as they are.",
+  "updates.q.rb-undo": "Use “Update now” to update to version {ver} again.",
   "updates.q.rb-l2": "Version {ver} is no longer installed automatically (versions newer than it are).",
   "updates.q.rb-yes": "Roll back"
 }

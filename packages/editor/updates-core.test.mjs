@@ -82,6 +82,9 @@ test('the policy, and the two questions', () => {
   const r = rollbackQuestion({ version: '1.3.0', previous: { version: '1.2.4' } });
   assert.equal(r.title, 'バージョン 1.2.4 に戻しますか？');
   assert.equal(r.yes, '戻す');
+  assert.match(r.impact.affects, /WebGenEngine 全体.*1\.2\.4/);
+  assert.match(r.impact.undo, /今すぐ更新.*1\.3\.0/);
+  assert.equal(a.impact, undefined, 'the update itself: a backup, and back by itself when it fails');
   const k = keepQuestion({ version: '1.2.4' });
   assert.equal(k.title, 'バージョン 1.2.4 を使い続けますか？');
   assert.equal(k.yes, '使い続ける');

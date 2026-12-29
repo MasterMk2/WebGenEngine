@@ -1,6 +1,9 @@
 // Small DOM helpers of the screens that manage the editions (editions.html, theme.html, types.html;
 // docs/design/editions.md §8): an element with its properties and children, a status line, and a
-// field with its label above and a note under it that says its hint or what is wrong.
+// field with its label above and a note under it that says its hint or what is wrong. And the note at
+// the top of a weighty action's panel or question (wording.md §3.15), on every screen that has one.
+
+import { words } from './words.mjs';
 
 /** A status line's words, and its kind ("ok", "error", "warn" or ""). */
 export function status(el, words, kind = '') {
@@ -29,6 +32,16 @@ export function h(tag, props = {}, ...children) {
   }
   el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
   return el;
+}
+
+/**
+ * What a weighty action reaches, and how it is taken back: at the top of its panel, or of the question
+ * asked before it (docs/design/wording.md §3.15). $id: for the question's aria-describedby.
+ */
+export function impactNote({ affects, undo }, id = null) {
+  return h('dl', { class: 'impact', id },
+    h('div', {}, h('dt', { text: words('common.major.affects') }), h('dd', { text: affects })),
+    h('div', {}, h('dt', { text: words('common.major.undo') }), h('dd', { text: undo })));
 }
 
 let made = 0;

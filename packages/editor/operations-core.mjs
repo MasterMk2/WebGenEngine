@@ -160,9 +160,8 @@ export const backupRefusal = (reason) => wordOf({
 export function restoreQuestion(backup, thisYear = null) {
   return {
     title: words('operations.rq.heading', { when: localLabel(backup.local, thisYear) }),
+    impact: { affects: words('operations.rq.affects'), undo: words('operations.rq.undo') },
     lines: [
-      words('operations.rq.l1'),
-      words('operations.rq.l2'),
       words('operations.rq.l3'),
       words('operations.rq.l4'),
     ],

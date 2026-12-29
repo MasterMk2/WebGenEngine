@@ -159,6 +159,19 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .save-state { color: var(--muted); font-size: 13px; min-width: 9em; }
 .save-state.error { color: var(--danger); }
 button.danger { color: var(--danger); }
+/* A weighty action (docs/design/wording.md §3.15): it reaches the whole site, or is hard to take back.
+   It stays where it is among the others; the frame and the mark tell it apart (the mark is not read out:
+   the button's title says it). At the top of its panel or question, what it reaches (admin-dom.mjs impactNote). */
+button.major { border-color: var(--danger); color: var(--danger); font-weight: 600; }
+button.major::before { content: "⚠︎"; content: "⚠︎" / ""; margin-right: 0.35em; font-weight: 400; }
+.impact { margin: 0; padding: 8px 12px; display: grid; gap: 4px; border-left: 4px solid var(--danger); background: var(--danger-soft); font-size: 14px; overflow-wrap: anywhere; }
+.impact[hidden] { display: none; }
+.impact > div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 0 12px; }
+.impact dt { color: var(--danger); font-weight: 600; }
+.impact dd { margin: 0; }
+@media (max-width: 640px) {
+  .impact > div { grid-template-columns: minmax(0, 1fr); }
+}
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .workspace[hidden] { display: none; }

@@ -1,7 +1,8 @@
 // The admins' page for cron and the backups (docs/design/operations.md §1, §3): whether cron runs and
-// the command to register, the backups with 「今すぐ取る」, and a restore that asks first, saying it
-// cannot be undone. The server decides who may (admins); this page shows its answers.
+// the command to register, the backups with 「今すぐ取る」, and a restore that asks first, saying what
+// it replaces and how to come back from it. The server decides who may (admins); this page shows its answers.
 
+import { impactNote } from './admin-dom.mjs';
 import { call, enrollNeeded, firstCall, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { backupFolderWords, backupRefusal, backupsHint, downloadWords, KIND_WORDS, limitsLines, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
 import { editionOf } from './edition-core.mjs';
@@ -180,14 +181,14 @@ $('take').addEventListener('click', async () => {
   status('backups-status', words(res.backup.complete ? 'operations.bk.took' : 'operations.bk.took-copy'), 'ok');
 });
 
-// Asked in a window of its own: what happens, that it cannot be undone, and what stays as it is.
+// Asked in a window of its own: what happens, how to come back from it, and what stays as it is.
 // 「やめる」 has the focus, so Enter does nothing harmful.
 function askRestore(backup, from) {
   const q = restoreQuestion(backup, thisYear);
   const d = document.createElement('dialog');
   d.className = 'signin-dialog restore-dialog';
   d.setAttribute('aria-labelledby', 'restore-title');
-  d.setAttribute('aria-describedby', 'restore-lines');
+  d.setAttribute('aria-describedby', 'restore-impact restore-lines');
   const form = document.createElement('form');
   form.method = 'dialog';
   const title = Object.assign(document.createElement('h2'), { id: 'restore-title', textContent: q.title });
@@ -216,7 +217,7 @@ function askRestore(backup, from) {
     status('backups-status', notes.join(words('common.sentence.separator')), res.unwritten?.length > 0 ? 'error' : 'ok');
   });
   buttons.append(yes, no);
-  form.append(title, lines, buttons);
+  form.append(title, impactNote(q.impact, 'restore-impact'), lines, buttons);
   d.append(form);
   d.addEventListener('close', () => {
     d.remove();
