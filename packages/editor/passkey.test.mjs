@@ -35,7 +35,7 @@ test('the server\'s options become what navigator.credentials takes', () => {
     challenge: fx.registerChallenge,
     rp: { id: 'localhost', name: 'WebGenEngine' },
     user: { id: fx.userHandle, name: 'chief', displayName: 'chief' },
-    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    pubKeyCredParams: [-50, -49, -48, -35, -257, -7].map((alg) => ({ type: 'public-key', alg })),
     excludeCredentials: [{ type: 'public-key', id: fx['-7'].register.id, transports: ['internal'] }],
   });
   assert.equal(toB64(create.challenge), fx.registerChallenge);
@@ -43,7 +43,7 @@ test('the server\'s options become what navigator.credentials takes', () => {
   assert.equal(create.user.name, 'chief');
   assert.equal(toB64(create.excludeCredentials[0].id), fx['-7'].register.id);
   assert.deepEqual(create.excludeCredentials[0].transports, ['internal']);
-  assert.deepEqual(create.pubKeyCredParams.map((p) => p.alg), [-7, -257]);
+  assert.deepEqual(create.pubKeyCredParams.map((p) => p.alg), [-50, -49, -48, -35, -257, -7]);
 });
 
 test('the browser\'s answers become what the server reads, byte for byte', () => {

@@ -192,7 +192,7 @@ https://<試しの場所>/_view/<id>/…  ──(入口の Web サーバーは /
 - 期限は短く（例 60 秒）。WGE は今より 5 分（`PrivateView::TICKET_MS`）＋30 秒より先の期限を断る
 - 値の例は `packages/server/fixtures/view-ticket.json`（WGE のコードと、別に書いた Python の両方で作って同じになることを試験で確かめた）。前段は自分の実装をこれで確かめる
 
-**入口の Web サーバー（試しの場所のドメインを配るもの）がすること**: `/_view/` で始まる道だけを、WGE のポートへ、`Host` を変えずに通す（Caddy の `reverse_proxy` は既定で `Host` を保つ）。ほかの道は WGE へ通さない（WGE は署名の無い要求を断るが、通さないのが先）。前段のオリジンでは `/_view/` を通さない。
+**入口の Web サーバー（試しの場所のドメインを配るもの）がすること**: `/_view/` で始まる道だけを、WGE のポートへ、`Host` を変えずに通す（Caddy の `reverse_proxy` は既定で `Host` を保つ）。ほかの道は WGE へ通さない（WGE は署名の無い要求を断るが、通さないのが先）。前段のオリジンでは `/_view/` を通さない。証明書の鍵と耐量子の鍵交換については post-quantum.md §4（Caddy なら全体の設定の `key_type p384`）。
 
 **WGE がすること**（`PrivateView::handle`。GET と HEAD だけ。ほかは 405）:
 

@@ -1,6 +1,6 @@
 <?php
-// Tests for WebGenEngine's own updates (Updates.php; the Ed25519 check with PHP's sodium and with the
-// bundled sodium_compat; tools/build-update.php; the switch through index.php and its guard; the
+// Tests for WebGenEngine's own updates (Updates.php; its keys and signatures, ML-DSA-87's, the check
+// itself being test-ml-dsa.php's; tools/build-update.php; the switch through index.php and its guard; the
 // trial, the keep and the rollbacks; the version folders in Integrity; the rows of Standalone::ROUTES;
 // docs/design/updates.md). The releases are served by PHP's built-in server on this computer.
 // Usage: php packages/server/test-update.php
@@ -37,6 +37,7 @@ require __DIR__ . '/Zip.php';
 // A database's error read as the layer reads it (Updates::serverWouldNot, the history's words).
 require __DIR__ . '/MysqlDb.php';
 require $mutant[0] ?? __DIR__ . '/Updates.php';
+require dirname(__DIR__, 2) . '/tools/mldsa-key.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -45,6 +46,7 @@ use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\MlDsa;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\Standalone;
@@ -52,6 +54,7 @@ use WebGenEngine\Server\Updates;
 use WebGenEngine\Server\Zip;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
+use WebGenEngine\Tools\MlDsaKey;
 
 $failures = [];
 $passed = 0;
@@ -155,15 +158,21 @@ function fixture(string $tmp, string $tools): array
     $fx['source'] = "http://127.0.0.1:{$fx['port']}/releases";
     $keysLines = '';
     foreach (['test-a', 'test-b', 'test-x'] as $name) {
-        $pair = sodium_crypto_sign_keypair();
-        $fx['secret'][$name] = base64_encode(sodium_crypto_sign_secretkey($pair));
-        $fx['public'][$name] = base64_encode(sodium_crypto_sign_publickey($pair));
+        $key = MlDsaKey::of(87);
+        $fx['secret'][$name] = base64_encode($key->seed());
+        $fx['public'][$name] = base64_encode($key->publicKey());
         // A test's key, made here and thrown away with the folder (never one of a release).
-        put("{$tmp}/keys/{$name}.secret", 'wge-update-secret-key v1 ' . $name . ' ' . $fx['secret'][$name] . "\n");
+        put("{$tmp}/keys/{$name}.secret", 'wge-update-secret-key v2 ' . $name . ' ml-dsa-87 ' . $fx['secret'][$name] . "\n");
         if ($name !== 'test-x') {
             $keysLines .= $name . ' ' . $fx['public'][$name] . "\n";
         }
     }
+    // The Ed25519 key of the versions up to 0.10.0, which a release is signed with too (updates.md §10).
+    $pair = sodium_crypto_sign_keypair();
+    $fx['secret']['old'] = base64_encode(sodium_crypto_sign_secretkey($pair));
+    $fx['public']['old'] = base64_encode(sodium_crypto_sign_publickey($pair));
+    put("{$tmp}/keys/old.secret", 'wge-update-secret-key v1 old ' . $fx['secret']['old'] . "\n");
+    put("{$tmp}/keys/older.txt", 'old ' . $fx['public']['old'] . "\n");
     $fx['keys'] = ['test-a' => $fx['public']['test-a'], 'test-b' => $fx['public']['test-b']];
     put("{$tmp}/keys/trusted.txt", $keysLines);
     // The kit (0.1.0) trusting test-a and test-b, the releases at the server.
@@ -173,9 +182,11 @@ function fixture(string $tmp, string $tools): array
         throw new RuntimeException("build-rental: {$out}{$err}");
     }
     $fx['kit'] = $kit;
-    // The releases, as build-update makes them (0.2.0 signed by the second key: a key replacing another).
-    foreach (['0.1.1' => 'test-a', '0.2.0' => 'test-b', '0.0.9' => 'test-a', '0.1.0' => 'test-a'] as $version => $key) {
-        [$code, $out, $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/{$version}", "--version={$version}", "--key={$tmp}/keys/{$key}.secret", "--update-keys={$tmp}/keys/trusted.txt", "--update-source={$fx['source']}"]);
+    // The releases, as build-update makes them (0.2.0 signed by the second key: a key replacing another;
+    // 0.1.1 by the Ed25519 key of the versions up to 0.10.0 before its own).
+    foreach (['0.1.1' => ['old', 'test-a'], '0.2.0' => ['test-b'], '0.0.9' => ['test-a'], '0.1.0' => ['test-a']] as $version => $keys) {
+        $with = array_map(static fn (string $k): string => "--key={$tmp}/keys/{$k}.secret", $keys);
+        [$code, $out, $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/{$version}", "--version={$version}", ...$with, "--update-keys={$tmp}/keys/trusted.txt", "--older-keys={$tmp}/keys/older.txt", "--update-source={$fx['source']}"]);
         if ($code !== 0) {
             throw new RuntimeException("build-update {$version}: {$out}{$err}");
         }
@@ -238,11 +249,19 @@ function publishRelease(array $fx, string $version): void
     publish($fx, (string) file_get_contents("{$dir}/wge-update.json"), Updates::packageName($version), (string) file_get_contents("{$dir}/" . Updates::packageName($version)));
 }
 
+/** The signature of $text by the fixture's key $name: "old" is Ed25519's, the others ML-DSA-87's. */
+function signatureBy(array $fx, string $name, string $text): string
+{
+    static $keys = [];
+    $secret = (string) base64_decode($fx['secret'][$name], true);
+    return $name === 'old' ? sodium_crypto_sign_detached($text, $secret) : ($keys[$fx['secret'][$name]] ??= MlDsaKey::of(87, $secret))->sign($text);
+}
+
 /** A signed manifest of $manifest (as build-update writes them), by $keys' secret keys. */
 function sign(array $fx, array $manifest, array $keys = ['test-a'], string $context = Updates::CONTEXT): string
 {
     $text = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-    $signatures = array_map(static fn (string $k): array => ['key' => $k, 'sig' => base64_encode(sodium_crypto_sign_detached($context . $text, (string) base64_decode($fx['secret'][$k], true)))], $keys);
+    $signatures = array_map(static fn (string $k): array => ['key' => $k, 'sig' => base64_encode(signatureBy($fx, $k, $context . $text))], $keys);
     return json_encode(['wge' => 'update-signed', 'v' => 1, 'manifest' => $text, 'signatures' => $signatures], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
 }
 
@@ -417,6 +436,24 @@ function mainChecks(array $fx): void
     $outer = json_decode($signed, true);
     $outer['manifest'] = str_replace('"minPhp": "8.3.0"', '"minPhp": "8.2.0"', $outer['manifest']);
     check(Updates::open(json_encode($outer), $fx['keys'])[1] === 'signature', 'main 1: a manifest changed after it was signed is refused (signature)');
+    // Signed well, but by another kind of key, even one the kit were given under that name: ML-DSA-44's
+    // (shorter, and quicker to break), Ed25519's.
+    $small = MlDsaKey::of(44);
+    $text = json_decode($signed, true)['manifest'];
+    $by = static fn (string $sig): string => json_encode(['wge' => 'update-signed', 'v' => 1, 'manifest' => $text, 'signatures' => [['key' => 'k', 'sig' => base64_encode($sig)]]]);
+    check(Updates::open($by($small->sign(Updates::CONTEXT . $text)), ['k' => base64_encode($small->publicKey())])[1] === 'signature'
+        && Updates::open($by(signatureBy($fx, 'old', Updates::CONTEXT . $text)), ['k' => $fx['public']['old']])[1] === 'signature', 'main 1: a signature of another kind of key (ML-DSA-44, Ed25519) is refused');
+    // The list of a version folder: the one its signed manifest names, or a release's from before
+    // ML-DSA (RELEASED), and no other; one signed with Ed25519 alone otherwise is not.
+    $folder = "{$fx['tmp']}/main-lists";
+    $list = '{"a list": 1}';
+    $named = ['checksums' => hash('sha256', $list)] + json_decode($text, true);
+    put("{$folder}/wge-update.json", sign($fx, $named));
+    $told = [Updates::listSigned($folder, $list, $fx['keys']), Updates::listSigned($folder, $list . ' ', $fx['keys'])];
+    put("{$folder}/wge-update.json", sign($fx, $named, ['old']));
+    $told = [...$told, Updates::listSigned($folder, $list, $fx['keys']), Updates::listSigned($folder, $list, $fx['keys'] + ['old' => $fx['public']['old']]),
+        Updates::listSigned($folder, $list, $fx['keys'], ['0.0.1' => hash('sha256', $list)]), Updates::listSigned($folder, $list . ' ', $fx['keys'], ['0.0.1' => hash('sha256', $list)])];
+    check($told === [true, false, false, false, true, false], 'main 1: a version folder\'s list is the signed one, or a release\'s from before ML-DSA, and no other: ' . json_encode($told));
 
     // 2. The package's bytes are not those the manifest names: here the same files zipped on another
     // day (as long, as sound, as the list says; only its SHA-256 tells it from the release's).
@@ -500,88 +537,19 @@ $tools = dirname(__DIR__, 2) . '/tools';
 $tmp = sys_get_temp_dir() . '/wge-update-' . bin2hex(random_bytes(4));
 register_shutdown_function(static fn () => Updates::removeTree($tmp));
 
-// ------------------------------------------------- part 1: signatures (PHP's sodium, and the bundled implementation)
+// ------------------------------------------------- part 1: signatures (ML-DSA-87 alone; the check itself is test-ml-dsa.php's)
 
-check(function_exists('sodium_crypto_sign_verify_detached'), 'this PHP has sodium (the tests sign with it)');
-// RFC 8032 §7.1, tests 1 to 3: the public key, the message and the signature.
-$vectors = [
-    ['d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a', '', 'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'],
-    ['3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c', '72', '92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00'],
-    ['fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025', 'af82', '6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a'],
-];
-foreach ($vectors as $i => [$pk, $msg, $sig]) {
-    [$pk, $msg, $sig] = [hex2bin($pk), hex2bin($msg), hex2bin($sig)];
-    $bad = $sig;
-    $bad[10] = chr(ord($bad[10]) ^ 1);
-    foreach ([true, false] as $native) {
-        $way = $native ? 'sodium' : 'the bundled one';
-        check(Updates::verify($sig, $msg, $pk, $native), "RFC 8032 test " . ($i + 1) . " with {$way}");
-        check(!Updates::verify($bad, $msg, $pk, $native) && !Updates::verify($sig, $msg . 'x', $pk, $native), "and with a bit changed, or more message, not ({$way})");
-    }
-}
-// Random keys and messages: the bundled check says what sodium says, the good and the changed.
-$agree = 0;
-$tried = 0;
-for ($i = 0; $i < 60; $i++) {
-    $pair = sodium_crypto_sign_keypair();
-    $length = random_int(0, 300);
-    $msg = $length === 0 ? '' : random_bytes($length);
-    $sig = sodium_crypto_sign_detached($msg, sodium_crypto_sign_secretkey($pair));
-    $pk = sodium_crypto_sign_publickey($pair);
-    $other = sodium_crypto_sign_publickey(sodium_crypto_sign_keypair());
-    $flip = $sig;
-    $at = random_int(0, 63);
-    $flip[$at] = chr(ord($flip[$at]) ^ (1 << random_int(0, 7)));
-    foreach ([[$sig, $pk], [$flip, $pk], [$sig, $other]] as [$s, $k]) {
-        $tried++;
-        $agree += (int) (Updates::verify($s, $msg, $k, true) === Updates::verify($s, $msg, $k, false));
-    }
-}
-check($agree === $tried, "the bundled implementation agrees with sodium on {$tried} signatures (good, changed, another key): {$agree}");
-// A signature whose S is S + L (the same point, another number): both refuse it (no second form of one signature).
+check(function_exists('sodium_crypto_sign_detached'), 'this PHP has sodium (the tests sign with an Ed25519 key too, as a release for the versions up to 0.10.0)');
+$elsewhere = json_decode((string) file_get_contents(__DIR__ . '/fixtures/ml-dsa-openssl.json'), true)['sets'];
+$one = static fn (int $set): array => [(string) base64_decode($elsewhere[$set]['signature'], true), $elsewhere[$set]['message'], (string) base64_decode($elsewhere[$set]['public'], true)];
+[$sig, $msg, $pk] = $one(87);
+$bad = $sig;
+$bad[10] = chr(ord($bad[10]) ^ 1);
+check(Updates::verify($sig, $msg, $pk) && !Updates::verify($bad, $msg, $pk) && !Updates::verify($sig, $msg . 'x', $pk) && !Updates::verify('', $msg, $pk) && !Updates::verify($sig, $msg, ''), 'an ML-DSA-87 signature OpenSSL made is good; a bit changed, more message, none of either: not');
+check(!Updates::verify(...$one(65)) && !Updates::verify(...$one(44)), 'nor a good ML-DSA-65 or -44 one: a release key is an ML-DSA-87 one');
 $pair = sodium_crypto_sign_keypair();
-$sig = sodium_crypto_sign_detached('m', sodium_crypto_sign_secretkey($pair));
-// L, the group's order, little-endian; S + L byte by byte (S < L, so the sum fits in 32 bytes).
-$order = hex2bin('edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010');
-$sum = '';
-$carry = 0;
-for ($i = 0; $i < 32; $i++) {
-    $v = ord($sig[32 + $i]) + ord($order[$i]) + $carry;
-    $sum .= chr($v & 0xFF);
-    $carry = $v >> 8;
-}
-$plusL = substr($sig, 0, 32) . $sum;
-check(!Updates::verify($plusL, 'm', sodium_crypto_sign_publickey($pair), true) && !Updates::verify($plusL, 'm', sodium_crypto_sign_publickey($pair), false), 'S + L is refused by both (no malleable signature)');
-check(!Updates::verify(str_repeat("\0", 64), 'm', str_repeat("\0", 32), false) && !Updates::verify('short', 'm', sodium_crypto_sign_publickey($pair), false), 'a key of all zeros, a short signature: not good, nothing thrown');
-// The bundled files are enough by themselves: the check above loaded only them (no other class of sodium_compat).
-check(class_exists('ParagonIE_Sodium_Core_Ed25519', false) && !class_exists('ParagonIE_Sodium_Crypto', false) && !class_exists('ParagonIE_Sodium_File', false), 'the bundled check ran without sodium_compat\'s other classes');
-$defined = [];
-$named = [];
-foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$packages}/sodium-compat/src", FilesystemIterator::SKIP_DOTS)) as $file) {
-    $code = (string) file_get_contents((string) $file);
-    preg_match_all('/^(?:abstract |final )?class (\w+)/m', $code, $m);
-    $defined = [...$defined, ...$m[1]];
-    preg_match_all('/\b(ParagonIE_Sodium_\w+)/', $code, $m);
-    $named = [...$named, ...$m[1]];
-}
-check(count($defined) === 12 && in_array('ParagonIE_Sodium_Core_Ed25519', $defined, true), '12 classes bundled: ' . implode(', ', $defined));
-// Those the check's own way names (Ed25519::verify_detached) are all bundled; the rest of the way is
-// the random signatures above, which loaded none of the others (a class not there would have stopped it).
-$way = (string) file_get_contents("{$packages}/sodium-compat/src/Core/Ed25519.php");
-preg_match('/public static function verify_detached\(.*?\n    \}\n/s', $way, $m);
-preg_match_all('/\b(ParagonIE_Sodium_\w+)/', $m[0] ?? '', $calls);
-check(($m[0] ?? '') !== '' && array_diff(array_unique($calls[1]), $defined) === [], 'verify_detached names only bundled classes: ' . implode(', ', array_unique($calls[1])));
-// The bundled files are sodium_compat 2.6.4's, as they are (updates.md §3).
-$expected = [
-    'LICENSE' => 'b35a4f2b87ebdd34df68b93b69a56126090bd981a0e81cbd28ce1e791fb147d0', 'src/Compat.php' => '3920a2c1be51c2f8596c69dea8b06053700b57cafdbbe26f38bc575ba583da1a',
-    'src/Core/Curve25519.php' => '5dbb56e10fd798ea4c11e9515c7c133443684fc4a756813d7abb2d935c61a284', 'src/Core/Curve25519/Fe.php' => '79eab28ce6a97a5c04b4cf6f811461f5ae709e559b300a374488947947c642e1',
-    'src/Core/Curve25519/Ge/Cached.php' => '84c7683427f9e50f76765a790cce618f2319a67a2897379f096accd3107d2bce', 'src/Core/Curve25519/Ge/P1p1.php' => '10263ed59bda6fa5d048196f34d5203ac5aec07c8ea92d46ca888558843ea888',
-    'src/Core/Curve25519/Ge/P2.php' => 'cb212f39cb12ba05f9889b01f046e031d80569a71d055cd82c145b95e790f5d1', 'src/Core/Curve25519/Ge/P3.php' => 'ce3b805f55ad5c4b935f674d11a42ee91bed482dcc917f88d4cdbbbde0224713',
-    'src/Core/Curve25519/Ge/Precomp.php' => '28c09693953528662e4744dde4767ffcfbb5f63d9bdfd2cd1152afc846e3d0d4', 'src/Core/Curve25519/H.php' => '4d86e2ca6e573e993fadffb0be2a14929851ee6ffd78995e2be795b8fd1d6d69',
-    'src/Core/Ed25519.php' => 'ec5561028ce3bdfb0a308dc731632d2107d8c1369431b2bdbf108d452c28caf3', 'src/Core/Util.php' => '93245d51f38f6d69d29667eca8b28f9064345e4307629c36fe0663771f1b351c',
-    'src/SodiumException.php' => '03429931c198e30819fc936bb0359146d5a1d2919bfdf179ac13cf33806f8d52',
-];
-check(hashesOf("{$packages}/sodium-compat") === $expected, 'the 13 bundled files are sodium_compat v2.6.4\'s, byte for byte');
+check(!Updates::verify(sodium_crypto_sign_detached($msg, sodium_crypto_sign_secretkey($pair)), $msg, sodium_crypto_sign_publickey($pair)), 'nor a good Ed25519 one');
+check(Updates::usable(['a' => '', 'b' => 'x']) === ['b' => 'x'] && Updates::usable(['a' => '']) === [], 'a key not registered yet (empty) is none');
 
 // ------------------------------------------------- part 2: the signed manifest, stamping, where the kit is
 
@@ -590,13 +558,20 @@ $s011 = (string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json'
 [$m, $why] = Updates::open($s011, $fx['keys']);
 check($why === null && $m['version'] === '0.1.1' && $m['key'] === 'test-a' && $m['minPhp'] === '8.3.0' && $m['bytes'] === filesize($fx['releases']['0.1.1'] . '/' . Updates::packageName('0.1.1'))
     && $m['sha256'] === hash_file('sha256', $fx['releases']['0.1.1'] . '/' . Updates::packageName('0.1.1')), 'build-update\'s manifest opens with the kit\'s keys and names its package: ' . json_encode($m));
-check(Updates::open($s011, $fx['keys'], false)[0] === $m, 'the same with the bundled implementation');
+$outer011 = json_decode($s011, true);
+check(array_column($outer011['signatures'], 'key') === ['old', 'test-a'] && strlen($s011) < Updates::MANIFEST_BYTES / 4 && sodium_crypto_sign_verify_detached((string) base64_decode($outer011['signatures'][0]['sig'], true), Updates::CONTEXT . $outer011['manifest'], (string) base64_decode($fx['public']['old'], true)),
+    'it has the Ed25519 signature for the versions up to 0.10.0 too, passed over here, and both take little of the limit: ' . strlen($s011));
 check(Updates::open((string) file_get_contents($fx['releases']['0.2.0'] . '/wge-update.json'), $fx['keys'])[0]['key'] === 'test-b', 'a release signed by the second key opens too (a key replacing another)');
 check(Updates::open($s011, ['test-b' => $fx['keys']['test-b']])[1] === 'signature' && Updates::open($s011, [])[1] === 'not-ready', 'not with another key; with no key at all, nothing is opened (not ready)');
 $base = ['wge' => 'update', 'v' => 1, 'version' => '0.3.0', 'package' => 'wge-update-0.3.0.zip', 'sha256' => str_repeat('a', 64), 'bytes' => 10, 'checksums' => str_repeat('b', 64), 'minPhp' => '8.3.0', 'made' => '2026-12-11T00:00:00Z', 'security' => false];
 check(Updates::open(sign($fx, $base), $fx['keys'])[0]['version'] === '0.3.0', 'a manifest signed here opens');
 check(Updates::open(sign($fx, $base, ['test-x']), $fx['keys'])[1] === 'signature', 'one signed by a key the kit does not trust: signature');
 check(Updates::open(sign($fx, $base, ['test-x', 'test-b']), $fx['keys'])[0]['key'] === 'test-b', 'of two signatures, the one by a trusted key counts');
+check(Updates::open(sign($fx, $base, ['old']), $fx['keys'])[1] === 'signature', 'one signed by the Ed25519 key alone (as the releases up to 0.10.0): signature');
+$renamed = json_decode(sign($fx, $base, ['test-x']), true);
+$renamed['signatures'][0]['key'] = 'test-a';
+check(Updates::open(json_encode($renamed), $fx['keys'])[1] === 'signature' && Updates::open(json_encode(['signatures' => []] + $renamed), $fx['keys'])[1] === 'signature', 'a signature under another key\'s name, or none at all: signature');
+check(Updates::open(sign($fx, $base), ['test-a' => '', 'test-b' => $fx['keys']['test-b']])[1] === 'signature' && Updates::open(sign($fx, $base), ['test-a' => '', 'test-b' => ''])[1] === 'not-ready', 'a key not registered yet (empty) opens nothing; with none registered: not ready');
 check(Updates::open(sign($fx, $base, ['test-a'], ''), $fx['keys'])[1] === 'signature', 'a signature of the manifest alone (not "for an update"): signature');
 foreach ([
     'another package name' => ['package' => 'evil.zip'], 'a version of another shape' => ['version' => '1.2', 'package' => 'wge-update-1.2.zip'], 'a leading zero' => ['version' => '01.2.3', 'package' => 'wge-update-01.2.3.zip'],
@@ -620,11 +595,13 @@ try {
 }
 $keysGood = Updates::KEYS !== [];
 foreach (Updates::KEYS as $kName => $kPub) {
-    if (!is_string($kName) || preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/D', $kName) !== 1 || !is_string($kPub) || preg_match('#^[A-Za-z0-9+/]{43}=$#D', $kPub) !== 1 || strlen((string) base64_decode($kPub, true)) !== 32) {
+    if (!is_string($kName) || preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/D', $kName) !== 1 || !is_string($kPub) || ($kPub !== '' && strlen((string) base64_decode($kPub, true)) !== MlDsa::KEY_BYTES[87])) {
         $keysGood = false;
     }
 }
-check($threw && $keysGood && Updates::SOURCE === 'https://github.com/MasterMk2/WebGenEngine/releases', 'a line that is not there: refused; the repository has valid Ed25519 release keys and GitHub\'s address');
+check($threw && $keysGood && Updates::SOURCE === 'https://github.com/MasterMk2/WebGenEngine/releases', 'a line that is not there: refused; the repository\'s release keys are ML-DSA-87 ones (or not registered yet), and its address GitHub\'s');
+$rows = array_filter(Updates::RELEASED, static fn (string $sha, string $version): bool => Updates::validVersion($version) && version_compare($version, '0.10.0', '<=') && preg_match('/^[0-9a-f]{64}$/D', $sha) === 1, ARRAY_FILTER_USE_BOTH);
+check(count(Updates::RELEASED) === 14 && $rows === Updates::RELEASED && count(array_unique($rows)) === 14, 'the lists of the 14 releases up to 0.10.0 are known by their SHA-256');
 // Where settings.php and the data are, for a version's folder.
 check(Updates::kitOf($fx['kit'] . '/x') === $fx['kit'] . '/x', 'a folder that is not a version: itself');
 
@@ -632,9 +609,9 @@ check(Updates::kitOf($fx['kit'] . '/x') === $fx['kit'] . '/x', 'a folder that is
 
 $homes = glob("{$fx['kit']}/wge-*", GLOB_ONLYDIR) ?: [];
 $pristineHome = $homes[0];
-check(is_file("{$pristineHome}/packages/server/Updates.php") && hashesOf("{$pristineHome}/packages/sodium-compat") === $expected, 'the kit has Updates.php and the bundled files');
+check(is_file("{$pristineHome}/packages/server/Updates.php") && is_file("{$pristineHome}/packages/server/MlDsa.php") && hashesOf("{$pristineHome}/packages/pqcrypto-compat") === hashesOf("{$packages}/pqcrypto-compat") && !is_dir("{$pristineHome}/packages/sodium-compat"), 'the kit has Updates.php, MlDsa.php and the bundled files as they are (and none of the Ed25519 check\'s)');
 $kitList = Integrity::listOf((string) file_get_contents("{$pristineHome}/checksums.json"));
-check(isset($kitList['home']['packages/server/Updates.php'], $kitList['home']['packages/sodium-compat/src/Core/Ed25519.php'], $kitList['home']['packages/sodium-compat/LICENSE']), 'and its list has them');
+check(isset($kitList['home']['packages/server/Updates.php'], $kitList['home']['packages/pqcrypto-compat/src/MLDSA87/VerificationKey.php'], $kitList['home']['packages/pqcrypto-compat/LICENSE']), 'and its list has them');
 // The lists build-rental and build-update write carry each file's size (the review of #271, information 3).
 $sizesOf = static function (string $home, ?array $list): bool {
     foreach ($list['home'] ?? [] as $rel => $sha) {
@@ -674,10 +651,34 @@ check($pSized && ($pRead['v'] ?? null) === 1, 'the package\'s list (build-update
 [$code, $out, $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/x", '--version=0.1.9', "--key={$tmp}/keys/test-x.secret", "--update-keys={$tmp}/keys/trusted.txt"]);
 check($code === 1 && str_contains($err, 'not among the new version\'s own keys') && !is_dir("{$tmp}/releases/x") && !str_contains($out . $err, $fx['secret']['test-x']), 'build-update refuses a key the new version does not trust, and never prints a secret key');
 [$code, $out] = runPhp(["{$tools}/build-update.php", "--make-key={$tmp}/keys/made.secret", '--name=made-1']);
-check($code === 0 && preg_match('#^made-1 [A-Za-z0-9+/]{43}=\n$#D', $out) === 1 && (fileperms("{$tmp}/keys/made.secret") & 0o777) === 0o600 && !str_contains($out, (string) file_get_contents("{$tmp}/keys/made.secret")),
+check($code === 0 && preg_match('#^made-1 [A-Za-z0-9+/]{3456}\n$#D', $out) === 1 && (fileperms("{$tmp}/keys/made.secret") & 0o777) === 0o600 && !str_contains($out, (string) file_get_contents("{$tmp}/keys/made.secret")),
     '--make-key writes the secret key for its owner alone, and prints the public key only');
 [$code] = runPhp(["{$tools}/build-update.php", "--make-key={$tmp}/keys/made.secret", '--name=made-1']);
 check($code === 1, 'and never over a file that is there');
+$madeSeed = (string) base64_decode(explode(' ', trim((string) file_get_contents("{$tmp}/keys/made.secret")))[4] ?? '', true);
+check(strlen($madeSeed) === 32 && base64_encode(MlDsaKey::of(87, $madeSeed)->publicKey()) === trim(substr($out, 7)), 'the file has the key\'s seed, whose public key is the one printed');
+// The Ed25519 key signs for the versions up to 0.10.0 alone: never by itself, nor one those do not know.
+$building = static fn (array $args): array => runPhp(["{$tools}/build-update.php", "{$tmp}/releases/x", '--version=0.1.9', ...$args, "--update-keys={$tmp}/keys/trusted.txt"]);
+[$code, $said, $err] = $building(["--key={$tmp}/keys/old.secret", "--older-keys={$tmp}/keys/older.txt"]);
+check($code === 1 && str_contains($err, 'give an ML-DSA-87 one too') && !is_dir("{$tmp}/releases/x"), 'build-update refuses to sign with the Ed25519 key alone: ' . trim($err));
+[$code, $said, $err] = $building(["--key={$tmp}/keys/old.secret", "--key={$tmp}/keys/test-a.secret"]);
+check($code === 1 && str_contains($err, 'OLDER_KEYS') && !is_dir("{$tmp}/releases/x") && !str_contains($said . $err, $fx['secret']['old']), 'nor with an Ed25519 key the versions up to 0.10.0 do not know: ' . trim($err));
+[$code, $said] = $building(["--key={$tmp}/keys/test-a.secret"]);
+check($code === 0 && str_contains($said, 'no Ed25519 key signed it'), 'without it, the release is made, and it says who cannot take it: ' . trim($said));
+Updates::removeTree("{$tmp}/releases/x");
+// While no release key is registered (Updates::KEYS), nothing to hand out is made: a copy of the tools,
+// with the keys as the repository has them before the first is registered.
+$unkeyed = "{$tmp}/unkeyed";
+copyAll($tools, "{$unkeyed}/tools");
+foreach (['Htaccess', 'EditorPlace', 'Integrity', 'Zip', 'MlDsa', 'Updates', 'PageStore'] as $class) {
+    copy("{$packages}/server/{$class}.php", (is_dir("{$unkeyed}/packages/server") || mkdir("{$unkeyed}/packages/server", 0775, true)) ? "{$unkeyed}/packages/server/{$class}.php" : '');
+}
+copyAll("{$packages}/pqcrypto-compat", "{$unkeyed}/packages/pqcrypto-compat");
+put("{$unkeyed}/packages/server/Updates.php", Updates::stamp((string) file_get_contents("{$unkeyed}/packages/server/Updates.php"), null, ['release-t' => '', 'backup-t' => ''], null));
+foreach (['build-rental.php' => ["{$tmp}/unkeyed-out"], 'build-installer.php' => ["{$tmp}/unkeyed-out"], 'build-update.php' => ["{$tmp}/unkeyed-out", '--version=0.1.9', "--key={$tmp}/keys/test-a.secret"]] as $tool => $args) {
+    [$code, $said, $err] = runPhp(["{$unkeyed}/tools/{$tool}", ...$args]);
+    check($code === 1 && str_contains($said . $err, 'Updates::KEYS has no release key registered yet') && !file_exists("{$tmp}/unkeyed-out"), "{$tool}: with no release key registered, nothing is made: " . trim($said . $err));
+}
 
 $stop = serve($fx['port'], "{$tmp}/server/router.php");
 register_shutdown_function($stop);
@@ -938,10 +939,10 @@ check(($done['reason'] ?? null) === 'signature' && $clean && !str_contains((stri
 [$done, $clean] = $refused('same', (string) file_get_contents($fx['releases']['0.1.0'] . '/wge-update.json'), Updates::packageName('0.1.0'), (string) file_get_contents($fx['releases']['0.1.0'] . '/' . Updates::packageName('0.1.0')));
 check(($done['reason'] ?? null) === 'up-to-date' && $clean, 'the version running: up to date');
 
-// ------------------------------------------------- part 8: the bundled check, the stream, the inbox
+// ------------------------------------------------- part 8: the stream, the inbox
 
-[$done, $clean, $u, $home, $public] = $refused('compat', (string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json'), Updates::packageName('0.1.1'), $zipBytes, ['native' => false, 'http' => 'stream']);
-check(($done['ok'] ?? null) === true && str_starts_with(basename(programOf($public)), '0.1.1-'), 'with the bundled Ed25519 and PHP\'s streams (no cURL): switched: ' . json_encode($done));
+[$done, $clean, $u, $home, $public] = $refused('stream', (string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json'), Updates::packageName('0.1.1'), $zipBytes, ['http' => 'stream']);
+check(($done['ok'] ?? null) === true && str_starts_with(basename(programOf($public)), '0.1.1-'), 'with PHP\'s streams (no cURL): switched: ' . json_encode($done));
 [, $home, $public, $data] = freshKit($fx, 'inbox');
 put("{$data}/updates/inbox/wge-update.json", (string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json'));
 put("{$data}/updates/inbox/" . Updates::packageName('0.1.1'), $zipBytes);
@@ -1473,7 +1474,7 @@ $lines = array_map(static fn (string $f): int => (int) preg_match_all("/^\\\$hom
 check($bodies !== [] && Integrity::homeLine((string) file_get_contents((string) end($bodies))) === Integrity::homeLine((string) file_get_contents("{$fx['kit']}/public/index.php")) && array_unique($lines) === [1],
     'N3: the newest template kept is this kit\'s index.php: ' . json_encode(array_map('basename', $bodies)));
 // build-installer, too, makes no kit whose index.php the releases would not know.
-[$code, $out, $err] = runPhp(["{$tools}/build-installer.php", "{$tmp}/n3-install.php", "--index-history={$tmp}/no-templates"]);
+[$code, $out, $err] = runPhp(["{$tools}/build-installer.php", "{$tmp}/n3-install.php", "--update-keys={$tmp}/keys/trusted.txt", "--index-history={$tmp}/no-templates"]);
 check($code === 1 && str_contains($out . $err, 'index-templates') && !file_exists("{$tmp}/n3-install.php"), 'N3: build-installer refuses a kit whose index.php is not among the templates: ' . trim($out . $err));
 // A release that does not know the kit's index.php (as made) says so, not that index.php was changed.
 [$s14, $zip14] = repack($fx, '0.1.14', null, static function (array $files): array {
@@ -2011,7 +2012,11 @@ $fixtureFile = "{$tmp}/fixture.json";
 put($fixtureFile, json_encode($fx, JSON_UNESCAPED_SLASHES));
 $stop();
 $mutations = [
-    'the signature not checked' => ['self::verify($sig, self::CONTEXT . $outer[\'manifest\'], $public, $native)' => 'true'],
+    'the signature not checked' => ['self::verify($sig, self::CONTEXT . $outer[\'manifest\'], $public)' => 'true'],
+    'any kind of ML-DSA key taken' => ['MlDsa::verify(87, $key, $message, $sig)' => 'MlDsa::verify((int) array_search(strlen($key), MlDsa::KEY_BYTES, true), $key, $message, $sig)'],
+    'an Ed25519 key taken still' => ['return MlDsa::verify(87, $key, $message, $sig);' => 'return strlen($key) === 32 ? sodium_crypto_sign_verify_detached($sig, $message, $key) : MlDsa::verify(87, $key, $message, $sig);'],
+    'any list taken for a release\'s from before' => ['if (in_array($sha, $released, true)) {' => 'if (true) {'],
+    'the list not compared with the one signed' => ['return $manifest !== null && hash_equals($manifest[\'checksums\'], $sha);' => 'return $manifest !== null;'],
     'the package\'s SHA-256 not compared' => ['|| !hash_equals($manifest[\'sha256\'], hash(\'sha256\', $bytes))' => ''],
     'an older version switched to' => ["if (version_compare(\$version, \$this->version, '<=')) {" => 'if (false) {', "if (\$state['seen'] !== null && version_compare(\$manifest['version'], (string) \$state['seen'], '<')) {" => 'if (false) {'],
     'the files not compared with the list' => ["if (!isset(\$files[\$rel]) || !hash_equals(\$sha, hash('sha256', \$files[\$rel]))) {" => 'if (!isset($files[$rel])) {'],
@@ -2026,10 +2031,8 @@ foreach ($mutations as $what => $changes) {
     }
     $file = "{$tmp}/mutants/" . md5($what) . '/Updates.php';
     put($file, $code);
-    // The mutant reads the bundled files from beside it, as the real one does.
-    if (!file_exists(dirname($file, 2) . '/sodium-compat')) {
-        symlink("{$packages}/sodium-compat", dirname($file, 2) . '/sodium-compat');
-    }
+    // The mutant reads MlDsa.php from beside it, as the real one does.
+    symlink(__DIR__ . '/MlDsa.php', dirname($file) . '/MlDsa.php');
     [$code, $out] = runPhp([__FILE__, '--mutant', $file, $fixtureFile]);
     check($code === 1 && !str_contains($out, 'passed every main check'), "without the check \"{$what}\", the main checks fail ({$code}): " . trim(explode("\n", $out)[0]));
 }

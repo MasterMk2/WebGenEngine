@@ -34,6 +34,7 @@ require __DIR__ . '/SiteSource.php';
 require __DIR__ . '/Schema.php';
 require __DIR__ . '/SecretFile.php';
 require __DIR__ . '/ExternalLogin.php';
+require dirname(__DIR__, 2) . '/tools/mldsa-key.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -48,6 +49,7 @@ use WebGenEngine\Server\SiteSource;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
+use WebGenEngine\Tools\MlDsaKey;
 
 $failures = [];
 $passed = 0;
@@ -74,15 +76,15 @@ function removeTree(string $dir): void
     }
 }
 
-/** An ECDSA signature as openssl gives it (DER) made the 64 bytes of r and s a JWS has. */
-function rawSignature(string $der): string
+/** An ECDSA signature as openssl gives it (DER) made the bytes of r and s a JWS has (32 each; 48 for ES384). */
+function rawSignature(string $der, int $bytes = 32): string
 {
     $at = 2 + ((ord($der[1]) & 0x80) !== 0 ? ord($der[1]) & 0x7f : 0);
     $out = '';
     for ($i = 0; $i < 2; $i++) {
         $length = ord($der[$at + 1]);
         $int = ltrim(substr($der, $at + 2, $length), "\0");
-        $out .= str_pad($int, 32, "\0", STR_PAD_LEFT);
+        $out .= str_pad($int, $bytes, "\0", STR_PAD_LEFT);
         $at += 2 + $length;
     }
     return $out;
@@ -94,7 +96,7 @@ function rawSignature(string $der): string
  */
 final class FakeProvider
 {
-    /** @var array<string, array{key: OpenSSLAsymmetricKey, jwk: array, alg: string}> */
+    /** @var array<string, array{key: OpenSSLAsymmetricKey|MlDsaKey, jwk: array, alg: string}> */
     public array $keys = [];
     /** @var list<string> the addresses asked, in order */
     public array $asked = [];
@@ -117,17 +119,21 @@ final class FakeProvider
             'token_endpoint' => $issuer . '/token',
             'jwks_uri' => $issuer . '/jwks',
             'code_challenge_methods_supported' => ['S256'],
-            'id_token_signing_alg_values_supported' => ['ES256', 'RS256'],
+            'id_token_signing_alg_values_supported' => ['ES256', 'RS256', 'ES384', 'ML-DSA-87'],
         ];
         $this->addKey('k1', 'ES256');
     }
 
     public function addKey(string $kid, string $alg): void
     {
-        if ($alg === 'ES256') {
-            $key = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
+        if ($alg === 'ES256' || $alg === 'ES384') {
+            [$curve, $crv, $bytes] = $alg === 'ES256' ? ['prime256v1', 'P-256', 32] : ['secp384r1', 'P-384', 48];
+            $key = openssl_pkey_new(['curve_name' => $curve, 'private_key_type' => OPENSSL_KEYTYPE_EC]);
             $d = openssl_pkey_get_details($key)['ec'];
-            $jwk = ['kty' => 'EC', 'crv' => 'P-256', 'x' => ExternalLogin::b64(str_pad($d['x'], 32, "\0", STR_PAD_LEFT)), 'y' => ExternalLogin::b64(str_pad($d['y'], 32, "\0", STR_PAD_LEFT)), 'kid' => $kid, 'use' => 'sig', 'alg' => 'ES256'];
+            $jwk = ['kty' => 'EC', 'crv' => $crv, 'x' => ExternalLogin::b64(str_pad($d['x'], $bytes, "\0", STR_PAD_LEFT)), 'y' => ExternalLogin::b64(str_pad($d['y'], $bytes, "\0", STR_PAD_LEFT)), 'kid' => $kid, 'use' => 'sig', 'alg' => $alg];
+        } elseif (str_starts_with($alg, 'ML-DSA-')) {
+            $key = MlDsaKey::of((int) substr($alg, 7));
+            $jwk = ['kty' => 'AKP', 'alg' => $alg, 'pub' => ExternalLogin::b64($key->publicKey()), 'kid' => $kid, 'use' => 'sig'];
         } else {
             $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
             $d = openssl_pkey_get_details($key)['rsa'];
@@ -142,8 +148,12 @@ final class FakeProvider
         $input = ExternalLogin::b64(json_encode($header, JSON_UNESCAPED_SLASHES)) . '.' . ExternalLogin::b64(json_encode($claims, JSON_UNESCAPED_SLASHES));
         if ($signature === null) {
             $k = $this->keys[$kid];
-            openssl_sign($input, $sig, $k['key'], OPENSSL_ALGO_SHA256);
-            $signature = $k['alg'] === 'ES256' ? rawSignature($sig) : $sig;
+            if ($k['key'] instanceof MlDsaKey) {
+                $signature = $k['key']->sign($input);
+            } else {
+                openssl_sign($input, $sig, $k['key'], $k['alg'] === 'ES384' ? OPENSSL_ALGO_SHA384 : OPENSSL_ALGO_SHA256);
+                $signature = match ($k['alg']) { 'ES256' => rawSignature($sig), 'ES384' => rawSignature($sig, 48), default => $sig };
+            }
         }
         return $input . '.' . ExternalLogin::b64($signature);
     }
@@ -299,6 +309,41 @@ check(ExternalLogin::publicKey(['x' => ExternalLogin::b64(str_repeat("\x01", 32)
 check(ExternalLogin::publicKey(['e' => ExternalLogin::b64("\x01")] + $rsa, 'RS256') === null && ExternalLogin::publicKey(['e' => ExternalLogin::b64("\x03")] + $rsa, 'RS256') === null, 'an RSA exponent other than 65537 is refused (e = 1 signs with no key)');
 $small = openssl_pkey_get_details(openssl_pkey_new(['private_key_bits' => 1024, 'private_key_type' => OPENSSL_KEYTYPE_RSA]))['rsa'];
 check(ExternalLogin::publicKey(['kty' => 'RSA', 'n' => ExternalLogin::b64($small['n']), 'e' => ExternalLogin::b64($small['e'])], 'RS256') === null, 'RSA of 1024 bits is refused');
+// ES384 and ML-DSA-87 (RFC 9964: kty AKP, its alg said in the key, pub).
+$p->addKey('e1', 'ES384');
+$p->addKey('m1', 'ML-DSA-87');
+$p->addKey('m2', 'ML-DSA-65');
+[$ec384, $akp, $akp65] = [$p->keys['e1']['jwk'], $p->keys['m1']['jwk'], $p->keys['m2']['jwk']];
+check(ExternalLogin::publicKey($ec384, 'ES384') instanceof OpenSSLAsymmetricKey && ExternalLogin::publicKey($akp, 'ML-DSA-87') === ExternalLogin::unb64($akp['pub']) && strlen($akp['pub']) === 3456, 'a P-384 JWK for ES384 and an AKP one for ML-DSA-87 are read');
+$fits = [];
+foreach (['ec' => $ec, 'rsa' => $rsa, 'ec384' => $ec384, 'akp' => $akp, 'akp65' => $akp65, 'unknown' => ['kty' => 'OKP', 'crv' => 'Ed25519', 'x' => $ec['x']], 'empty' => []] as $kind => $jwk) {
+    foreach ([...ExternalLogin::ALGS, 'ML-DSA-65', 'HS256', 'none', ''] as $alg) {
+        if (ExternalLogin::publicKey($jwk, $alg) !== null) {
+            $fits[] = "{$kind} {$alg}";
+        }
+    }
+}
+check($fits === ['ec ES256', 'rsa RS256', 'ec384 ES384', 'akp ML-DSA-87'], 'each kind of key is one for its own way of signing alone, and a kind not known for none: ' . implode(', ', $fits));
+check(ExternalLogin::publicKey(array_diff_key($akp, ['alg' => 1]), 'ML-DSA-87') === null && ExternalLogin::publicKey(['alg' => 'ML-DSA-87'] + $akp65, 'ML-DSA-87') === null && ExternalLogin::publicKey(['kty' => 'EC'] + $akp, 'ML-DSA-87') === null
+    && ExternalLogin::publicKey(['pub' => $akp['pub'] . 'AA'] + $akp, 'ML-DSA-87') === null && ExternalLogin::publicKey(['pub' => 1] + $akp, 'ML-DSA-87') === null, 'an AKP key without its alg, of another set\'s size, of another kty, or no text: refused');
+check(ExternalLogin::publicKey(['crv' => 'P-256'] + $ec384, 'ES384') === null && ExternalLogin::publicKey(['crv' => 'P-384'] + $ec, 'ES384') === null && ExternalLogin::publicKey(['x' => ExternalLogin::b64(str_repeat("\x01", 48))] + $ec384, 'ES384') === null, 'for ES384, another curve\'s name, a P-256 point, a point off the curve: refused');
+foreach (['e1' => [$ec384, 'ES384', 96], 'm1' => [$akp, 'ML-DSA-87', 4627]] as $kid => [$jwk, $alg, $length]) {
+    [$h, $c, $sig] = explode('.', $p->sign(['alg' => $alg], ['a' => 1], $kid));
+    $key = ExternalLogin::publicKey($jwk, $alg);
+    $raw = (string) ExternalLogin::unb64($sig);
+    $bad = $raw;
+    $bad[40] = chr(ord($bad[40]) ^ 1);
+    check(strlen($raw) === $length && ExternalLogin::verify($alg, "{$h}.{$c}", $raw, $key) && !ExternalLogin::verify($alg, "{$h}.{$c}x", $raw, $key) && !ExternalLogin::verify($alg, "{$h}.{$c}", $bad, $key)
+        && !ExternalLogin::verify($alg, "{$h}.{$c}", substr($raw, 1), $key) && !ExternalLogin::verify($alg, "{$h}.{$c}", $raw . "\0", $key) && !ExternalLogin::verify($alg, "{$h}.{$c}", '', $key), "an {$alg} signature ({$length} bytes) checks out; over other bytes, a bit changed, of another length: not");
+    // r and s of any other length are not r and s, though the same numbers.
+    check($alg !== 'ES384' || !ExternalLogin::verify($alg, "{$h}.{$c}", substr($raw, 0, 48) . "\0" . substr($raw, 48), $key), "{$alg}: s with a 0 more in front is refused");
+    $as = array_filter([...ExternalLogin::ALGS, 'ML-DSA-65', 'HS256', 'none'], static fn (string $a): bool => ExternalLogin::verify($a, "{$h}.{$c}", $raw, $key));
+    check(array_values($as) === [$alg], "{$alg}'s key checks a signature as {$alg}'s alone: " . implode(', ', $as));
+}
+// RFC 9964's own example (appendix A), as a provider would send it.
+$rfc = json_decode((string) file_get_contents(__DIR__ . '/fixtures/ml-dsa-openssl.json'), true)['jws'];
+[$h, $c, $sig] = explode('.', $rfc['jws']);
+check(ExternalLogin::verify('ML-DSA-87', "{$h}.{$c}", (string) ExternalLogin::unb64($sig), (string) ExternalLogin::publicKey($rfc['jwk'], 'ML-DSA-87')), 'RFC 9964\'s ML-DSA-87 JWK and JWS check out');
 $jwt = $p->sign(['alg' => 'ES256'], ['a' => 1]);
 [$h, $c, $sig] = explode('.', $jwt);
 check(ExternalLogin::verify('ES256', "{$h}.{$c}", (string) ExternalLogin::unb64($sig), ExternalLogin::publicKey($ec, 'ES256')), 'an ES256 signature (r and s) checks out');
@@ -369,7 +414,13 @@ $location = static fn (array $headers): string => (string) ($headers['Location']
 // ------------------------------------------------- part 4: signing in, end to end
 
 $p = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
-// An RSA key among its keys too: never taken where ES256 is set.
+// Keys of other kinds among its keys too (an RSA one; ES384's and ML-DSA's as a provider moving to them
+// lists them beside its ES256 one, one of an alg not known here, and one of a kty not known): never
+// taken where ES256 is set, nor in the way.
+$p->addKey('m1', 'ML-DSA-87');
+$p->addKey('m2', 'ML-DSA-65');
+$p->addKey('e1', 'ES384');
+$p->keys['x1'] = ['key' => $p->keys['k1']['key'], 'jwk' => ['kty' => 'NEW', 'alg' => 'NEW-1', 'kid' => 'x1', 'use' => 'sig', 'pub' => str_repeat('A', 5000)], 'alg' => 'NEW-1'];
 $p->addKey('r1', 'RS256');
 [$sa, $accounts, $db, $audit, $external] = $serve($p);
 $accounts->addUser('chief', 'admin', 'chief-password-1');
@@ -523,6 +574,9 @@ $spoilt = [
     'signed with RS256 where ES256 is set' => [[], ['alg' => 'RS256'], 'r1'],
     'signed with the ES256 key but saying RS256 in its header' => [[], ['alg' => 'RS256'], 'k1'],
     'signed with the ES256 key but saying ES384 in its header' => [[], ['alg' => 'ES384'], 'k1'],
+    'signed with ES384 where ES256 is set' => [[], [], 'e1'],
+    'signed with ML-DSA-87 where ES256 is set' => [[], [], 'm1'],
+    'signed with ML-DSA-87 but saying ES256 in its header' => [[], ['alg' => 'ES256'], 'm1'],
     'alg none and no signature' => [[], ['alg' => 'none', 'kid' => null], null, static fn (FakeProvider $p, array $h, array $c): string => ExternalLogin::b64(json_encode(['alg' => 'none'])) . '.' . ExternalLogin::b64(json_encode($c)) . '.'],
     'HS256 keyed with the client\'s secret' => [[], [], null, static fn (FakeProvider $p, array $h, array $c): string => ($in = ExternalLogin::b64(json_encode(['alg' => 'HS256'])) . '.' . ExternalLogin::b64(json_encode($c))) . '.' . ExternalLogin::b64(hash_hmac('sha256', $in, $p->secret, true))],
     'a signature of another key of the same kid' => [[], [], null, static function (FakeProvider $p, array $h, array $c): string {
@@ -825,6 +879,32 @@ $p4->addKey('r1', 'RS256');
 check($location($headers) === '/editor/home.html', 'RS256 where it is set');
 [$status, $headers] = $signIn($sd, $p4, 'rs2', [], [], 'k1');
 check($location($headers) === '/editor/login.html#external=token', 'and ES256 is then refused');
+
+// ES384, and ML-DSA-87, where the settings say so: the provider's keys of every kind, each token of
+// another way refused, a header saying the way set but signed another way too.
+$px = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
+foreach (['r1' => 'RS256', 'e1' => 'ES384', 'm1' => 'ML-DSA-87', 'm2' => 'ML-DSA-65'] as $kid => $alg) {
+    $px->addKey($kid, $alg);
+}
+foreach (['ES384' => 'e1', 'ML-DSA-87' => 'm1'] as $alg => $own) {
+    [$sx, , $dbX] = $serve($px, ['idTokenAlg' => $alg]);
+    $sessionsX = static fn (): int => (int) $dbX->query('SELECT COUNT(*) FROM sessions')->fetchColumn();
+    [$status, $headers] = $signIn($sx, $px, "x{$own}", ['name' => str_repeat('長', 40), 'more' => str_repeat('x', 2000)], [], $own);
+    check($location($headers) === '/editor/home.html' && $sessionsX() === 1, "{$alg} where it is set, its keys beside the others, its token with a long name and 2000 bytes more: " . $location($headers));
+    [$status, $headers] = $signIn($sx, $px, "n{$own}", [], ['kid' => null], $own);
+    check($location($headers) === '/editor/home.html' && $sessionsX() === 2, "{$alg}: without a kid, the one key that fits");
+    foreach (['k1', 'r1', 'e1', 'm1', 'm2'] as $kid) {
+        foreach ($kid === $own ? [] : [[], ['alg' => $alg], ['alg' => $alg, 'kid' => $own], ['alg' => $alg, 'kid' => null]] as $n => $header) {
+            [$status, $headers] = $signIn($sx, $px, "o{$own}{$kid}{$n}", [], $header, $kid);
+            check($location($headers) === '/editor/login.html#external=token' && $sessionsX() === 2, "{$alg} set: a token by {$kid}, " . json_encode($header) . ', signs no one in');
+        }
+    }
+    [$status, $headers] = $signIn($sx, $px, "c{$own}", [], [], null, static function (FakeProvider $p, array $h, array $c) use ($own, $alg): string {
+        [$a, , $s] = explode('.', $p->sign(['alg' => $alg, 'kid' => $own], $c, $own));
+        return $a . '.' . ExternalLogin::b64(json_encode(['roles' => ['admin'], 'sub' => 'person-9'] + $c)) . '.' . $s;
+    });
+    check($location($headers) === '/editor/login.html#external=token' && $sessionsX() === 2, "{$alg}: claims changed after signing sign no one in");
+}
 
 // Settings without amr nor max_age (the second step optional): taken as they say.
 $p5 = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);

@@ -47,7 +47,7 @@
 //   externalLogin      signing in with another provider's accounts (OpenID Connect): ['issuer' => …,
 //                      'clientId' => …, 'clientSecretFile' => the absolute path of a file holding the
 //                      client's secret (read as passwordFile is), 'label' => the button's words,
-//                      'idTokenAlg' => 'ES256' or 'RS256', 'scopes' => ['openid', 'profile'],
+//                      'idTokenAlg' => 'ES256', 'RS256', 'ES384' or 'ML-DSA-87', 'scopes' => ['openid', 'profile'],
 //                      'requireAmr' => ['mfa'], 'maxAge' => 600, 'roleClaim' => 'roles',
 //                      'roles' => [claim's value => 'admin', 'editor' or 'writer']]
 //                      (default: none; docs/design/external-login.md §2)

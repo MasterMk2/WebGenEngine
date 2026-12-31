@@ -45,7 +45,7 @@ jobs:
           # dom and xmlreader: reading a WordPress export (test-wp-import.php), said rather than left to the default.
           # openssl: SMTP's TLS and the test's own certificates (test-mail.php); passkeys check
           # signatures with it (docs/design/passkey.md).
-          # sodium: the update tests sign releases with it (and check the bundled Ed25519 against it);
+          # sodium: the update tests sign releases for the versions up to 0.10.0 with it (Ed25519);
           # curl: an update fetches with it where it is (docs/design/updates.md).
           extensions: mbstring, pdo_sqlite, dom, xmlreader, openssl, sodium, curl
           coverage: none
@@ -136,8 +136,26 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-site-source.php
       - name: Redirect tests (old addresses sent on by 301 lines and by pages put at them)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-redirects.php
+      - name: ML-DSA tests (the bundled verifier against Wycheproof's, OpenSSL's and RFC 9964's values)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-ml-dsa.php
       - name: Update tests (signed releases, the switch, the trial, the rollbacks)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-update.php
+      # The last version whose release keys are Ed25519's, as it was released (the commit
+      # fixtures/update-from.txt names; updates.md §10.1): its own code takes this version's releases,
+      # and reads what this version keeps.
+      - name: Version 0.10.0's tree, for the tests with its own code
+        run: |
+          git fetch --no-tags --depth=1 origin "$(head -1 packages/server/fixtures/update-from.txt)"
+          mkdir -p "$RUNNER_TEMP/wge-0.10.0"
+          git archive FETCH_HEAD packages tools | tar -x -C "$RUNNER_TEMP/wge-0.10.0"
+      - name: Updates from 0.10.0 (a site of it takes the releases signed both ways, and goes back)
+        env:
+          WGE_UPDATE_FROM: ${{ runner.temp }}/wge-0.10.0
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-update-older.php
+      - name: Signing in, 0.10.0 and this version (a provider's new keys, the passkeys of each)
+        env:
+          WGE_UPDATE_FROM: ${{ runner.temp }}/wge-0.10.0
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-older-logins.php
       # An older version's tree (the commit fixtures/upgrade-from.txt names; updates.md §11.1): its
       # entry makes a site, and this version opens its database.
       - name: The older version's tree, for the upgrade tests
@@ -253,5 +271,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: The installer on PHP 7.0 (the template, the diagnosis, the one file built)
         run: |
-          docker run --rm -v "$PWD":/w:ro -w /w php:8.3-cli sh -c 'php tools/build-installer.php /tmp/wge-install.php >/dev/null && cat /tmp/wge-install.php' \
+          docker run --rm -v "$PWD":/w:ro -w /w php:8.3-cli sh -c 'php tools/build-installer.php /tmp/wge-install.php --update-keys=packages/server/fixtures/update-keys-tests.txt >/dev/null && cat /tmp/wge-install.php' \
             | docker run --rm -i -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php

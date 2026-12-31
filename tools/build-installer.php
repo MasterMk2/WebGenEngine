@@ -7,6 +7,8 @@
 // uses its checks (installer.md §16), so there is one of them.
 //
 //   php tools/build-installer.php [<out file>]          (default: wge-install.php)
+//       [--update-keys=<file>]   the release keys, as tools/build-rental.php takes them (a kit to try;
+//       a release's are Updates::KEYS')
 //       [--index-history=<folder>]   the index.php templates (default: tools/index-templates/): the
 //       kit's index.php must be one of them, as tools/build-update.php needs (docs/design/updates.md §7)
 //       [--try-mysql]   for the tests alone: the database's step lets MySQL be chosen though this
@@ -38,11 +40,14 @@ const DIAGNOSE_END = '// ---------- end of tools/diagnose.php ----------';
 $out = null;
 $tryMysql = false;
 $tryNoSqlite = false;
+$pass = [];
 // The index.php WebGenEngine's kits have had (tools/build-update.php): the kit's must be one of them.
 $templates = __DIR__ . '/index-templates';
 foreach (array_slice($argv, 1) as $arg) {
     if (str_starts_with($arg, '--index-history=')) {
         $templates = substr($arg, 16);
+    } elseif (str_starts_with($arg, '--update-keys=')) {
+        $pass[] = $arg;
     } elseif ($arg === '--try-mysql') {
         $tryMysql = true;
     } elseif ($arg === '--try-without-sqlite') {
@@ -50,7 +55,7 @@ foreach (array_slice($argv, 1) as $arg) {
     } elseif ($out === null && !str_starts_with($arg, '--')) {
         $out = $arg;
     } else {
-        fail('usage: php tools/build-installer.php [<out file>] [--index-history=<folder>] [--try-mysql] [--try-without-sqlite]');
+        fail('usage: php tools/build-installer.php [<out file>] [--update-keys=<file>] [--index-history=<folder>] [--try-mysql] [--try-without-sqlite]');
     }
 }
 $out ??= 'wge-install.php';
@@ -89,7 +94,7 @@ if ($tryNoSqlite) {
 
 $tmp = sys_get_temp_dir() . '/wge-build-installer-' . bin2hex(random_bytes(6));
 try {
-    $files = kit($tmp . '/kit');
+    $files = kit($tmp . '/kit', $pass);
 } finally {
     removeTree($tmp);
 }
@@ -163,13 +168,14 @@ exit(0);
 
 /**
  * Every file build-rental makes, by its path in the kit: "home/…" in WebGenEngine's folder,
- * "public/…" in the editor's public folder.
+ * "public/…" in the editor's public folder. $pass: what goes to it as given here (--update-keys=).
  *
+ * @param list<string> $pass
  * @return array<string, string>
  */
-function kit(string $dir): array
+function kit(string $dir, array $pass): array
 {
-    $run = proc_open([PHP_BINARY, __DIR__ . '/build-rental.php', $dir, '--home=' . HOME_MARK], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $run = proc_open([PHP_BINARY, __DIR__ . '/build-rental.php', $dir, '--home=' . HOME_MARK, ...$pass], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($run)) {
         fail('cannot run tools/build-rental.php');
     }

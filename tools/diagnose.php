@@ -807,7 +807,7 @@ function wge_check_extensions(&$rows)
         array('dom', 'ng', wge_t('ext.dom')),
         array('xmlreader', 'ng', wge_t('ext.xmlreader')),
         array('fileinfo', 'warn', wge_t('ext.fileinfo')),
-        array('sodium', 'warn', wge_t('ext.sodium')),
+        array('sodium', 'info', wge_t('ext.sodium')),
         array('openssl', 'warn', wge_t('ext.openssl')),
         array('curl', 'info', wge_t('ext.curl')),
         // WebGenEngine reads and writes its zip files itself (packages/server/Zip.php, with zlib): the
@@ -1736,8 +1736,8 @@ function wge_table()
                 'アップロードされたファイルの種類の判定に使う。なければ自前で判定する',
                 'Tells the type of uploaded files. Without it, WebGenEngine tells it by itself'),
             'ext.sodium' => array(
-                '更新の署名検証に使う。なければ同梱の純 PHP 実装で代替する',
-                'Verifies the signatures of updates. Without it, the pure PHP implementation that comes with WebGenEngine is used'),
+                'WebGenEngine は使わない（更新の署名は、同梱の純 PHP の実装で検証する）',
+                'WebGenEngine does not use it (it verifies the signatures of updates with the pure PHP implementation that comes with it)'),
             'ext.openssl' => array(
                 '外への HTTPS 通信に使う。なければ curl で通信する。どちらでも通信できなければ、更新はリリースの 2 つのファイルを data/updates/inbox/ に置く方法になる',
                 'Used for outbound HTTPS connections. Without it, curl is used. If neither can connect, update by placing the release’s two files in data/updates/inbox/'),

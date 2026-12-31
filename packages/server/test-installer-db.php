@@ -191,7 +191,7 @@ $tmp = sys_get_temp_dir() . '/wge-idb-build-' . bin2hex(random_bytes(6));
 mkdir($tmp, 0700);
 $builds = ['release' => "{$tmp}/release.php", 'try' => "{$tmp}/try.php", 'nosqlite' => "{$tmp}/nosqlite.php"];
 foreach ($builds as $kind => $file) {
-    $cmd = [PHP_BINARY, __DIR__ . '/../../tools/build-installer.php', $file];
+    $cmd = [PHP_BINARY, __DIR__ . '/../../tools/build-installer.php', $file, '--update-keys=' . __DIR__ . '/fixtures/update-keys-tests.txt'];
     if ($kind === 'try') {
         $cmd[] = '--try-mysql';
     }
@@ -231,7 +231,7 @@ $typedText = $entryTakes
     ? str_replace("final class Db\n{\n", "final class Db\n{\n    public const string NOT_YET = 'not yet';\n", $pageStoreText)
     : str_replace('public const NOT_YET = ', 'public const string NOT_YET = ', $pageStoreText);
 file_put_contents("{$typed}/packages/server/PageStore.php", $typedText);
-$run = proc_open([PHP_BINARY, "{$typed}/tools/build-installer.php", "{$tmp}/typed.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $typed);
+$run = proc_open([PHP_BINARY, "{$typed}/tools/build-installer.php", "{$tmp}/typed.php", '--update-keys=' . __DIR__ . '/fixtures/update-keys-tests.txt'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $typed);
 $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
 $code = proc_close($run);
 check(substr_count($typedText, 'public const string NOT_YET = ') === 1 && $code === 0 && str_contains((string) @file_get_contents("{$tmp}/typed.php"), "define('WGE_MYSQL', false);"), 'Db::NOT_YET as a typed constant: the release\'s installer does not offer MySQL: ' . trim($said));

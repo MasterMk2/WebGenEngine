@@ -85,7 +85,7 @@ case "${1:-}" in
     status=0
     if docker image inspect php:7.0-cli-alpine >/dev/null 2>&1; then
       # The installer built in $image, handed to PHP 7.0 on the standard input.
-      docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh -c 'php tools/build-installer.php /tmp/wge-install.php >/dev/null && cat /tmp/wge-install.php' \
+      docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh -c 'php tools/build-installer.php /tmp/wge-install.php --update-keys=packages/server/fixtures/update-keys-tests.txt >/dev/null && cat /tmp/wge-install.php' \
         | docker run --rm -i --pull never -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php || status=1
     fi
     docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-installer.sh --here || status=1
@@ -93,9 +93,11 @@ case "${1:-}" in
 esac
 
 rm -rf /tmp/wge-install.php /tmp/kit
-php tools/build-installer.php /tmp/wge-install.php >/dev/null
+# A release key of the tests' own (its secret key is thrown away): what is put in place finds no update.
+keys=--update-keys=packages/server/fixtures/update-keys-tests.txt
+php tools/build-installer.php /tmp/wge-install.php "$keys" >/dev/null
 # The kit as build-rental makes it, to compare what the installer put in place with.
-php tools/build-rental.php /tmp/kit --home=wge-installer-home >/dev/null
+php tools/build-rental.php /tmp/kit --home=wge-installer-home "$keys" >/dev/null
 
 # Under /srv/wge, not /var/www: a path with a public folder's name on it is never taken for outside
 # the public folders (installer.md §7.2), and "www" would be one.
