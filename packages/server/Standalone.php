@@ -296,8 +296,23 @@ final class Standalone
      */
     private const MCP_WAYS = [
         ['GET', '#^/api/(?:ping|pages|deleted-pages|media|terms|schedules|reviews|unpublished)$#D'],
-        ['GET', '#^/api/pages/' . self::PAGE . '/(?:draft|versions(?:/\d{1,9})?)$#D'],
+        ['GET', '#^/api/year-check/\d{4}$#D'],
+        ['GET', '#^/api/pages/' . self::PAGE . '/(?:draft|versions(?:/\d{1,9})?|impact)$#D'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft|meta|terms|request|withdraw|publish|undo-publish|schedule|unschedule|delete|restore)$#D'],
+    ];
+
+    /**
+     * The ways only a key that reads the admins' screens reaches ("manage", mcp.md §2.2), all of them GET:
+     * the site's settings, its editions, its people (names and roles), the forms' messages and rules,
+     * the plugins, the backups' list, the old addresses, the server's state. Not here, so no key's: a
+     * backup's or the source's zip, a link that shows a draft, someone's keys and passkeys.
+     */
+    private const MCP_MANAGE_WAYS = [
+        '#^/api/(?:settings|theme|types)(?:/history)?$#D',
+        '#^/api/(?:design|editions|users|rules|plugins|backups|redirects|import|security|updates|cron|limits)$#D',
+        '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/history)?$#D',
+        '#^/api/inquiries(?:/\d{1,12}|/notify)?$#D',
+        '#^/api/notices/mail$#D',
     ];
 
     /**
@@ -983,7 +998,7 @@ final class Standalone
             $reply = self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true] + $this->messageFor('enroll'));
         } elseif ($need !== 'open' && $need !== 'signed-in' && !in_array($need, $account['can'], true)) {
             $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need] + $this->messageFor($need));
-        } elseif ($key !== null && !AccessKeys::lets($key['scope'], $method, $need)) {
+        } elseif ($key !== null && !AccessKeys::lets($key['scope'], $method, $need, $key['manage'] ?? false)) {
             // The owner may, the key may not (its scope; one's account and the admins' ways never by a key).
             $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need, 'scope' => $key['scope']] + $this->messageFor('key-scope'));
         } else {
@@ -1064,6 +1079,10 @@ final class Standalone
         foreach (self::MCP_WAYS as [$wayMethod, $way]) {
             $listed = $listed || ($wayMethod === $method && preg_match($way, $path) === 1);
         }
+        // The admins' screens, read by a key made to (mcp.md §2.2), and by no other.
+        foreach ($method === 'GET' && ($key['manage'] ?? false) === true ? self::MCP_MANAGE_WAYS : [] as $way) {
+            $listed = $listed || preg_match($way, $path) === 1;
+        }
         if ($route === null || !$listed || preg_match('#^/api/[A-Za-z0-9._/-]*$#D', $path) !== 1 || str_contains($path, '..') || str_contains($path, '//')) {
             return [403, '{"ok":false,"reason":"forbidden"}'];
         }
@@ -1096,7 +1115,7 @@ final class Standalone
         $name = $account['name'];
         if ($method === 'GET') {
             // Where the agent connects: the editor's origin this request came to, its folder and the way.
-            return self::json(200, ['ok' => true, 'keys' => $this->accessKeys->list($name), 'scopes' => AccessKeys::scopesFor($account['can']), 'endpoint' => $this->requestOrigin($headers) . $this->base . '/api/mcp', 'max' => AccessKeys::MAX]);
+            return self::json(200, ['ok' => true, 'keys' => $this->accessKeys->list($name), 'scopes' => AccessKeys::scopesFor($account['can']), 'mayManage' => AccessKeys::mayManage($account['can']), 'endpoint' => $this->requestOrigin($headers) . $this->base . '/api/mcp', 'max' => AccessKeys::MAX]);
         }
         if (preg_match('#^/api/account/access-keys/(' . AccessKeys::ID . ')/delete$#D', $target, $m) === 1) {
             return $this->accessKeys->delete($name, $m[1]) ? self::json(200, ['ok' => true]) : $this->failed('no-key', 404);
@@ -1112,7 +1131,7 @@ final class Standalone
             return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true] + $this->messageFor('enroll'));
         }
         $input = self::input($body);
-        $problem = $input === null ? 'bad-request' : AccessKeys::problemWith($account['can'], $input['label'] ?? null, $input['scope'] ?? null, $input['days'] ?? null);
+        $problem = $input === null ? 'bad-request' : AccessKeys::problemWith($account['can'], $input['label'] ?? null, $input['scope'] ?? null, $input['days'] ?? null, $input['manage'] ?? false);
         if ($problem !== null) {
             return $this->failed($problem, 400);
         }
@@ -1124,12 +1143,12 @@ final class Standalone
         $external = $this->notices !== null && $this->accounts->isExternal($name);
         // The session and who one is are read again in the key's write lock (AccessKeys::issue): what
         // ended them since (a new password, disabled) is never outlived by a key made after it.
-        $made = $this->accessKeys->issue($name, $account['can'], $input['label'], $input['scope'], $input['days'], $token);
+        $made = $this->accessKeys->issue($name, $account['can'], $input['label'], $input['scope'], $input['days'], $token, $input['manage'] ?? false);
         if (!$made['ok']) {
             return $this->failed($made['reason'], $made['reason'] === 'unauthenticated' ? 401 : 400);
         }
         // The record's line says which key, of what scope, for how long (never the key: the review's low 3).
-        $this->auditMore = ['key' => $made['key']['id'], 'scope' => $made['key']['scope'], 'days' => $input['days']];
+        $this->auditMore = ['key' => $made['key']['id'], 'scope' => $made['key']['scope'], 'days' => $input['days']] + ($made['key']['manage'] ? ['manage' => true] : []);
         // Its owner is told by e-mail, as of a passkey added: whoever held the session may have made it
         // (mail.md §14.1). Never the key; sent once the answer is out, and never throws.
         $this->notices?->accessKeyIssued($name, $made['key'], $external);

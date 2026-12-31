@@ -200,8 +200,14 @@ final class Accounts
             hint TEXT NOT NULL,
             created_at INTEGER NOT NULL,
             expires_at INTEGER NOT NULL,
-            last_used_at INTEGER
+            last_used_at INTEGER,
+            manage INTEGER NOT NULL DEFAULT 0
         )");
+        // Whether the key also reads the admins' screens (mcp.md §2.2, 2026-12-31): a key made before is not
+        // one, nor one an older version, put back, makes (its INSERT does not name the column).
+        if (!in_array('manage', array_column($db->query('PRAGMA table_info(access_keys)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true)) {
+            $db->exec('ALTER TABLE access_keys ADD COLUMN manage INTEGER NOT NULL DEFAULT 0');
+        }
         $db->exec('CREATE INDEX IF NOT EXISTS access_keys_user ON access_keys (user)');
     }
 

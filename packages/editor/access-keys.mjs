@@ -60,6 +60,11 @@ export async function start({ send, weighty }) {
       input.disabled = choice.hidden;
       input.checked = scope === keep;
     }
+    // Reading the admins' screens too: only where the server says this person may let a key do it.
+    const manage = $('access-key-manage');
+    $('access-key-manage-choice').hidden = res.mayManage !== true;
+    manage.disabled = res.mayManage !== true;
+    if (manage.disabled) manage.checked = false;
     $('access-key-form').hidden = offered.length === 0;
     showIssue();
   }
@@ -126,8 +131,9 @@ export async function start({ send, weighty }) {
     showIssue();
     status(words('access-keys.issuing'));
     const scope = chosenScope();
+    const manage = $('access-key-manage').checked;
     try {
-      const res = await weighty('/account/access-keys', { label, scope, days: Number($('access-key-days').value) });
+      const res = await weighty('/account/access-keys', { label, scope, days: Number($('access-key-days').value), ...(manage ? { manage } : {}) });
       if (res.ok !== true || typeof res.secret !== 'string' || res.secret === '') {
         if (res.reason === 'invalid-label') {
           problem(said(res, words('access-keys.err.invalid')));
@@ -140,12 +146,12 @@ export async function start({ send, weighty }) {
         }
         return;
       }
-      // The next key starts from the defaults again ("up to editing drafts", 90 days), never from this
+      // The next key starts from the defaults again ("up to editing drafts", 90 days, no admins' screens), never from this
       // one's choice: the reset leaves no scope chosen, and load() chooses the default.
       $('access-key-form').reset();
       status(words('access-keys.issued', { name: res.key?.label ?? label }), 'ok');
       await load();
-      showSecret(res.secret, res.key ?? { label, scope });
+      showSecret(res.secret, res.key ?? { label, scope, manage });
     } finally {
       busy = false;
       showIssue();

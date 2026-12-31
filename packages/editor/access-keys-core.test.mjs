@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bearerValue, canIssue, claudeCodeCommand, DAYS, DEFAULT_DAYS, dayLabel, daysLeft, defaultScope, expiresLabel, hintText, keyMeta, keysAbsent, LABEL_MAX, labelProblem, limitNote, quotedName, scopeChoices, scopeName, SCOPES, shownAbout, sortKeys, stateLine } from './access-keys-core.mjs';
+import { bearerValue, canIssue, claudeCodeCommand, DAYS, DEFAULT_DAYS, dayLabel, daysLeft, defaultScope, expiresLabel, hintText, keyMeta, keysAbsent, LABEL_MAX, labelProblem, limitNote, mayName, quotedName, scopeChoices, scopeName, SCOPES, shownAbout, sortKeys, stateLine } from './access-keys-core.mjs';
 
 const at = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const DAY = 86_400_000;
@@ -38,6 +38,11 @@ test('a key in the list: what it may do, made, ends (the days left when few), la
   const key = { id: '0123456789abcdef', label: 'Claude Code', scope: 'edit', hint: 'AbC9', createdAt: at(2026, 12, 18, 8, 30), expiresAt: at(2027, 3, 18, 8, 30), lastUsedAt: null };
   assert.equal(keyMeta(key, now), '下書きの編集まで・作成 2026年12月18日・有効期限 2027年3月18日・未使用');
   assert.equal(keyMeta({ ...key, lastUsedAt: at(2026, 12, 18, 10, 5) }, now), '下書きの編集まで・作成 2026年12月18日・有効期限 2027年3月18日・最終使用 2026年12月18日 10:05');
+  // One that reads the admins' screens too says so; one from a server before it (no "manage"), or of another value, does not.
+  assert.equal(keyMeta({ ...key, scope: 'read', manage: true }, now), '読み取りのみ＋管理者の画面の読み取り・作成 2026年12月18日・有効期限 2027年3月18日・未使用');
+  assert.equal(mayName({ scope: 'publish', manage: false }), '公開まで');
+  assert.equal(mayName({ scope: 'edit', manage: 'yes' }), '下書きの編集まで');
+  assert.equal(shownAbout({ ...key, manage: true }, now), '「Claude Code」・下書きの編集まで＋管理者の画面の読み取り・有効期限 2027年3月18日');
   assert.equal(hintText('AbC9'), 'wge_AbC9…');
   assert.equal(hintText(undefined), 'wge_…');
   assert.equal(dayLabel(at(2027, 1, 5)), '2027年1月5日');
@@ -105,7 +110,7 @@ test('the settings shown with a new key: Claude Code\'s command and the header\'
 test('the page has the section, the form and the window; account.mjs starts it but while the second step must be set up first', () => {
   const html = readFileSync(new URL('./account.html', import.meta.url), 'utf8');
   assert.match(html, /<html lang="ja" data-words-groups="[^"]*\baccess-keys\b[^"]*">/);
-  for (const id of ['access-keys', 'access-key-endpoint', 'access-key-endpoint-copied', 'access-keys-state', 'access-key-list', 'access-key-form', 'access-key-label', 'access-key-label-error', 'access-key-scope-read', 'access-key-scope-edit', 'access-key-scope-publish', 'access-key-days', 'access-key-issue', 'access-key-limit', 'access-keys-status', 'access-key-shown', 'access-key-secret', 'access-key-shown-endpoint', 'access-key-command', 'access-key-bearer', 'access-key-copied', 'access-key-shown-close', 'access-key-shown-about']) {
+  for (const id of ['access-keys', 'access-key-endpoint', 'access-key-endpoint-copied', 'access-keys-state', 'access-key-list', 'access-key-form', 'access-key-label', 'access-key-label-error', 'access-key-scope-read', 'access-key-scope-edit', 'access-key-scope-publish', 'access-key-manage-choice', 'access-key-manage', 'access-key-days', 'access-key-issue', 'access-key-limit', 'access-keys-status', 'access-key-shown', 'access-key-secret', 'access-key-shown-endpoint', 'access-key-command', 'access-key-bearer', 'access-key-copied', 'access-key-shown-close', 'access-key-shown-about']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   // Hidden until started: not shown where there are no accounts, nor to one setting up the second step.
@@ -113,6 +118,8 @@ test('the page has the section, the form and the window; account.mjs starts it b
   assert.match(html, /<label for="access-key-label"[^>]*>/);
   assert.match(html, /<label for="access-key-days"[^>]*>/);
   assert.match(html, /<option value="90" selected[^>]*>/, '90 days by default');
+  // Reading the admins' screens: never chosen at first, and shown only once the server says this person may.
+  assert.match(html, /<label [^>]*id="access-key-manage-choice" hidden><input type="checkbox" id="access-key-manage" disabled>/);
   // Each copy button names what it copies, and that is on the page.
   for (const [, target] of html.matchAll(/data-copy="([^"]+)"/g)) assert.match(html, new RegExp(`id="${target}"`), target);
   const js = readFileSync(new URL('./account.mjs', import.meta.url), 'utf8');

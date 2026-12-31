@@ -195,6 +195,8 @@
           <label class="kind-choice" id="access-key-scope-publish"><input type="radio" name="access-key-scope" value="publish"> <span class="kind-text"><span class="kind-title" data-words="access-keys.scope.publish">公開まで</span><span class="posts-hint" data-words="access-keys.scope.publish-hint">下書きの編集に加えて、公開・非公開にする・予約・削除ができます。エージェントの判断で、人の確認なしにサイトに公開されます。</span></span></label>
         </div>
         <p class="posts-hint" id="access-key-scope-hint" data-words="access-keys.form.scope-hint">あなたの役割でできる操作のうち、選んだ範囲だけができます。サイト設定・ユーザー・バックアップなどの管理者の操作は、どれを選んでもできません。</p>
+        <!-- Beside the scope, for an admin alone (docs/design/mcp.md §2.2): not chosen at first. -->
+        <label class="kind-choice" id="access-key-manage-choice" hidden><input type="checkbox" id="access-key-manage" disabled> <span class="kind-text"><span class="kind-title" data-words="access-keys.form.manage">管理者の画面も読み取れるようにする</span><span class="posts-hint" data-words="access-keys.form.manage-hint">サイト設定、エディション、ユーザーの一覧、お問い合わせの内容、フォームのルール、プラグイン、バックアップの一覧、サーバーの状態などを読めます。変更はできません。お問い合わせには外の人の個人情報が含まれ、エージェントの提供元に送られます。</span></span></label>
       </fieldset>
       <label for="access-key-days" data-words="access-keys.form.days">有効期限</label>
       <select id="access-key-days" aria-describedby="access-key-days-hint">

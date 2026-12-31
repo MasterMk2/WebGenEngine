@@ -179,6 +179,8 @@ function samples(string $lang, string $acting): array
             $notices->accessKeyIssued('hanako', ['label' => '「PC」の "agent" {time}', 'scope' => $scope, 'expiresAt' => AT + 90 * 86_400_000]);
             $take("access-key-{$scope}", 'hanako@example.com');
         }
+        $notices->accessKeyIssued('hanako', ['label' => 'ノート PC', 'scope' => 'read', 'manage' => true, 'expiresAt' => AT + 90 * 86_400_000]);
+        $take('access-key-manage', 'hanako@example.com');
         $notices->accessKeyIssued('hanako', ['label' => 'ノート PC', 'scope' => 'edit', 'expiresAt' => AT + 90 * 86_400_000], true);
         $take('access-key-external', 'hanako@example.com');
         Passkeys::noticeBy($notices)('hanako', []);
@@ -333,6 +335,7 @@ foreach (['ja', 'en'] as $lang) {
     foreach (['read', 'edit', 'publish'] as $scope) {
         check(str_contains($wrote[$lang]["access-key-{$scope}"][1], $screen('access-keys', "scope.{$scope}") . "\n"), "{$lang}: what a key of scope {$scope} may do, as the screen says it");
     }
+    check(str_contains($wrote[$lang]['access-key-manage'][1], strtr($screen('access-keys', 'scope.with-manage'), ['{scope}' => $screen('access-keys', 'scope.read')]) . "\n"), "{$lang}: that a key reads the admins' screens too, as the screen says it");
     foreach (['cron-stopped' => 'cron', 'files-bad' => 'files', 'updates-stuck' => 'updates'] as $mail => $topic) {
         check(str_ends_with($wrote[$lang]["security-{$mail}"][0], $screen('security', "title.{$topic}")), "{$lang}: the security status's {$topic}, as the screen calls it");
     }

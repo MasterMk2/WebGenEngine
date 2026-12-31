@@ -37,6 +37,12 @@ export function scopeName(scope) {
   return Object.hasOwn(SCOPE_NAMES, scope) ? words(SCOPE_NAMES[scope]) : String(scope ?? '');
 }
 
+/** All a key may do, as the person reads it: its scope and, of a key that reads the admins' screens too (mcp.md §2.2), that. */
+export function mayName(key) {
+  const scope = scopeName(key.scope);
+  return key.manage === true ? words('access-keys.scope.with-manage', { scope }) : scope;
+}
+
 /**
  * Whether this server has no access keys (its ways answer 404: the server is not given them, or a
  * front does not pass the way): then the section stays hidden, rather than say it could not read them.
@@ -81,7 +87,7 @@ export function expiresLabel(expiresAt, now) {
 
 /** A key's line under its name: what it may do, when it was made, when it ends, when it was last used. */
 export function keyMeta(key, now) {
-  const values = { scope: scopeName(key.scope), created: dayLabel(key.createdAt), expires: expiresLabel(key.expiresAt, now) };
+  const values = { scope: mayName(key), created: dayLabel(key.createdAt), expires: expiresLabel(key.expiresAt, now) };
   if (key.lastUsedAt === null || key.lastUsedAt === undefined) return words('access-keys.meta-unused', values);
   return words('access-keys.meta-used', { ...values, used: timeLabel(key.lastUsedAt) });
 }
@@ -152,5 +158,5 @@ export function claudeCodeCommand(endpoint, secret) {
 
 /** The one line of the window that shows a new key: its name, what it may do, until when. */
 export function shownAbout(key, now) {
-  return words('access-keys.shown.about', { name: quotedName(key.label), scope: scopeName(key.scope), expires: expiresLabel(key.expiresAt, now) });
+  return words('access-keys.shown.about', { name: quotedName(key.label), scope: mayName(key), expires: expiresLabel(key.expiresAt, now) });
 }

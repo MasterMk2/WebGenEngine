@@ -389,10 +389,15 @@ final class Notices
      * provider's account, which has no password here to change. The key is made already: whatever fails
      * here, its words too, is one line in PHP's log and "failed", never thrown.
      *
-     * @param array{label: string, scope: string, expiresAt: int} $key as AccessKeys::issue() gives it (more is not read)
+     * @param array{label: string, scope: string, expiresAt: int, manage?: bool} $key as AccessKeys::issue() gives it (more is not read)
      */
     public function accessKeyIssued(string $name, array $key, bool $external = false): string
     {
+        $can = static function (Words $words) use ($key): string {
+            $scope = isset(self::KEY_SCOPES[$key['scope']]) ? $words->t(self::KEY_SCOPES[$key['scope']]) : $key['scope'];
+            // (Reading the admins' screens too: mcp.md §2.2.)
+            return ($key['manage'] ?? false) === true ? $words->t('mail.access-key.scope-with-manage', ['scope' => $scope]) : $scope;
+        };
         return $this->tellOwner($name, 'access-key-issued', fn (Words $words): array => [
             $words->t('mail.access-key.subject', ['site' => $this->siteName]),
             [
@@ -400,7 +405,7 @@ final class Notices
                 $words->t($external ? 'mail.access-key.delete-external' : 'mail.access-key.delete'),
                 '',
                 $words->t('mail.access-key.name', ['name' => MailWords::quoted($words, $key['label'])]),
-                $words->t('mail.access-key.can', ['scope' => isset(self::KEY_SCOPES[$key['scope']]) ? $words->t(self::KEY_SCOPES[$key['scope']]) : $key['scope']]),
+                $words->t('mail.access-key.can', ['scope' => $can($words)]),
                 $words->t('mail.access-key.until', ['time' => $this->time($words, $key['expiresAt'])]),
             ],
         ]);
