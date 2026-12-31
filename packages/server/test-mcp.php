@@ -1244,6 +1244,7 @@ foreach ([
     'who owns the site' => [['settings' => ['verification' => 'abc']], 'invalid-arguments'],
     'a zone there is not' => [['settings' => ['timeZone' => 'Mars/Base']], 'invalid-arguments'],
     'a value a save would refuse' => [['settings' => ['icon' => 'javascript:alert(1)']], 'invalid-arguments'],
+    'a name with a mark that turns the writing' => [['settings' => ['name' => "合成\u{202E}の祭"]], 'invalid-arguments'],
     'a note too long' => [['settings' => ['name' => 'x'], 'note' => str_repeat('あ', 201)], 'invalid-arguments'],
     'a note with a mark that turns the writing' => [['settings' => ['name' => 'x'], 'note' => "a\u{202E}b"], 'invalid-arguments'],
 ] as $what => [$arguments, $reason]) {

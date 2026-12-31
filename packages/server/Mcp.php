@@ -432,6 +432,10 @@ final class Mcp
         foreach (array_intersect(array_keys($wanted), (array) $said->fixed) as $key) {
             return self::notTaken("settings.{$key} is given by the operator's settings.php, and is changed there only.");
         }
+        // (A mark that turns the writing's direction could make the values read otherwise on the screen that asks.)
+        if (preg_grep('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $wanted) !== []) {
+            return self::notTaken('a setting holds a mark that turns the direction of writing.');
+        }
         $after = $wanted + $now;
         foreach (['name', 'blogTitle'] as $key) {
             if (($after[$key] ?? '') === '' xor ($now[$key] ?? '') === '') {

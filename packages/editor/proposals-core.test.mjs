@@ -38,10 +38,16 @@ test('settings: the values now and after; the whole sent as the screen sends it,
   assert.deepEqual(l.send.body.settings, { name: '合成の祭 2027', nameJa: '', langs: 'ja,en', icon: '', image: '', pageType: '', blogTitle: '日記', verification: 'abc', analytics: '', tagManager: 'GTM-ABC', timeZone: '' });
 });
 
+test('settings: a choice is said as the settings\' screen says it', () => {
+  const l = look(one('settings', { langs: '', timeZone: 'UTC' }));
+  assert.equal(l.rows.length, 2);
+  assert.ok(!l.rows[0].now.includes('ja,en') && l.rows[0].after !== '（なし）', JSON.stringify(l.rows[0]));
+});
+
 test('theme: each value by its name, its group said where names meet; "" takes one out', () => {
   const l = look(one('theme', { 'color.primary': '#123456', 'space.sm': '0.6rem', radius: '1rem', 'decor.shadow': '', 'fontSize.h1': '3rem' }));
   assert.deepEqual(l.rows.map((r) => [r.now, r.after, r.color]), [
-    [defaults.color.primary, '#123456', true], [defaults.space.sm, '0.6rem', false], [defaults.radius, '1rem', false], ['none', '（既定）', false], ['（既定）', '3rem', false],
+    [defaults.color.primary, '#123456', true], [defaults.space.sm, '0.6rem', false], [defaults.radius, '1rem', false], ['影なし', '（既定）', false], ['（既定）', '3rem', false],
   ]);
   assert.match(l.rows[1].label, /^余白：/);
   assert.equal(l.send.path, '/theme');

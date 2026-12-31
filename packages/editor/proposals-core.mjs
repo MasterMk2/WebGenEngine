@@ -6,7 +6,7 @@
 // (POST /api/settings, …) the values as read with the change put in, and the hash they were read with, so
 // that a change made meanwhile by another is refused, never written over.
 
-import { FIELDS, readSiteSettings, siteRefusal, siteSettingsBody } from './settings-core.mjs';
+import { CHOICES, FIELDS, readSiteSettings, siteRefusal, siteSettingsBody } from './settings-core.mjs';
 import { keyWords, readTheme, themeBody, themeFields, themeGroups, themeRefusal, themeValue, withThemeValue } from './theme-core.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import { words } from './words.mjs';
@@ -38,7 +38,8 @@ export function readProposals(data) {
 /** The ways to read before $proposals can be drawn, each once. */
 export const readsOf = (proposals) => [...new Set(proposals.map((p) => KINDS[p.kind].read).filter((r) => r !== null))];
 
-const shown = (value) => (value === '' ? words('proposals.value.none') : value);
+/** A value as the kind's own screen says it, where it is one of its choices ($choices: [value, words]); else as it is, or $none. */
+const shown = (value, choices, none = words('proposals.value.none')) => choices?.find(([v]) => v === value)?.[1] ?? (value === '' ? none : value);
 
 /**
  * What $proposal does, from what was read (answers by way: { '/settings': …, '/theme': … }; $schema:
@@ -79,7 +80,7 @@ function settingsLook(wanted, read) {
   const keys = Object.keys(wanted).filter((k) => !read.fixed.includes(k) && wanted[k].trim() !== (read.settings[k] ?? ''));
   const after = { ...read.settings, ...Object.fromEntries(keys.map((k) => [k, wanted[k].trim()])) };
   return {
-    rows: keys.map((k) => ({ label: label.get(k) ?? k, now: shown(read.settings[k] ?? ''), after: shown(after[k]) })),
+    rows: keys.map((k) => ({ label: label.get(k) ?? k, now: shown(read.settings[k] ?? '', CHOICES[k]), after: shown(after[k], CHOICES[k]) })),
     body: siteSettingsBody(after, read.fixed, read.hash),
   };
 }
@@ -90,9 +91,9 @@ function themeLook(wanted, read, schema) {
   const pathOf = (key) => key.split('.');
   const keys = Object.keys(wanted).filter((k) => wanted[k] !== themeValue(base, pathOf(k)));
   const after = keys.reduce((t, k) => withThemeValue(t, { path: pathOf(k), optional: true }, wanted[k]), base);
-  const say = (v) => (v === '' ? words('proposals.value.default') : v);
+  const say = (k, v) => shown(v, fields.find((f) => f.key === k)?.choices, words('proposals.value.default'));
   return {
-    rows: keys.map((k) => ({ label: labelOf(k, fields), now: say(themeValue(base, pathOf(k))), after: say(wanted[k]), color: k.startsWith('color.') })),
+    rows: keys.map((k) => ({ label: labelOf(k, fields), now: say(k, themeValue(base, pathOf(k))), after: say(k, wanted[k]), color: k.startsWith('color.') })),
     body: themeBody(after, read.hash),
   };
 }
