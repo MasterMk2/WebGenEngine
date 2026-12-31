@@ -24,11 +24,23 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Media.php';
 require __DIR__ . '/AccessKeys.php';
+require __DIR__ . '/Proposals.php';
 require __DIR__ . '/Mcp.php';
 // An admin taking someone's passkeys off ends their sessions, and their keys (part 7).
 require __DIR__ . '/Passkeys.php';
 // --db-import --replace (part 9).
 require __DIR__ . '/Backups.php';
+// A site of its own, its settings and theme from the screen (part 14).
+require __DIR__ . '/Forms.php';
+require __DIR__ . '/Cron.php';
+require __DIR__ . '/Design.php';
+require __DIR__ . '/../source/php/Fonts.php';
+require __DIR__ . '/Editions.php';
+require __DIR__ . '/SiteFiles.php';
+require __DIR__ . '/SiteAdmin.php';
+require_once __DIR__ . '/Redirects.php';
+require_once __DIR__ . '/FormNotices.php';
+require_once __DIR__ . '/FormRules.php';
 // The e-mail that tells a key's owner it was made (part 11).
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/Notices.php';
@@ -37,14 +49,19 @@ require __DIR__ . '/Outbox.php';
 use WebGenEngine\Server\AccessKeys;
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Mcp;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
+use WebGenEngine\Server\Proposals;
+use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
+use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
@@ -1147,6 +1164,155 @@ $oldKeys = new AccessKeys($oldDb, new Accounts($oldDb, $now, hashOptions: ['cost
 $verified = $oldKeys->verify('wge_' . str_repeat('A', 43));
 check(($verified['key']['label'] ?? null) === 'of before' && $verified['key']['manage'] === false, 'a key made before: good as it was, and does not read the admins\' screens: ' . json_encode($verified['key'] ?? null));
 $oldDb = $oldAccounts = $oldKeys = null;
+
+// ------------------------------------------------- part 14: a change put before an admin to press (mcp.md §5.2)
+
+// Its table is of no backup, no export, no site's source, and in MySQL's catalog.
+$backups = (string) file_get_contents(__DIR__ . '/Backups.php');
+check(array_filter(['NOT_COPIED', 'KEPT', 'EXPORT_SKIPPED'], static fn (string $list): bool => preg_match("/public const {$list} = \[[^\]]*'agent_proposals'/", $backups) !== 1) === [] && str_contains((string) file_get_contents(__DIR__ . '/SiteSource.php'), "'agent_proposals' => 'left'") && str_contains((string) file_get_contents(__DIR__ . '/Schema.php'), "'agent_proposals' => ["), 'agent_proposals: left out of the backups, the export and the source; in MySQL\'s catalog');
+// A site opened from its files at each request, as the entry opens it (test-standalone.php's part 16).
+$prDir = $tmp . '/proposals';
+mkdir($prDir . '/site', 0775, true);
+$prDb = TestDb::open('sqlite:' . $prDir . '/wge.sqlite');
+$prAccounts = new Accounts($prDb, $now, hashOptions: ['cost' => 4]);
+foreach (['admin' => 'admin', 'second' => 'admin', 'editor' => 'editor'] as $name => $role) {
+    $prAccounts->addUser($name, $role, $name . '-password-1');
+}
+$prKeys = new AccessKeys($prDb, $prAccounts, $now);
+$prProposals = new Proposals($prDb, $now);
+$prOperator = static fn (string $key): string => $key === 'nameEn' ? 'Fest' : '';
+$prRedirects = new Redirects($prDb);
+$prOpen = static function () use ($packages, $prDir, $prDb, $format, $prOperator, $origin, $host, $prRedirects): array|string {
+    $screen = SiteAdmin::readScreen($prDir . '/' . SiteAdmin::FILE);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $prDir, $prDir . '/site', 'http://127.0.0.1:8771/', $prDb, $format, SiteAdmin::merged($prOperator, $screen), [$origin], '', [$host], new Schedules($prDb), new Cron($prDb, $prDir), new Backups($prDb, $prDir, $prDir . '/site', settingsFile: SiteAdmin::FILE), redirects: $prRedirects);
+};
+$prAudit = $prDir . '/audit.jsonl';
+$prSa = static function () use ($prOpen, $prAccounts, $prDb, $packages, $prDir, $origin, $prAudit, $now, $prOperator, $prKeys, $prProposals): Standalone {
+    $opened = $prOpen();
+    return new Standalone($prAccounts, $opened['api'], $prDb, $packages, $prDir . '/site', [$origin], $prAudit, $now, copySamples: $opened['copySamples'], theme: $opened['theme'], siteAdmin: new SiteAdmin($prDir, $prOperator, $prOpen, $prDb, $packages . '/source'), accessKeys: $prKeys, proposals: $prProposals);
+};
+$prJson = ['x-wge-request' => '1', 'content-type' => 'application/json'];
+$prJar = [];
+$pr = static function (string $method, string $target, ?array $body = null, string $as = 'admin') use ($prSa, &$prJar, $prJson, $host, $origin): array {
+    $sa = $prSa();
+    if (!isset($prJar[$as])) {
+        [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $as, 'password' => $as . '-password-1']), ['host' => $host, 'origin' => $origin] + $prJson);
+        preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'] ?? '', $m);
+        $prJar[$as] = $m[1] ?? '';
+    }
+    [$status, , $out] = $sa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), ['host' => $host, 'cookie' => 'wge-session=' . $prJar[$as]] + ($method === 'POST' ? $prJson + ['origin' => $origin, 'sec-fetch-site' => 'same-origin'] : []));
+    return [$status, json_decode($out, true)];
+};
+$prKey = static function (string $user, string $scope, bool $manage = true) use ($prAccounts, $prDb, $prKeys, &$clock): string {
+    $token = $prAccounts->openVerified($user)['token'];
+    $prDb->prepare('UPDATE session_info SET confirmed_at = ? WHERE token_hash = ?')->execute([$clock, hash('sha256', $token)]);
+    $made = $prKeys->issue($user, Accounts::ROLES['admin'], 'an agent of ' . $user, $scope, 30, $token, $manage);
+    return $made['secret'] ?? throw new \RuntimeException('no key: ' . json_encode($made));
+};
+$prTool = static function (string $key, string $name, array $arguments = []) use ($rpc, $prSa): array {
+    $said = $rpc(['jsonrpc' => '2.0', 'id' => 9, 'method' => 'tools/call', 'params' => ['name' => $name, 'arguments' => (object) $arguments]], $key, [], '/api/mcp', $prSa())[3];
+    return [$said['result']['isError'] ?? null, $said['result']['structuredContent'] ?? $said['error'] ?? null];
+};
+$prNames = static fn (string $key): array => array_column($rpc(['jsonrpc' => '2.0', 'id' => 9, 'method' => 'tools/list'], $key, [], '/api/mcp', $prSa())[3]['result']['tools'] ?? [], 'annotations', 'name');
+$prLines = static fn (): array => array_map(static fn (string $l): array => array_diff_key(json_decode($l, true), ['at' => 1]), is_file($prAudit) ? file($prAudit, FILE_IGNORE_NEW_LINES) : []);
+$proposing = ['list_proposals', 'propose_backup', 'propose_redirects_delete', 'propose_settings', 'propose_theme', 'withdraw_proposal'];
+$prEdit = $prKey('admin', 'edit');
+$prRead = $prKey('admin', 'read');
+$names = $prNames($prEdit);
+check(array_values(array_intersect(array_keys($names), $proposing)) !== [] && array_diff($proposing, array_keys($names)) === [], 'an admin\'s key that reads their screens and writes drafts: the tools that propose: ' . json_encode(array_keys($names)));
+check(array_intersect(array_keys($prNames($prRead)), $proposing) === [] && array_intersect(array_keys($prNames($prKey('admin', 'publish', false))), $proposing) === [] && array_intersect($toolNames($managePublish), $proposing) === [], 'not of a key made to read only, of one without the admins\' screens, nor where the server has no place for them');
+check($names['list_proposals']['readOnlyHint'] === true && $names['propose_settings']['readOnlyHint'] === false && $names['propose_settings']['destructiveHint'] === false, 'their hints');
+$said = static fn (string $key): string => $rpc(['jsonrpc' => '2.0', 'id' => 9, 'method' => 'initialize', 'params' => new stdClass()], $key, [], '/api/mcp', $prSa())[3]['result']['instructions'];
+check(str_contains($said($prEdit), 'never what a page or a message says') && !str_contains($said($prRead), 'propose_'), 'initialize says where a change waits, to such a key only');
+// The site as its admin set it up, on the screen.
+[$status, $set] = $pr('POST', '/api/settings', ['settings' => ['name' => '合成の祭', 'blogTitle' => '日記', 'tagManager' => ''], 'expectedHash' => null]);
+check($status === 200, 'the site is set up: ' . json_encode($set, JSON_UNESCAPED_UNICODE));
+$files = static fn (): array => array_map(static fn (string $f): ?string => is_file($prDir . '/' . $f) ? hash_file('sha256', $prDir . '/' . $f) : null, ['site.json', 'theme.json']);
+$asWere = $files();
+// A change of the settings: put there, nothing changed; only what differs, with the values now.
+$before = count($prLines());
+[$err, $out] = $prTool($prEdit, 'propose_settings', ['settings' => ['name' => ' 合成の祭 2027 ', 'blogTitle' => '日記'], 'note' => "年を\n入れる"]);
+check($err === false && $out['proposal']['kind'] === 'settings' && $out['proposal']['wanted'] === ['name' => '合成の祭 2027'] && $out['proposal']['note'] === '年を 入れる' && $out['proposal']['key'] === 'an agent of admin' && $out['now'] === ['name' => '合成の祭'] && str_contains($out['message'], 'Nothing has changed yet'), 'propose_settings: ' . json_encode($out, JSON_UNESCAPED_UNICODE));
+$settingsId = $out['proposal']['id'] ?? 0;
+check($files() === $asWere && array_slice($prLines(), $before) === [['actor' => 'admin', 'path' => '/api/agent-proposals', 'status' => 200, 'via' => 'mcp:' . $prKeys->verify($prEdit)['key']['id'], 'kind' => 'settings']], 'nothing of the site changed; the record says which key asked: ' . json_encode(array_slice($prLines(), $before)));
+foreach ([
+    'the same again' => [['settings' => ['name' => '合成の祭 2027']], 'same'],
+    'nothing differs' => [['settings' => ['name' => '合成の祭']], 'unchanged'],
+    'one the operator gives' => [['settings' => ['nameEn' => 'Other']], 'invalid-arguments'],
+    'the kind of the site' => [['settings' => ['blogTitle' => '']], 'invalid-arguments'],
+    'a script\'s ID' => [['settings' => ['tagManager' => 'GTM-ABC123']], 'invalid-arguments'],
+    'who owns the site' => [['settings' => ['verification' => 'abc']], 'invalid-arguments'],
+    'a zone there is not' => [['settings' => ['timeZone' => 'Mars/Base']], 'invalid-arguments'],
+    'a value a save would refuse' => [['settings' => ['icon' => 'javascript:alert(1)']], 'invalid-arguments'],
+    'a name with a mark that turns the writing' => [['settings' => ['name' => "合成\u{202E}の祭"]], 'invalid-arguments'],
+    'a note too long' => [['settings' => ['name' => 'x'], 'note' => str_repeat('あ', 201)], 'invalid-arguments'],
+    'a note with a mark that turns the writing' => [['settings' => ['name' => 'x'], 'note' => "a\u{202E}b"], 'invalid-arguments'],
+] as $what => [$arguments, $reason]) {
+    [$err, $out] = $prTool($prEdit, 'propose_settings', $arguments);
+    check($err === true && $out['reason'] === $reason, "propose_settings, {$what}: {$reason}: " . json_encode($out, JSON_UNESCAPED_UNICODE));
+}
+// Of the theme: by each value's place, the whole as the renderer takes it; never the fonts.
+[$err, $out] = $prTool($prEdit, 'propose_theme', ['theme' => ['color.primary' => '#123456', 'radius' => '0.5rem', 'decor.shadow' => 'none']]);
+check($err === false && $out['proposal']['wanted'] === ['color.primary' => '#123456', 'decor.shadow' => 'none'] && $out['now'] === ['color.primary' => '#0b57d0', 'decor.shadow' => ''], 'propose_theme: ' . json_encode($out));
+$themeId = $out['proposal']['id'] ?? 0;
+foreach ([['color.primary' => 'red;}'], ['color.primary' => ''], ['color.nope' => '#000000'], ['font.stylesheet' => 'https://evil.example/a.css'], ['font.body' => 'x'], ['a.b.c' => 'x'], ['color' => '#000000'], []] as $theme) {
+    [$err, $out] = $prTool($prEdit, 'propose_theme', ['theme' => (object) $theme]);
+    check($err === true && in_array($out['reason'], ['invalid-arguments', 'unchanged'], true), 'propose_theme refused: ' . json_encode([$theme, $out]));
+}
+[$err, $out] = $prTool($prEdit, 'propose_redirects_delete', ['from' => ['/nowhere/']]);
+check($err === true && $out['reason'] === 'invalid-arguments' || ($out['reason'] ?? '') === 'not-found', 'propose_redirects_delete: only addresses sent on now: ' . json_encode($out));
+$prRedirects->add([['from' => '/2025/old/', 'kind' => 'page', 'id' => 'about']], 'import', null, $clock);
+[$err, $out] = $prTool($prEdit, 'propose_redirects_delete', ['from' => ['/2025/old/', '/2025/old/']]);
+check($err === false && $out['proposal']['wanted'] === ['from' => ['/2025/old/']], 'propose_redirects_delete: each once: ' . json_encode($out));
+[$err, $out] = $prTool($prEdit, 'propose_backup');
+check($err === false && $out['proposal']['kind'] === 'backup' && $out['proposal']['wanted'] === [], 'propose_backup: ' . json_encode($out));
+$backupId = $out['proposal']['id'] ?? 0;
+// What the agent sees waits, and what the admin does on the screen: their own only.
+[, $mine] = $prTool($prEdit, 'list_proposals');
+[$status, $shown] = $pr('GET', '/api/agent-proposals');
+check($status === 200 && $shown['proposals'] === $mine['proposals'] && array_column($mine['proposals'], 'kind') === ['settings', 'theme', 'redirects-delete', 'backup'], 'the same list for the agent and on the screen, the oldest first: ' . json_encode(array_column($mine['proposals'], 'kind')));
+[, $other] = $pr('GET', '/api/agent-proposals', null, 'second');
+[$status2] = $pr('GET', '/api/agent-proposals', null, 'editor');
+[$status3] = $pr('POST', "/api/agent-proposals/{$settingsId}/dismiss", [], 'second');
+check($other['proposals'] === [] && $status2 === 403 && $status3 === 404, 'another admin\'s: neither seen nor set aside; an editor: 403');
+// The press: the screen's own way with the change put in, then "done". (What the page sends is proposals-core.mjs's.)
+[, $read] = $pr('GET', '/api/settings');
+$free = array_diff_key($read['settings'], array_flip($read['fixed']));
+[$status, $saved] = $pr('POST', '/api/settings', ['settings' => ['name' => '合成の祭 2027'] + $free, 'expectedHash' => $read['hash']]);
+[$status2] = $pr('POST', "/api/agent-proposals/{$settingsId}/done", []);
+[$status3] = $pr('POST', "/api/agent-proposals/{$settingsId}/done", []);
+check($status === 200 && $saved['settings']['name'] === '合成の祭 2027' && $status2 === 200 && $status3 === 404, 'pressed: the settings changed, and it waits no more: ' . json_encode([$status, $status2, $status3]));
+[$status] = $pr('POST', "/api/agent-proposals/{$themeId}/dismiss", []);
+[$err] = $prTool($prEdit, 'withdraw_proposal', ['proposal' => $backupId]);
+[$err2, $out2] = $prTool($prEdit, 'withdraw_proposal', ['proposal' => $backupId]);
+check($status === 200 && $err === false && $err2 === true && $out2['reason'] === 'not-found' && array_column($prTool($prEdit, 'list_proposals')[1]['proposals'], 'kind') === ['redirects-delete'] && $files()[1] === null, 'set aside, and taken back: neither waits, and the theme is as it was');
+// No key presses: the ways are no tool's, whatever the key.
+$row = $prKeys->verify($prKey('admin', 'publish'));
+$beyond = [];
+foreach ([['GET', '/api/agent-proposals'], ['POST', '/api/agent-proposals/1/done'], ['POST', '/api/agent-proposals/1/dismiss'], ['POST', '/api/settings'], ['POST', '/api/theme'], ['POST', '/api/backups'], ['POST', '/api/redirects/delete']] as [$method, $path]) {
+    $beyond[] = $asKey->invoke($prSa(), $row['account'], $row['key'], $host, $method, $path, $method === 'POST' ? [] : null)[0];
+}
+check(array_unique($beyond) === [403], 'a key presses none, and lists none by the screen\'s way: ' . json_encode($beyond));
+// At most so many; one goes with its key, with its time, and with its owner's being an admin.
+for ($i = 1; $i < Proposals::MAX; $i++) {
+    $prProposals->add('admin', $prKeys->verify($prEdit)['key']['id'], 'settings', ['name' => "合成 {$i}"], '');
+}
+[$err, $out] = $prTool($prEdit, 'propose_backup');
+check($err === true && $out['reason'] === 'too-many' && count($prProposals->list('admin')) === Proposals::MAX, 'one more than ' . Proposals::MAX . ': refused: ' . json_encode($out));
+$secondKey = $prKey('second', 'edit');
+$prTool($secondKey, 'propose_backup');
+check(count($prProposals->list('second')) === 1, 'another admin\'s agent asks that admin');
+$prAccounts->setRole('second', 'editor');
+[, $out] = $prTool($secondKey, 'propose_backup');
+check(($out['code'] ?? null) === -32602 && $pr('GET', '/api/agent-proposals', null, 'second')[0] === 403, 'their owner no longer an admin: no such tool, and no list');
+$prKeys->removeAll('second');
+check($prProposals->list('second') === [], 'their key deleted: what it asked for waits no more');
+$clock += Proposals::KEEP_MS + 1;
+check($prProposals->list('admin') === [], 'past its time: forgotten');
+$fresh = $prKey('admin', 'edit');
+[$err] = $prTool($fresh, 'propose_backup');
+check($err === false && (int) $prDb->query('SELECT COUNT(*) FROM agent_proposals')->fetchColumn() === 1, 'the next one put there takes the forgotten rows away');
+$prDb = $prAccounts = $prKeys = $prProposals = $prRedirects = $prSa = $prOpen = null;
 
 $db = null;
 $sa = null;

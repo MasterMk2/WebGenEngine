@@ -604,6 +604,10 @@ $ways = [
     // Someone's access keys, seen and deleted by an admin (mcp.md §3.2).
     ['GET', '/api/users/nobody/access-keys', 'admin'],
     ['POST', '/api/users/nobody/access-keys/0123456789abcdef/delete', 'admin'],
+    // What one's AI agents ask one to change (mcp.md §5.2).
+    ['GET', '/api/agent-proposals', 'admin'],
+    ['POST', '/api/agent-proposals/1/done', 'admin'],
+    ['POST', '/api/agent-proposals/1/dismiss', 'admin'],
     ['GET', '/api/setup', 'open'],
     ['POST', '/api/setup/check', 'open'],
     ['POST', '/api/setup', 'open'],

@@ -59,6 +59,11 @@ final class Schema
             'CREATE INDEX IF NOT EXISTS access_keys_user ON access_keys (user)',
             'ALTER TABLE access_keys ADD COLUMN manage INTEGER NOT NULL DEFAULT 0',
         ],
+        // Proposals.php (docs/design/mcp.md §5.2)
+        'agent_proposals' => [
+            "CREATE TABLE IF NOT EXISTS agent_proposals ( id INTEGER PRIMARY KEY, user TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE, key_id TEXT NOT NULL, kind TEXT NOT NULL, wanted TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', made_at INTEGER NOT NULL )",
+            'CREATE INDEX IF NOT EXISTS agent_proposals_user ON agent_proposals (user)',
+        ],
         // ExternalLogin.php
         'external_flows' => [
             "CREATE TABLE IF NOT EXISTS external_flows ( state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, purpose TEXT NOT NULL CHECK (purpose IN ('login', 'reauth')), session_hash TEXT, origin TEXT NOT NULL, base TEXT NOT NULL, next TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', device TEXT, created_at INTEGER NOT NULL )",

@@ -39,7 +39,7 @@
   "access-keys.scope.publish": "Up to publishing",
   "access-keys.scope.publish-hint": "Editing drafts, plus publishing, unpublishing, scheduling and deleting. The agent can publish to the site without anyone checking.",
   "access-keys.form.manage": "Also let it read administrators’ screens",
-  "access-keys.form.manage-hint": "It can read site settings, editions, the list of users, contact form messages, form rules, plugins, the list of backups, the server’s state and more. It cannot change them. Contact form messages hold personal data of people outside, which is sent to the agent’s provider.",
+  "access-keys.form.manage-hint": "It can read site settings, editions, the list of users, contact form messages, form rules, plugins, the list of backups, the server’s state and more. It cannot change them. A key that is not read-only can prepare changes to the site settings and so on, which are made only when you press them under “Changes from AI waiting for you” on Home. Contact form messages hold personal data of people outside, which is sent to the agent’s provider.",
   "access-keys.scope.with-manage": "{scope}, plus reading administrators’ screens",
   "access-keys.form.days": "Expires after",
   "access-keys.days.30": "30 days",

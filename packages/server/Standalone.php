@@ -280,6 +280,11 @@ final class Standalone
         // another. The admins' ways are never a key's (AccessKeys::lets), and no tool asks these (MCP_WAYS).
         ['GET', '#^/api/users/' . Accounts::NAME . '/access-keys$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/access-keys/[0-9a-f]{16}/delete$#D', 'admin'],
+        // What one's AI agents ask one to change (Proposals, mcp.md §5.2): one's own only, listed for the
+        // home screen; "done" once the screen's own way changed it, "dismiss" to set it aside. Neither
+        // changes the site, and neither is a key's (no tool asks them): the press is a person's.
+        ['GET', '#^/api/agent-proposals$#D', 'admin'],
+        ['POST', '#^/api/agent-proposals/\d{1,9}/(?:done|dismiss)$#D', 'admin'],
         // WebGenEngine's own updates (Updates.php, updates.md §9): seen and looked for by admins;
         // switching to a version and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/updates$#D', 'admin'],
@@ -638,6 +643,8 @@ final class Standalone
          * under /api/account/access-keys and the way in at /api/mcp (Mcp.php). Null: those answer 404.
          */
         private readonly ?AccessKeys $accessKeys = null,
+        /** What AI agents ask an admin to change (mcp.md §5.2), beside the access keys. Null: no such tools, and 404. */
+        private readonly ?Proposals $proposals = null,
     ) {
         $this->editionCode = $editionCode ?? $edition !== null;
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
@@ -1056,6 +1063,7 @@ final class Standalone
             packages: $this->packages,
             theme: $this->theme,
             version: class_exists(Updates::class, false) ? Updates::VERSION : '',
+            proposals: $this->proposals === null ? null : $this->proposalOf(...),
         );
         [$status, $more, $out] = $mcp->handle($body, $headers);
         return [$status, $more + ($out === '' ? [] : ['Content-Type' => 'application/json; charset=utf-8']) + self::HEADERS, $out];
@@ -1100,6 +1108,38 @@ final class Standalone
         $reply = $this->gated($method, $path, $input === null ? '' : json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $headers, $route, null, $account, true, $key);
         // Every way a tool asks answers JSON; anything else (a file, a stream) is never handed on.
         return [$reply[0], is_string($reply[2]) && str_starts_with($reply[1]['Content-Type'] ?? '', 'application/json') ? $reply[2] : '{"ok":false,"reason":"not-json"}'];
+    }
+
+    /**
+     * What Mcp's tools do with an admin's waiting changes (Proposals, mcp.md §5.2): "add" ($input: kind,
+     * wanted, note), "list", "drop" ($input: id). Only for an admin's key that reads the admins' screens
+     * (its tools are listed to no other; asked again here). Nothing of the site changes; what was put
+     * there or taken back is in the record of changes, with the key.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function proposalOf(string $do, array $account, array $key, array $input = []): array
+    {
+        if (!in_array('admin', $account['can'], true) || ($key['manage'] ?? false) !== true || ($do !== 'list' && $key['scope'] === 'read')) {
+            return [403, ['ok' => false, 'reason' => 'forbidden']];
+        }
+        if ($do === 'list') {
+            return [200, ['ok' => true, 'proposals' => $this->proposals->list($account['name'])]];
+        }
+        if ($do === 'drop') {
+            $gone = $this->proposals->drop($account['name'], $input['id']);
+            $this->auditMore = ['via' => 'mcp:' . $key['id']];
+            $this->record($account['name'], "/api/agent-proposals/{$input['id']}/withdraw", $gone ? 200 : 404);
+            return $gone ? [200, ['ok' => true]] : [404, ['ok' => false, 'reason' => 'not-found', 'message' => 'No such change is waiting: list_proposals lists them.']];
+        }
+        $added = $this->proposals->add($account['name'], $key['id'], $input['kind'], $input['wanted'], $input['note']);
+        $this->auditMore = ['via' => 'mcp:' . $key['id'], 'kind' => $input['kind']];
+        $this->record($account['name'], '/api/agent-proposals', is_array($added) ? 200 : 409);
+        return is_array($added) ? [200, ['ok' => true, 'proposal' => $added]] : [409, ['ok' => false, 'reason' => $added, 'message' => match ($added) {
+            'same' => 'The same change is waiting already (list_proposals).',
+            'too-many' => 'Too many changes are waiting (' . Proposals::MAX . '): the owner presses or sets some aside first, or withdraw_proposal takes back one.',
+            default => 'The change is too large.',
+        }]];
     }
 
     /**
@@ -1328,6 +1368,17 @@ final class Standalone
         // One's own access keys for AI agents (mcp.md §3.1), before the other ways under /api/account/.
         if ($target === '/api/account/access-keys' || str_starts_with($target, '/api/account/access-keys/')) {
             return $this->accessKeysWay($method, $target, $body, $headers, (string) $token, $account);
+        }
+        // What one's AI agents ask one to change (mcp.md §5.2).
+        if ($target === '/api/agent-proposals' || str_starts_with($target, '/api/agent-proposals/')) {
+            if ($this->proposals === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            if ($method === 'GET') {
+                return self::json(200, ['ok' => true, 'proposals' => $this->proposals->list($account['name'])]);
+            }
+            return preg_match('#^/api/agent-proposals/(\d{1,9})/(?:done|dismiss)$#D', $target, $m) === 1 && $this->proposals->drop($account['name'], (int) $m[1])
+                ? self::json(200, ['ok' => true]) : self::json(404, ['ok' => false, 'reason' => 'not-found']);
         }
         if ($target === '/api/account' || str_starts_with($target, '/api/account/')) {
             return $this->own($target, $body, $headers, (string) $token, $account);
