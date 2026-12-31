@@ -168,7 +168,7 @@ function wgi_notices($rows, $limited)
         $notices[] = array('id' => $id, 'state' => 'warn', 'title' => $title, 'fix' => $fix);
     };
     // Rows said below, or of no matter to WebGenEngine (it packs and reads its own archives, takes no
-    // upload through $_FILES, has its own stand-in for sodium, and so on).
+    // upload through $_FILES, checks signatures without sodium, and so on).
     $known = array(
         'ext' => array('mbstring', 'json', 'dom', 'xmlreader', 'fileinfo', 'sodium', 'openssl', 'curl', 'zip', 'phar', 'zlib', 'intl', 'exif', 'iconv'),
         'ini' => array('memory_limit', 'max_execution_time', 'upload_max_filesize', 'post_max_size', 'max_file_uploads', 'file_uploads', 'raise-memory', 'extend-time'),
