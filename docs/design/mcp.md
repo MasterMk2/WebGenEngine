@@ -160,7 +160,7 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 
 道具は、決まった (メソッド, 道, 本文) を 1 つか 2 つ呼ぶ。1 つずつ、Cookie の道と同じ判定を通す（`Standalone` の中で切り出した 1 か所。Cookie の道もそこを通る）：
 
-1. `routeOf(メソッド, 道)`（表に無ければ 403）。そのうえで、道具が呼ぶ (メソッド, 道) の許可リスト（`Standalone::MCP_WAYS`）に無ければ 403（レビューの情報 a で足した多重の守り。範囲と役割が通しても、道具が呼ばない道（お問い合わせ・下書きを見せるリンク・画像の削除・ほかの人が開いているページ・依頼の差し戻しなど）にはキーで届かない。道具を足すときは、その道もここに足す）
+1. `routeOf(メソッド, 道)`（表に無ければ 403）。そのうえで、道具が呼ぶ (メソッド, 道) の許可リスト（`Standalone::MCP_WAYS`）に無ければ 403（レビューの情報 a で足した多重の守り。範囲と役割が通しても、道具が呼ばない道（お問い合わせ・下書きを見せるリンク・画像の削除・ほかの人が開いているページ・カテゴリーの削除など）にはキーで届かない。道具を足すときは、その道もここに足す）
 2. 要るもの：表の 3 つ目、公開中のページなら 4 つ目の値
 3. キーで許すもの：`read` は GET だけ・`edit` のみ、`edit` は `edit`、`publish` は `edit` と `publish`。持ち主の `can` との共通部分で判定する。`open`・`signed-in` の道（アカウント）は道具の一覧に無い
    - 実装（`AccessKeys::lets`）：閉じる側に倒した。`signed-in`（自分のアカウント）と `admin` は、どの範囲でも、持ち主がだれでも通さない。表に将来足される知らない値も通さない。`open` は GET だけを読み取りとして通す（`site_info` が呼ぶ `GET /api/ping` は表では `open`）。役割で断るときは今までどおりの 403 `forbidden`（`need`）、役割は足りてキーの範囲で断るときは 403 `forbidden` に `need` と `scope`（キーの範囲）と、その旨の `message`（`auth.key-scope`）
@@ -192,6 +192,9 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 | `withdraw_review` | edit | POST `/api/pages/{id}/withdraw` | 依頼の取り下げ |
 | `publish_page` | publish | POST `/api/pages/{id}/publish` | 下書きの版（`revision`）を公開 |
 | `unpublish_page` | publish | GET `/draft` → POST `/api/pages/{id}/undo-publish`（`unpublish: true`） | 公開をやめる（下書きと版は残る） |
+| `undo_publish`（2027-01-01） | publish | POST `/api/pages/{id}/undo-publish`（`versionId`） | 直前の公開を取り消して、1 つ前の公開に戻す（前が無ければ非公開）。公開中の版の番号を渡し、違えば 409 `not-live` |
+| `return_review`（2027-01-01） | publish | POST `/api/pages/{id}/reject` | 公開の依頼を、理由を付けて差し戻す |
+| `create_term`・`update_term`（2027-01-01） | publish | POST `/api/terms`・`/api/terms/{番号}` | カテゴリーとタグの作成と、名前・親・説明の変更（使っている公開中の記事がすぐ変わる）。`parent` は 0 で「親なし」 |
 | `schedule_page`・`unschedule_page` | publish | POST `/api/pages/{id}/schedule`・`/unschedule` | 予約の公開と取り消し |
 | `delete_page`・`restore_page` | publish | POST `/api/pages/{id}/delete`・`/restore` | 削除（公開中は断られる）と元に戻す |
 | `list_unpublished` | publish（か `manage`） | GET `/api/unpublished` | サイトに出ていない下書き |
@@ -210,7 +213,14 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 | `list_plugins`・`list_backups`・`list_redirects`・`list_imports` | admin | GET `/api/plugins`・`/backups`・`/redirects`・`/import` | 一覧 |
 | `get_server_state` | admin | GET `/api/security`・`/updates`・`/cron`・`/limits`・`/notices/mail` | セキュリティの状態・更新・定期実行・PHP の上限・メールの送信 |
 
-道具には MCP の注記（`readOnlyHint`・`destructiveHint`・`idempotentHint`・`openWorldHint: false`）を付ける。`delete_page`・`unpublish_page` は `destructiveHint: true`。
+2027-01-01 に足した 4 つで決めたこと：
+
+- どれも、編集者が画面でできる操作。前に発行した「公開まで」のキーにも、更新すると出る（範囲は増やしていない。「公開まで」の説明の中の操作なので）
+- 差し戻しは、公開サイトを変えず、依頼し直せば戻る。依頼された版の公開（`publish_page` に `request` を渡すこと）は、前と同じく道具にしない。人が画面で見て公開する
+- カテゴリーとタグの削除（`/api/terms/{番号}/delete`）は道具にしない。元に戻す道が無く、使っている記事から外れるため。`MCP_WAYS` にも入れない
+- 書き手のキー・「下書きの編集まで」のキーには出ない（道と権限の表が `publish`）
+
+道具には MCP の注記（`readOnlyHint`・`destructiveHint`・`idempotentHint`・`openWorldHint: false`）を付ける。`delete_page`・`unpublish_page`・`undo_publish` は `destructiveHint: true`。
 
 実装で決めたこと（2026-12-18）：
 
@@ -307,7 +317,7 @@ Cookie は読まない・出さない（GET・DELETE の 405 でも、切れた�
 - part 1：キーで許すもの（`AccessKeys::lets`。`signed-in`・`admin`・open の POST・知らない値は、どの範囲でも通さない）、選べる範囲、名前、キーの見出し（Bearer・値だけ・`X-API-Key`・両方同じ・違えば断る・Basic は無視）、`REDIRECT_HTTP_AUTHORIZATION`
 - part 2：キーの道。一覧（`scopes`・`endpoint`・`max`）、ログイン前は 401、本人確認の前は 403 `reauth`、名前・範囲・日数の誤り（本人確認より先）、書き手の `publish`、発行の答えにだけキー、表にはハッシュだけ、一覧にキーもハッシュも無い、変更の記録、20 個まで、他人のキーの削除は 404、削除してから 404、期限を過ぎると一覧から消える、設定待ちは発行できない、キーの無い `Standalone` は 404
 - part 3：入口。キー無し 401（`WWW-Authenticate`、`id` の無い JSON-RPC の誤り、`wge` 無し、見出し）、作っていない・形の違う・期限切れ・削除済み・持ち主が無効のキーがどれも同じ 401 `bad-key`（答えが 1 バイトも違わない）、無効を戻すと使える、`Origin`（よそ・`null` は 403、編集画面は通る）、よその `Host` は 403、有効なセッションの Cookie だけでは 401 `no-key`、切れたセッションの Cookie を付けても `Set-Cookie` が無い、GET・DELETE は 405（`Allow: POST`）、JSON でない 415、まとめ送り -32600、壊れた JSON -32700、JSON-RPC でない・id が小数は -32600、知らないメソッド -32601、通知と応答は 202 で本文なし、`MCP-Protocol-Version`、`initialize` の版の交渉と答えの形（生の JSON で）、`ping` は `{}`、`params` の並びは -32602、断りの言葉は言語の Cookie では変わらず `x-wge-lang` で変わる、フォルダの下（`/cms/api/mcp`、一覧の `endpoint` も）、設定待ちは 403 `enroll`
-- part 4：道具の一覧が範囲と役割で絞られる（読み取りのみ 11・下書きの編集まで 17・公開まで 24。管理者のキーでも増えない）、注記と `inputSchema`、範囲の外の道具と無い道具は -32602、役割を下げると公開の道具が消えて呼べず、戻すと戻る
+- part 4：道具の一覧が範囲と役割で絞られる（読み取りのみ 12・下書きの編集まで 18・公開まで 30。管理者のキーでも増えない）、注記と `inputSchema`、範囲の外の道具と無い道具は -32602、役割を下げると公開の道具が消えて呼べず、戻すと戻る
 - part 5：道具の動き。`site_info`、`source_guide`（部品の数・属性・置ける所・色・大きさ）、`get_page` はページを作らない、`create_page`（作る・既にあれば `exists`・間に作られたら `exists`・読めないソースは 422 と行と列とパーサーの言葉・データ）、`save_draft`（版・変更の記録の `actor` と `via: mcp:<id>`・409 `conflict` と相手の下書き・422）、読むだけでは記録しない、`publish_page`、公開中のページの `set_page_meta` は `edit` のキーで 403（`need: publish`・`scope: edit`）、書き手のキーでは役割の 403、`publish` のキーで通る、`stale`、`revision` が要る、`delete_page`（公開中は断る）・`unpublish_page`（2 回目は `not-live`）・削除済みの `get_page` と `create_page`・`list_deleted_pages`・`restore_page`、`request_review`・`list_reviews`・`withdraw_review`、`set_post_terms`・`list_terms`、ほかの読む道具（`text` が `structuredContent` と同じ JSON）、`get_version`、`schedule_page`・`unschedule_page`、引数の誤り 7 通り、使った時刻は 1 分に 1 回
 - part 6：`GET …/draft` が無いページを作らない（行の数が変わらない）、7 種類（題名の無いトップ・対訳・サイトのページ・記事・ヘッダー・作成した共通パーツ・データ）で `POST …/load` と答えが同じ、削除済みは 404 `deleted`、表の行
 - part 7：ログアウトとほかの端末のログアウトではキーが残り、自分のパスワードの変更・管理者のパスワードの再設定・無効化・2 段階認証を外す（管理者・運営者のファイル・`resetSecondFactor`）・管理者がパスキーを外す・2 段階認証の設定・外のアカウントの役割が外されたときに消える
