@@ -1,7 +1,7 @@
 # WebGenEngine の自動更新：署名つきの配布と、異常時の自動の巻き戻し（単独の形、v0）
 
-- **2026-12-31：署名を ML-DSA-87（耐量子）に替えた**（§3・§10、post-quantum.md）。新しい版が信じるのは ML-DSA-87 の鍵だけ。当面は 0.10.0 までの版のために Ed25519 でも署名する。**本番の ML-DSA-87 の鍵はまだ無い**：`Updates::KEYS` に公開鍵の入っていない行だけがあり、入れるまで一式・インストーラー・更新は作れない（§10 の「次のリリースの前に」）
-- 状態: 試作→本番鍵登録済み（2026-12-13）。2026-12-11 に仕組みを実装し、2026-12-13 に本番の署名鍵（主鍵 `release-2026` と予備鍵 `backup-2026`）の公開鍵を `Updates::KEYS` に登録した。秘密鍵はリポジトリ外（権限 `0600`）で保管し、GitHub や CI には置かない。初回の GitHub リリース公開は持ち主の承認待ち
+- **2026-12-31：署名を ML-DSA-87（耐量子）に替えた**（§3・§10、post-quantum.md）。新しい版が信じるのは ML-DSA-87 の鍵だけ。当面は 0.10.0 までの版のために Ed25519 でも署名する。本番の ML-DSA-87 の鍵は同じ日に持ち主が作り、公開鍵を `Updates::KEYS` に入れた（§10）
+- 状態: 試作→本番鍵登録済み（2026-12-13）。2026-12-11 に仕組みを実装し、2026-12-13 に本番の署名鍵（主鍵 `release-2026` と予備鍵 `backup-2026`）の公開鍵を `Updates::KEYS` に登録した。2026-12-31 に、信じる鍵を ML-DSA-87 の主鍵 `release-2027` と予備鍵 `backup-2027` に替えた（§10）。秘密鍵はリポジトリ外（権限 `0600`）で保管し、GitHub や CI には置かない。初回の GitHub リリース公開は持ち主の承認待ち
 - 実装: `packages/server/Updates.php`（署名の検証・目録・取得・展開・自己試験・切り替え・試用・巻き戻し・状態）、`packages/server/MlDsa.php` と `packages/pqcrypto-compat/`（同梱の純 PHP の ML-DSA）、`tools/build-update.php`（パッケージと署名つきの目録を作る。署名する側は `tools/mldsa-key.php` と `tools/pqcrypto-compat/` で、一式には入れない）、`tools/build-rental.php`（`Updates.php` と同梱の実装を一式に入れる・`index.php` の見張り・`autoUpdate` の設定・版と鍵の書き込み）、`Integrity.php`（版のフォルダの照合と一覧の署名）、`Security.php`（項目）、`Standalone.php`（道）、`Backups.php`（「更新前」のバックアップ）、`standalone-entry.php`（組み立て・cron・`--update`・`--rollback`・`--self-check`）。画面は `operations.html` の「WebGenEngine の更新」（`updates-ui.mjs`・`updates-core.mjs`）とセキュリティの画面の項目（`security-core.mjs`）
 - 元にした決定: 要件 R6（本体とプラグインは署名付きで自動更新し、異常があれば自動で元に戻す）、§5（署名を検証してから差し替える。旧版を残し、異常時は自動で戻す。sodium が無い環境に備えて純 PHP 実装を同梱する。展開は zip 拡張なしで動く方式）、§8 のリスク「自動更新と書き込み権限の衝突」、R7（ファイル数を少なく）、security-status.md §10 の 1・2、installer.md §18 の 3・7、standalone.md §8（一式の形）・§10.6（重い操作の前の再確認）、operations.md（cron とバックアップ）、wording.md（画面の言葉）
 - **持ち主の決定（2026-12-11）**: 配布元は GitHub の MasterMk2/WebGenEngine のリリース。署名の検証は sodium 拡張があればそれ、無ければ同梱の paragonie/sodium_compat（ISC）。sodium_compat の取得は承認済み。本番の鍵の作成とリリースの公開は、別に持ち主の承認が要る（**署名の方式は 2026-12-31 に ML-DSA-87 に替えた**。§3）
@@ -301,7 +301,7 @@ cron の 1 回（`Updates::cronStep`。`--cron` の最後、改ざん検知の�
 - ML-DSA-87 の鍵の作成と署名には拡張が要らない。Ed25519 の署名を足すときだけ、リリースを作る PC の PHP に sodium 拡張が要る
 - **公開鍵が 1 つも無い間は、`build-rental.php`・`build-installer.php`・`build-update.php` は何も作らずに止まる**（更新を受け取れない一式を配らないため）。試験や手元の確かめでは `--update-keys=<ファイル>` で鍵を渡す（`packages/server/fixtures/update-keys-tests.txt` は、秘密鍵を捨てた試験用の公開鍵）
 - `build-rental.php` に `--version=`・`--update-keys=<ファイル>`・`--update-source=<URL>` を足した（`Updates::stamp` が `Updates.php` の 3 行を書き換える。`--update-source` は https か、このパソコンの http だけ）。本番は `Updates::KEYS` に公開鍵を書いてから作る（**`KEYS` は 1 行に書く**。`stamp` と `build-update` は 1 行を読む）。試験は試験の中で作る鍵を `--update-keys` で入れる
-- **次のリリースの前に（持ち主がすること。1 回だけ）**：
+- **ML-DSA-87 の鍵の作り方（2026-12-31 に 1〜2 を済ませた）**：
   1. 主鍵と予備鍵を作る（リポジトリの外のフォルダで。名前は `KEYS` の行と同じにする）：
      - `php tools/build-update.php --make-key=<鍵フォルダ>/release-2027.secret --name=release-2027`
      - `php tools/build-update.php --make-key=<鍵フォルダ>/backup-2027.secret --name=backup-2027`
@@ -658,7 +658,7 @@ main を取り込んだあと、Docker の `php:8.3-apache`（PHP 8.3.36）で�
 - `Updates.php` の決まりを 1 つずつ壊した複製（part 11）に 4 つ足した：どの組の ML-DSA の鍵でも受ける、Ed25519 の鍵をまだ受ける、どの一覧でも公開済みの版とみなす、署名した一覧と突き合わせない。どれも試験が落ちる
 - `test-update-older.php` は 21 件（0.10.0 の実際のコードで。§10.1）。両方で署名した目録は 6,911 バイトで、上限の 64 KiB に収まる
 - `RELEASED` の 14 版の値は、公開済みの各リリースの `wge-update.json` を Ed25519 の公開鍵で確かめてから、その `checksums` を写した
-- 確かめていないこと：本番の鍵で署名した実際のリリースからの更新（鍵がまだ無い）、レンタルサーバーの実機での検証の時間
+- 確かめていないこと：本番の鍵で署名した実際のリリースからの更新、レンタルサーバーの実機での検証の時間
 
 ## 15. 統合するときの注意（主担当へ）
 
@@ -725,7 +725,7 @@ main を取り込んだあと、Docker の `php:8.3-apache`（PHP 8.3.36）で�
    - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（既定は `patch`。`security: true` は状態の画面で強く知らせるだけで、範囲は変えない）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
 2. **本番の鍵の作り方と保管**：誰がどの PC で `--make-key` を作るか、秘密鍵の保管（オフラインの媒体・パスワードマネージャ・ハードウェアキー）、予備の鍵を最初から 2 つ目として `KEYS` に入れておくか（漏れたときに、その鍵だけで署名した版で古い鍵を外せる）。鍵の名前の付け方
    - **決定（2026-12-13）**：持ち主の指示で主鍵 `release-2026` と予備鍵 `backup-2026` の 2 本をリポジトリ外（権限 `0600`）に作成し、両方の公開鍵を `Updates::KEYS` に登録した。秘密鍵はリポジトリおよび CI には置かず、持ち主がパスワードマネージャ／オフライン媒体へバックアップする
-   - **2026-12-31**：ML-DSA-87 の主鍵 `release-2027` と予備鍵 `backup-2027` を持ち主が作って登録する（手順は §10）。まだ作っていない
+   - **2026-12-31**：ML-DSA-87 の主鍵 `release-2027` と予備鍵 `backup-2027` を持ち主が作り、公開鍵を `Updates::KEYS` に登録した（手順は §10）
 3. **リリースの手順**：版の上げ方、タグ、`build-update.php` を回す場所（手元か CI か。CI に秘密鍵を置くかどうか）、`security` の付け方、リリースノート
    - **決定（2026-12-13）**：秘密鍵を GitHub に置かない方針（§13）どおり、手元で `tools/build-update.php` を実行して署名し、GitHub Releases（タグ `v<x.y.z>`）に `wge-update.json` と `wge-update-<x.y.z>.zip` を添付して公開する（§10）。初回の公開版と公開タイミングは持ち主の承認を得て行う
 4. **戻した版の扱い**：自動で戻した版は、自動では二度と当てない（管理者が「今すぐ更新」で再び試せる）。1 日後に 1 回だけ自動で試し直すか
