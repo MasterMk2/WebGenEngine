@@ -1,8 +1,9 @@
 <?php
 // Signing in with a passkey (WebAuthn) when the editor runs on its own (docs/design/passkey.md):
 // passkeys registered from one's own page, and signing in with one instead of a password and a
-// code. PHP and its openssl extension only: the CBOR browsers send is read here, as much of it as
-// WebAuthn needs, and COSE keys become keys openssl reads (ES256 on P-256, RS256).
+// code. The CBOR browsers send is read here, as much of it as WebAuthn needs, and COSE keys become
+// keys openssl reads (ES256 on P-256, ES384 on P-384, RS256); ML-DSA's (post-quantum) are checked in
+// pure PHP (MlDsa.php).
 //
 // Passkeys sit on top of the second step (passkey.md §2.1): only someone with an authenticator app
 // set up registers one, and when the second step is taken off (by its owner, an admin, the command
@@ -14,6 +15,8 @@
 declare(strict_types=1);
 
 namespace WebGenEngine\Server;
+
+require_once __DIR__ . '/MlDsa.php';
 
 use PDO;
 
@@ -44,8 +47,23 @@ final class Passkeys
     private const BS = 0x10;
     private const AT = 0x40;
     private const ED = 0x80;
-    /** The start of a P-256 key's SubjectPublicKeyInfo: ecPublicKey, prime256v1, a bit string of 66 bytes. */
-    private const P256_SPKI = '3059301306072a8648ce3d020106082a8648ce3d030107034200';
+    /**
+     * The ways of signing taken, by their numbers in COSE, in the order registering asks for them (the
+     * authenticator takes the first it has, WebAuthn §5.4): ML-DSA-87, -65 and -44 (RFC 9964), ES384,
+     * RS256, ES256 (passkey.md §2.3).
+     */
+    public const ALGS = [-50, -49, -48, -35, -257, -7];
+    /** ML-DSA's sets by their numbers in COSE (RFC 9964). */
+    private const ML_DSA = [-48 => 44, -49 => 65, -50 => 87];
+    /**
+     * ECDSA by its number in COSE: the curve's number there (RFC 9053), the bytes of x and y, its name
+     * to openssl, the start of a key's SubjectPublicKeyInfo (ecPublicKey, the curve, a bit string of
+     * the point), and the hash.
+     */
+    private const CURVES = [
+        -7 => ['crv' => 1, 'bytes' => 32, 'name' => 'prime256v1', 'der' => '3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hash' => 'sha256'],
+        -35 => ['crv' => 2, 'bytes' => 48, 'name' => 'secp384r1', 'der' => '3076301006072a8648ce3d020106052b81040022036200', 'hash' => 'sha384'],
+    ];
 
     /**
      * What the screen shows for a refusal of this file's own (Standalone has the shared ones), as the
@@ -242,12 +260,13 @@ final class Passkeys
         $id = self::bytes($input['id'] ?? null, 16, 1023);
         $clientData = self::bytes($input['clientDataJSON'] ?? null, 1, 4096);
         $authData = self::bytes($input['authenticatorData'] ?? null, 37, 1024);
-        $signature = self::bytes($input['signature'] ?? null, 1, 1024);
+        // The longest is ML-DSA-87's.
+        $signature = self::bytes($input['signature'] ?? null, 1, MlDsa::SIGNATURE_BYTES[87]);
         $handle = self::bytes($input['userHandle'] ?? null, 1, 64);
         if ($id === null || $clientData === null || $authData === null || $signature === null || $handle === null) {
             return self::refuse('bad-request') + ['actor' => null];
         }
-        $row = self::madeIn($this->db) ? $this->row('SELECT id, user, user_handle, rp_id, public_key, alg, synced FROM passkeys WHERE credential = ?', [self::b64($id)]) : null;
+        $row = self::madeIn($this->db) ? $this->row('SELECT * FROM passkeys WHERE credential = ?', [self::b64($id)]) : null;
         $owner = $row === null ? null : (string) $row['user'];
         $failed = fn (): array => $this->accounts->attempt($owner ?? '?') === null
             ? self::refuse('throttled') + ['actor' => null]
@@ -266,9 +285,8 @@ final class Passkeys
         if ($auth !== null && (($auth['flags'] & self::BE) !== 0) !== ((int) $row['synced'] === 1)) {
             return $failed();
         }
-        // openssl_verify answers -1 on an error, which PHP takes as true: only 1 is a match.
-        if ($auth === null || openssl_verify($authData . hash('sha256', $clientData, true), $signature, (string) $row['public_key'], OPENSSL_ALGO_SHA256) !== 1) {
-            self::clearOpensslErrors();
+        // Its own way of signing, kept at registration (tables()); nothing the browser sends says which.
+        if ($auth === null || !self::verify((int) ($row['cose_alg'] ?? $row['alg']), (string) $row['public_key'], $authData . hash('sha256', $clientData, true), $signature)) {
             return $failed();
         }
         // The challenge marked used, the count and the owner's second step, under one write lock: one
@@ -376,7 +394,7 @@ final class Passkeys
             'challenge' => $challenge,
             'rp' => ['id' => $rpId, 'name' => 'WebGenEngine'],
             'user' => ['id' => $handle, 'name' => $name, 'displayName' => $name],
-            'pubKeyCredParams' => [['type' => 'public-key', 'alg' => -7], ['type' => 'public-key', 'alg' => -257]],
+            'pubKeyCredParams' => array_map(static fn (int $alg): array => ['type' => 'public-key', 'alg' => $alg], self::ALGS),
             'timeout' => self::CHALLENGE_MS,
             // The authenticator's make is not asked for (passkey.md §2.3).
             'attestation' => 'none',
@@ -435,8 +453,8 @@ final class Passkeys
             if ($this->value('SELECT 1 FROM passkeys WHERE credential = ?', [$credential]) !== null) {
                 return ['ok' => true, 'refused' => 'passkey-exists'];
             }
-            $this->run('INSERT INTO passkeys (user, credential, user_handle, rp_id, public_key, alg, sign_count, name, transports, synced, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-                $name, $credential, (string) $taken['user_handle'], $rpId, $key['pem'], $key['alg'], $auth['count'], $label, implode(',', $ways), ($auth['flags'] & self::BE) !== 0 ? 1 : 0, ($this->now)(),
+            $this->run('INSERT INTO passkeys (user, credential, user_handle, rp_id, public_key, alg, cose_alg, sign_count, name, transports, synced, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                $name, $credential, (string) $taken['user_handle'], $rpId, $key['key'], $key['alg'] === -257 ? -257 : -7, $key['alg'], $auth['count'], $label, implode(',', $ways), ($auth['flags'] & self::BE) !== 0 ? 1 : 0, ($this->now)(),
             ]);
             return ['ok' => true, 'id' => (int) $this->db->lastInsertId()];
         });
@@ -664,23 +682,30 @@ final class Passkeys
     }
 
     /**
-     * A COSE key (RFC 9053) as openssl reads it: ES256 (EC2 on P-256, x and y of 32 bytes) or RS256
-     * (RSA of 2048 to 4096 bits), as a SubjectPublicKeyInfo in PEM; null for anything else. A point
-     * off the curve is refused by openssl itself.
+     * A COSE key (RFC 9053), as verify() takes it (key): ES256 (EC2 on P-256, x and y of 32 bytes),
+     * ES384 (on P-384, 48 bytes) or RS256 (RSA of 2048 to 4096 bits) as openssl reads it, a
+     * SubjectPublicKeyInfo (der) in PEM; ML-DSA-44, -65 or -87 (AKP, RFC 9964) as its public key's
+     * bytes in base64url. Null for anything else. A point off the curve is refused by openssl itself.
      *
-     * @return array{pem: string, der: string, alg: int}|null
+     * @return array{key: string, der: ?string, alg: int}|null
      */
     public static function publicKey(array $cose): ?array
     {
         $alg = $cose[3] ?? null;
         $kty = $cose[1] ?? null;
-        if ($alg === -7 && $kty === 2) {
+        $curve = is_int($alg) ? self::CURVES[$alg] ?? null : null;
+        $set = is_int($alg) ? self::ML_DSA[$alg] ?? null : null;
+        if ($set !== null && $kty === 7) {
+            $pub = $cose[-1] ?? null;
+            return $pub instanceof CborBytes && strlen($pub->value) === MlDsa::KEY_BYTES[$set] ? ['key' => self::b64($pub->value), 'der' => null, 'alg' => $alg] : null;
+        }
+        if ($curve !== null && $kty === 2) {
             $x = $cose[-2] ?? null;
             $y = $cose[-3] ?? null;
-            if (($cose[-1] ?? null) !== 1 || !$x instanceof CborBytes || !$y instanceof CborBytes || strlen($x->value) !== 32 || strlen($y->value) !== 32) {
+            if (($cose[-1] ?? null) !== $curve['crv'] || !$x instanceof CborBytes || !$y instanceof CborBytes || strlen($x->value) !== $curve['bytes'] || strlen($y->value) !== $curve['bytes']) {
                 return null;
             }
-            $der = (string) hex2bin(self::P256_SPKI) . "\x04" . $x->value . $y->value;
+            $der = (string) hex2bin($curve['der']) . "\x04" . $x->value . $y->value;
             $type = OPENSSL_KEYTYPE_EC;
         } elseif ($alg === -257 && $kty === 3) {
             $n = $cose[-1] ?? null;
@@ -709,10 +734,27 @@ final class Passkeys
         if (!is_array($details) || $details['type'] !== $type) {
             return null;
         }
-        if ($type === OPENSSL_KEYTYPE_EC ? ($details['ec']['curve_name'] ?? '') !== 'prime256v1' : ($details['bits'] < 2048 || $details['bits'] > 4096)) {
+        if ($type === OPENSSL_KEYTYPE_EC ? ($details['ec']['curve_name'] ?? '') !== $curve['name'] : ($details['bits'] < 2048 || $details['bits'] > 4096)) {
             return null;
         }
-        return ['pem' => $pem, 'der' => $der, 'alg' => $alg];
+        return ['key' => $pem, 'der' => $der, 'alg' => $alg];
+    }
+
+    /** Whether $signature over $message checks out with a passkey's key (publicKey()'s) and its way of signing. */
+    public static function verify(int $alg, string $key, string $message, string $signature): bool
+    {
+        $set = self::ML_DSA[$alg] ?? null;
+        if ($set !== null) {
+            $bytes = self::bytes($key, MlDsa::KEY_BYTES[$set], MlDsa::KEY_BYTES[$set]);
+            return $bytes !== null && MlDsa::verify($set, $bytes, $message, $signature);
+        }
+        if (!in_array($alg, self::ALGS, true)) {
+            return false;
+        }
+        // openssl_verify answers -1 on an error, which PHP takes as true: only 1 is a match.
+        $ok = openssl_verify($message, $signature, $key, self::CURVES[$alg]['hash'] ?? 'sha256') === 1;
+        self::clearOpensslErrors();
+        return $ok;
     }
 
     /** Whether a passkey's name cannot be used: 1 to NAME_LENGTH characters, no control or format characters. */
@@ -797,6 +839,11 @@ final class Passkeys
     // second step is taken off, its passkeys go with it (SQLite's foreign keys are on, PageStore). A
     // number is never given twice (AUTOINCREMENT), even after the newest is deleted: the browser's marks
     // of passkeys told of name them by it (the re-review's N1).
+    //
+    // The way of signing is cose_alg; NULL in a row that 0.10.0 or before wrote, where alg says it. A
+    // CHECK of theirs lets alg be -7 or -257 only, and the shape of a table here only grows (updates.md
+    // §11), so alg is -7 for the ways added since: those versions, gone back to, find the signature too
+    // long or not good with the key, and refuse the passkey (passkey.md §4).
     private function tables(): void
     {
         $this->db->exec('CREATE TABLE IF NOT EXISTS passkeys (
@@ -812,9 +859,13 @@ final class Passkeys
             transports TEXT NOT NULL DEFAULT \'\',
             synced INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL,
-            used_at INTEGER
+            used_at INTEGER,
+            cose_alg INTEGER
         )');
         $this->db->exec('CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys (user)');
+        if (!in_array('cose_alg', array_column($this->db->query('PRAGMA table_info(passkeys)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true)) {
+            $this->db->exec('ALTER TABLE passkeys ADD COLUMN cose_alg INTEGER');
+        }
         // Only each challenge's hash: a registration's, with the hash of the session it is bound to,
         // and a sign-in's once a signature over it checked out ("used", until it runs out).
         $this->db->exec('CREATE TABLE IF NOT EXISTS passkey_challenges (

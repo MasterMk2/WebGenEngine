@@ -335,6 +335,8 @@ foreach (['e1' => [$ec384, 'ES384', 96], 'm1' => [$akp, 'ML-DSA-87', 4627]] as $
     $bad[40] = chr(ord($bad[40]) ^ 1);
     check(strlen($raw) === $length && ExternalLogin::verify($alg, "{$h}.{$c}", $raw, $key) && !ExternalLogin::verify($alg, "{$h}.{$c}x", $raw, $key) && !ExternalLogin::verify($alg, "{$h}.{$c}", $bad, $key)
         && !ExternalLogin::verify($alg, "{$h}.{$c}", substr($raw, 1), $key) && !ExternalLogin::verify($alg, "{$h}.{$c}", $raw . "\0", $key) && !ExternalLogin::verify($alg, "{$h}.{$c}", '', $key), "an {$alg} signature ({$length} bytes) checks out; over other bytes, a bit changed, of another length: not");
+    // r and s of any other length are not r and s, though the same numbers.
+    check($alg !== 'ES384' || !ExternalLogin::verify($alg, "{$h}.{$c}", substr($raw, 0, 48) . "\0" . substr($raw, 48), $key), "{$alg}: s with a 0 more in front is refused");
     $as = array_filter([...ExternalLogin::ALGS, 'ML-DSA-65', 'HS256', 'none'], static fn (string $a): bool => ExternalLogin::verify($a, "{$h}.{$c}", $raw, $key));
     check(array_values($as) === [$alg], "{$alg}'s key checks a signature as {$alg}'s alone: " . implode(', ', $as));
 }

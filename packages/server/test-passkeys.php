@@ -173,7 +173,7 @@ foreach (['-7' => 'ES256', '-257' => 'RS256'] as $alg => $label) {
     $sData = (string) Passkeys::bytes($sig['clientDataJSON'], 1, 4096);
     $read = Passkeys::authData($sAuth, 'localhost', false);
     check($read !== null && $read['count'] === 2 && Passkeys::authData($sAuth, 'localhost', true) === null, "{$label}: the sign-in's authenticatorData: count 2, no key");
-    check($key !== null && openssl_verify($sAuth . hash('sha256', $sData, true), (string) Passkeys::bytes($sig['signature'], 1, 1024), $key['pem'], OPENSSL_ALGO_SHA256) === 1, "{$label}: the browser's signature verifies with the key read from COSE");
+    check($key !== null && Passkeys::verify((int) $alg, $key['key'], $sAuth . hash('sha256', $sData, true), (string) Passkeys::bytes($sig['signature'], 1, 1024)), "{$label}: the browser's signature verifies with the key read from COSE");
     check(Passkeys::clientData($sData, 'webauthn.get', $fx['origin']) === $fx['signInChallenge'] && Passkeys::clientData($sData, 'webauthn.create', $fx['origin']) === null && Passkeys::clientData($sData, 'webauthn.get', 'http://localhost:8962') === null, "{$label}: clientDataJSON names its challenge only for its type and origin");
 }
 // The sign-in's challenge was made apart (in Python) from fixed values: the PHP makes the same one.
@@ -208,6 +208,54 @@ $c = $rsa;
 $c[-1] = new CborBytes("\xc1" . random_bytes(512));
 check(Passkeys::publicKey($c) === null, 'an RSA modulus past 4096 bits is refused');
 check(Passkeys::publicKey([1 => 2]) === null && Passkeys::publicKey([]) === null, 'a key with no algorithm is refused');
+// ES384 and ML-DSA's (post-quantum): each way of signing's own keys, sizes and signatures, and no other's.
+$sizes = [-50 => [2592, 4627], -49 => [1952, 3309], -48 => [1312, 2420]];
+$every = [];
+foreach (Passkeys::ALGS as $alg) {
+    $every[$alg] = new TestAuthenticator($alg);
+}
+check(array_keys($every) === [-50, -49, -48, -35, -257, -7], 'the ways of signing, as asked for: ML-DSA-87, -65, -44, ES384, RS256, ES256');
+$fits = [];
+foreach ($every as $of => $a) {
+    foreach ([...Passkeys::ALGS, -8, -51, -36] as $alg) {
+        if (Passkeys::publicKey([3 => $alg] + $a->cose()) !== null) {
+            $fits[] = "{$of} as {$alg}";
+        }
+    }
+}
+check($fits === array_map(static fn (int $a): string => "{$a} as {$a}", Passkeys::ALGS), 'a COSE key is read as its own way of signing alone, whatever number it is given: ' . implode(', ', $fits));
+foreach ([-35 => 'ES384', -50 => 'ML-DSA-87', -49 => 'ML-DSA-65', -48 => 'ML-DSA-44'] as $alg => $label) {
+    $c = $every[$alg]->cose();
+    $short = $c;
+    $short[$alg === -35 ? -2 : -1] = new CborBytes(substr($c[$alg === -35 ? -2 : -1]->value, 1));
+    $text = $c;
+    $text[$alg === -35 ? -2 : -1] = 'text';
+    $kty = $c;
+    $kty[1] = $alg === -35 ? 7 : 2;
+    $none = $c;
+    unset($none[-1]);
+    check(Passkeys::publicKey($c) !== null && Passkeys::publicKey($short) === null && Passkeys::publicKey($text) === null && Passkeys::publicKey($kty) === null && Passkeys::publicKey($none) === null, "{$label}: a key a byte short, as text, of another key type, or with a part missing is refused");
+}
+$c = $every[-35]->cose();
+$off = $c;
+$off[-3] = new CborBytes(str_repeat("\x01", 48));
+$named = $c;
+$named[-1] = 1;
+check(Passkeys::publicKey($off) === null && Passkeys::publicKey($named) === null, 'ES384: a point off the curve, or P-256 named as the curve, is refused');
+$signed = 'authenticatorData and the hash of clientDataJSON';
+foreach ($every as $of => $a) {
+    $sent = $a->signIn('localhost', 'http://localhost', str_repeat('A', 43), 'AA');
+    $over = (string) Passkeys::bytes($sent['authenticatorData'], 37, 1024) . hash('sha256', (string) Passkeys::bytes($sent['clientDataJSON'], 1, 4096), true);
+    $sig = (string) Passkeys::bytes($sent['signature'], 1, 4627);
+    $key = Passkeys::publicKey($a->cose())['key'];
+    $bad = $sig;
+    $bad[intdiv(strlen($sig), 2)] = chr(ord($bad[intdiv(strlen($sig), 2)]) ^ 1);
+    $as = array_values(array_filter([...Passkeys::ALGS, -8, 0], static fn (int $alg): bool => @Passkeys::verify($alg, $key, $over, $sig)));
+    // ES256 and RS256 hash alike, and openssl takes the way of signing from the key itself.
+    check($as === (in_array($of, [-7, -257], true) ? [-257, -7] : [$of]) && !Passkeys::verify($of, $key, $over . 'x', $sig) && !Passkeys::verify($of, $key, $over, $bad) && !Passkeys::verify($of, $key, $over, substr($sig, 1)) && !Passkeys::verify($of, $key, $over, '')
+        && (!isset($sizes[$of]) || (strlen($sig) === $sizes[$of][1] && strlen((string) Passkeys::bytes($key, 1, 4627)) === $sizes[$of][0])), "a signature of {$of} checks out as {$of}'s alone, over its own bytes, unchanged: " . json_encode($as));
+}
+
 // The review's finding 3: with e = 1 the "signature" is the padded hash itself, made with no key.
 $oddModulus = "\xc1" . random_bytes(254) . "\x01";
 foreach (["\x01" => 'e = 1', "\x03" => 'e = 3', "\x00\x01\x00\x01" => 'e = 65537 with a 0 in front', "\x01\x00\x00\x01" => 'e = 16777217'] as $exp => $what) {
@@ -409,7 +457,7 @@ check($status === 200 && !$accounts->identityConfirmed($jar['writer-new']['wge-s
 [$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
 $pk = $begun['publicKey'] ?? [];
 check($status === 200 && $pk['rp'] === ['id' => 'localhost', 'name' => 'WebGenEngine'] && $pk['user']['name'] === 'writer' && $pk['user']['displayName'] === 'writer' && strlen((string) Passkeys::bytes($pk['user']['id'], 1, 64)) === 32, 'begin: the site, and the person with a random handle of 32 bytes');
-check(array_column($pk['pubKeyCredParams'], 'alg') === [-7, -257] && $pk['attestation'] === 'none' && $pk['authenticatorSelection'] === ['residentKey' => 'required', 'requireResidentKey' => true, 'userVerification' => 'required'] && $pk['excludeCredentials'] === [] && $pk['timeout'] === 300_000 && preg_match('/^[A-Za-z0-9_-]{43}$/D', $pk['challenge']) === 1, 'begin: ES256 then RS256, none, a passkey kept on the device, verified, 5 minutes, a challenge of 32 bytes');
+check(array_column($pk['pubKeyCredParams'], 'alg') === [-50, -49, -48, -35, -257, -7] && $pk['attestation'] === 'none' && $pk['authenticatorSelection'] === ['residentKey' => 'required', 'requireResidentKey' => true, 'userVerification' => 'required'] && $pk['excludeCredentials'] === [] && $pk['timeout'] === 300_000 && preg_match('/^[A-Za-z0-9_-]{43}$/D', $pk['challenge']) === 1, 'begin: ML-DSA-87, -65, -44, ES384, RS256, then ES256, none, a passkey kept on the device, verified, 5 minutes, a challenge of 32 bytes');
 check($db->query("SELECT challenge_hash FROM passkey_challenges WHERE purpose = 'register' AND binding = " . $db->quote(hash('sha256', $jar['writer']['wge-session'])))->fetchAll(PDO::FETCH_COLUMN) === [hash('sha256', $pk['challenge'])], 'only the challenge\'s hash is kept, one for the session');
 $handles = ['writer' => $pk['user']['id']];
 $key1 = new TestAuthenticator(-7);
@@ -655,7 +703,7 @@ check($status === 401 && $body === $failedBody, 'a passkey no one registered: th
 check($db->query("SELECT name FROM login_attempts")->fetchAll(PDO::FETCH_COLUMN) === ['?'], 'and it is counted under "?", as names no one can have are');
 $db->exec('DELETE FROM login_attempts');
 // The shape is checked before anything is counted.
-foreach (['no id' => ['id' => null], 'a handle of 65 bytes' => ['userHandle' => Passkeys::b64(random_bytes(65))], 'no handle' => ['userHandle' => null], 'authenticatorData of 36 bytes' => ['authenticatorData' => Passkeys::b64(random_bytes(36))], 'a signature past 1 KiB' => ['signature' => Passkeys::b64(random_bytes(1025))]] as $what => $spoil) {
+foreach (['no id' => ['id' => null], 'a handle of 65 bytes' => ['userHandle' => Passkeys::b64(random_bytes(65))], 'no handle' => ['userHandle' => null], 'authenticatorData of 36 bytes' => ['authenticatorData' => Passkeys::b64(random_bytes(36))], 'a signature past ML-DSA-87\'s 4627 bytes' => ['signature' => Passkeys::b64(random_bytes(4628))]] as $what => $spoil) {
     [$status, $body] = $signIn('thief', $key1, $handles['writer'], ['body' => $spoil]);
     check($status === 400 && $body['reason'] === 'bad-request', "signing in with {$what}: 400 bad-request");
 }
@@ -1158,6 +1206,71 @@ check((int) $xdb->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn() ==
 $nsa = $serve(['http://localhost:8961'], passkeys: false)[0];
 [$status, , $body] = $req($nsa, $host, 'POST', '/api/login/passkey/begin', [], null);
 check($status === 404 && $body['reason'] === 'not-found', 'a server given no passkeys: their ways are 404');
+
+// ------------------------------------------------- part 11b: each way of signing, and the passkeys of before
+
+[$sa, $accounts, $db] = $serve(['http://localhost:8961']);
+$jar = [];
+$accounts->addUser('writer', 'writer', 'writer-password-1');
+$secrets = ['writer' => $enable($accounts, 'writer', 'writer-password-1')];
+$pw = [];
+$req($sa, $host, 'POST', '/api/login', ['name' => 'writer', 'password' => 'writer-password-1', 'code' => $code($secrets['writer'])], 'writer');
+// The table as 0.10.0 made it, with a passkey of each of its two ways of signing in it.
+$onSqlite = TestDb::sqliteOnly('the passkeys\' table as 0.10.0 made it (test-db-upgrade.php has it on MySQL)');
+if ($onSqlite) {
+    $db->exec("CREATE TABLE passkeys ( id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL REFERENCES second_factors(user) ON DELETE CASCADE, credential TEXT NOT NULL UNIQUE, user_handle TEXT NOT NULL, rp_id TEXT NOT NULL, public_key TEXT NOT NULL, alg INTEGER NOT NULL CHECK (alg IN (-7, -257)), sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, transports TEXT NOT NULL DEFAULT '', synced INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, used_at INTEGER )");
+}
+$db->exec('CREATE TABLE IF NOT EXISTS passkey_challenges ( challenge_hash TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK (purpose IN (\'register\', \'used\')), binding TEXT NOT NULL, user TEXT, user_handle TEXT, rp_id TEXT NOT NULL, created_at INTEGER NOT NULL )');
+$db->exec('CREATE TABLE IF NOT EXISTS passkey_secrets ( name TEXT PRIMARY KEY, value TEXT NOT NULL )');
+$db->prepare("INSERT OR IGNORE INTO passkey_secrets (name, value) VALUES ('sign-in', ?)")->execute([bin2hex(random_bytes(32))]);
+$handles['writer'] = Passkeys::b64(random_bytes(32));
+$old = [];
+foreach ([-7, -257] as $alg) {
+    $old[$alg] = new TestAuthenticator($alg);
+    $db->prepare('INSERT INTO passkeys (user, credential, user_handle, rp_id, public_key, alg, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute(['writer', Passkeys::b64($old[$alg]->credential), $handles['writer'], 'localhost', Passkeys::publicKey($old[$alg]->cose())['key'], $alg, "前からの鍵 {$alg}", $clock]);
+}
+$columns = static fn (): array => array_column($db->query('PRAGMA table_info(passkeys)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+check(!$onSqlite || !in_array('cose_alg', $columns(), true), 'a table as 0.10.0 made it');
+foreach ($old as $alg => $a) {
+    [$status, $body] = $signIn("before {$alg}", $a, $handles['writer']);
+    check($status === 200 && ($body['account']['name'] ?? '') === 'writer', "a passkey registered before ({$alg}) signs in, the table as it was ({$status} " . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
+}
+$new = [];
+foreach (Passkeys::ALGS as $alg) {
+    $new[$alg] = new TestAuthenticator($alg);
+    // As long as they come: a credential of 1023 bytes and an extension, beside the longest key.
+    if ($alg === -50) {
+        $new[$alg]->credential = random_bytes(1023);
+    }
+    [$status, $body] = $register('writer', $new[$alg], "鍵 {$alg}", $alg === -50 ? ['extensions' => ['credProtect' => 2]] : []);
+    check($status === 200 && ($body['passkey']['name'] ?? '') === "鍵 {$alg}", "a passkey of {$alg} is registered ({$status} " . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
+}
+check(in_array('cose_alg', $columns(), true), 'the column added when registering begins');
+$rows = $db->query('SELECT name, alg, cose_alg FROM passkeys ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+check(array_map(static fn (array $r): array => [(int) $r['alg'], $r['cose_alg'] === null ? null : (int) $r['cose_alg']], $rows) === [[-7, null], [-257, null], [-7, -50], [-7, -49], [-7, -48], [-7, -35], [-257, -257], [-7, -7]], 'each kept with its own way of signing, and in alg what a version of before may read: ' . json_encode($rows, JSON_UNESCAPED_UNICODE));
+foreach (['before' => $old, 'since' => $new] as $when => $keys) {
+    foreach ($keys as $alg => $a) {
+        [$status, $body] = $signIn("{$when} {$alg}", $a, $handles['writer']);
+        check($status === 200 && ($body['account']['name'] ?? '') === 'writer', "{$when}, {$alg}: signs in ({$status} " . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
+        foreach ($new as $other => $b) {
+            if ($b !== $a) {
+                [$status, $body] = $signIn('thief', $a, $handles['writer'], ['key' => $b->key]);
+                check($status === 401 && $body['reason'] === 'passkey-failed', "{$when}, {$alg}: signed by a key of {$other}, no one is signed in ({$status})");
+                $db->exec('DELETE FROM login_attempts');
+            }
+        }
+    }
+}
+[$status, $body] = $signIn('thief', $new[-35], $handles['writer'], ['hash' => OPENSSL_ALGO_SHA256]);
+check($status === 401, "ES384's key with SHA-256: refused ({$status})");
+// Which way of signing is the row's to say: a row whose way is changed takes its own key's signature no more.
+foreach ([-49, -48, -35, -257, -7, -8] as $alg) {
+    $db->prepare('UPDATE passkeys SET cose_alg = ? WHERE credential = ?')->execute([$alg, Passkeys::b64($new[-50]->credential)]);
+    [$status] = @$signIn('thief', $new[-50], $handles['writer']);
+    check($status === 401, "an ML-DSA-87 key kept as {$alg}'s signs no one in ({$status})");
+    $db->exec('DELETE FROM login_attempts');
+}
 
 // ------------------------------------------------- part 12: what a backup and a restore do with them
 

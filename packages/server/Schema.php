@@ -205,8 +205,9 @@ final class Schema
         ],
         // Passkeys.php
         'passkeys' => [
-            "CREATE TABLE IF NOT EXISTS passkeys ( id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL REFERENCES second_factors(user) ON DELETE CASCADE, credential TEXT NOT NULL UNIQUE, user_handle TEXT NOT NULL, rp_id TEXT NOT NULL, public_key TEXT NOT NULL, alg INTEGER NOT NULL CHECK (alg IN (-7, -257)), sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, transports TEXT NOT NULL DEFAULT '', synced INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, used_at INTEGER )",
+            "CREATE TABLE IF NOT EXISTS passkeys ( id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL REFERENCES second_factors(user) ON DELETE CASCADE, credential TEXT NOT NULL UNIQUE, user_handle TEXT NOT NULL, rp_id TEXT NOT NULL, public_key TEXT NOT NULL, alg INTEGER NOT NULL CHECK (alg IN (-7, -257)), sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, transports TEXT NOT NULL DEFAULT '', synced INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, used_at INTEGER, cose_alg INTEGER )",
             'CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys (user)',
+            'ALTER TABLE passkeys ADD COLUMN cose_alg INTEGER',
         ],
         'passkey_challenges' => [
             "CREATE TABLE IF NOT EXISTS passkey_challenges ( challenge_hash TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK (purpose IN ('register', 'used')), binding TEXT NOT NULL, user TEXT, user_handle TEXT, rp_id TEXT NOT NULL, created_at INTEGER NOT NULL )",
