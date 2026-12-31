@@ -395,6 +395,7 @@ require __DIR__ . '/Media.php';
 require __DIR__ . '/Passkeys.php';
 // People's AI agents: their access keys and the way in over MCP (docs/design/mcp.md).
 require __DIR__ . '/AccessKeys.php';
+require __DIR__ . '/Proposals.php';
 require __DIR__ . '/Mcp.php';
 // Signing in with another provider's account (external-login.md).
 require __DIR__ . '/ExternalLogin.php';
@@ -1916,6 +1917,8 @@ $standalone = new Standalone(
     // People's AI agents (mcp.md): their access keys, kept with the people and their sessions (the first
     // database, after a switch of editions too), and the way in at <editor>/api/mcp.
     accessKeys: new AccessKeys($db, $accounts),
+    // What those agents ask an admin to change, pressed on the home screen (mcp.md §5.2).
+    proposals: new \WebGenEngine\Server\Proposals($db),
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.

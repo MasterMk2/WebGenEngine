@@ -64,7 +64,7 @@ const MOVED = {
     'updates-core.mjs', 'updates-ui.mjs',
     'user-keys.mjs', 'users.html', 'users.mjs', 'words-boot.js', 'words.mjs',
     'find-core.mjs', 'find-open.mjs', 'plugin-export-core.mjs', 'plugin-export.mjs', 'plugins-core.mjs', 'plugins.html', 'plugins.mjs',
-    'publish-batch-core.mjs', 'publish-batch.mjs', 'starter.mjs', 'first-ping.mjs', 'home-inbox-core.mjs', 'home-inbox.mjs',
+    'publish-batch-core.mjs', 'publish-batch.mjs', 'starter.mjs', 'first-ping.mjs', 'home-inbox-core.mjs', 'home-inbox.mjs', 'proposals-core.mjs', 'proposals.mjs',
     'preview-share-core.mjs', 'preview-share.mjs', 'year-check-core.mjs', 'year-check.mjs',
     'theme-import.mjs', 'theme-parts-core.mjs', 'theme-parts.mjs', 'wp-export-core.mjs', 'wp-global-styles-core.mjs', 'wp-theme-core.mjs',
   ],

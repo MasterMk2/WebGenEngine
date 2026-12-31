@@ -128,7 +128,7 @@ $server[] = 'Outbox.php';
 // Signing in with a passkey (docs/design/passkey.md).
 $server[] = 'Passkeys.php';
 // People's AI agents: their access keys and the way in over MCP (docs/design/mcp.md).
-$server = [...$server, 'AccessKeys.php', 'Mcp.php'];
+$server = [...$server, 'AccessKeys.php', 'Mcp.php', 'Proposals.php'];
 // Signing in with another provider's account (docs/design/external-login.md).
 $server[] = 'ExternalLogin.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).

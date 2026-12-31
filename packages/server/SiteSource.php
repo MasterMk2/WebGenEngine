@@ -148,6 +148,8 @@ final class SiteSource
         'raw_html' => 'left',
         // The access keys people gave their AI agents (mcp.md §7): how they sign in, as the sessions.
         'access_keys' => 'left',
+        // What those agents asked an admin to change (mcp.md §5.2): this site's, waiting for its admin.
+        'agent_proposals' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */

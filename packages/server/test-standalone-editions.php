@@ -332,7 +332,8 @@ if (TestDb::onMysql()) {
     // a page not the API's for a WAF's (standalone-editions.md §2.3, 2026-12-16).
     foreach ([['GET', '/e/2027/api/redirects'], ['GET', '/e/2027/api/settings'], ['GET', '/e/2027/api/security/summary'], ['GET', '/e/2027/api/account'], ['POST', '/e/2027/api/backups'],
         // Someone's access keys are the site's, as the people are (mcp.md §3.2).
-        ['GET', '/e/2027/api/users/kaki/access-keys'], ['POST', '/e/2027/api/users/kaki/access-keys/0123456789abcdef/delete'], ['POST', '/e/2026/api/users/kaki/access-keys/0123456789abcdef/delete']] as [$method, $path]) {
+        ['GET', '/e/2027/api/users/kaki/access-keys'], ['POST', '/e/2027/api/users/kaki/access-keys/0123456789abcdef/delete'], ['POST', '/e/2026/api/users/kaki/access-keys/0123456789abcdef/delete'],
+        ['GET', '/e/2027/api/agent-proposals'], ['POST', '/e/2027/api/agent-proposals/1/done']] as [$method, $path]) {
         [$status, $body] = $http($method, $path, $method === 'POST' ? [] : null);
         check($status === 404 && ($body['reason'] ?? null) === 'not-in-edition' && is_string($body['message'] ?? null) && $body['message'] !== '', "{$method} {$path}: the root's way, said as such: {$status} " . json_encode($body, JSON_UNESCAPED_UNICODE));
     }

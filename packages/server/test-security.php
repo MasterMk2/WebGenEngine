@@ -893,6 +893,8 @@ $samples = [
     ['POST', '/api/mcp'], ['GET', '/api/mcp'], ['DELETE', '/api/mcp'],
     // Someone's access keys, seen and deleted by an admin (mcp.md §3.2): 404 here, as one's own.
     ['GET', '/api/users/nobody/access-keys'], ['POST', '/api/users/nobody/access-keys/0123456789abcdef/delete'],
+    // What one's AI agents ask one to change (mcp.md §5.2): 404 here, without them.
+    ['GET', '/api/agent-proposals'], ['POST', '/api/agent-proposals/1/done'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];
