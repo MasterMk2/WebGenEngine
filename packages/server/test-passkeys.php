@@ -47,6 +47,7 @@ use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
+use WebGenEngine\Server\Schema;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Server\TestAuthenticator;
 use WebGenEngine\Server\Words;
@@ -1219,6 +1220,9 @@ $req($sa, $host, 'POST', '/api/login', ['name' => 'writer', 'password' => 'write
 $onSqlite = TestDb::sqliteOnly('the passkeys\' table as 0.10.0 made it (test-db-upgrade.php has it on MySQL)');
 if ($onSqlite) {
     $db->exec("CREATE TABLE passkeys ( id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL REFERENCES second_factors(user) ON DELETE CASCADE, credential TEXT NOT NULL UNIQUE, user_handle TEXT NOT NULL, rp_id TEXT NOT NULL, public_key TEXT NOT NULL, alg INTEGER NOT NULL CHECK (alg IN (-7, -257)), sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, transports TEXT NOT NULL DEFAULT '', synced INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, used_at INTEGER )");
+} else {
+    // There the table has every column from the start (MysqlDb), and is one once the code has made it.
+    $db->exec(Schema::TABLES['passkeys'][0]);
 }
 $db->exec('CREATE TABLE IF NOT EXISTS passkey_challenges ( challenge_hash TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK (purpose IN (\'register\', \'used\')), binding TEXT NOT NULL, user TEXT, user_handle TEXT, rp_id TEXT NOT NULL, created_at INTEGER NOT NULL )');
 $db->exec('CREATE TABLE IF NOT EXISTS passkey_secrets ( name TEXT PRIMARY KEY, value TEXT NOT NULL )');
