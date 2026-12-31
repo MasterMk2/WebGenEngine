@@ -367,7 +367,7 @@ check($status === 403 && $said['error']['data']['reason'] === 'enroll', 'its own
 $readTools = ['check_year', 'get_page', 'get_version', 'list_deleted_pages', 'list_media', 'list_pages', 'list_reviews', 'list_schedules', 'list_terms', 'list_versions', 'site_info', 'source_guide'];
 $editTools = [...$readTools, 'create_page', 'request_review', 'save_draft', 'set_page_meta', 'set_post_terms', 'withdraw_review'];
 sort($editTools);
-$publishTools = [...$editTools, 'delete_page', 'list_unpublished', 'part_impact', 'publish_page', 'restore_page', 'schedule_page', 'unpublish_page', 'unschedule_page'];
+$publishTools = [...$editTools, 'create_term', 'delete_page', 'list_unpublished', 'part_impact', 'publish_page', 'restore_page', 'return_review', 'schedule_page', 'undo_publish', 'unpublish_page', 'unschedule_page', 'update_term'];
 sort($publishTools);
 $writerRead = $keyOf('writer', 'read');
 $editorRead = $keyOf('editor', 'read');
@@ -493,6 +493,28 @@ $tool($writerKey, 'create_page', ['id' => 'p-1', 'source' => $page('記事'), 'm
 [$err, $out] = $tool($writerKey, 'set_post_terms', ['id' => 'p-1', 'categories' => [(int) ($category['term']['id'] ?? 0)], 'tags' => []]);
 [$err2, $out2] = $tool($writerRead, 'list_terms');
 check($err === false && $err2 === false && str_contains(json_encode($out2, JSON_UNESCAPED_UNICODE), '合成'), 'set_post_terms and list_terms: ' . json_encode([$out, $category], JSON_UNESCAPED_UNICODE));
+// Categories and tags made and changed (a key that may publish: it changes published posts); deleting one is no tool's.
+[$err, $top] = $tool($editorPublish, 'create_term', ['kind' => 'category', 'name' => '合成の親']);
+[$err2, $under] = $tool($editorPublish, 'create_term', ['kind' => 'category', 'name' => '合成の子', 'parent' => $top['term']['id'], 'description' => '説明']);
+[$err3, $taken] = $tool($editorPublish, 'create_term', ['kind' => 'category', 'name' => '合成の親']);
+check($err === false && $err2 === false && $under['term']['parent'] === $top['term']['id'] && $err3 === true && $taken['reason'] === 'name-taken', 'create_term: one under another; a name taken is refused: ' . json_encode([$top, $under, $taken], JSON_UNESCAPED_UNICODE));
+[$err, $renamed] = $tool($editorPublish, 'update_term', ['term' => $under['term']['id'], 'name' => '合成の新しい名前']);
+[$err2, $moved] = $tool($editorPublish, 'update_term', ['term' => $under['term']['id'], 'name' => '合成の新しい名前', 'parent' => 0]);
+check($err === false && $renamed['term']['parent'] === $top['term']['id'] && $renamed['term']['description'] === '説明' && $renamed['term']['slug'] === $under['term']['slug'] && $err2 === false && $moved['term']['parent'] === null, 'update_term: what is not given stays, the address too; parent 0: under none: ' . json_encode([$renamed, $moved], JSON_UNESCAPED_UNICODE));
+[$status, , , $said] = $call($writerKey, 'tools/call', ['name' => 'create_term', 'arguments' => ['kind' => 'tag', 'name' => '合成のタグ']]);
+check(($said['error']['code'] ?? null) === -32602, 'a key that may not publish makes none');
+// A request returned with its reason; the last publishing taken back to the version before it.
+[$err, $out] = $tool($writerKey, 'request_review', ['id' => 'draft-only', 'revision' => 0]);
+[$err2, $out2] = $tool($editorPublish, 'return_review', ['id' => 'draft-only', 'request' => $out['review']['id'], 'reason' => '日付を直してください']);
+[$err3, $out3] = $tool($editorPublish, 'return_review', ['id' => 'draft-only', 'request' => $out['review']['id'], 'reason' => 'もう一度']);
+check($err2 === false && $out2['review']['state'] === 'rejected' && $out2['review']['reason'] === '日付を直してください' && $err3 === true, 'return_review: returned with the reason, once: ' . json_encode([$out2, $out3], JSON_UNESCAPED_UNICODE));
+$tool($writerKey, 'create_page', ['id' => 'undone', 'source' => $page('一つ目'), 'meta' => ['title' => '取り消し', 'path' => 'undone/index.html']]);
+[, $one] = $tool($editorPublish, 'publish_page', ['id' => 'undone', 'revision' => 0]);
+[, $draft] = $tool($writerKey, 'save_draft', ['id' => 'undone', 'source' => $page('二つ目'), 'baseRevision' => 0]);
+[, $two] = $tool($editorPublish, 'publish_page', ['id' => 'undone', 'revision' => $draft['draft']['revision'] ?? 1]);
+[$err, $out] = $tool($editorPublish, 'undo_publish', ['id' => 'undone', 'version' => $one['version']['id']]);
+[$err2, $out2] = $tool($editorPublish, 'undo_publish', ['id' => 'undone', 'version' => $two['version']['id']]);
+check($err === true && $out['reason'] === 'not-live' && $err2 === false && $out2['published']['id'] === $one['version']['id'], 'undo_publish: only the version on the site, back to the one before: ' . json_encode([$out, $out2], JSON_UNESCAPED_UNICODE));
 // The rest of the reads.
 foreach ([[$writerRead, 'list_pages', []], [$writerRead, 'list_versions', ['id' => 'about']], [$writerRead, 'list_media', []], [$writerRead, 'list_schedules', []], [$editorPublish, 'list_unpublished', []]] as [$key, $name, $arguments]) {
     [$err, $out, $whole] = $tool($key, $name, $arguments);
@@ -723,7 +745,7 @@ check(Mcp::keyOf(['authorization' => 'Bearer', 'x-api-key' => 'wge_y']) === ['wg
 $asKey = new ReflectionMethod($sa, 'asKey');
 $adminKey = $keys->verify($adminPublish);
 $beyond = [];
-foreach ([['GET', '/api/presence'], ['GET', '/api/settings'], ['GET', '/api/plugins'], ['GET', '/api/backups'], ['GET', '/api/security'], ['GET', '/api/pages/about/raw-html'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/inquiries'], ['POST', '/api/pages/about/preview-links'], ['POST', '/api/pages/about/reject'], ['GET', '/api/users'], ['POST', '/api/account/access-keys'], ['GET', '/api/users/editor/access-keys'], ['POST', '/api/users/editor/access-keys/0123456789abcdef/delete']] as [$method, $path]) {
+foreach ([['GET', '/api/presence'], ['GET', '/api/settings'], ['GET', '/api/plugins'], ['GET', '/api/backups'], ['GET', '/api/security'], ['GET', '/api/pages/about/raw-html'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/inquiries'], ['POST', '/api/pages/about/preview-links'], ['POST', '/api/terms/1/delete'], ['GET', '/api/users'], ['POST', '/api/account/access-keys'], ['GET', '/api/users/editor/access-keys'], ['POST', '/api/users/editor/access-keys/0123456789abcdef/delete']] as [$method, $path]) {
     [$status, $json] = $asKey->invoke($sa, $adminKey['account'], $adminKey['key'], $host, $method, $path, $method === 'POST' ? [] : null);
     if ($status !== 403 || (json_decode($json, true)['reason'] ?? null) !== 'forbidden') {
         $beyond[] = "{$method} {$path} ({$status})";

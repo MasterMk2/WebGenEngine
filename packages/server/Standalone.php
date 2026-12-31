@@ -298,7 +298,9 @@ final class Standalone
         ['GET', '#^/api/(?:ping|pages|deleted-pages|media|terms|schedules|reviews|unpublished)$#D'],
         ['GET', '#^/api/year-check/\d{4}$#D'],
         ['GET', '#^/api/pages/' . self::PAGE . '/(?:draft|versions(?:/\d{1,9})?|impact)$#D'],
-        ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft|meta|terms|request|withdraw|publish|undo-publish|schedule|unschedule|delete|restore)$#D'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft|meta|terms|request|withdraw|reject|publish|undo-publish|schedule|unschedule|delete|restore)$#D'],
+        // Making a category or tag, and changing one; deleting one (…/delete) is the screen's.
+        ['POST', '#^/api/terms(?:/\d{1,9})?$#D'],
     ];
 
     /**
