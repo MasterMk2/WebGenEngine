@@ -31,10 +31,12 @@ case "${1:-}" in
   *) exec docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-apache.sh --here ;;
 esac
 
-php tools/build-rental.php /tmp/build-a >/dev/null
-php tools/build-rental.php /tmp/build-b --inside >/dev/null
-php tools/build-rental.php /tmp/build-c >/dev/null
-php tools/build-rental.php /tmp/build-d --inside >/dev/null
+# A release key of the tests' own (its secret key is thrown away): these kits find no update.
+keys=--update-keys=packages/server/fixtures/update-keys-tests.txt
+php tools/build-rental.php /tmp/build-a "$keys" >/dev/null
+php tools/build-rental.php /tmp/build-b --inside "$keys" >/dev/null
+php tools/build-rental.php /tmp/build-c "$keys" >/dev/null
+php tools/build-rental.php /tmp/build-d --inside "$keys" >/dev/null
 rm -rf /var/www/a /var/www/b /var/www/c /var/www/d
 mkdir -p /var/www/a/site /var/www/b /var/www/c /var/www/d/site
 

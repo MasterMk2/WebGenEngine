@@ -2,13 +2,15 @@
 // Signing in with an account of another provider (OpenID Connect, the relying party's side;
 // docs/design/external-login.md): settings.php's externalLogin, the sign-ins being made (their state,
 // nonce and PKCE verifier, in the table external_flows), the provider's discovery document and keys,
-// the code exchanged at its token endpoint, and the ID token checked here with PHP's openssl (no
-// library from outside, as passkeys, passkey.md §2.3). Who that makes signed in, and with which
+// the code exchanged at its token endpoint, and the ID token checked here with PHP's openssl, or for
+// ML-DSA-87 in pure PHP (MlDsa.php), as passkeys are (passkey.md §2.3). Who that makes signed in, and with which
 // role, is Accounts' (openExternal); the ways are Standalone's.
 
 declare(strict_types=1);
 
 namespace WebGenEngine\Server;
+
+require_once __DIR__ . '/MlDsa.php';
 
 use PDO;
 
@@ -54,7 +56,15 @@ final class ExternalLogin
     public const REAUTH_MAX_AGE = 300;
     /** The settings' keys (§2), the methods of signing an ID token may be checked with, and the defaults. */
     public const KEYS = ['issuer', 'clientId', 'clientSecretFile', 'label', 'idTokenAlg', 'scopes', 'requireAmr', 'maxAge', 'roleClaim', 'roles'];
-    public const ALGS = ['ES256', 'RS256'];
+    public const ALGS = ['ES256', 'RS256', 'ES384', 'ML-DSA-87'];
+    /**
+     * The curve of each way of signing with ECDSA (RFC 7518 §3.4): its name in a JWK and to openssl,
+     * the bytes of x, y, r and s, a public key's DER before its point (RFC 5480), and the hash.
+     */
+    private const CURVES = [
+        'ES256' => ['crv' => 'P-256', 'name' => 'prime256v1', 'bytes' => 32, 'der' => '3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hash' => 'sha256'],
+        'ES384' => ['crv' => 'P-384', 'name' => 'secp384r1', 'bytes' => 48, 'der' => '3076301006072a8648ce3d020106052b81040022036200', 'hash' => 'sha384'],
+    ];
     /** A client's secret is one line of at most this many bytes (in its file, clientSecretFile). */
     public const MAX_SECRET = 1024;
     public const DEFAULT_LABEL = '外部のアカウントでログイン';
@@ -160,7 +170,7 @@ final class ExternalLogin
         }
         $alg = $setting['idTokenAlg'] ?? 'ES256';
         if (!in_array($alg, self::ALGS, true)) {
-            return 'externalLogin.idTokenAlg must be "ES256" or "RS256" (the one way the provider signs its ID tokens)';
+            return 'externalLogin.idTokenAlg must be "ES256", "RS256", "ES384" or "ML-DSA-87" (the one way the provider signs its ID tokens)';
         }
         $scopes = $setting['scopes'] ?? ['openid', 'profile'];
         if (!is_array($scopes) || !array_is_list($scopes) || !in_array('openid', $scopes, true) || count($scopes) > 20) {
@@ -438,7 +448,7 @@ final class ExternalLogin
         }
         // The one way of signing the settings name: never "none", never one keyed with the client's secret.
         if (($header['alg'] ?? null) !== $this->config['idTokenAlg']) {
-            return $this->bad('the ID token is signed with ' . (is_string($header['alg'] ?? null) ? preg_replace('/[^A-Za-z0-9]/', '', (string) $header['alg']) : 'nothing') . ', not ' . $this->config['idTokenAlg']);
+            return $this->bad('the ID token is signed with ' . (is_string($header['alg'] ?? null) ? preg_replace('/[^A-Za-z0-9-]/', '', (string) $header['alg']) : 'nothing') . ', not ' . $this->config['idTokenAlg']);
         }
         if (array_key_exists('crit', $header)) {
             return $this->bad('the ID token has critical header parameters');
@@ -610,9 +620,9 @@ final class ExternalLogin
 
     /**
      * The provider's key for an ID token (§5.4): the JWKS' key of $kid (or the one key that fits, with
-     * none), as openssl reads it; fetched again for a kid not known, no sooner than REFETCH_MS.
+     * none), as publicKey() reads it; fetched again for a kid not known, no sooner than REFETCH_MS.
      */
-    private function key(?string $kid): ?\OpenSSLAsymmetricKey
+    private function key(?string $kid): \OpenSSLAsymmetricKey|string|null
     {
         $cache = $this->cache();
         $now = ($this->now)();
@@ -638,8 +648,11 @@ final class ExternalLogin
         return $found;
     }
 
-    /** The key of $kid among $keys that fits the way of signing (§5.4), as openssl reads it. */
-    private function pick(array $keys, ?string $kid): ?\OpenSSLAsymmetricKey
+    /**
+     * The key of $kid among $keys that fits the way of signing (§5.4), as publicKey() reads it. A key
+     * of a kind not known here among them (RFC 7517 §5) fits none, and is passed over.
+     */
+    private function pick(array $keys, ?string $kid): \OpenSSLAsymmetricKey|string|null
     {
         $alg = $this->config['idTokenAlg'];
         $fit = [];
@@ -663,18 +676,25 @@ final class ExternalLogin
     }
 
     /**
-     * A JWK (RFC 7517) as openssl reads it, for $alg: ES256, an EC key on P-256; RS256, an RSA key of
-     * 2048 to 4096 bits whose exponent is 65537. Null for anything else (passkey.md's publicKey, as JWK).
+     * A JWK (RFC 7517) as openssl reads it, for $alg: ES256, an EC key on P-256; ES384, one on P-384;
+     * RS256, an RSA key of 2048 to 4096 bits whose exponent is 65537. For ML-DSA-87, an AKP key of that
+     * alg (RFC 9964 §3): its public key's bytes. Null for anything else (passkey.md's publicKey, as JWK).
      */
-    public static function publicKey(array $jwk, string $alg): ?\OpenSSLAsymmetricKey
+    public static function publicKey(array $jwk, string $alg): \OpenSSLAsymmetricKey|string|null
     {
-        if ($alg === 'ES256') {
+        if ($alg === 'ML-DSA-87') {
+            $pub = is_string($jwk['pub'] ?? null) ? self::unb64($jwk['pub']) : null;
+            // An AKP key says its alg itself (required, RFC 9964 §3): -44's and -65's are not this one's.
+            return ($jwk['kty'] ?? null) === 'AKP' && ($jwk['alg'] ?? null) === $alg && $pub !== null && strlen($pub) === MlDsa::KEY_BYTES[87] ? $pub : null;
+        }
+        $curve = self::CURVES[$alg] ?? null;
+        if ($curve !== null) {
             $x = is_string($jwk['x'] ?? null) ? self::unb64($jwk['x']) : null;
             $y = is_string($jwk['y'] ?? null) ? self::unb64($jwk['y']) : null;
-            if (($jwk['kty'] ?? null) !== 'EC' || ($jwk['crv'] ?? null) !== 'P-256' || $x === null || $y === null || strlen($x) !== 32 || strlen($y) !== 32) {
+            if (($jwk['kty'] ?? null) !== 'EC' || ($jwk['crv'] ?? null) !== $curve['crv'] || $x === null || $y === null || strlen($x) !== $curve['bytes'] || strlen($y) !== $curve['bytes']) {
                 return null;
             }
-            $der = (string) hex2bin('3059301306072a8648ce3d020106082a8648ce3d030107034200') . "\x04" . $x . $y;
+            $der = (string) hex2bin($curve['der']) . "\x04" . $x . $y;
             $type = OPENSSL_KEYTYPE_EC;
         } elseif ($alg === 'RS256') {
             $n = is_string($jwk['n'] ?? null) ? self::unb64($jwk['n']) : null;
@@ -700,21 +720,28 @@ final class ExternalLogin
         if ($key === false || !is_array($details) || $details['type'] !== $type) {
             return null;
         }
-        if ($type === OPENSSL_KEYTYPE_EC ? ($details['ec']['curve_name'] ?? '') !== 'prime256v1' : ($details['bits'] < 2048 || $details['bits'] > 4096)) {
+        if ($type === OPENSSL_KEYTYPE_EC ? ($details['ec']['curve_name'] ?? '') !== $curve['name'] : ($details['bits'] < 2048 || $details['bits'] > 4096)) {
             return null;
         }
         return $key;
     }
 
-    /** Whether $signature over $input checks out with $key for $alg (ES256: 64 bytes, r then s). */
-    public static function verify(string $alg, string $input, string $signature, \OpenSSLAsymmetricKey $key): bool
+    /**
+     * Whether $signature over $input checks out with $key (publicKey()'s) for $alg (ES256: 64 bytes, r
+     * then s; ES384: 96, so too).
+     */
+    public static function verify(string $alg, string $input, string $signature, \OpenSSLAsymmetricKey|string $key): bool
     {
-        if ($alg === 'ES256') {
-            if (strlen($signature) !== 64) {
+        if ($alg === 'ML-DSA-87' || is_string($key)) {
+            return $alg === 'ML-DSA-87' && is_string($key) && MlDsa::verify(87, $key, $input, $signature);
+        }
+        $curve = self::CURVES[$alg] ?? null;
+        if ($curve !== null) {
+            if (strlen($signature) !== 2 * $curve['bytes']) {
                 return false;
             }
-            $r = ltrim(substr($signature, 0, 32), "\0");
-            $s = ltrim(substr($signature, 32), "\0");
+            $r = ltrim(substr($signature, 0, $curve['bytes']), "\0");
+            $s = ltrim(substr($signature, $curve['bytes']), "\0");
             if ($r === '' || $s === '') {
                 return false;
             }
@@ -722,7 +749,7 @@ final class ExternalLogin
         } elseif ($alg !== 'RS256') {
             return false;
         }
-        $ok = openssl_verify($input, $signature, $key, OPENSSL_ALGO_SHA256);
+        $ok = openssl_verify($input, $signature, $key, $curve['hash'] ?? 'sha256');
         self::clearOpensslErrors();
         return $ok === 1;
     }

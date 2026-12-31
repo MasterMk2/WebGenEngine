@@ -1,7 +1,7 @@
 <?php
 // A software authenticator for the tests of passkeys (test-passkeys.php, test-apache.php;
-// docs/design/passkey.md): it makes its own P-256 or RSA key with openssl and answers as browsers
-// do, in the shapes the editor sends (base64url), so the server's checks are tried with keys made
+// docs/design/passkey.md): it makes its own key (P-256, P-384 or RSA with openssl; ML-DSA's with
+// tools/mldsa-key.php) and answers as browsers do, in the shapes the editor sends (base64url), so the server's checks are tried with keys made
 // here. Each answer can be spoiled in one way ($o), to see that check refuse it. Not a test itself.
 
 declare(strict_types=1);
@@ -17,15 +17,24 @@ final class TestAuthenticator
     public const AT = 0x40;
     public const ED = 0x80;
 
-    public \OpenSSLAsymmetricKey $key;
+    /** ML-DSA's sets by their numbers in COSE (RFC 9964). */
+    private const ML_DSA = [-48 => 44, -49 => 65, -50 => 87];
+
+    public \OpenSSLAsymmetricKey|\WebGenEngine\Tools\MlDsaKey $key;
     public string $credential;
     public int $count = 0;
 
     public function __construct(public readonly int $alg = -7, ?string $credential = null, int $bits = 2048)
     {
-        $key = $alg === -7
-            ? openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'])
-            : openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => $bits]);
+        if (isset(self::ML_DSA[$alg])) {
+            require_once dirname(__DIR__, 2) . '/tools/mldsa-key.php';
+        }
+        $key = match ($alg) {
+            -7 => openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']),
+            -35 => openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'secp384r1']),
+            -257 => openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => $bits]),
+            -48, -49, -50 => \WebGenEngine\Tools\MlDsaKey::of(self::ML_DSA[$alg]),
+        };
         if ($key === false) {
             throw new \RuntimeException('openssl made no key');
         }
@@ -36,9 +45,13 @@ final class TestAuthenticator
     /** The public key as COSE (a CBOR map, as Cbor::item reads one). */
     public function cose(): array
     {
+        if (!$this->key instanceof \OpenSSLAsymmetricKey) {
+            return [1 => 7, 3 => $this->alg, -1 => new CborBytes($this->key->publicKey())];
+        }
         $d = openssl_pkey_get_details($this->key);
-        if ($this->alg === -7) {
-            return [1 => 2, 3 => -7, -1 => 1, -2 => new CborBytes(str_pad($d['ec']['x'], 32, "\0", STR_PAD_LEFT)), -3 => new CborBytes(str_pad($d['ec']['y'], 32, "\0", STR_PAD_LEFT))];
+        if ($this->alg === -7 || $this->alg === -35) {
+            [$curve, $bytes] = $this->alg === -7 ? [1, 32] : [2, 48];
+            return [1 => 2, 3 => $this->alg, -1 => $curve, -2 => new CborBytes(str_pad($d['ec']['x'], $bytes, "\0", STR_PAD_LEFT)), -3 => new CborBytes(str_pad($d['ec']['y'], $bytes, "\0", STR_PAD_LEFT))];
         }
         return [1 => 3, 3 => -257, -1 => new CborBytes($d['rsa']['n']), -2 => new CborBytes($d['rsa']['e'])];
     }
@@ -73,14 +86,20 @@ final class TestAuthenticator
     /**
      * What the editor sends to sign in; the count goes up by one unless $o says. $o spoils one
      * thing: type, origin, crossOrigin, rpId, flags, count, handle (the user handle, base64url),
-     * key (another key signs), tail, signature (as sent), clientData.
+     * key (another key signs), hash (openssl's, for one of its keys), tail, signature (as sent), clientData.
      */
     public function signIn(string $rpId, string $origin, string $challenge, string $handle, array $o = []): array
     {
         $clientData = $o['clientData'] ?? self::clientData($o['type'] ?? 'webauthn.get', $challenge, $o['origin'] ?? $origin, $o['crossOrigin'] ?? false);
         $this->count = $o['count'] ?? $this->count + 1;
         $authData = hash('sha256', $o['rpId'] ?? $rpId, true) . chr($o['flags'] ?? (self::UP | self::UV)) . pack('N', $this->count) . ($o['tail'] ?? '');
-        openssl_sign($authData . hash('sha256', $clientData, true), $signature, $o['key'] ?? $this->key, OPENSSL_ALGO_SHA256);
+        $key = $o['key'] ?? $this->key;
+        $signed = $authData . hash('sha256', $clientData, true);
+        if ($key instanceof \OpenSSLAsymmetricKey) {
+            openssl_sign($signed, $signature, $key, $o['hash'] ?? ($this->alg === -35 ? OPENSSL_ALGO_SHA384 : OPENSSL_ALGO_SHA256));
+        } else {
+            $signature = $key->sign($signed);
+        }
         return [
             'id' => Passkeys::b64($this->credential),
             'clientDataJSON' => Passkeys::b64($clientData),

@@ -12,7 +12,9 @@
 // .htaccess refuses every request either way (requirements R7: wherever it is put).
 // --version, --update-keys and --update-source write a release's version (tools/build-update.php),
 // or a test kit's release keys and releases' address, into Updates.php (docs/design/updates.md §3):
-// the keys file has one key a line, "<name> <Ed25519 public key in base64>".
+// the keys file has one key a line, "<name> <ML-DSA-87 public key in base64>". Without --update-keys the
+// keys are Updates::KEYS', and nothing is made while none is registered there: a kit without a key
+// would never find an update (an empty keys file makes one on purpose, for the tests).
 
 declare(strict_types=1);
 
@@ -23,6 +25,7 @@ require __DIR__ . '/../packages/server/Updates.php';
 
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\MlDsa;
 use WebGenEngine\Server\Updates;
 
 $args = array_slice($argv, 1);
@@ -63,6 +66,9 @@ if (file_exists($out) && (!is_dir($out) || (scandir($out) ?: []) !== ['.', '..']
 }
 if ($inside && $homeFromPublic !== null) {
     fail('--inside and --home= are two answers to the same question; give one');
+}
+if ($updateKeys === null && Updates::usable(Updates::KEYS) === []) {
+    fail('Updates::KEYS has no release key registered yet, and a kit without one would never find an update: put the public key there (docs/design/updates.md §10), or give a keys file with --update-keys= (for a kit to try: packages/server/fixtures/update-keys-tests.txt); nothing was written');
 }
 
 $name = 'wge-' . bin2hex(random_bytes(8));
@@ -136,6 +142,8 @@ $server[] = 'PluginUi.php';
 // WebGenEngine's own updates, signed (docs/design/updates.md); its version, keys and the releases'
 // address as given here (Updates::stamp).
 $server[] = 'Updates.php';
+// The ML-DSA check of the updates, the external sign-in and the passkeys (docs/design/post-quantum.md).
+$server[] = 'MlDsa.php';
 // Old addresses sent on to where their pages are now (docs/design/redirects.md).
 $server[] = 'Redirects.php';
 // Links that show a page's draft to someone not signed in (docs/design/editor-ux.md §3.15).
@@ -156,9 +164,9 @@ foreach ($server as $file) {
     }
     put($home . '/packages/server/' . $file, $content);
 }
-// The Ed25519 signature check in pure PHP, for a server without the sodium extension: the files of
-// sodium_compat it needs, as they are, with its licence (updates.md §3).
-copyTree($repo . '/packages/sodium-compat', $home . '/packages/sodium-compat', static fn (string $f): bool => true);
+// The ML-DSA signature check in pure PHP: the files of pqcrypto_compat it needs, as they are, with its
+// licence (post-quantum.md §3).
+copyTree($repo . '/packages/pqcrypto-compat', $home . '/packages/pqcrypto-compat', static fn (string $f): bool => true);
 $source = ['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mjs', 'js/sanitize-html.mjs', 'js/source-format.mjs', 'php/HtmlSanitizer.php', 'php/Renderer.php', 'php/SourceFormat.php'];
 // The site's parts, expanded by both renderers (source-format.md §13).
 $source = [...$source, 'js/parts.mjs', 'php/Parts.php'];
@@ -529,7 +537,7 @@ function copyTree(string $from, string $to, \Closure $keep): void
     }
 }
 
-// A keys file: one key a line, "<name> <Ed25519 public key in base64>" (tools/build-update.php --make-key prints one).
+// A keys file: one key a line, "<name> <ML-DSA-87 public key in base64>" (tools/build-update.php --make-key prints one).
 // An empty file gives no keys (a kit whose auto-update is "not ready", for tests).
 function readKeys(string $file): array
 {
@@ -539,8 +547,8 @@ function readKeys(string $file): array
     }
     $keys = [];
     foreach (preg_split('/\R/', $raw) ?: [] as $line) {
-        if (preg_match('#^([a-z0-9][a-z0-9-]{0,31}) ([A-Za-z0-9+/]{43}=)$#D', trim($line), $m) !== 1 || strlen((string) base64_decode($m[2], true)) !== 32 || isset($keys[$m[1]])) {
-            fail("{$file}: each line is a key's name and its public key in base64 (\"<name> <44 characters>\")");
+        if (preg_match('#^([a-z0-9][a-z0-9-]{0,31}) ([A-Za-z0-9+/]{3456})$#D', trim($line), $m) !== 1 || strlen((string) base64_decode($m[2], true)) !== MlDsa::KEY_BYTES[87] || isset($keys[$m[1]])) {
+            fail("{$file}: each line is a key's name and its ML-DSA-87 public key in base64 (\"<name> <3456 characters>\")");
         }
         $keys[$m[1]] = $m[2];
     }

@@ -13,7 +13,7 @@
 | `packages/server/` | PHP の保存先・公開・ログイン・予約・バックアップ・フォーム・インポート・自動更新など。入口は `standalone-entry.php`（単独の形）。`test*.php` がサーバーの試験です |
 | `packages/plugins/` | WGE に同梱のプラグイン（`collection-filter`「一覧の絞り込み」、`nav-menu`「メニューの開閉」） |
 | `packages/wp-exporter/` | WordPress に入れる移行用プラグイン（WebGenEngine Exporter）。テーマの見た目と主要なプラグインのデータをエクスポートします |
-| `packages/sodium-compat/` | 更新の署名を確認するための、paragonie/sodium_compat の一部（sodium 拡張の無いサーバー用。中身は手を加えていません） |
+| `packages/pqcrypto-compat/` | ML-DSA（耐量子の署名）を確認するための、paragonie/pqcrypto_compat の一部（中身は手を加えていません。更新の署名・パスキー・外部ログインで使います。[post-quantum.md](../design/post-quantum.md)） |
 | `tools/` | 配布物を作る道具（`build-rental.php`・`build-installer.php`・`build-update.php`・`build-wp-exporter.mjs`）、インストーラーのひな形（`installer.php`）、サーバー診断（`diagnose.php`）、プラグインの道具（`new-plugin.php`・`check-plugin.php`・`plugin-dev.php`・`schemas/`） |
 | `docs/` | 要件（`requirements.md`）、設計（`design/`）、調査（`research/`）、このマニュアル（`manual/`） |
 | `.github/workflows/test.yml` | CI の定義 |
@@ -40,7 +40,7 @@ JS と PHP の実装が同じ結果を返すことは、共通テストデータ
 |---|---|---|
 | Node.js | 22（CI と同じ） | エディタの試験、共通テストデータ（JS）、`serve.mjs`、`build-wp-exporter.mjs` |
 | PHP | 8.3 以上。拡張 `mbstring`・`pdo_sqlite` | サーバーの試験、共通テストデータ（PHP）、`tools/` の PHP の道具 |
-| PHP の拡張（試験をすべて回すとき） | `dom`・`xmlreader`・`openssl`・`sodium`・`curl` | WordPress のインポート、メール、パスキー、更新の試験。`build-update.php` の署名にも `sodium` が要ります |
+| PHP の拡張（試験をすべて回すとき） | `dom`・`xmlreader`・`openssl`・`sodium`・`curl` | WordPress のインポート、メール、パスキー、更新の試験。`build-update.php` で 0.10.0 までの版のための署名（Ed25519）を足すときにも `sodium` が要ります |
 | Docker | `php:8.3-apache` などのイメージ | ログインつきの開発用サーバー、複数の PHP の版での試験、Apache の試験 |
 | Python | 3 と Playwright（Chromium つき）。マニュアルの PDF には `markdown-it-py` も | マニュアルの PDF（`build-manual-pdf.py`）、移行用プラグインの試験 |
 
@@ -205,6 +205,7 @@ php tools/build-rental.php <出力先>
 
 - 既定では `wge-<乱数>/` を公開フォルダの外（1 つ上）に置く前提です。公開フォルダの外に置けないサーバーでは `--inside` を付けると、`public/` の中に入ります（どちらでも、そのフォルダの `.htaccess` がブラウザからの取得をすべて断ります）。
 - 本体の置き場所を自分で決めるときは、公開フォルダから本体までの相対パスを `--home=<相対パス>` で指定します（例：`--home=../../private/wge`。`public/index.php` の `$home` に書かれます。`--inside` とは同時に使えません）。
+- 更新の署名を確かめる公開鍵が `packages/server/Updates.php` の `KEYS` にまだ無い間は、作らずに止まります（インストーラーも同じです）。手元で試すときは `--update-keys=packages/server/fixtures/update-keys-tests.txt` を付けると作れます（秘密鍵を捨てた試験用の鍵なので、できた一式は更新を受け取れません。配らないでください）。
 - 入るのは動かすファイルだけです。試験・共通テストデータ・開発用の `router.php`・スクリプト（`*.sh`）は入りません。
 - `settings.php` の設定項目は [23-settings-php.md](23-settings-php.md) を見てください。置き方は [01-install.md](01-install.md) と [standalone.md](../design/standalone.md) §8 にあります。
 
@@ -226,7 +227,7 @@ php tools/build-installer.php
 
 | 資産 | 中身 |
 |---|---|
-| `wge-update.json` | 署名つきの目録（版・パッケージの SHA-256 と大きさ・求める PHP の版・セキュリティ修正かどうか）。Ed25519 で署名します |
+| `wge-update.json` | 署名つきの目録（版・パッケージの SHA-256 と大きさ・求める PHP の版・セキュリティ修正かどうか）。ML-DSA-87（耐量子）で署名し、0.10.0 までの版のために Ed25519 の署名も並べます |
 | `wge-update-<版>.zip` | パッケージ。本体のフォルダ（`settings.php` と `data/` を除いたもの）と、公開フォルダの `index.php`・`.htaccess` |
 
 新規の設置用には、同じ版のインストーラー `wge-install.php` も一緒に配ります。
@@ -237,19 +238,20 @@ php tools/build-installer.php
 php tools/build-update.php --make-key=<秘密鍵のファイル> --name=<鍵の名前>
 ```
 
-秘密鍵はファイル（持ち主だけが読める権限）に書かれ、公開鍵の行（`<鍵の名前> <base64>`）が表示されます。公開鍵を `packages/server/Updates.php` の `KEYS`（1 行で書きます）に入れます。秘密鍵はリポジトリの外に置き、CI にも置きません。
+秘密鍵はファイル（持ち主だけが読める権限）に書かれ、公開鍵の行（`<鍵の名前> <base64>`。3,456 文字）が表示されます。公開鍵を `packages/server/Updates.php` の `KEYS`（1 行で書きます）に入れます。秘密鍵はリポジトリの外に置き、CI にも置きません。
 
 更新の資産を作る：
 
 ```sh
-php tools/build-update.php <出力先> --version=<x.y.z> --key=<秘密鍵のファイル>
+php tools/build-update.php <出力先> --version=<x.y.z> --key=<ML-DSA-87 の秘密鍵のファイル> --key=<Ed25519 の秘密鍵のファイル>
 ```
 
 - 中で `build-rental.php --version=<版>` を呼んで一式を作り、パッケージと署名つきの目録を `<出力先>` に書きます。出力先は無いフォルダか空のフォルダにします。
-- 署名する鍵は、新しい版の `Updates::KEYS` にあるものでなければ断られます。鍵を入れ替えるときは `--key=` を 2 つ渡し、古い鍵と新しい鍵の両方で署名します。
+- 新しい版の `Updates::KEYS` にある ML-DSA-87 の鍵が 1 つは要ります。Ed25519 の鍵は、0.10.0 までの版のサイトが更新を受け取るためのものです（付けないと、そのサイトは更新できません。いつまで付けるかは [updates.md](../design/updates.md) §10）。
+- ML-DSA-87 の鍵を入れ替えるときは、古い鍵と新しい鍵の両方を `--key=` で渡します。
 - セキュリティ修正の版は `--security` を付けます。求める PHP の版は `--min-php=`（既定 `8.3.0`）で変えます。
 - 一式の `index.php` は、`tools/index-templates/` のひな形のどれかと同じでなければ作りません。`build-rental.php` が書く `index.php` を変えたときは、作った `public/index.php` の `$home` の行を `$home = '';` にしたものを、新しいファイルとして `tools/index-templates/` に追加します（前のものは消しません）。
-- 署名と鍵の作成には、手元の PHP の `sodium` 拡張が要ります。
+- Ed25519 の署名を付けるときだけ、手元の PHP の `sodium` 拡張が要ります。
 
 リリースの流れの概要：
 

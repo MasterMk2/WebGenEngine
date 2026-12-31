@@ -1,9 +1,10 @@
 # WebGenEngine の自動更新：署名つきの配布と、異常時の自動の巻き戻し（単独の形、v0）
 
-- 状態: 試作→本番鍵登録済み（2026-12-13）。2026-12-11 に仕組みを実装し、2026-12-13 に本番の署名鍵（主鍵 `release-2026` と予備鍵 `backup-2026`）の公開鍵を `Updates::KEYS` に登録した。秘密鍵はリポジトリ外（権限 `0600`）で保管し、GitHub や CI には置かない。初回の GitHub リリース公開は持ち主の承認待ち
-- 実装: `packages/server/Updates.php`（署名の検証・目録・取得・展開・自己試験・切り替え・試用・巻き戻し・状態）、`packages/sodium-compat/`（同梱の純 PHP の Ed25519）、`tools/build-update.php`（パッケージと署名つきの目録を作る）、`tools/build-rental.php`（`Updates.php` と同梱の実装を一式に入れる・`index.php` の見張り・`autoUpdate` の設定・版と鍵の書き込み）、`Integrity.php`（版のフォルダの照合と一覧の署名）、`Security.php`（項目）、`Standalone.php`（道）、`Backups.php`（「更新前」のバックアップ）、`standalone-entry.php`（組み立て・cron・`--update`・`--rollback`・`--self-check`）。画面は `operations.html` の「WebGenEngine の更新」（`updates-ui.mjs`・`updates-core.mjs`）とセキュリティの画面の項目（`security-core.mjs`）
+- **2026-12-31：署名を ML-DSA-87（耐量子）に替えた**（§3・§10、post-quantum.md）。新しい版が信じるのは ML-DSA-87 の鍵だけ。当面は 0.10.0 までの版のために Ed25519 でも署名する。本番の ML-DSA-87 の鍵は同じ日に持ち主が作り、公開鍵を `Updates::KEYS` に入れた（§10）
+- 状態: 試作→本番鍵登録済み（2026-12-13）。2026-12-11 に仕組みを実装し、2026-12-13 に本番の署名鍵（主鍵 `release-2026` と予備鍵 `backup-2026`）の公開鍵を `Updates::KEYS` に登録した。2026-12-31 に、信じる鍵を ML-DSA-87 の主鍵 `release-2027` と予備鍵 `backup-2027` に替えた（§10）。秘密鍵はリポジトリ外（権限 `0600`）で保管し、GitHub や CI には置かない。初回の GitHub リリース公開は持ち主の承認待ち
+- 実装: `packages/server/Updates.php`（署名の検証・目録・取得・展開・自己試験・切り替え・試用・巻き戻し・状態）、`packages/server/MlDsa.php` と `packages/pqcrypto-compat/`（同梱の純 PHP の ML-DSA）、`tools/build-update.php`（パッケージと署名つきの目録を作る。署名する側は `tools/mldsa-key.php` と `tools/pqcrypto-compat/` で、一式には入れない）、`tools/build-rental.php`（`Updates.php` と同梱の実装を一式に入れる・`index.php` の見張り・`autoUpdate` の設定・版と鍵の書き込み）、`Integrity.php`（版のフォルダの照合と一覧の署名）、`Security.php`（項目）、`Standalone.php`（道）、`Backups.php`（「更新前」のバックアップ）、`standalone-entry.php`（組み立て・cron・`--update`・`--rollback`・`--self-check`）。画面は `operations.html` の「WebGenEngine の更新」（`updates-ui.mjs`・`updates-core.mjs`）とセキュリティの画面の項目（`security-core.mjs`）
 - 元にした決定: 要件 R6（本体とプラグインは署名付きで自動更新し、異常があれば自動で元に戻す）、§5（署名を検証してから差し替える。旧版を残し、異常時は自動で戻す。sodium が無い環境に備えて純 PHP 実装を同梱する。展開は zip 拡張なしで動く方式）、§8 のリスク「自動更新と書き込み権限の衝突」、R7（ファイル数を少なく）、security-status.md §10 の 1・2、installer.md §18 の 3・7、standalone.md §8（一式の形）・§10.6（重い操作の前の再確認）、operations.md（cron とバックアップ）、wording.md（画面の言葉）
-- **持ち主の決定（2026-12-11）**: 配布元は GitHub の MasterMk2/WebGenEngine のリリース。署名の検証は sodium 拡張があればそれ、無ければ同梱の paragonie/sodium_compat（ISC）。sodium_compat の取得は承認済み。本番の鍵の作成とリリースの公開は、別に持ち主の承認が要る
+- **持ち主の決定（2026-12-11）**: 配布元は GitHub の MasterMk2/WebGenEngine のリリース。署名の検証は sodium 拡張があればそれ、無ければ同梱の paragonie/sodium_compat（ISC）。sodium_compat の取得は承認済み。本番の鍵の作成とリリースの公開は、別に持ち主の承認が要る（**署名の方式は 2026-12-31 に ML-DSA-87 に替えた**。§3）
 
 ## 1. 何をするか・しないか
 
@@ -51,11 +52,11 @@
 署名つきの目録（`wge-update.json`）:
 
 ```json
-{"wge": "update-signed", "v": 1, "manifest": "<上の JSON の文字列>", "signatures": [{"key": "<鍵の名前>", "sig": "<Ed25519 の署名（base64）>"}]}
+{"wge": "update-signed", "v": 1, "manifest": "<上の JSON の文字列>", "signatures": [{"key": "<鍵の名前>", "sig": "<署名（base64）。ML-DSA-87、または 0.10.0 までの版のための Ed25519>"}]}
 ```
 
 - 署名の対象は `"WebGenEngine update manifest v1\n"` ＋ 目録の文字列（ほかの用途の署名を流用させない）
-- 署名は 8 つまで。WGE が信じる鍵（`Updates::KEYS` の名前と公開鍵）のどれか 1 つの署名が正しければよい。**鍵は 2 つ以上を持てる**（入れ替えのとき、古い鍵と新しい鍵の両方で署名する。§10）
+- 署名は 8 つまで。WGE が信じる鍵（`Updates::KEYS` の名前と公開鍵）のどれか 1 つの署名が正しければよい。**鍵は 2 つ以上を持てる**（入れ替えのとき、古い鍵と新しい鍵の両方で署名する。§10）。知らない名前の署名は読み飛ばす（0.10.0 までの版もそうなので、ML-DSA-87 の署名を足しても Ed25519 の署名で通る。§10.1）
 - 署名を確かめる前に読むのは外側の JSON だけ（64KB まで）。目録の中身は署名が正しいと分かってから読む
 - 版は `x.y.z`（各 0〜9999、先頭の 0 なし）。パッケージの名前は版から決まる（`wge-update-<版>.zip`）。目録が URL を指定することはない
 - `security: true` の版を待っている間は、セキュリティの状態で「対応が必要」にする
@@ -69,37 +70,18 @@
 - https だけ（cURL では、リダイレクト先も https に限る。PHP のストリームでは、署名と SHA-256 で守るので、転送の秘密性だけの問題）。証明書は必ず確かめる。User-Agent は `WebGenEngine/<版>`（個人を表すものは送らない）
 - 取得は cURL があれば cURL、無ければ `allow_url_fopen` のストリーム。どちらも無いサーバーは `no-http`
 - **外への HTTPS が使えないサーバー**：運営者が 2 つの資産をデータのフォルダの `updates/inbox/` に FTP で置けば、そちらを使う（同じ署名と SHA-256 の検査）。`inbox/` に目録があれば、ネットワークには取りに行かない
-- 大きさの上限：目録 64KB、パッケージは目録の `bytes`（`Zip::LIMITS['bytes']` の 16MB まで）。それより多く届けば打ち切る
+- 大きさの上限：目録 64KB（ML-DSA-87 と Ed25519 の 2 つの署名で 7KB ほど、ML-DSA-87 を 8 つ並べても 50KB ほどで、0.10.0 までの版の上限も同じ 64KB）、パッケージは目録の `bytes`（`Zip::LIMITS['bytes']` の 16MB まで）。それより多く届けば打ち切る
 
 ## 3. 署名の検証と、同梱の純 PHP 実装
 
-- sodium 拡張（PHP 7.2 から標準）があれば `sodium_crypto_sign_verify_detached`。無ければ同梱の `ParagonIE_Sodium_Core_Ed25519::verify_detached`（`Updates::verify`）。形の違う署名・鍵（長さ、曲線の外の点、小さい位数、S ≥ L）は例外ではなく「正しくない」
-- **取得したもの**：paragonie/sodium_compat **v2.6.4**（2026-12-09 の最新の安定版。注釈つきタグ `16e36c722e9454a7304651579385e5fc05ac279b`（GitHub の署名検証済み）、コミット `0b278f69276d2bbcdabb0733420c5a2ecf0a45e1`）。`gh release download v2.6.4 --archive zip` で、Git 管理外の空のフォルダ（`packages/server/data/`）に取得した。zip（`sodium_compat-2.6.4.zip`、231,176 バイト）の SHA-256 は `a59275259e867241db4617c7a44f11f36b746214cd74a5ca4601eb6d9bde8a1a`。中のスクリプトは実行していない
-- **同梱したもの：検証に要る 12 ファイルと LICENSE の 13 ファイル**（約 427KB）。中身は手を加えずにそのまま（各ファイルの SHA-256 を `test-update.php` が照らす）
-
-| ファイル | SHA-256 |
-|---|---|
-| `LICENSE` | `b35a4f2b87ebdd34df68b93b69a56126090bd981a0e81cbd28ce1e791fb147d0` |
-| `src/Compat.php` | `3920a2c1be51c2f8596c69dea8b06053700b57cafdbbe26f38bc575ba583da1a` |
-| `src/SodiumException.php` | `03429931c198e30819fc936bb0359146d5a1d2919bfdf179ac13cf33806f8d52` |
-| `src/Core/Util.php` | `93245d51f38f6d69d29667eca8b28f9064345e4307629c36fe0663771f1b351c` |
-| `src/Core/Curve25519.php` | `5dbb56e10fd798ea4c11e9515c7c133443684fc4a756813d7abb2d935c61a284` |
-| `src/Core/Ed25519.php` | `ec5561028ce3bdfb0a308dc731632d2107d8c1369431b2bdbf108d452c28caf3` |
-| `src/Core/Curve25519/Fe.php` | `79eab28ce6a97a5c04b4cf6f811461f5ae709e559b300a374488947947c642e1` |
-| `src/Core/Curve25519/H.php` | `4d86e2ca6e573e993fadffb0be2a14929851ee6ffd78995e2be795b8fd1d6d69` |
-| `src/Core/Curve25519/Ge/Cached.php` | `84c7683427f9e50f76765a790cce618f2319a67a2897379f096accd3107d2bce` |
-| `src/Core/Curve25519/Ge/P1p1.php` | `10263ed59bda6fa5d048196f34d5203ac5aec07c8ea92d46ca888558843ea888` |
-| `src/Core/Curve25519/Ge/P2.php` | `cb212f39cb12ba05f9889b01f046e031d80569a71d055cd82c145b95e790f5d1` |
-| `src/Core/Curve25519/Ge/P3.php` | `ce3b805f55ad5c4b935f674d11a42ee91bed482dcc917f88d4cdbbbde0224713` |
-| `src/Core/Curve25519/Ge/Precomp.php` | `28c09693953528662e4744dde4767ffcfbb5f63d9bdfd2cd1152afc846e3d0d4` |
-
-- **全部ではなく一部にした理由**：全部は 115 ファイル（`src/` だけで 59 ファイル・約 1.1MB、ほかに `lib/`・`namespaced/`・autoload）。R7（ファイル数を少なく）と、FTP で置く一式の大きさのため。一部を抜くと壊れる危険には次で備えた
-  - 読み込みは `Updates::loadCompat` が 12 ファイルを決まった順に `require_once`（オートローダーを使わない）。検証の道 `verify_detached` が名指すクラスはすべて同梱にある（試験で確かめる）
-  - `Compat.php`（約 150KB）は、検証の途中で `ParagonIE_Sodium_Compat::$fastMult` を読み書きするためだけに要る。クラスの定義だけで、読み込んだときに動く処理は無い
-  - 試験：RFC 8032 の 3 つの試験ベクトル、乱数の鍵と文での sodium との突き合わせ（正しい署名・1 ビット変えた署名・別の鍵、計 180 通り）、S に L を足した署名（同じ署名の別の形）を両方が断ること、ゼロの鍵・短い署名。どれも、同梱しなかったクラスを 1 つも読み込まずに終わる（読み込もうとすれば試験が止まる）
-  - 同梱の部分は `packages/sodium-compat/` に置いた（`.gitignore` に `vendor/` があるため、`vendor` という名前にはしなかった。パッケージの中の道の深さが `Zip` の上限 8 段に収まる場所でもある）
-  - sodium_compat 2.x は 64 ビットの PHP 8.1 以上が要る（要件の 8.3 と国内のレンタルサーバーでは満たす）
-- 同梱の実装を強制する切り替えは試験用（`Updates` の引数 `native: false`）。設定には出さない
+- 署名は **ML-DSA-87**（FIPS 204。耐量子。公開鍵 2,592 バイト、署名 4,627 バイト、文脈は空）。検証は `Updates::verify` → `MlDsa::verify(87, …)`（`packages/server/MlDsa.php`）で、同梱の純 PHP 実装 `packages/pqcrypto-compat/` だけを使う。サーバーの拡張（sodium・openssl の版）によって答えも道も変わらない。長さの違う・形の壊れた署名や鍵は例外ではなく「正しくない」
+- 方式は 87 に固定する。目録には方式を書く所が無く、鍵の名前だけがある。その名前の公開鍵を `KEYS` から引いて 87 で確かめる（目録の側から方式も鍵も選べない）
+- 実装の選び方・取得したもの・中身の確かめ・速さは post-quantum.md §3。1 回の検証は、PHP 8.3 で読み込みを含めて約 0.1 秒、2 回目から 14 ミリ秒ほど
+- **0.10.0 までは Ed25519** で署名し、sodium 拡張か同梱の sodium_compat で確かめていた（2026-12-11 に作り、2026-12-31 に置き換えた。前の形の説明とファイルの SHA-256 の表は、この文書の Git の履歴にある）。今の版は Ed25519 を**信じない**：`KEYS` に無く、検証する道も無い。256 ビットの楕円曲線は 2027-12-31 の後は署名に使えない（post-quantum.md §1）
+- **公開済みの版の一覧（`Updates::RELEASED`）**：0.10.0 までの版のフォルダ（`versions/0.10.0-…/` など）は Ed25519 の署名しか持たないので、今の版からは署名では確かめられない。そこで、公開した 14 版（0.2.0〜0.10.0）の `checksums.json` の SHA-256 を本体の中に持ち、一覧がそれと同じなら信じる。これが無いと、0.10.0 から更新したサイトで前の版のフォルダが「署名と一致しません」になり、前の版へ戻せない
+  - 表の 14 の値は、GitHub のリリースの目録を、v0.10.0 のコードと `release-2026` の公開鍵で開いて（14 件とも署名が正しい）取り出した
+  - 本体の中の値なので、信じ方は「動いている版の本体を信じる」と同じ強さ。SHA-256 の第 2 原像を見つけない限り、別の一覧は通らない
+  - **0.10.0 の後に Ed25519 だけで署名した版（たとえば 0.10.1）を出したら、次の版の前にここへ足す**。足さないと、その版へ戻せない
 
 ## 4. フォルダの形：本体だけを入れ替える
 
@@ -310,18 +292,29 @@ cron の 1 回（`Updates::cronStep`。`--cron` の最後、改ざん検知の�
 ## 10. 作るためのコマンドと鍵
 
 - `php tools/build-update.php <出力先> --version=<x.y.z> --key=<秘密鍵のファイル> [--key=…] [--min-php=8.3.0] [--security]`：`tools/build-rental.php --version=<版>` で一式を作り、本体のフォルダから `settings.php` と `data/` を除き、一覧を作り直し、zip にし、目録を署名する。署名した目録が、新しい版の鍵で開けることも確かめる
-- **署名する鍵は、新しい版の `Updates::KEYS` にある鍵でなければ断る**（新しい版が自分の一覧の署名を確かめられないため）。鍵の入れ替えでは、古い鍵（今の版が信じる）と新しい鍵（新しい版が信じる）の両方で署名する
+- **新しい版の `Updates::KEYS` にある ML-DSA-87 の鍵が 1 つは要る**（無いと、新しい版が自分の一覧の署名を確かめられない）。0.10.0 までの版のための Ed25519 の鍵も `--key=` で足せる（`release-2026`・`backup-2026` の秘密鍵のファイル。公開鍵は `build-update.php` の `OLDER_KEYS`）。足さずに作ると、0.10.0 までのサイトは受け取れないと知らせる（止めはしない）
+- **鍵の入れ替え**では、古い鍵（今の版が信じる）と新しい鍵（新しい版が信じる）の両方で署名する
 - **鍵を `KEYS` から外すのは、その鍵だけで署名した版が「前の版」として残らなくなってから**（外す鍵と新しい鍵の両方で署名した版を 1 つ出した、そのあとのリリースで）。残した前の版も、動いている版の `KEYS` で署名を確かめるので（§7）、古い鍵だけで署名された前の版が残っていると、そのフォルダの一覧が「署名と一致しません」と出て、中のファイルが見覚えのないファイルになる
 - **鍵を外した版からは、その鍵だけで署名した版へ戻せない**（2 回目のレビューの R7）：戻す前の確かめ（§6）は戻り先の版の一覧を動いている版の `KEYS` で確かめるので、外した鍵だけの署名の版は `previous-changed` になる（管理者の「戻す」は断られ、試用の失敗では `stuck`）。鍵を外すリリースは、前の版が両方の鍵で署名した版であるときに出す
 - **`tools/index-templates/`**（§7）：`build-rental.php` の `index.php` を変えたら、`php tools/build-rental.php <一時のフォルダ>` で作った `public/index.php` の `$home` の行を `$home = '';` にしたものを、そのまま新しいファイルとして足す（名前は `<年>-<月>-<日>-<その日の番号>.php`。名前の順の最後が今のひな形。前のものは消さない）。`build-update.php` はここの各ファイルの SHA-256（`Integrity::templatesIn`）を一覧の `indexes` に入れ、作る一式の `index.php` が無ければ作らない。`build-installer.php` も同じく断る（`--index-history=<フォルダ>` で別のフォルダを使える。試験用）。レビューでは、足したファイルが本当に `build-rental.php` の書く `index.php` かを読む
-- `php tools/build-update.php --make-key=<ファイル> --name=<鍵の名前>`：鍵の組を作り、秘密鍵をファイル（持ち主だけが読める 0600。すでにあれば書かない）に、公開鍵の行（`<名前> <base64>`）を標準出力に出す。**秘密鍵はリポジトリの外のパスに置く**。秘密鍵は出力しない
-- 署名と鍵の作成には sodium 拡張が要る（リリースを作る PC の PHP）
+- `php tools/build-update.php --make-key=<ファイル> --name=<鍵の名前>`：鍵の組を作り、秘密鍵をファイル（持ち主だけが読める 0600。すでにあれば書かない）に、公開鍵の行（`<名前> <base64>`）を標準出力に出す。鍵は ML-DSA-87 で、秘密鍵のファイルは 1 行 `wge-update-secret-key v2 <名前> ml-dsa-87 <32 バイトのシードの base64>`。**秘密鍵はリポジトリの外のパスに置く**。秘密鍵は出力しない
+- ML-DSA-87 の鍵の作成と署名には拡張が要らない。Ed25519 の署名を足すときだけ、リリースを作る PC の PHP に sodium 拡張が要る
+- **公開鍵が 1 つも無い間は、`build-rental.php`・`build-installer.php`・`build-update.php` は何も作らずに止まる**（更新を受け取れない一式を配らないため）。試験や手元の確かめでは `--update-keys=<ファイル>` で鍵を渡す（`packages/server/fixtures/update-keys-tests.txt` は、秘密鍵を捨てた試験用の公開鍵）
 - `build-rental.php` に `--version=`・`--update-keys=<ファイル>`・`--update-source=<URL>` を足した（`Updates::stamp` が `Updates.php` の 3 行を書き換える。`--update-source` は https か、このパソコンの http だけ）。本番は `Updates::KEYS` に公開鍵を書いてから作る（**`KEYS` は 1 行に書く**。`stamp` と `build-update` は 1 行を読む）。試験は試験の中で作る鍵を `--update-keys` で入れる
-- **本番の鍵（2026-12-13 登録）**：`Updates::KEYS` に 2 本の Ed25519 公開鍵を入れた（主鍵 `release-2026`、予備鍵 `backup-2026`）。通常リリースは `release-2026` のみで署名し、`backup-2026` の秘密鍵はオフライン／パスワードマネージャに退避しておく。主鍵が漏れた・失われたときは `backup-2026` で署名した版を出して主鍵を安全に入れ替える
+- **ML-DSA-87 の鍵の作り方（2026-12-31 に 1〜2 を済ませた）**：
+  1. 主鍵と予備鍵を作る（リポジトリの外のフォルダで。名前は `KEYS` の行と同じにする）：
+     - `php tools/build-update.php --make-key=<鍵フォルダ>/release-2027.secret --name=release-2027`
+     - `php tools/build-update.php --make-key=<鍵フォルダ>/backup-2027.secret --name=backup-2027`
+     - どちらも、画面に出るのは公開鍵の行 `<名前> <3,456 文字の base64>` だけ。秘密鍵のファイルは写しを別の場所にも取り、予備鍵はオフラインに退避する。PHP はこの版のリポジトリのものを使う（Docker でもよい。鍵フォルダに書ける形で載せる）
+  2. 出た公開鍵を `packages/server/Updates.php` の `KEYS` の `''` の中に入れる（**1 行のまま**）。予備鍵を後にするなら、主鍵だけでも作れる
+  3. いつもの PR と CI を通す。`test-update.php` は、鍵が入っていても入っていなくても通る
+  4. 版の番号で届き方が変わる：既定の `autoUpdate: 'patch'` のサイトに自動で当たるのは同じ `x.y` の版だけなので、0.10.0 のサイトには `0.10.x` で出すと自動で、`0.11.0` で出すと管理者が画面で当てたときに、ML-DSA-87 で確かめる版へ移る
+- **Ed25519 の署名をいつまで足すか**：0.10.0 までの版のサイトは「最新のリリース」しか見ないので、足すのをやめた版から後は自動でも手でも更新できなくなり（`signature`）、一式の置き換えが要る。NIST は 2027-12-31 の後の 256 ビットの楕円曲線の署名を認めない（post-quantum.md §1）ので、遅くともそのときまでにやめる。やめるときは `--key=` から Ed25519 の鍵を外すだけでよい（コードは変えない）
+- **本番の鍵（2026-12-13 登録、Ed25519。0.10.0 までの版が信じる）**：`Updates::KEYS` に 2 本の Ed25519 公開鍵を入れた（主鍵 `release-2026`、予備鍵 `backup-2026`）。通常リリースは `release-2026` のみで署名し、`backup-2026` の秘密鍵はオフライン／パスワードマネージャに退避しておく。主鍵が漏れた・失われたときは `backup-2026` で署名した版を出して主鍵を安全に入れ替える
 - **リリースの手順（手元でビルド＆署名し、GitHub Releases へ公開）**：
   1. `packages/server/Updates.php` の `VERSION` を新しい版 `<x.y.z>` へ上げて main にマージし、CI の通過を確認する（`tools/build-installer.php` も同じ `VERSION` と `KEYS` を取り込む）
   2. リポジトリ外の隔離ディレクトリ（例：`<出力先>`）に対して、手元の秘密鍵（GitHub Actions には置かない）で署名つきの更新資産を作る：
-     - `php tools/build-update.php <出力先> --version=<x.y.z> --key=<鍵フォルダ>/release-2026.secret`（セキュリティ修正の版は `--security` を付ける）
+     - `php tools/build-update.php <出力先> --version=<x.y.z> --key=<鍵フォルダ>/release-2027.secret --key=<鍵フォルダ>/release-2026.secret`（前が ML-DSA-87、後が 0.10.0 までの版のための Ed25519。セキュリティ修正の版は `--security` を付ける）
      - 新規設置向けのインストーラーも配る場合は `php tools/build-installer.php <出力先>/wge-install.php`
   3. 出力された `wge-update.json` と `wge-update-<x.y.z>.zip` を確認し、タグ `v<x.y.z>` と GitHub Release（`MasterMk2/WebGenEngine`）を作成して 2 つの資産を添付・公開する（初回・毎回、持ち主の明示承認のうえで公開）
   4. ※ 鍵登録前（`Updates::KEYS = []`）に設置済みの一式は配布元を見に行かないため、公開鍵入りの一式へ 1 回だけ手動で置き換えると、以後の版から自動更新が働く
@@ -334,6 +327,23 @@ cron の 1 回（`Updates::cronStep`。`--cron` の最後、改ざん検知の�
   - 版：プラグインの版（今は 0.1.0。`wge-exporter.php` の `Version`）は本体の版と別に上げる。プラグインを変えないリリースでも、同じ版の同じ zip を毎回添える（readme.txt と画面の説明が「リリースから」と言うので、最新のリリースにいつもある形にする）。資産の名前に版が入るので、入手先を案内するときは `releases/latest` のページを指す（`releases/latest/download/<名前>` はプラグインの版が変わると切れる）
   - 公開済みの v0.4.0 に後から添えるかも持ち主の判断（添えるのもリリースの変更なので、明示承認が要る）
   - 添えたあとで直すもの：マニュアル 12 章の注意、classic-theme-import.md §1.4.7 の 5、画面の説明に入手先のリンクを足すか（同 §3.8 の「持ち主の判断を待つこと」の 4。今はプラグインの名前だけ）
+
+### 10.1 0.10.0 までの版が、新しい版を受け取れることの確かめ（2026-12-31、`test-update-older.php`）
+
+0.10.0 までのサイトで動くのは 0.10.0 までのコードなので、**そのコードを実際に動かして**確かめる。前の版の木（`packages/` と `tools/`）は、コミットから取り出す（`fixtures/update-from.txt` が v0.10.0 のコミットを名指す。CI の `php` ジョブも同じ）：
+
+```sh
+mkdir -p <フォルダ>
+git archive "$(head -1 packages/server/fixtures/update-from.txt)" packages tools | tar -x -C <フォルダ>
+WGE_UPDATE_FROM=<フォルダ> php packages/server/test-update-older.php
+WGE_UPDATE_FROM=<フォルダ> php packages/server/test-older-logins.php
+```
+
+- 0.10.0 の `Updates.php` が、Ed25519 と ML-DSA-87 の両方で署名した目録を開く：署名の順が逆でも、知らない鍵の署名がほかに 6 つあっても（合わせて 8 つ）、署名の項目に知らない鍵が足されていても、sodium 拡張でも同梱の sodium_compat でも。ML-DSA-87 だけの目録と、署名のあとで 1 文字変えた目録は `signature` で断る
+- 0.10.0 の一式から、cron で 0.10.1（両方で署名）に切り替わり、試用が確かめられて残る。照合は、0.10.1 で動いている間も 0.10.0 のフォルダを含めて何も見つけない（`RELEASED`）。0.10.1 から 0.10.0 へ戻せて、0.10.0 も何も見つけない
+- 0.10.1 は 0.10.2（ML-DSA-87 だけで署名）を受け取り、0.10.0 のままのサイトは受け取らない
+- `RELEASED` にその版が無ければ、前の版のフォルダは `list-broken`（`signature`）になり、戻すのも `previous-changed` で断る
+- `test-older-logins.php` は、同じ 0.10.0 のコードで、発行元の鍵の一覧に ML-DSA の鍵が混ざったときのログインと、パスキーの表の行き来を確かめる（external-login.md §5.4、passkey.md §4）
 
 ## 11. データベースの形を変える版と巻き戻しの決まり
 
@@ -470,7 +480,7 @@ WGE_UPGRADE_FROM=/tmp/wge-older WGE_TEST_MYSQL='{"host": "127.0.0.1", "port": 33
 
 ## 12. 前段の形・php -S
 
-- 前段の形（`trusted-front.php`・`Dockerfile`）は変えていない。`Updates.php` も sodium_compat もイメージに入れない。**前段の形はイメージを入れ替えて更新する**（ビルドしたイメージの署名は、コンテナの仕組みの側の話）
+- 前段の形（`trusted-front.php`・`Dockerfile`）は変えていない。`Updates.php` も、署名の検証の実装もイメージに入れない。**前段の形はイメージを入れ替えて更新する**（ビルドしたイメージの署名は、コンテナの仕組みの側の話）
 - `php -S`（環境変数で動かす形）は一式が無いので、`Updates` を作らない。道は 404、画面は節を出さない、セキュリティの状態に項目を出さない。cron の記録にも `update` を入れない
 
 ## 13. 脅威と、防げること・防げないこと
@@ -490,6 +500,8 @@ WGE_UPGRADE_FROM=/tmp/wge-older WGE_TEST_MYSQL='{"host": "127.0.0.1", "port": 33
 | パッケージの中の危ない名前（`../`・リンク・巨大な展開） | `Zip.php` の検査（名前・深さ・大きさ・CRC・重なり）。`program/` と `public/` のほかは断る。`settings.php`・`data/`・更新自身のファイルを断る | — |
 
 ## 14. 確かめたこと（2026-12-11）
+
+（この節の署名の行は Ed25519 のときの記録。ML-DSA-87 に替えたあとの確かめは §10.1・§14.8・post-quantum.md §3）
 
 手元では変えた所に関係する試験のファイルだけを `php:8.3-apache`（PHP 8.3.36）で回した（RESUME.md の決まり）。PHP 8.4・8.5、`test-docker.sh` の一式、`test-apache.sh`、`test-installer.sh` は CI に任せた。
 
@@ -640,6 +652,14 @@ main を取り込んだあと、Docker の `php:8.3-apache`（PHP 8.3.36）で�
 - 独立のレビュー（2026-12-22、中 2・低 5・情報 2）の指摘のうち、次の 1 つは残した：`index.php` のひな形が変わる版へ切り替えた直後に、前の版で動く要求が照合（§7）をすると、`index.php` が書き換えられたという誤った結果が次の照合まで残る。今のひな形は 1 種類なので起きない。結果を残さない形にすると、`index.php` を別の版へ向けて照合を黙らせる道になるので、**推奨で決定（2026-12-22）：残す**。ひな形を変える版を作るときに見直す
 - 確かめていないこと：`opcache.validate_timestamps=0` のサーバー（Web 側はいつまでも前の版で動く。§16）
 
+### 14.8 署名を ML-DSA-87 に替えた（2026-12-31、§3・§10）で確かめたこと
+
+- `test-update.php` は 277 件（PHP 8.3。part 16 の MySQL は別に流す）。足したもの：Ed25519 の鍵・署名と、ML-DSA-65 の鍵を断ること、空の鍵を無いものとして扱うこと、両方で署名した目録、`RELEASED` の 14 行の形、鍵が 1 つも無い写しでは 3 つの道具がどれも何も作らずに止まること、鍵の作成（0600、秘密鍵を出力しない、すでにあれば書かない）、Ed25519 だけでは作れないこと、0.10.0 が知らない Ed25519 の鍵を断ること
+- `Updates.php` の決まりを 1 つずつ壊した複製（part 11）に 4 つ足した：どの組の ML-DSA の鍵でも受ける、Ed25519 の鍵をまだ受ける、どの一覧でも公開済みの版とみなす、署名した一覧と突き合わせない。どれも試験が落ちる
+- `test-update-older.php` は 21 件（0.10.0 の実際のコードで。§10.1）。両方で署名した目録は 6,911 バイトで、上限の 64 KiB に収まる
+- `RELEASED` の 14 版の値は、公開済みの各リリースの `wge-update.json` を Ed25519 の公開鍵で確かめてから、その `checksums` を写した
+- 確かめていないこと：本番の鍵で署名した実際のリリースからの更新、レンタルサーバーの実機での検証の時間
+
 ## 15. 統合するときの注意（主担当へ）
 
 - **3 回目のレビュー（2026-12-11、中 1・低 2・参考 1）の直しで変えた所**：
@@ -686,7 +706,8 @@ main を取り込んだあと、Docker の `php:8.3-apache`（PHP 8.3.36）で�
 - 自己試験の準備ができずに当てなかったとき（`write`）の流れは、写しの作成を失敗させる手段が手元に無く（試験は root で動く）、試験していない
 - インストーラー（`build-installer.php`）で作った一式は、中身の一覧を読んで確かめただけ（§14）。`test-installer.sh` は CI に任せた
 - 照合が書きかけの版のフォルダを見たときの知らせ（数秒。次の照合で消える）
-- 同梱の Ed25519 の速さ（sodium の無い PHP での 1 回の検証の時間）
+- 本物のレンタルサーバーでの ML-DSA-87 の検証の速さ（手元の PHP 8.3・8.5 の値は post-quantum.md §3）
+- 本番の ML-DSA-87 の鍵で署名した版（鍵は持ち主がこれから作る。確かめは試験の中で作る鍵だけ）
 - 見張りが試用を `trial.folder`（WGE のフォルダの中の名前）で見分けること（2 回目のレビューの R6）は、試験では状態の全体の道を別の道に書き換えて確かめただけ。cron と Web で同じフォルダが別の道に見える実際のサーバー（別のマウント・シンボリックリンクのホーム）では確かめていない
 - 戻せない試用で `trial.json` に `stuck` を書けなかったとき（版のフォルダに書けないサーバー）は、10 分後に確認済みになりうる（状態の値では `stuck` にしない：データのフォルダに書ける人が、どの版でも止めておけてしまうため）。試験していない
 - 2 回目と 3 回目の直しのあとの更新の節の描画は、**2026-12-13 に偽の API で確かめた**（C7）。`GET /api/updates`・ping・cron・バックアップ・`/api/security` を固定の答えにした小さなサーバーで `packages/editor/` を配り、Chromium（Playwright の一時プロファイル）の 1280px と 375px で開いた。134 項目すべて通り、描画の誤りは無かった（コードは変えていない）
@@ -704,6 +725,7 @@ main を取り込んだあと、Docker の `php:8.3-apache`（PHP 8.3.36）で�
    - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（既定は `patch`。`security: true` は状態の画面で強く知らせるだけで、範囲は変えない）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
 2. **本番の鍵の作り方と保管**：誰がどの PC で `--make-key` を作るか、秘密鍵の保管（オフラインの媒体・パスワードマネージャ・ハードウェアキー）、予備の鍵を最初から 2 つ目として `KEYS` に入れておくか（漏れたときに、その鍵だけで署名した版で古い鍵を外せる）。鍵の名前の付け方
    - **決定（2026-12-13）**：持ち主の指示で主鍵 `release-2026` と予備鍵 `backup-2026` の 2 本をリポジトリ外（権限 `0600`）に作成し、両方の公開鍵を `Updates::KEYS` に登録した。秘密鍵はリポジトリおよび CI には置かず、持ち主がパスワードマネージャ／オフライン媒体へバックアップする
+   - **2026-12-31**：ML-DSA-87 の主鍵 `release-2027` と予備鍵 `backup-2027` を持ち主が作り、公開鍵を `Updates::KEYS` に登録した（手順は §10）
 3. **リリースの手順**：版の上げ方、タグ、`build-update.php` を回す場所（手元か CI か。CI に秘密鍵を置くかどうか）、`security` の付け方、リリースノート
    - **決定（2026-12-13）**：秘密鍵を GitHub に置かない方針（§13）どおり、手元で `tools/build-update.php` を実行して署名し、GitHub Releases（タグ `v<x.y.z>`）に `wge-update.json` と `wge-update-<x.y.z>.zip` を添付して公開する（§10）。初回の公開版と公開タイミングは持ち主の承認を得て行う
 4. **戻した版の扱い**：自動で戻した版は、自動では二度と当てない（管理者が「今すぐ更新」で再び試せる）。1 日後に 1 回だけ自動で試し直すか
