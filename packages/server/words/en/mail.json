@@ -59,6 +59,7 @@
   "mail.access-key.scope-read": "Read only",
   "mail.access-key.scope-edit": "Up to editing drafts",
   "mail.access-key.scope-publish": "Up to publishing",
+  "mail.access-key.scope-with-manage": "{scope}, plus reading administrators’ screens",
   "mail.passkey.subject": "[{site}] A passkey was added",
   "mail.passkey.what": "A passkey was added to this account. With a passkey, the device’s fingerprint, face recognition or PIN alone is enough to sign in, without entering the password or a verification code.",
   "mail.passkey.manage": "You can check and delete the registered passkeys under “Passkeys” on the “Account” page of the admin interface.",

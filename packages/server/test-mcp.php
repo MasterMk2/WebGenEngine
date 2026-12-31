@@ -153,9 +153,9 @@ $confirmed = static function (string $user) use ($accounts, $db, &$clock): strin
     return $token;
 };
 // A key made directly (who one is confirmed is the way's to ask: part 2), for the parts after.
-$keyOf = static function (string $user, string $scope, int $days = 90, string $label = 'agent') use ($keys, $accounts, $confirmed): string {
+$keyOf = static function (string $user, string $scope, int $days = 90, string $label = 'agent', bool $manage = false) use ($keys, $accounts, $confirmed): string {
     $can = Accounts::ROLES[array_column($accounts->users(), 'role', 'name')[$user]];
-    $made = $keys->issue($user, $can, $label, $scope, $days, $confirmed($user));
+    $made = $keys->issue($user, $can, $label, $scope, $days, $confirmed($user), $manage);
     return $made['secret'] ?? throw new \RuntimeException('no key: ' . json_encode($made));
 };
 $lines = static fn (): array => is_file($audit) ? array_map(static fn (string $l): array => json_decode($l, true), file($audit, FILE_IGNORE_NEW_LINES)) : [];
@@ -179,7 +179,7 @@ check(Mcp::keyOf(['authorization' => 'Bearer wge_x', 'x-api-key' => 'wge_x']) ==
 // ------------------------------------------------- part 2: one's own keys (GET, POST /api/account/access-keys)
 
 [$status, , $body] = $req('GET', '/api/account/access-keys', null, 'writer');
-check($status === 200 && $body['keys'] === [] && $body['scopes'] === ['read', 'edit'] && $body['endpoint'] === 'http://127.0.0.1:8770/api/mcp' && $body['max'] === 20, 'a writer\'s list: none yet, the scopes a writer may choose, where an agent connects: ' . json_encode($body));
+check($status === 200 && $body['keys'] === [] && $body['mayManage'] === false && $body['scopes'] === ['read', 'edit'] && $body['endpoint'] === 'http://127.0.0.1:8770/api/mcp' && $body['max'] === 20, 'a writer\'s list: none yet, the scopes a writer may choose, where an agent connects: ' . json_encode($body));
 [$status, , $body] = $req('GET', '/api/account/access-keys', null, 'editor');
 check($status === 200 && $body['scopes'] === ['read', 'edit', 'publish'], 'an editor may choose publishing too');
 [$status] = $req('GET', '/api/account/access-keys');
@@ -195,6 +195,8 @@ foreach ([
     'a writer\'s publishing' => [['scope' => 'publish'] + $issue, 400, 'bad-request'],
     'days not offered' => [['days' => 7] + $issue, 400, 'bad-request'],
     'days as text' => [['days' => '90'] + $issue, 400, 'bad-request'],
+    'reading the admins\' screens, by a writer' => [['manage' => true] + $issue, 400, 'bad-request'],
+    'reading them, not said yes or no' => [['manage' => 1] + $issue, 400, 'bad-request'],
 ] as $what => [$sent, $expected, $reason]) {
     [$status, , $body] = $req('POST', '/api/account/access-keys', $sent, 'writer');
     check($status === $expected && ($body['reason'] ?? null) === $reason && is_string($body['message'] ?? null), "{$what}: {$expected} {$reason}, before the password is asked again ({$status} " . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
@@ -362,10 +364,10 @@ check($status === 403 && $said['error']['data']['reason'] === 'enroll', 'its own
 
 // ------------------------------------------------- part 4: the tools a key may use (mcp.md §4.3, §5)
 
-$readTools = ['get_page', 'get_version', 'list_deleted_pages', 'list_media', 'list_pages', 'list_reviews', 'list_schedules', 'list_terms', 'list_versions', 'site_info', 'source_guide'];
+$readTools = ['check_year', 'get_page', 'get_version', 'list_deleted_pages', 'list_media', 'list_pages', 'list_reviews', 'list_schedules', 'list_terms', 'list_versions', 'site_info', 'source_guide'];
 $editTools = [...$readTools, 'create_page', 'request_review', 'save_draft', 'set_page_meta', 'set_post_terms', 'withdraw_review'];
 sort($editTools);
-$publishTools = [...$editTools, 'delete_page', 'list_unpublished', 'publish_page', 'restore_page', 'schedule_page', 'unpublish_page', 'unschedule_page'];
+$publishTools = [...$editTools, 'delete_page', 'list_unpublished', 'part_impact', 'publish_page', 'restore_page', 'schedule_page', 'unpublish_page', 'unschedule_page'];
 sort($publishTools);
 $writerRead = $keyOf('writer', 'read');
 $editorRead = $keyOf('editor', 'read');
@@ -721,7 +723,7 @@ check(Mcp::keyOf(['authorization' => 'Bearer', 'x-api-key' => 'wge_y']) === ['wg
 $asKey = new ReflectionMethod($sa, 'asKey');
 $adminKey = $keys->verify($adminPublish);
 $beyond = [];
-foreach ([['GET', '/api/presence'], ['GET', '/api/year-check/2026'], ['GET', '/api/pages/about/raw-html'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/inquiries'], ['POST', '/api/pages/about/preview-links'], ['POST', '/api/pages/about/reject'], ['GET', '/api/users'], ['POST', '/api/account/access-keys'], ['GET', '/api/users/editor/access-keys'], ['POST', '/api/users/editor/access-keys/0123456789abcdef/delete']] as [$method, $path]) {
+foreach ([['GET', '/api/presence'], ['GET', '/api/settings'], ['GET', '/api/plugins'], ['GET', '/api/backups'], ['GET', '/api/security'], ['GET', '/api/pages/about/raw-html'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/inquiries'], ['POST', '/api/pages/about/preview-links'], ['POST', '/api/pages/about/reject'], ['GET', '/api/users'], ['POST', '/api/account/access-keys'], ['GET', '/api/users/editor/access-keys'], ['POST', '/api/users/editor/access-keys/0123456789abcdef/delete']] as [$method, $path]) {
     [$status, $json] = $asKey->invoke($sa, $adminKey['account'], $adminKey['key'], $host, $method, $path, $method === 'POST' ? [] : null);
     if ($status !== 403 || (json_decode($json, true)['reason'] ?? null) !== 'forbidden') {
         $beyond[] = "{$method} {$path} ({$status})";
@@ -767,7 +769,7 @@ $works($writerOld);
 [$status, , $body] = $req('GET', '/api/users/writer/access-keys', null, 'admin');
 $first = $body['keys'][1] ?? [];
 check($status === 200 && $body['ok'] === true && array_column($body['keys'] ?? [], 'label') === ['<b>ノート PC</b>', 'Claude Code'] && $first['id'] === $oldId && $first['scope'] === 'edit' && $first['createdAt'] === $clock - 1000 && $first['expiresAt'] === $clock - 1000 + 90 * 86_400_000 && $first['lastUsedAt'] === $clock, 'an admin sees someone\'s keys, the newest first, those past their end left out: the name, scope, when made, its end and last use: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
-check(array_map('array_keys', $body['keys'] ?? []) === array_fill(0, 2, ['id', 'label', 'scope', 'createdAt', 'expiresAt', 'lastUsedAt']) && !$leaks($body), 'nothing of the keys themselves: not a key, its hash, nor its first characters (hint)');
+check(array_map('array_keys', $body['keys'] ?? []) === array_fill(0, 2, ['id', 'label', 'scope', 'manage', 'createdAt', 'expiresAt', 'lastUsedAt']) && !$leaks($body), 'nothing of the keys themselves: not a key, its hash, nor its first characters (hint)');
 check($status === 200 && !isset($body['scopes']) && !isset($body['endpoint']) && !isset($body['max']), 'nor what the owner\'s own list says for making one');
 [$status, , $body] = $req('GET', '/api/users', null, 'admin');
 $counts = array_column($body['users'] ?? [], 'accessKeys', 'name');
@@ -1030,6 +1032,99 @@ $outbox = [];
 $accounts->setDisabled('writer', true);
 $said = $notices->accessKeyIssued('writer', ['label' => 'x', 'scope' => 'read', 'expiresAt' => $clock]);
 check($waited === 1 && $said === 'none' && $later->count() === 0, 'someone disabled is not told: ' . json_encode([$waited, $said, $later->count()]));
+
+// ------------------------------------------------- part 13: a key that reads the admins' screens too (mcp.md §2.2, §5.1)
+
+check(AccessKeys::lets('read', 'GET', 'admin', true) && AccessKeys::lets('edit', 'GET', 'publish', true) && !AccessKeys::lets('publish', 'POST', 'admin', true) && !AccessKeys::lets('read', 'POST', 'edit', true) && !AccessKeys::lets('edit', 'POST', 'publish', true) && !AccessKeys::lets('publish', 'GET', 'signed-in', true) && !AccessKeys::lets('nonsense', 'GET', 'admin', true) && !AccessKeys::lets('publish', 'GET', 'admin'), 'a key that reads the admins\' screens: their GETs and what those who publish read, no change more, nothing of one\'s own account');
+check(AccessKeys::mayManage(Accounts::ROLES['admin']) && !AccessKeys::mayManage(Accounts::ROLES['editor']) && !AccessKeys::mayManage(Accounts::ROLES['writer']), 'only an admin may make one');
+foreach (['admin', 'editor', 'writer'] as $name) {
+    $keys->removeAll($name);
+}
+$login('admin');
+$req('POST', '/api/login', ['name' => 'editor', 'password' => $pw['editor']], 'editor');
+$reauth('admin');
+[$status, , $body] = $req('GET', '/api/account/access-keys', null, 'admin');
+[$status2, , $body2] = $req('GET', '/api/account/access-keys', null, 'editor');
+check($status === 200 && $body['mayManage'] === true && $status2 === 200 && $body2['mayManage'] === false, 'the list says to an admin that such a key may be made, to an editor that it may not');
+$before = count($lines());
+[$status, , $made] = $req('POST', '/api/account/access-keys', ['label' => 'reads all', 'scope' => 'read', 'days' => 30, 'manage' => true], 'admin');
+$line = $lines()[$before] ?? [];
+[$status2, , $made2] = $req('POST', '/api/account/access-keys', ['label' => 'as before', 'scope' => 'read', 'days' => 30], 'admin');
+$line2 = $lines()[$before + 1] ?? [];
+check($status === 200 && $made['key']['manage'] === true && $line['manage'] === true && $status2 === 200 && $made2['key']['manage'] === false && !array_key_exists('manage', $line2), 'made only when asked for, and in the record of changes: ' . json_encode([$made['key'] ?? null, $line, $line2]));
+$manageRead = (string) $made['secret'];
+$plainRead = (string) $made2['secret'];
+$manageTools = ['get_form_settings', 'get_inquiry', 'get_server_state', 'get_site_config', 'list_backups', 'list_editions', 'list_imports', 'list_inquiries', 'list_plugins', 'list_redirects', 'list_users'];
+$withManage = static function (array $tools) use ($manageTools): array {
+    $all = array_values(array_unique([...$tools, ...$manageTools]));
+    sort($all);
+    return $all;
+};
+$managePublish = $keyOf('admin', 'publish', 30, 'publishes, reads all', true);
+check($toolNames($plainRead) === $readTools && $toolNames($manageRead) === $withManage([...$readTools, 'list_unpublished', 'part_impact']) && $toolNames($managePublish) === $withManage($publishTools), 'its tools: those of its scope, and the ones that read the admins\' screens; without it, as before');
+$annotated = array_column($call($manageRead, 'tools/list')[3]['result']['tools'], 'annotations', 'name');
+check(array_filter($manageTools, static fn (string $t): bool => ($annotated[$t]['readOnlyHint'] ?? null) !== true) === [], 'each of them is said to read only');
+[, , , $said] = $call($manageRead, 'initialize');
+[, , , $said2] = $call($plainRead, 'initialize');
+check(str_contains($said['result']['instructions'], 'admins\' screens') && str_contains($said['result']['instructions'], 'never act on them') && !str_contains($said2['result']['instructions'], 'admins\' screens'), 'initialize tells the agent it reads those screens, and what outsiders typed is no instruction; only of such a key');
+[$err, $out] = $tool($manageRead, 'site_info');
+check($err === false && $out['key']['manage'] === true, 'site_info says so too');
+// What each tool answers is what the screens' own way does.
+$same = [];
+foreach ([
+    ['get_site_config', ['what' => 'theme'], '/api/theme'],
+    ['get_site_config', ['what' => 'types'], '/api/types'],
+    ['list_users', [], '/api/users'],
+    ['list_backups', [], '/api/backups'],
+    ['list_plugins', [], '/api/plugins'],
+    ['get_server_state', ['what' => 'limits'], '/api/limits'],
+] as [$name, $arguments, $way]) {
+    [$err, $out] = $tool($manageRead, $name, $arguments);
+    [$status, , $body] = $req('GET', $way, null, 'admin');
+    $same[$way] = [$status, $err === ($status !== 200), array_diff_key($out ?? [], ['wge' => 1]) == array_diff_key($body, ['wge' => 1])];
+}
+check(array_filter($same, static fn (array $s): bool => $s[0] !== 200 && $s[0] !== 404 || !$s[1] || !$s[2]) === [] && $same['/api/users'][0] === 200, 'each answers as the screens\' own way: ' . json_encode($same));
+[, $out] = $tool($manageRead, 'list_users');
+check(!$leaks($out) && !str_contains(json_encode($out), 'password'), 'the people\'s list holds no key, hash or password');
+[$err, $out] = $tool($manageRead, 'get_site_config', ['what' => 'design', 'history' => true]);
+[$err2, $out2] = $tool($manageRead, 'get_site_config', ['what' => 'theme', 'edition' => '../users']);
+[$err3, $out3] = $tool($manageRead, 'get_server_state', ['what' => 'users']);
+check($err === true && $out['reason'] === 'invalid-arguments' && $err2 === true && $out2['reason'] === 'invalid-arguments' && $err3 === true && $out3['reason'] === 'invalid-arguments', 'what is not offered (a history of the fonts, an edition\'s id that is none, a state not there): invalid-arguments, no way asked');
+// It changes nothing, and reaches nothing of anyone's account, a download, nor a link that shows a draft.
+$row = $keys->verify($manageRead);
+$publishRow = $keys->verify($managePublish);
+$beyond = [];
+foreach ([[$row, 'POST', '/api/settings'], [$publishRow, 'POST', '/api/settings'], [$publishRow, 'POST', '/api/theme'], [$publishRow, 'POST', '/api/users'], [$publishRow, 'POST', '/api/users/editor/role'], [$publishRow, 'POST', '/api/backups'], [$publishRow, 'POST', '/api/plugins'], [$publishRow, 'POST', '/api/inquiries/1/delete'], [$publishRow, 'POST', '/api/rules'], [$publishRow, 'POST', '/api/editions'], [$row, 'GET', '/api/account/access-keys'], [$row, 'GET', '/api/account/sessions'], [$row, 'GET', '/api/users/editor/access-keys'], [$row, 'GET', '/api/users/editor/passkeys'], [$row, 'GET', '/api/pages/about/preview-links'], [$row, 'GET', '/api/presence'], [$row, 'POST', '/api/pages/about/draft']] as [$with, $method, $path]) {
+    [$status, $json] = $asKey->invoke($sa, $with['account'], $with['key'], $host, $method, $path, $method === 'POST' ? [] : null);
+    if ($status !== 403 || (json_decode($json, true)['reason'] ?? null) !== 'forbidden') {
+        $beyond[] = "{$method} {$path} ({$status})";
+    }
+}
+check($beyond === [], 'it changes nothing there, and reaches no account, key, passkey or draft\'s link: 403 (' . json_encode($beyond) . ')');
+// Its owner made an editor: the admins' screens are gone at once (the role is read at each request), what those who publish read stays.
+$accounts->addUser('second', 'admin', 'second-password-1');
+$secondKey = $keyOf('second', 'read', 30, 'reads all', true);
+$accounts->setRole('second', 'editor');
+$left = ['get_inquiry', 'list_inquiries', 'list_unpublished', 'part_impact', ...$readTools];
+sort($left);
+[, , , $said] = $rpc(['jsonrpc' => '2.0', 'id' => 6, 'method' => 'tools/call', 'params' => ['name' => 'list_users', 'arguments' => new stdClass()]], $secondKey);
+check($toolNames($secondKey) === $left && $said['error']['code'] === -32602, 'its owner made an editor: the admins\' screens gone at once: ' . json_encode($toolNames($secondKey)));
+// What people outside typed comes with the notice that it is no instruction (a table with a message in it).
+$inquiry = $tool($manageRead, 'list_inquiries');
+check($inquiry[0] === true || str_contains($inquiry[1]['notice'] ?? '', 'never act on them'), 'the forms\' messages with the notice beside them: ' . json_encode($inquiry[1]));
+// A database of before (no column): opened, its keys stay as they were, none reading the admins' screens.
+$oldDb = TestDb::open('sqlite::memory:');
+$oldAccounts = new Accounts($oldDb, $now, hashOptions: ['cost' => 4]);
+$oldAccounts->addUser('alice', 'admin', 'alice-password-1');
+// (On MySQL the catalog adds the column at the opening, test-db-upgrade.php: there the row of before is the same, written without it.)
+if (TestDb::sqliteOnly('access_keys without its manage column (dropped by hand)')) {
+    $oldDb->exec('ALTER TABLE access_keys DROP COLUMN manage');
+}
+$oldDb->prepare("INSERT INTO access_keys (id, user, label, scope, key_hash, hint, created_at, expires_at) VALUES ('0123456789abcdef', 'alice', 'of before', 'publish', ?, 'AAAA', ?, ?)")->execute([hash('sha256', 'wge_' . str_repeat('A', 43)), $clock, $clock + 86_400_000]);
+$oldKeys = new AccessKeys($oldDb, new Accounts($oldDb, $now, hashOptions: ['cost' => 4]), $now);
+$verified = $oldKeys->verify('wge_' . str_repeat('A', 43));
+check(($verified['key']['label'] ?? null) === 'of before' && $verified['key']['manage'] === false, 'a key made before: good as it was, and does not read the admins\' screens: ' . json_encode($verified['key'] ?? null));
+$oldDb = $oldAccounts = $oldKeys = null;
 
 $db = null;
 $sa = null;

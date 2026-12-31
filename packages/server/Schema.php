@@ -55,8 +55,9 @@ final class Schema
         ],
         // (The access keys of AccessKeys.php: made by Accounts, beside the sessions; docs/design/mcp.md §7.)
         'access_keys' => [
-            "CREATE TABLE IF NOT EXISTS access_keys ( id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE, label TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('read', 'edit', 'publish')), key_hash TEXT NOT NULL UNIQUE, hint TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used_at INTEGER )",
+            "CREATE TABLE IF NOT EXISTS access_keys ( id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE, label TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('read', 'edit', 'publish')), key_hash TEXT NOT NULL UNIQUE, hint TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used_at INTEGER, manage INTEGER NOT NULL DEFAULT 0 )",
             'CREATE INDEX IF NOT EXISTS access_keys_user ON access_keys (user)',
+            'ALTER TABLE access_keys ADD COLUMN manage INTEGER NOT NULL DEFAULT 0',
         ],
         // ExternalLogin.php
         'external_flows' => [

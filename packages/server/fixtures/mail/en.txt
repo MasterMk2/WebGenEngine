@@ -155,6 +155,26 @@ https://cms.example.com/cms/editor/account.html
 This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
 You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
 
+=== access-key-manage
+[合成の祭] An access key was created
+
+This is a notice about the account of the user hanako in the admin interface of 合成の祭.
+
+An access key for AI agent connections (MCP) was created with this account. Anyone who has the access key can work on pages and posts as this account, without signing in, within “What it can do” below.
+If you do not recognize an access key, delete it under “AI agent connections (MCP)” on the “Account” page of the admin interface. Changing your password deletes all of your access keys.
+
+Name: “ノート PC” (given by the person who created it)
+What it can do: Read only, plus reading administrators’ screens
+Expires: Wed, Mar 3, 2027, 10:00
+Time: Thu, Dec 3, 2026, 10:00
+
+If this was not you, someone else may be using your account. Change your password right away on the “Account” page of the admin interface, and sign out any device you do not recognize under “Signed-in devices”. If you cannot sign in, contact an administrator.
+https://cms.example.com/cms/editor/account.html
+
+--
+This email was sent automatically by WebGenEngine. Replies to this email are not accepted.
+You can change your notification settings under “Email notifications” on the “Account” page of the admin interface.
+
 === access-key-external
 [合成の祭] An access key was created
 

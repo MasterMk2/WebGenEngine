@@ -19,7 +19,10 @@ final class AccessKeys
 {
     /** A key's id, in the list and in the way that deletes it (Standalone::ROUTES writes it out). */
     public const ID = '[0-9a-f]{16}';
-    /** What a key may do (mcp.md §2): read only; drafts too; publishing too. Never an admin's ways. */
+    /**
+     * What a key may do (mcp.md §2): read only; drafts too; publishing too. Beside it, a key an admin made
+     * may be let read the admins' screens too ("manage", mcp.md §2.2): GET only, never a change there.
+     */
     public const SCOPES = ['read', 'edit', 'publish'];
     /** How long a key is good for, in days: none without an end, so that a forgotten one does not stay. */
     public const DAYS = [30, 90, 365];
@@ -52,7 +55,7 @@ final class AccessKeys
 
     /**
      * The scopes one whose role gives $can (Accounts::ROLES) may choose: publishing only by those who
-     * may publish. An admin's own ways are in none (mcp.md §2).
+     * may publish. An admin's own ways are in none (mcp.md §2); reading them is chosen beside (mayManage()).
      *
      * @param list<string> $can
      * @return list<string>
@@ -63,35 +66,49 @@ final class AccessKeys
     }
 
     /**
+     * Whether one whose role gives $can may make a key that reads the admins' screens (mcp.md §2.2): admins only.
+     *
+     * @param list<string> $can
+     */
+    public static function mayManage(array $can): bool
+    {
+        return in_array('admin', $can, true);
+    }
+
+    /**
      * Whether a key of $scope lets a request through to a way whose row needs $need (Standalone's gate,
      * mcp.md §4.3, 3), the owner's role aside (the gate asks it too: what passes is both). Closed by
      * default: "read" is a GET of a way for those who edit; "edit" those ways, GET or POST; "publish"
      * those who publish's too. A way open to anyone (ping) is taken as a read. One's own account
-     * ("signed-in": keys, passkeys, passwords, the second step) and the admins' are never a key's,
-     * whoever owns it; nor anything else a row may come to need.
+     * ("signed-in": keys, passkeys, passwords, the second step) is never a key's, whoever owns it; nor
+     * anything else a row may come to need. The admins' ways, and what those who publish read, are read
+     * (GET alone) by a key made to ($manage, mcp.md §2.2); no key ever changes anything there. Which of
+     * them a tool asks at all is Standalone::MCP_MANAGE_WAYS.
      */
-    public static function lets(string $scope, string $method, string $need): bool
+    public static function lets(string $scope, string $method, string $need, bool $manage = false): bool
     {
         return match ($need) {
             'open' => $method === 'GET',
             'edit' => $method === 'GET' ? in_array($scope, self::SCOPES, true) : in_array($scope, ['edit', 'publish'], true),
-            'publish' => $scope === 'publish',
+            'publish' => $scope === 'publish' || ($manage && $method === 'GET' && in_array($scope, self::SCOPES, true)),
+            'admin' => $manage && $method === 'GET' && in_array($scope, self::SCOPES, true),
             default => false,
         };
     }
 
     /**
      * Why a key cannot be made of these (as POST /api/account/access-keys sends them), or null:
-     * "invalid-label" (the name), "bad-request" (a scope the person may not choose, or days not one of DAYS).
+     * "invalid-label" (the name), "bad-request" (a scope the person may not choose, days not one of DAYS,
+     * or reading the admins' screens asked for by one who is not an admin).
      *
      * @param list<string> $can the person's (Accounts::ROLES)
      */
-    public static function problemWith(array $can, mixed $label, mixed $scope, mixed $days): ?string
+    public static function problemWith(array $can, mixed $label, mixed $scope, mixed $days, mixed $manage = false): ?string
     {
         if (!self::labelOk($label)) {
             return 'invalid-label';
         }
-        if (!is_string($scope) || !in_array($scope, self::scopesFor($can), true) || !is_int($days) || !in_array($days, self::DAYS, true)) {
+        if (!is_string($scope) || !in_array($scope, self::scopesFor($can), true) || !is_int($days) || !in_array($days, self::DAYS, true) || !is_bool($manage) || ($manage && !self::mayManage($can))) {
             return 'bad-request';
         }
         return null;
@@ -125,11 +142,11 @@ final class AccessKeys
      * write: the review's low 2). Never a key nor its hash: only its first four characters after the
      * prefix, to tell it by.
      *
-     * @return list<array{id: string, label: string, scope: string, hint: string, createdAt: int, expiresAt: int, lastUsedAt: int|null}>
+     * @return list<array{id: string, label: string, scope: string, manage: bool, hint: string, createdAt: int, expiresAt: int, lastUsedAt: int|null}>
      */
     public function list(string $user): array
     {
-        $q = $this->db->prepare('SELECT id, label, scope, hint, created_at, expires_at, last_used_at FROM access_keys WHERE user = ? AND expires_at > ? ORDER BY created_at DESC, id');
+        $q = $this->db->prepare('SELECT id, label, scope, manage, hint, created_at, expires_at, last_used_at FROM access_keys WHERE user = ? AND expires_at > ? ORDER BY created_at DESC, id');
         $q->execute([$user, ($this->now)()]);
         return array_map(self::shown(...), $q->fetchAll(PDO::FETCH_ASSOC));
     }
@@ -138,7 +155,7 @@ final class AccessKeys
      * $user's keys as an admin sees them (mcp.md §3.2): list() without a key's first characters. They tell
      * a key only to who holds it; anyone else is told nothing of the key itself.
      *
-     * @return list<array{id: string, label: string, scope: string, createdAt: int, expiresAt: int, lastUsedAt: int|null}>
+     * @return list<array{id: string, label: string, scope: string, manage: bool, createdAt: int, expiresAt: int, lastUsedAt: int|null}>
      */
     public function listForAdmin(string $user): array
     {
@@ -170,9 +187,9 @@ final class AccessKeys
      * @param list<string> $can the person's (Accounts::ROLES), for the scopes they may choose
      * @return array{ok: true, key: array, secret: string}|array{ok: false, reason: string}
      */
-    public function issue(string $user, array $can, mixed $label, mixed $scope, mixed $days, #[\SensitiveParameter] string $token): array
+    public function issue(string $user, array $can, mixed $label, mixed $scope, mixed $days, #[\SensitiveParameter] string $token, mixed $manage = false): array
     {
-        $problem = self::problemWith($can, $label, $scope, $days);
+        $problem = self::problemWith($can, $label, $scope, $days, $manage);
         if ($problem !== null) {
             return ['ok' => false, 'reason' => $problem];
         }
@@ -195,15 +212,15 @@ final class AccessKeys
                 $this->db->exec('ROLLBACK');
                 return ['ok' => false, 'reason' => 'too-many-keys'];
             }
-            $this->db->prepare('INSERT INTO access_keys (id, user, label, scope, key_hash, hint, created_at, expires_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)')
-                ->execute([$id, $user, $label, $scope, self::hashOf($secret), substr($secret, strlen(self::PREFIX), 4), $now, $now + $days * self::DAY_MS]);
+            $this->db->prepare('INSERT INTO access_keys (id, user, label, scope, key_hash, hint, created_at, expires_at, last_used_at, manage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)')
+                ->execute([$id, $user, $label, $scope, self::hashOf($secret), substr($secret, strlen(self::PREFIX), 4), $now, $now + $days * self::DAY_MS, $manage ? 1 : 0]);
             $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
             $this->db->exec('ROLLBACK');
             throw $e;
         }
         // Read back by its id (never lastInsertId(), which MySQL's layer does not keep, PreviewLinks).
-        $q = $this->db->prepare('SELECT id, label, scope, hint, created_at, expires_at, last_used_at FROM access_keys WHERE id = ?');
+        $q = $this->db->prepare('SELECT id, label, scope, manage, hint, created_at, expires_at, last_used_at FROM access_keys WHERE id = ?');
         $q->execute([$id]);
         return ['ok' => true, 'key' => self::shown($q->fetch(PDO::FETCH_ASSOC)), 'secret' => $secret];
     }
@@ -243,7 +260,7 @@ final class AccessKeys
             return null;
         }
         $hash = self::hashOf($secret);
-        $q = $this->db->prepare('SELECT k.id, k.user, k.label, k.scope, k.key_hash, k.hint, k.created_at, k.expires_at, k.last_used_at, u.role, u.disabled FROM access_keys k JOIN users u ON u.name = k.user WHERE k.key_hash = ?');
+        $q = $this->db->prepare('SELECT k.id, k.user, k.label, k.scope, k.manage, k.key_hash, k.hint, k.created_at, k.expires_at, k.last_used_at, u.role, u.disabled FROM access_keys k JOIN users u ON u.name = k.user WHERE k.key_hash = ?');
         $q->execute([$hash]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
@@ -268,13 +285,14 @@ final class AccessKeys
         return hash('sha256', $secret);
     }
 
-    /** @return array{id: string, label: string, scope: string, hint: string, createdAt: int, expiresAt: int, lastUsedAt: int|null} */
+    /** @return array{id: string, label: string, scope: string, manage: bool, hint: string, createdAt: int, expiresAt: int, lastUsedAt: int|null} */
     private static function shown(array $row): array
     {
         return [
             'id' => (string) $row['id'],
             'label' => (string) $row['label'],
             'scope' => (string) $row['scope'],
+            'manage' => (int) $row['manage'] === 1,
             'hint' => (string) $row['hint'],
             'createdAt' => (int) $row['created_at'],
             'expiresAt' => (int) $row['expires_at'],

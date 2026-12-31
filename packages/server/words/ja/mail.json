@@ -59,6 +59,7 @@
   "mail.access-key.scope-read": "読み取りのみ",
   "mail.access-key.scope-edit": "下書きの編集まで",
   "mail.access-key.scope-publish": "公開まで",
+  "mail.access-key.scope-with-manage": "{scope}＋管理者の画面の読み取り",
   "mail.passkey.subject": "【{site}】パスキーが追加されました",
   "mail.passkey.what": "このアカウントにパスキーが追加されました。パスキーがあると、パスワードと確認コードを入力せずに、その端末の指紋認証・顔認証・PIN だけでログインできます。",
   "mail.passkey.manage": "登録されているパスキーは、編集画面の「アカウント」の「パスキー」で確認・削除できます。",
