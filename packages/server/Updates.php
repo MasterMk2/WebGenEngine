@@ -25,7 +25,7 @@ require_once __DIR__ . '/MlDsa.php';
 final class Updates
 {
     /** This version of WebGenEngine. tools/build-rental.php --version= writes a release's here. */
-    public const VERSION = '0.10.0';
+    public const VERSION = '0.11.0';
     /**
      * The release keys an update must be signed with: their names and ML-DSA-87 public keys (FIPS 204;
      * the 2592 bytes in base64). '' is a key not registered yet, the same as none: tools/build-rental.php
