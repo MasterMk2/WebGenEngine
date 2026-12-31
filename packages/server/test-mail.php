@@ -1131,7 +1131,7 @@ check($code === 1 && str_contains($err, 'passwordFile must hold one line') && !s
 
 // The rental server's index.php and settings.php (WGE_HOME, tools/build-rental.php): passwordFile there too.
 $kitDir = $dir . '/kit';
-exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/tools/build-rental.php') . ' ' . escapeshellarg($kitDir) . ' 2>&1', $kitOut, $kitCode);
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/tools/build-rental.php') . ' ' . escapeshellarg($kitDir) . ' ' . escapeshellarg('--update-keys=' . __DIR__ . '/fixtures/update-keys-tests.txt') . ' 2>&1', $kitOut, $kitCode);
 $kitHome = (glob($kitDir . '/wge-*', GLOB_ONLYDIR) ?: [''])[0];
 check($kitCode === 0 && is_file($kitHome . '/settings.php') && str_contains((string) file_get_contents($kitHome . '/settings.php'), "'passwordFile' =>"), 'the rental server\'s files are made, settings.php telling of passwordFile (' . implode(' ', $kitOut) . ')');
 mkdir($kitDir . '/site');

@@ -253,5 +253,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: The installer on PHP 7.0 (the template, the diagnosis, the one file built)
         run: |
-          docker run --rm -v "$PWD":/w:ro -w /w php:8.3-cli sh -c 'php tools/build-installer.php /tmp/wge-install.php >/dev/null && cat /tmp/wge-install.php' \
+          docker run --rm -v "$PWD":/w:ro -w /w php:8.3-cli sh -c 'php tools/build-installer.php /tmp/wge-install.php --update-keys=packages/server/fixtures/update-keys-tests.txt >/dev/null && cat /tmp/wge-install.php' \
             | docker run --rm -i -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php

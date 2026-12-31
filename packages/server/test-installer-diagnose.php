@@ -229,7 +229,7 @@ $runs = [];
 
 /** tools/build-installer.php run in $cwd (a copy, or the repository) to write $out: [its exit code, what it said]. */
 $building = static function (string $cwd, string $out, array $ini = []): array {
-    $run = proc_open([PHP_BINARY, ...$ini, "{$cwd}/tools/build-installer.php", $out], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
+    $run = proc_open([PHP_BINARY, ...$ini, "{$cwd}/tools/build-installer.php", $out, '--update-keys=' . __DIR__ . '/fixtures/update-keys-tests.txt'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
     $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     return [proc_close($run), trim($said)];
 };

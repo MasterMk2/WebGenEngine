@@ -1,9 +1,8 @@
 <?php
 // WebGenEngine updating itself on a rental server (docs/design/updates.md, requirements R6 and §5).
 // A release's signed manifest is fetched (or taken from the data folder's inbox, where a server
-// cannot fetch), its Ed25519 signature checked (PHP's sodium, else the pure PHP implementation that
-// comes with WebGenEngine, packages/sodium-compat), and the package it names fetched and checked
-// against it: its SHA-256, then every file against the package's list, which the manifest names by
+// cannot fetch), its ML-DSA-87 signature checked (in pure PHP, MlDsa.php: no quantum computer is known
+// to forge one, docs/design/post-quantum.md), and the package it names fetched and checked against it: its SHA-256, then every file against the package's list, which the manifest names by
 // its SHA-256 too. The package is unpacked beside the program running, as a folder of its own in
 // WebGenEngine's folder (versions/<version>-<random>/); settings.php and the data stay where they
 // are, and the program running is never written over. A backup is taken, the new version is tried
@@ -17,6 +16,8 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+require_once __DIR__ . '/MlDsa.php';
+
 // kitOf() is EditorPlace's, which the entry reads before this file (standalone.md §7.2); it comes with
 // Integrity.php too, which this file needs read first. (Not read here: test-update.php's mutants of
 // this file run from a folder of their own.)
@@ -26,11 +27,36 @@ final class Updates
     /** This version of WebGenEngine. tools/build-rental.php --version= writes a release's here. */
     public const VERSION = '0.10.0';
     /**
-     * The release keys an update must be signed with: their names and Ed25519 public keys (base64).
+     * The release keys an update must be signed with: their names and ML-DSA-87 public keys (FIPS 204;
+     * the 2592 bytes in base64). '' is a key not registered yet, the same as none: tools/build-rental.php
+     * makes no kit while every one is '' (updates.md §10 says how to make one and put it here).
      * Keep this constant on one line (Updates::stamp() and tools/build-update.php read it as one).
      * Two or more may be here while one key replaces another, or as a reserve key (updates.md §10).
      */
-    public const KEYS = ['release-2026' => 'CSxEufqPO7a7bYEojqAtsI3ZEW+5bJwgTo4LNb4dOHA=', 'backup-2026' => 'Dgoi10gnRwfXZQbFnTTQu0e4Z1VXH8SeKmacPz4cui8='];
+    public const KEYS = ['release-2027' => '', 'backup-2027' => ''];
+    /**
+     * The lists (checksums.json) of the releases signed with Ed25519 alone, which this version does not
+     * check any more: each by its SHA-256, as the release's manifest names it (checked with the Ed25519
+     * keys when written here, updates.md §3). A version folder one of them left is known by this, so
+     * that a site updated from it may go back to it. A release signed with Ed25519 alone after 0.10.0
+     * must be added here before the version that comes after it.
+     */
+    public const RELEASED = [
+        '0.2.0' => '47a409838dcc7b58e1cbd3540c378afdd2ac7b57b087117db7faaf2fbc6cec6f',
+        '0.3.0' => 'b0408eae34cc027330b804df8da269cdcb35f779f1e7f2065d586ffa70f3b868',
+        '0.4.0' => '820e443bb8b4b3b5db6d4b971fc139161e38e4de4b2242cb45bd738a41d3c2c4',
+        '0.4.1' => 'd512d20fef5e6c94c621f27135d3a80ab55abebbfc315d37282594771d43178a',
+        '0.5.0' => '7d6ca601de7637a12fc4f1ee7a005ef1a7aa455125aa3151546c80d6401af700',
+        '0.5.1' => '1c2cb5e4be75b0b0fbd4fded30385027e84c4515202dec70e667951bab27a2b5',
+        '0.6.0' => 'd009d8ae75f10934c72c4c3bf7bc4a9d269956682dd0f5372ec96c5ff757b501',
+        '0.7.0' => 'b7ec59cd0f97009432b4f1f79445617fc066197c570ced1f40bccc17db97ea46',
+        '0.8.0' => '4a4d97bc20bad888ddd25b3740d1dad82f2d27249c6ccf490fc5872d898bd9d3',
+        '0.8.1' => '30272332d673ac6c31f3e70cf399faf0f54d95e547452d336e026800f4b5c807',
+        '0.9.0' => '8a8ba6dc1bc498f96e92605d06d07916313fdec096606cc99270d96cfde43549',
+        '0.9.1' => '93157cd7dc44f81d52442086e0080d3f7fad50c1f09d92bc1f66312c1e2d4689',
+        '0.9.2' => '02ec0a7e556d166d196449034fa9b02444a6c12de881daaef8a7abe98e1f2ecb',
+        '0.10.0' => '1b0f56d940ba164db0b2088b956545b4248837fd37ca0d5ee4fe70919c02510f',
+    ];
     /** Where the releases are (GitHub's, MasterMk2/WebGenEngine). */
     public const SOURCE = 'https://github.com/MasterMk2/WebGenEngine/releases';
     /** The signed manifest: a release's asset, and its copy in the data folder and in each version folder. */
@@ -79,9 +105,6 @@ final class Updates
     private const STATE = 'state.json';
     private const LOCK = '.lock';
     private const INBOX = 'inbox';
-    /** The pure PHP Ed25519 (sodium_compat's), in the order they need each other. */
-    private const COMPAT = ['SodiumException.php', 'Compat.php', 'Core/Util.php', 'Core/Curve25519/Fe.php', 'Core/Curve25519/Ge/P1p1.php', 'Core/Curve25519/Ge/P2.php',
-        'Core/Curve25519/Ge/P3.php', 'Core/Curve25519/Ge/Precomp.php', 'Core/Curve25519/Ge/Cached.php', 'Core/Curve25519/H.php', 'Core/Curve25519.php', 'Core/Ed25519.php'];
     /**
      * Why an update stopped, when it may pass by itself: tried again later. Any other reason marks the
      * version failed. "transfer": the package came other than the manifest names it (cut short, a bad
@@ -100,6 +123,8 @@ final class Updates
 
     /** @var \Closure(): int */
     private \Closure $now;
+    /** @var array<string, string> the release keys that are registered (usable()) */
+    private readonly array $keys;
 
     public function __construct(
         /** WebGenEngine's folder: settings.php, the data by default, and the versions kept */
@@ -113,7 +138,7 @@ final class Updates
         /** One of POLICIES */
         private readonly string $policy = 'patch',
         /** @var array<string, string> the release keys (the tests give their own) */
-        private readonly array $keys = self::KEYS,
+        array $keys = self::KEYS,
         /** Where the releases are; http:// only for this computer (the tests) */
         private readonly string $source = self::SOURCE,
         ?\Closure $now = null,
@@ -123,8 +148,8 @@ final class Updates
         private readonly ?string $php = null,
         /** The version running: VERSION (the tests give another) */
         private readonly string $version = self::VERSION,
-        /** Whether PHP's sodium checks signatures: null when it is there; false the bundled implementation (the tests) */
-        private readonly ?bool $native = null,
+        /** @var array<string, string> the lists of the releases from before ML-DSA (the tests give their own) */
+        private readonly array $released = self::RELEASED,
         /** How to fetch: "curl", "stream", or null for cURL when it is there (the tests try both) */
         private readonly ?string $http = null,
         /** The web's PHP version, when known (the screen notes it): a version needing more is not switched to */
@@ -142,54 +167,43 @@ final class Updates
             throw new \InvalidArgumentException('policy: ' . $policy);
         }
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+        $this->keys = self::usable($keys);
     }
 
     // ------------------------------------------------------------ signatures
 
     /**
-     * Whether $sig is $key's Ed25519 signature of $message: with PHP's sodium where it is (and
-     * $native allows), else with the pure PHP implementation that comes with WebGenEngine. A
-     * signature or key of a wrong shape is simply not good.
+     * Whether $sig is $key's ML-DSA-87 signature of $message (MlDsa.php). A signature or key of a
+     * wrong shape is simply not good: an Ed25519 key or signature is one of those.
      */
-    public static function verify(string $sig, string $message, string $key, ?bool $native = null): bool
+    public static function verify(string $sig, string $message, string $key): bool
     {
-        if (strlen($sig) !== 64 || strlen($key) !== 32) {
-            return false;
-        }
-        $native = ($native ?? true) && function_exists('sodium_crypto_sign_verify_detached');
-        try {
-            if ($native) {
-                return sodium_crypto_sign_verify_detached($sig, $message, $key);
-            }
-            self::loadCompat();
-            return \ParagonIE_Sodium_Core_Ed25519::verify_detached($sig, $message, $key);
-        } catch (\Throwable) {
-            // SodiumException: a point not on the curve, a signature of too small an order, …
-            return false;
-        }
+        return MlDsa::verify(87, $key, $message, $sig);
     }
 
-    /** sodium_compat's Ed25519, only the files it needs (updates.md §3). */
-    public static function loadCompat(): void
+    /**
+     * The keys of $keys that are registered: '' is not one yet (KEYS).
+     *
+     * @param array<string, string> $keys
+     * @return array<string, string>
+     */
+    public static function usable(array $keys): array
     {
-        if (class_exists('ParagonIE_Sodium_Core_Ed25519', false)) {
-            return;
-        }
-        foreach (self::COMPAT as $file) {
-            require_once dirname(__DIR__) . '/sodium-compat/src/' . $file;
-        }
+        return array_filter($keys, static fn (string $key): bool => $key !== '');
     }
 
     /**
      * The manifest in a signed file, once one of its signatures is found good with one of $keys:
      * [manifest (with the key's name), null], or [null, why]: "not-ready" (no keys), "manifest-broken",
-     * "signature". Only the signed file's outside is read before a signature is found good.
+     * "signature". Only the signed file's outside is read before a signature is found good. A signature
+     * by a key that is not one of $keys (the Ed25519 one for the versions up to 0.10.0) is passed over.
      *
      * @param array<string, string> $keys
      * @return array{0: array<string, mixed>|null, 1: string|null}
      */
-    public static function open(string $signed, array $keys, ?bool $native = null): array
+    public static function open(string $signed, array $keys): array
     {
+        $keys = self::usable($keys);
         if ($keys === []) {
             return [null, 'not-ready'];
         }
@@ -208,7 +222,7 @@ final class Updates
             }
             $public = isset($keys[$s['key']]) ? base64_decode($keys[$s['key']], true) : false;
             $sig = base64_decode($s['sig'], true);
-            if ($public !== false && $sig !== false && self::verify($sig, self::CONTEXT . $outer['manifest'], $public, $native)) {
+            if ($public !== false && $sig !== false && self::verify($sig, self::CONTEXT . $outer['manifest'], $public)) {
                 $good = $s['key'];
                 break;
             }
@@ -250,18 +264,25 @@ final class Updates
     /**
      * Whether a version folder's list is the one its signed manifest names (security-status.md §10
      * the 2): null where the folder has no manifest (a kit as made, never updated), else true or false.
+     * The list of a release from before ML-DSA is one of $released: its manifest's Ed25519 signature is
+     * not looked at (RELEASED).
      *
      * @param array<string, string> $keys
+     * @param array<string, string> $released
      */
-    public static function listSigned(string $folder, string $list, array $keys, ?bool $native = null): ?bool
+    public static function listSigned(string $folder, string $list, array $keys, array $released = self::RELEASED): ?bool
     {
         $file = $folder . '/' . self::MANIFEST;
         if (!file_exists($file) && !is_link($file)) {
             return null;
         }
+        $sha = hash('sha256', $list);
+        if (in_array($sha, $released, true)) {
+            return true;
+        }
         $signed = Integrity::readText($file);
-        [$manifest] = $signed === null ? [null] : self::open($signed, $keys, $native);
-        return $manifest !== null && hash_equals($manifest['checksums'], hash('sha256', $list));
+        [$manifest] = $signed === null ? [null] : self::open($signed, $keys);
+        return $manifest !== null && hash_equals($manifest['checksums'], $sha);
     }
 
     /**
@@ -730,7 +751,7 @@ final class Updates
         if ($dir === realpath($this->kit)) {
             return $list;
         }
-        return $this->versionDir($dir) === $dir && self::listSigned($dir, (string) $text, $this->keys, $this->native) === true ? $list : null;
+        return $this->versionDir($dir) === $dir && self::listSigned($dir, (string) $text, $this->keys, $this->released) === true ? $list : null;
     }
 
     /** Whether every file a program folder's list names is there as it says (before that folder is run again). */
@@ -943,14 +964,14 @@ final class Updates
             $now = ($this->now)();
             $state['checkedAt'] = $now;
             [$signed, $why, $fromInbox] = $this->manifestBytes();
-            [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys, $this->native);
+            [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys);
             // A release left in the inbox that is not one (unreadable, not signed) or not newer than the
             // version running (switched to already, or an old one) does not hold the releases off:
             // taken away, and they are looked at.
             if ($fromInbox && ($manifest === null || version_compare($manifest['version'], $this->version, '<='))) {
                 $this->clearInbox($manifest['package'] ?? null);
                 [$signed, $why] = $this->get(rtrim($this->source, '/') . '/latest/download/' . self::MANIFEST, self::MANIFEST_BYTES);
-                [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys, $this->native);
+                [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys);
             }
             if ($manifest === null) {
                 $state['error'] = ['reason' => $why, 'at' => $now, 'by' => $by];
@@ -1285,7 +1306,7 @@ final class Updates
         }
         // The signed manifest checked again, as kept by the last look.
         $signed = Integrity::readText($this->dir() . '/' . self::MANIFEST);
-        [$manifest, $why] = $signed === null ? [null, 'manifest-broken'] : self::open($signed, $this->keys, $this->native);
+        [$manifest, $why] = $signed === null ? [null, 'manifest-broken'] : self::open($signed, $this->keys);
         if ($manifest === null) {
             return $refuse($why, null);
         }
