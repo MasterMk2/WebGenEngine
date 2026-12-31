@@ -55,7 +55,7 @@ docker exec -it wge-standalone-8770 php packages/server/standalone-entry.php --a
 
 `packages/server/run-dev.sh` はログインの無い開発用です。開いた人は誰でも保存・公開できるので、`127.0.0.1` の外に出さないでください。
 
-レンタルサーバーに置く一式は `php tools/build-rental.php <出力先>`、インストーラーは `php tools/build-installer.php` で作れます。置き方は [standalone.md](docs/design/standalone.md) §8 と [installer.md](docs/design/installer.md) にあります。
+レンタルサーバーに置く一式は `php tools/build-rental.php <出力先>`、インストーラーは `php tools/build-installer.php` で作れます（更新の署名の公開鍵がまだ登録されていない間は、試すための `--update-keys=packages/server/fixtures/update-keys-tests.txt` が要ります。[20-developer.md](docs/manual/20-developer.md)）。置き方は [standalone.md](docs/design/standalone.md) §8 と [installer.md](docs/design/installer.md) にあります。
 
 ### MySQL・MariaDB に保存する
 

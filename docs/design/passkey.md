@@ -1,6 +1,6 @@
 # パスキー（WebAuthn）でのログイン v0
 
-- 状態: 試作。2026-12-09。2026-12-10 に独立の安全性レビューの指摘を直した（§8.5）
+- 状態: 試作。2026-12-09。2026-12-10 に独立の安全性レビューの指摘を直した（§8.5）。2026-12-31 に ML-DSA（耐量子）と ES384 を足した（§2.3・§4・§8.8、post-quantum.md）
 - 実装: `packages/server/Passkeys.php`（新規）、`Accounts.php`（`openVerified`・`checkOwn` の 2 メソッド）、`Standalone.php`（道の 4 行、パスキーの受け渡しと Cookie、`login()`・`changePassword()`・設定し直しの `own()`・`manage()` への差し込み）、`standalone-entry.php`（`sameOriginPasskeys`）、`Backups.php`（表の名前）、`tools/build-rental.php`（同梱とひな形）、エディタの `passkey.mjs`（新規）・`login.*`・`account.*`・`editor.css`
 - 元にした決定: 要件 R6「管理画面のログインは passkey または 2 段階認証を既定にする」、standalone.md §4（ログイン・セッション・試行の制限）・§10（2 段階認証）、foundation.md §2（`Api` は役割を持たない）
 - 画面の言葉は「パスキー」（wording.md 規則 1。Google・Microsoft・Apple の日本語の画面と同じ呼び名）。説明に「指紋・顔・PIN でログイン」を添える
@@ -35,16 +35,18 @@
 - 名前ごとの失敗の数は、パスワード＋コードで入ったときと同じく消す
 - 無効にされた人は入れない（ほかの失敗と同じ答え）
 
-### 2.3 照合（PHP だけ。外のライブラリを入れない）
+### 2.3 照合（PHP の openssl と、ML-DSA だけは同梱の検証器）
 
 - **attestation は `none` だけを受ける**（`attestation: 'none'` で求め、`fmt` が `none`、`attStmt` が空のものだけ）。理由：
   - 機種を確かめる（attestation を検める）には、FIDO の機種の一覧（MDS）と証明書の連なりの検証、形式ごと（packed・tpm・android-key・apple など）の読み取りが要る。信頼できない X.509 を PHP で読むコードが大きく増える
   - 個人・中小の CMS で、使える機種を絞る理由が無い。同期されるパスキー（iCloud キーチェーン・Google パスワードマネージャー）はもともと `none` を返す
   - 主なブラウザは `none` を求めると機種の情報を落として返す
   - 代わりに負うもの：`none` を求めても別の形式を返す端末があれば、登録できない（「この種類のパスキーには対応していません」）。未確認（§8）
-- 署名の方式は **ES256（P-256）と RS256（2048〜4096 ビット、公開指数は 65537 だけ、法は奇数）**。指数を 65537 に固定するのは、e = 1 の鍵を受けると秘密鍵なしに「署名」が作れるため（独立レビューの指摘 3。PoC で登録 200・偽の署名でログイン 200 だった）。COSE の鍵を SubjectPublicKeyInfo の DER に組み立て、`openssl_pkey_get_public` で読み、`openssl_verify` の答えが `=== 1` のときだけ通す（`-1` は誤り）。P-256 の点が曲線に乗らない鍵は OpenSSL が読まない
+- 署名の方式は、登録のときにこの順で求める：**ML-DSA-87・ML-DSA-65・ML-DSA-44（耐量子。RFC 9964）、ES384（P-384）、RS256（2048〜4096 ビット、公開指数は 65537 だけ、法は奇数）、ES256（P-256）**（`Passkeys::ALGS`。端末は、作れる最初のものを選ぶ）。2026-12-31 までは ES256・RS256 の順だった。ES256 は、それしか作れない端末のために残す
+- ログインのときの方式は、登録のときに表に書いたものを使う（ブラウザが送るものには方式が無い）。ML-DSA は `MlDsa::verify`（同梱の純 PHP。post-quantum.md §3）、ほかは openssl。
+- RSA の指数を 65537 に固定するのは、e = 1 の鍵を受けると秘密鍵なしに「署名」が作れるため（独立レビューの指摘 3。PoC で登録 200・偽の署名でログイン 200 だった）。COSE の鍵を SubjectPublicKeyInfo の DER に組み立て、`openssl_pkey_get_public` で読み、`openssl_verify` の答えが `=== 1` のときだけ通す（`-1` は誤り）。点が曲線に乗らない鍵は OpenSSL が読まない
 - CBOR は要る範囲だけ読む：整数・バイト列・文字列・配列・マップ・true/false/null。**不定長・タグ・浮動小数・重複キー・数字だけの文字列のキー・末尾の余りは断る。** 深さは 6、1 つの配列・マップは 32 項目まで。読んだ長さを返す（公開鍵のあとに拡張が続くため）
-- 大きさの上限（信頼できない入力）：要求の本文 64 KiB、clientDataJSON 4 KiB、attestationObject 8 KiB、authenticatorData 1 KiB、署名 1 KiB、credential ID 16〜1023 バイト、userHandle 64 バイト。JSON の深さも絞る
+- 大きさの上限（信頼できない入力）：要求の本文 64 KiB、clientDataJSON 4 KiB、attestationObject 8 KiB、authenticatorData 1 KiB、署名 4,627 バイト（ML-DSA-87 の長さ。2026-12-31 までは 1 KiB）、credential ID 16〜1023 バイト、userHandle 64 バイト。JSON の深さも絞る
 - 比べるのはすべて `hash_equals`（challenge のハッシュ、rpId のハッシュ、userHandle）
 
 ### 2.4 origin と rpId
@@ -135,11 +137,15 @@
 
 | 表 | 中身 | バックアップ |
 |---|---|---|
-| `passkeys` | 番号、持ち主（`second_factors(user)` を指す外部キー、`ON DELETE CASCADE`）、credential ID（一意）、user handle、rpId、公開鍵（PEM）、方式（-7・-257）、signCount、名前、transports、BE（同期されうる）、登録・最後に使った時刻 | 写す。復元では戻さない（`KEPT`） |
+| `passkeys` | 番号、持ち主（`second_factors(user)` を指す外部キー、`ON DELETE CASCADE`）、credential ID（一意）、user handle、rpId、公開鍵（PEM。ML-DSA は中身の base64url）、方式（`cose_alg`。無い行は `alg`）、signCount、名前、transports、BE（同期されうる）、登録・最後に使った時刻 | 写す。復元では戻さない（`KEPT`） |
 | `passkey_challenges` | challenge の SHA-256、用途（`register`＝登録の途中、`used`＝署名が通ったログインの challenge）、結び先の SHA-256（登録）、持ち主と user handle（登録）、rpId、時刻 | 写さない（`NOT_COPIED`）。復元では戻さない（`KEPT`） |
 | `passkey_secrets` | ログインの challenge を作る鍵（§2.5） | 写さない（`NOT_COPIED`）。復元では戻さない（`KEPT`） |
 
 - 表は `Forms` の受信と同じく、使うときに作る。だれも使わないサイトのデータベースは main と同じ（§7）
+- **方式の列（2026-12-31）**：前からの列 `alg` には `CHECK (alg IN (-7, -257))` が付いていて、SQLite では外せず、表の形は足すだけと決めている（updates.md §11 の 1）。そこで列 `cose_alg`（NULL 可）を足し、本当の方式をそこに書く。`alg` には、RS256 なら -257、ほかは -7 を入れる
+  - 前の版が書いた行は `cose_alg` が NULL で、`alg` を読む。列は、登録を始めたときに足す（それまでは無いまま読む）
+  - 前の版に戻しても守りは下がらない：ML-DSA の署名は前の版の上限 1 KiB より長いので断られ、P-384 の鍵は SHA-256 で確かめられて通らない。その人のほかのパスキーは使える（`test-older-logins.php` が 0.10.0 のコードで確かめる）
+  - ML-DSA-87 の公開鍵は 3,456 文字。列は SQLite の `TEXT`、MySQL の `LONGTEXT` で、長さの上限に当たらない
 - 公開鍵は秘密ではないが、2 段階認証の鍵（`second_factors`）と同じ扱い（写して、戻さない）にした
 
 ## 5. 画面
@@ -277,6 +283,12 @@ main（90235bc）を merge で取り込んだ。ぶつかった 9 ファイル�
 - `test-apache.sh`：rewrite と見出しありで 260、rewrite ありで見出しなし 19、どちらもなし 50（D にパスキーとメールの通知の 2 件を足した）
 - `test-installer.sh`：Apache（PHP 8.3.36）で 192、PHP 7.0.33 の案内で 1。一式の `checksums.json` に `Passkeys.php` があり、サーバーの PHP ファイルで一覧に無いものは 0
 - エディタ 598、共通テストデータ 486（JS・PHP）
+
+### 8.8 ML-DSA と ES384 を足した（2026-12-31、§2.3・§4）で確かめたこと
+
+- `test-passkeys.php` 377 件（PHP 8.3.37・8.5.13）。足したもの：6 つの方式の鍵を 9 つの番号で読ませて、自分の方式だけで読めること、長さ・種類・曲線・文字列の鍵を断ること、署名の別の本文・1 ビット・長さ・別の方式。0.10.0 の形の表に入れた ES256・RS256 のパスキーで、列を足す前も後もログインできること、6 つの方式の登録とログイン（ML-DSA-87 は credential ID 1,023 バイトと拡張つきで）、別の鍵の署名、表の方式を書き換えた行を断ること
+- `Passkeys.php` の決まりを 1 つずつ壊した複製 14 通りは、どれも試験が落ちる（検証を通す、方式を `alg` から読む、前からの行を読まない、列を足さない、`alg` に新しい方式を入れる、署名の上限を前のまま・無しにする、AKP の種類・長さ、曲線の番号、ES384 を SHA-256 で、希望順を前のまま、ML-DSA の組の取り違え、`openssl_verify` の誤りを通す）
+- 確かめていないこと：本物の端末・ブラウザが作る ML-DSA と ES384 のパスキー（試したのは試験の中の認証器だけ）。RS256 を ES256 より先に求めることで、両方を作れる端末（Windows Hello など）が RS256 を作るようになる
 
 ## 9. まだ決めていないこと（持ち主の判断）
 
