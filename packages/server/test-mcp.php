@@ -1116,7 +1116,10 @@ check($inquiry[0] === true || str_contains($inquiry[1]['notice'] ?? '', 'never a
 $oldDb = TestDb::open('sqlite::memory:');
 $oldAccounts = new Accounts($oldDb, $now, hashOptions: ['cost' => 4]);
 $oldAccounts->addUser('alice', 'admin', 'alice-password-1');
-$oldDb->exec('ALTER TABLE access_keys DROP COLUMN manage');
+// (On MySQL the catalog adds the column at the opening, test-db-upgrade.php: there the row of before is the same, written without it.)
+if (TestDb::sqliteOnly('access_keys without its manage column (dropped by hand)')) {
+    $oldDb->exec('ALTER TABLE access_keys DROP COLUMN manage');
+}
 $oldDb->prepare("INSERT INTO access_keys (id, user, label, scope, key_hash, hint, created_at, expires_at) VALUES ('0123456789abcdef', 'alice', 'of before', 'publish', ?, 'AAAA', ?, ?)")->execute([hash('sha256', 'wge_' . str_repeat('A', 43)), $clock, $clock + 86_400_000]);
 $oldKeys = new AccessKeys($oldDb, new Accounts($oldDb, $now, hashOptions: ['cost' => 4]), $now);
 $verified = $oldKeys->verify('wge_' . str_repeat('A', 43));
